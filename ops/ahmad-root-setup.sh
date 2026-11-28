@@ -112,8 +112,9 @@ search:
 general:
   instance_name: "ahmad-search"
 EOF
-    chmod 640 /opt/searxng/config/settings.yml
   fi
+  # the container runs as its own non-root uid and must be able to read its settings
+  chmod 644 /opt/searxng/config/settings.yml
   cat >/opt/searxng/compose.yml <<EOF
 services:
   searxng:
@@ -141,8 +142,19 @@ ExecStop=/usr/bin/docker compose -f /opt/searxng/compose.yml down
 WantedBy=multi-user.target
 EOF
   systemctl daemon-reload
-  systemctl enable --now searxng.service
-  log "searxng: http://127.0.0.1:${SEARXNG_PORT}"
+  systemctl enable searxng.service
+  systemctl restart searxng.service
+  local i
+  for i in $(seq 1 30); do
+    if curl -fsS -o /dev/null "http://127.0.0.1:${SEARXNG_PORT}/healthz"; then
+      log "searxng: healthy on http://127.0.0.1:${SEARXNG_PORT}"; return 0
+    fi
+    sleep 2
+  done
+  log "searxng: NOT healthy after 60s; container status and logs:"
+  docker compose -f /opt/searxng/compose.yml ps -a || true
+  docker compose -f /opt/searxng/compose.yml logs --tail 60 || true
+  return 1
 }
 
 step_user() {
@@ -228,6 +240,38 @@ step_svc() {
   esac
 }
 
+step_import_env() {
+  # Moves KEY=VALUE lines from the owner's private staging file into ahmad's env file.
+  # Root only connects the pipe: the owner's file is read AS the owner, ahmad's file is
+  # written AS ahmad, so a symlink in either place can't make root read or write anything.
+  id "${AHMAD_USER}" >/dev/null 2>&1 || die "run 'user' first"
+  local stage="${OWNER_HOME}/.config/ahmad-staging/ahmad.env"
+  runuser -u "${OWNER}" -- test -f "${stage}" || die "nothing to import at ${stage}"
+  runuser -u "${OWNER}" -- cat "${stage}" | (cd / && runuser -u "${AHMAD_USER}" -- python3 -I -c '
+import os, re, sys
+path = os.path.expanduser("~/.ahmad/ahmad.env")
+os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
+cur = {}
+if os.path.exists(path):
+    for line in open(path):
+        m = re.match(r"^([A-Z][A-Z0-9_]*)=(.*)$", line.rstrip("\n"))
+        if m: cur[m.group(1)] = m.group(2)
+new = 0
+for line in sys.stdin:
+    m = re.match(r"^([A-Z][A-Z0-9_]*)=(.*)$", line.rstrip("\n"))
+    if m and m.group(2):
+        cur[m.group(1)] = m.group(2); new += 1
+fd = os.open(path + ".tmp", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+with os.fdopen(fd, "w") as f:
+    f.writelines(f"{k}={v}\n" for k, v in sorted(cur.items()))
+os.replace(path + ".tmp", path)
+os.chmod(path, 0o600)
+print(f"imported {new} key(s); ahmad.env now has {len(cur)} key(s): " + ", ".join(sorted(cur)))
+')
+  runuser -u "${OWNER}" -- shred -u "${stage}"
+  log "import-env: staging file shredded"
+}
+
 step_doctor() {
   runuser -u "${AHMAD_USER}" -- bash -c "cd '${AHMAD_HOME}/app' && ./.venv/bin/ahmad doctor"
 }
@@ -241,6 +285,7 @@ usage: ahmad-root-setup.sh <step> [action]
   user      create the '${AHMAD_USER}' user, ${WORK_DIR}, ${IPC_DIR}, uv for ${AHMAD_USER}
   linger    enable linger for ${AHMAD_USER} and ${OWNER}
   all       apt ollama docker user linger
+  import-env  move keys from ~${OWNER}/.config/ahmad-staging/ahmad.env into ~${AHMAD_USER}/.ahmad/ahmad.env (600), then shred the staging file
   deploy    copy committed HEAD of ${SRC_REPO} to ${AHMAD_HOME}/app and uv sync as ${AHMAD_USER}
   svc       <start|stop|restart|enable|disable|status|logs|daemon-reload> for ahmad-core
   doctor    run 'ahmad doctor' as ${AHMAD_USER}
@@ -254,6 +299,7 @@ case "${1:-}" in
   user) step_user ;;
   linger) step_linger ;;
   all) step_apt; step_ollama; step_docker; step_user; step_linger ;;
+  import-env) step_import_env ;;
   deploy) step_deploy ;;
   svc) step_svc "${2:-status}" ;;
   doctor) step_doctor ;;
