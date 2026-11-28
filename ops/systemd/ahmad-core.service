@@ -1,0 +1,15 @@
+[Unit]
+Description=Ahmad core (brains, policy, skills, Telegram)
+After=network-online.target
+
+[Service]
+WorkingDirectory=%h/app
+EnvironmentFile=-%h/.ahmad/ahmad.env
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=%h/app/.venv/bin/ahmad run
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+
+[Install]
+WantedBy=default.target
