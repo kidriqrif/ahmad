@@ -22,9 +22,9 @@ declare -A SHA256=(
 say() { printf '\033[1;34m[ahmad-voice]\033[0m %s\n' "$*"; }
 
 # A separate, non-editable venv: a plain `uv sync` in the repo drops the voice extra, and the service
-# shouldn't change under you while you edit the repo.
+# shouldn't change under you while you edit the repo. The version rarely changes, so force the rebuild.
 say "venv: $VENV"
-(cd "$REPO" && UV_PROJECT_ENVIRONMENT=$VENV uv sync --locked --no-dev --no-editable --extra voice -q)
+(cd "$REPO" && UV_PROJECT_ENVIRONMENT=$VENV uv sync --locked --no-dev --no-editable --extra voice --reinstall-package ahmad -q)
 
 mkdir -p "$VOICE_DIR"
 for f in "${!SHA256[@]}"; do
