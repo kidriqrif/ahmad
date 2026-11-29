@@ -46,6 +46,8 @@ if [[ ! -e $CONF/ahmad/voice.env ]]; then
 #AHMAD_VOICE=am_michael
 #AHMAD_STT_MODEL=base.en
 #AHMAD_TTS_MODEL=kokoro-v1.0.int8.onnx
+# seconds of quiet before Ahmad decides you have finished; lower is snappier but may cut you off
+#AHMAD_END_SILENCE=0.8
 ENV
 fi
 install -m 644 "$REPO/ops/systemd/ahmad-voice.service" "$CONF/systemd/user/ahmad-voice.service"

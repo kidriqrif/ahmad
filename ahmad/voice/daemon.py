@@ -41,8 +41,10 @@ class Voice:
         sink,
         core: CoreClient,
         source: Callable[[], AsyncIterator[np.ndarray]] = mic_source,
+        end_silence: float = 0.8,
     ):
         self.ears, self.mouth, self.sink, self.core, self.source = ears, mouth, sink, core, source
+        self.end_silence = end_silence  # seconds of quiet that end a turn
         self.current: asyncio.Task | None = None
         self.marks: dict[str, float] = {}
         self.on_heard: Callable[[str], None] = lambda text: None
@@ -61,7 +63,7 @@ class Voice:
     ) -> bool:
         """One exchange. True if Ahmad answered something, so a follow-up window makes sense."""
         await self.earcon(cue, wait=True)
-        audio = await self.ears.capture(self.source(), start_timeout)
+        audio = await self.ears.capture(self.source(), start_timeout, self.end_silence)
         self.marks = {"captured": time.monotonic()}
         if audio is None:
             log("turn: heard nothing")

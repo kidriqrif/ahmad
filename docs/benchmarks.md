@@ -54,4 +54,5 @@ than depth here. Tool-calling reliability isn't tested yet, because nothing in P
 - **Endpointing** waits for 0.8 s of silence before it decides you've finished, checking every 0.2 s, so add 0.8 to
   1.0 s to the figures above for what you actually wait after you stop talking. That wait is the biggest single
   delay. A shorter one cuts people off when they pause mid-sentence, and Kokoro's clean speech can't show where that
-  starts, so it stays at 0.8 s until the owner has tried it with a real voice.
+  starts, so it stays at 0.8 s until the owner has tried it with a real voice. To try a shorter one, set
+  `AHMAD_END_SILENCE=0.6` in `~/.config/ahmad/voice.env` and restart `ahmad-voice`.

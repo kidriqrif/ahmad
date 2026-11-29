@@ -28,7 +28,7 @@ class FakeEars:
         self.heard = list(heard or ["what time is it"])
         self.timeouts = []
 
-    async def capture(self, source, start_timeout):
+    async def capture(self, source, start_timeout, end_silence):
         self.timeouts.append(start_timeout)
         await source.aclose()
         return np.zeros(1600, np.float32) if self.heard else None

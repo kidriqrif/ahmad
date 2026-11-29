@@ -18,6 +18,7 @@ Stt = typer.Option("base.en", envvar="AHMAD_STT_MODEL", help="faster-whisper mod
 Voice_ = typer.Option("am_michael", envvar="AHMAD_VOICE", help="Kokoro voice")
 TtsModel = typer.Option("kokoro-v1.0.int8.onnx", envvar="AHMAD_TTS_MODEL", help="file in --voice-dir")
 VoiceDir = typer.Option(VOICE_DIR, envvar="AHMAD_VOICE_DIR")
+EndSilence = typer.Option(0.8, envvar="AHMAD_END_SILENCE", help="seconds of quiet that end a turn")
 Out = typer.Option(..., "-o", "--out", help="WAV file to write")
 
 
@@ -28,7 +29,13 @@ def _models(stt: str, voice: str, tts_model: str, voice_dir: Path):
 
 
 @app.command()
-def run(stt: str = Stt, voice: str = Voice_, tts_model: str = TtsModel, voice_dir: Path = VoiceDir) -> None:
+def run(
+    stt: str = Stt,
+    voice: str = Voice_,
+    tts_model: str = TtsModel,
+    voice_dir: Path = VoiceDir,
+    end_silence: float = EndSilence,
+) -> None:
     """The daemon: hotkey, mic, speech to text, core, text to speech, speaker."""
     from ahmad.voice.audio import Speaker
     from ahmad.voice.daemon import Voice, log
@@ -36,7 +43,7 @@ def run(stt: str = Stt, voice: str = Voice_, tts_model: str = TtsModel, voice_di
     t = time.monotonic()
     ears, mouth = _models(stt, voice, tts_model, voice_dir)
     log(f"models loaded in {time.monotonic() - t:.1f}s (stt {stt}, voice {voice})")
-    asyncio.run(Voice(ears, mouth, Speaker(), CoreClient()).serve())
+    asyncio.run(Voice(ears, mouth, Speaker(), CoreClient(), end_silence=end_silence).serve())
 
 
 @app.command()
