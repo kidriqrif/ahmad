@@ -107,3 +107,14 @@ def test_speech_round_trip(tmp_path):
     heard = asyncio.run(Ears.capture(chunks(resample(audio, rate, MIC_RATE))))
     text = Ears("base.en").transcribe(heard).lower()
     assert "ten minutes" in text or "10 minutes" in text, text
+
+
+@pytest.mark.skipif(not (VOICE_DIR / "voices-v1.0.bin").exists(), reason="Kokoro files not downloaded")
+def test_voice_blend():
+    from ahmad.voice.speech import Mouth
+
+    m = Mouth(VOICE_DIR, "hm_omega:3+am_onyx:1")
+    k = m.kokoro
+    want = (k.get_voice_style("hm_omega") * 3 + k.get_voice_style("am_onyx")) / 4
+    assert np.allclose(m.voice, want) and m.lang == "en-us"
+    assert Mouth(VOICE_DIR, "bm_george").lang == "en-gb"

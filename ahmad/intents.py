@@ -21,7 +21,7 @@ COMMANDS: dict[str, tuple[bool, list[str]]] = {
     ),
     "resume_autonomy": (True, ["resume autonomy", "you can do things on your own again"]),
     "start_fresh": (False, ["start fresh", "start over", "new conversation", "forget this conversation"]),
-    "status": (False, ["are you there", "status", "how are you doing", "are you stopped"]),
+    "status": (False, ["are you there", "status", "are you stopped"]),
 }
 
 # Brain overrides: removed from the utterance; the rest goes to the router.

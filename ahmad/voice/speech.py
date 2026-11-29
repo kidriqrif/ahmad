@@ -81,8 +81,19 @@ class Mouth:
         from kokoro_onnx import Kokoro
 
         self.kokoro = Kokoro(str(model_dir / model), str(model_dir / "voices-v1.0.bin"))
-        self.voice = voice
-        self.lang = "en-gb" if voice.startswith("b") else "en-us"
+        self.voice = self.style(voice)
+        self.lang = "en-gb" if all(v.startswith("b") for v in voice.split("+")) else "en-us"
+
+    def style(self, voice: str) -> str | np.ndarray:
+        """A voice name, or a blend such as "hm_omega:0.6+am_onyx:0.4" (equal weights if left out)."""
+        if "+" not in voice:
+            return voice
+        parts = [p.partition(":") for p in voice.split("+")]
+        weights = [float(w) if w else 1.0 for _, _, w in parts]
+        mix = sum(
+            self.kokoro.get_voice_style(name) * w for (name, _, _), w in zip(parts, weights, strict=True)
+        )
+        return (mix / sum(weights)).astype(np.float32)
 
     def speak(self, text: str) -> np.ndarray:
         """24 kHz float32 samples."""

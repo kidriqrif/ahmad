@@ -3,7 +3,33 @@
 Always-on, voice-first personal assistant that runs on this laptop. Work happens on `agent-staging`.
 The owner reviews and merges into `main`.
 
-Status: **Phase 0 (setup)**. See [spec/SPEC-phase0.md](spec/SPEC-phase0.md) and [docs/models.md](docs/models.md).
+Status: **Phase 1 walking skeleton.** Press a hotkey, ask in English, and Ahmad answers out loud: time, date,
+Singapore weather, web search, reminders and timers, or a chat with Claude, NVIDIA NIM or a local model. Every
+action passes one policy gate and lands in an append-only audit log. See
+[spec/phase1-capability-map.md](spec/phase1-capability-map.md), [docs/models.md](docs/models.md) and
+[docs/voices.md](docs/voices.md).
+
+## Use it
+- **Talk:** press <kbd>Super</kbd>+<kbd>Alt</kbd>+<kbd>A</kbd>, wait for the two-note chime, and speak. Ahmad
+  answers, then listens for 8 more seconds for a follow-up. Press the hotkey while he's talking to cut him off.
+- **Stop:** say "stop everything" at any time. He stays stopped, even across restarts, until you press the hotkey
+  and say "carry on".
+- **Type instead (developer tool):** `~/.local/share/ahmad/venv/bin/ahmad-voice send "what's the weather"`.
+- **Pick a brain:** add "use Claude for this", "use NIM" or "do it locally". Anything that sounds private
+  (passwords, bank, medical) stays on the local model.
+
+## Where things run
+| Piece | Runs as | Unit | Logs |
+|---|---|---|---|
+| Core: policy, brains, skills, reminders | `ahmad` | `ahmad-core` (ahmad's user manager) | `sudo /usr/local/sbin/ahmad-root-setup.sh svc logs` |
+| Voice: hotkey, mic, speech, speaker | you | `ahmad-voice` (your user manager) | `journalctl --user -u ahmad-voice -f` |
+
+They talk only through `/run/ahmad/core.sock`. The mic is open only while you're in a turn.
+
+**Install or update the voice frontend** (no root): `ops/install-voice.sh --start`. It builds its own venv in
+`~/.local/share/ahmad/venv`, checks the Kokoro files against pinned hashes, installs the user unit and sets the
+hotkey (`AHMAD_HOTKEY` to change it). **Deploy core:** commit, then `sudo /usr/local/sbin/ahmad-root-setup.sh
+deploy` and `svc restart`.
 
 ## Root setup (owner only)
 `ops/ahmad-root-setup.sh` is the only thing that runs as root. Review the root-owned copy, never the
@@ -39,8 +65,10 @@ Steps, each safe to re-run: `apt`, `ollama`, `docker`, `user`, `linger`, `import
 
 ## Development
 ```
-uv sync --python 3.12
+uv sync --python 3.12 --extra voice    # without --extra voice the voice tests are skipped
 uv run pytest -q
 uv run ruff check .
-uv tool run --from shellcheck-py shellcheck ops/ahmad-root-setup.sh
+uv tool run --from shellcheck-py shellcheck ops/*.sh
+AHMAD_HOME=$(mktemp -d) ahmad hear "what time is it"   # one turn in-process, no service needed
+ahmad-voice file in.wav -o out.wav      # one spoken turn against the running core, files instead of devices
 ```
