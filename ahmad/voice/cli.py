@@ -85,7 +85,7 @@ def file(
         if answered:
             typer.echo(
                 f"stt {m['transcribed'] - m['captured']:.2f}s, "
-                f"first audio {m['first_audio'] - m['captured']:.2f}s after you stopped talking"
+                f"first audio {m['first_audio'] - m['captured']:.2f}s after the endpoint fired"
             )
         else:
             typer.echo("heard nothing usable")
