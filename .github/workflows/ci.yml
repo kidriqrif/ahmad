@@ -17,7 +17,7 @@ jobs:
       - run: uv sync --python 3.12 --locked
       - run: uv run ruff check .
       - run: uv run pytest -q
-      - run: uv tool run --from shellcheck-py shellcheck ops/ahmad-root-setup.sh
+      - run: uv tool run --from shellcheck-py shellcheck ops/*.sh
       - name: secret scan
         # checkout is owned by the runner uid, not the container's; allow it or git refuses to read it
         run: >-

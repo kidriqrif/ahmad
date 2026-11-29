@@ -122,6 +122,8 @@ def _at(hour: str, minute: str | None, ampm: str | None, tomorrow: bool, base: d
 
 
 def _spoken_clock(t: datetime) -> str:
+    if t.minute == 0 and t.hour in (0, 12):
+        return "midnight" if t.hour == 0 else "noon"
     s = t.strftime("%I:%M %p").lstrip("0").replace(":00", "").lower()
     return s.replace("am", "a.m.").replace("pm", "p.m.")
 

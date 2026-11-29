@@ -6,10 +6,24 @@ import asyncio
 import itertools
 import json
 import os
+import socket
 from collections.abc import AsyncIterator
 from pathlib import Path
 
 SOCKET = Path(os.environ.get("AHMAD_IPC_DIR", "/run/ahmad")) / "core.sock"
+TRIGGER = Path(os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}") / "ahmad-voice.sock"
+
+
+def trigger(path: Path = TRIGGER) -> bool:
+    """Poke a running `ahmad-voice run`. Stdlib only, so the hotkey stays fast."""
+    try:
+        with socket.socket(socket.AF_UNIX) as s:
+            s.settimeout(3)
+            s.connect(str(path))
+            s.sendall(b"trigger\n")
+            return s.recv(8).startswith(b"ok")
+    except OSError:
+        return False
 
 
 class CoreClient:

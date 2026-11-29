@@ -1,0 +1,20 @@
+# Owner-side voice frontend (a user unit for the owner, not for ahmad). Installed by ops/install-voice.sh.
+# Mic and speaker stay with the owner; it reaches ahmad core only through /run/ahmad/core.sock.
+[Unit]
+Description=Ahmad voice frontend (hotkey, mic, speech, speaker)
+After=pipewire.service wireplumber.service
+Wants=pipewire.service
+
+[Service]
+Type=exec
+ExecStart=%h/.local/share/ahmad/venv/bin/ahmad-voice run
+# models are downloaded at install time; never fetch anything at startup
+Environment=HF_HUB_OFFLINE=1 PYTHONUNBUFFERED=1
+# AHMAD_VOICE, AHMAD_STT_MODEL, AHMAD_TTS_MODEL
+EnvironmentFile=-%h/.config/ahmad/voice.env
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=default.target
