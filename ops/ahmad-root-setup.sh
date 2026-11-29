@@ -360,7 +360,8 @@ step_import_env() {
 
 step_doctor() {
   require_ahmad
-  as_ahmad "${AHMAD_HOME}/app/.venv/bin/ahmad" doctor
+  # the PATH ahmad-core.service runs with: runuser keeps root's, which lacks ~/.local/bin (claude)
+  as_ahmad env PATH="${AHMAD_HOME}/.local/bin:/usr/local/bin:/usr/bin:/bin" "${AHMAD_HOME}/app/.venv/bin/ahmad" doctor
 }
 
 usage() {
