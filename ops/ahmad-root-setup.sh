@@ -46,8 +46,8 @@ APT_PACKAGES=(
 log() { printf '\033[1;34m[ahmad-root]\033[0m %s\n' "$*"; }
 die() { printf '\033[1;31m[ahmad-root] error:\033[0m %s\n' "$*" >&2; exit 1; }
 no_symlink() { [[ ! -L "$1" ]] || die "refusing: $1 is a symlink"; }
-as_owner() { (cd / && runuser -u "${OWNER}" -- "$@"); }
-as_ahmad() { (cd / && runuser -u "${AHMAD_USER}" -- "$@"); }
+as_owner() { (cd / && runuser -u "${OWNER}" -- "$@" 9>&-); }   # 9>&-: keep the root lock fd from the user
+as_ahmad() { (cd / && runuser -u "${AHMAD_USER}" -- "$@" 9>&-); }
 ahmad_systemctl() { systemctl --machine="${AHMAD_USER}@.host" --user "$@"; }
 require_ahmad() { id "${AHMAD_USER}" >/dev/null 2>&1 || die "run 'user' first"; }
 
