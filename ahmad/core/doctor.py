@@ -72,7 +72,8 @@ def _env_file() -> Check:
 
 
 def _ipc() -> Check:
-    ok = IPC_DIR.is_dir() and os.access(IPC_DIR, os.W_OK)
+    # making a socket in it needs both write and search (x) permission
+    ok = IPC_DIR.is_dir() and os.access(IPC_DIR, os.W_OK | os.X_OK)
     return Check("ipc", ok, str(IPC_DIR), "" if ok else f"{ROOT_SETUP} user")
 
 

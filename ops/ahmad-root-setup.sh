@@ -53,6 +53,10 @@ require_ahmad() { id "${AHMAD_USER}" >/dev/null 2>&1 || die "run 'user' first"; 
 
 [[ ${EUID} -eq 0 ]] || die "run with sudo"
 id "${OWNER}" >/dev/null 2>&1 || die "owner account ${OWNER} not found"
+# One run at a time: two deploys at once would delete and rebuild the same release dir.
+# /run is writable only by root, so no user can plant this path.
+exec 9>/run/ahmad-root-setup.lock
+flock -n 9 || die "another ahmad-root-setup.sh run is in progress"
 
 step_apt() {
   log "apt: installing system packages"
@@ -197,7 +201,8 @@ check_ahmad_account() {
   [[ "${groups}" == "${AHMAD_USER}" ]] \
     || die "refusing: ${AHMAD_USER} is in extra groups (${groups}); remove them with: gpasswd -d ${AHMAD_USER} <group>"
   [[ "${home}" == "${AHMAD_HOME}" ]] || die "refusing: ${AHMAD_USER} home is ${home}, expected ${AHMAD_HOME}"
-  if sudo -l -U "${AHMAD_USER}" 2>/dev/null | grep -q 'may run the following'; then
+  # LC_ALL=C: a translated heading would slip past the grep and pass the check
+  if LC_ALL=C sudo -l -U "${AHMAD_USER}" 2>/dev/null | grep -q 'may run the following'; then
     die "refusing: ${AHMAD_USER} has sudo rights; remove them from /etc/sudoers*"
   fi
 }
@@ -342,7 +347,11 @@ step_import_env() {
   require_ahmad
   local stage="${OWNER_HOME}/.config/ahmad-staging/ahmad.env"
   as_owner test -f "${stage}" || die "nothing to import at ${stage}"
-  if ! as_owner cat "${stage}" | as_ahmad python3 -I -c "${IMPORT_ENV_PY}"; then
+  # Read it all before the importer starts: through a pipe, a read error part-way would only
+  # show up after python had already written ahmad.env. Held in memory, never on disk.
+  local data
+  data="$(as_owner cat "${stage}")" || die "import-env: cannot read ${stage}; nothing changed"
+  if ! printf '%s\n' "${data}" | as_ahmad python3 -I -c "${IMPORT_ENV_PY}"; then
     die "import-env: failed; ${stage} kept and ahmad.env unchanged"
   fi
   as_owner shred -u "${stage}"
