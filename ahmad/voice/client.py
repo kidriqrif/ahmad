@@ -14,13 +14,14 @@ SOCKET = Path(os.environ.get("AHMAD_IPC_DIR", "/run/ahmad")) / "core.sock"
 TRIGGER = Path(os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}") / "ahmad-voice.sock"
 
 
-def trigger(path: Path = TRIGGER) -> bool:
-    """Poke a running `ahmad-voice run`. Stdlib only, so the hotkey stays fast."""
+def trigger(path: Path = TRIGGER, cmd: bytes = b"trigger") -> bool:
+    """Poke a running `ahmad-voice run` (cmd b"ping" only checks it's there). Stdlib only, so the
+    hotkey stays fast."""
     try:
         with socket.socket(socket.AF_UNIX) as s:
             s.settimeout(3)
             s.connect(str(path))
-            s.sendall(b"trigger\n")
+            s.sendall(cmd + b"\n")
             return s.recv(8).startswith(b"ok")
     except OSError:
         return False
@@ -57,11 +58,11 @@ class CoreClient:
                     msg = json.loads(line)
                 except ValueError:
                     continue
-                q = self.replies.get(msg.get("id"))
-                if q is not None:
-                    await q.put(msg)
-                elif msg.get("type") == "say" and msg.get("text"):
+                if msg.get("alert") is True and msg.get("text"):
                     await self.alerts.put(msg["text"])
+                elif (q := self.replies.get(msg.get("id"))) is not None:
+                    await q.put(msg)
+                # anything else answers a request we've given up on (a barge-in): drop it
         finally:
             for q in self.replies.values():  # wake anyone waiting on a reply
                 await q.put({"type": "done"})

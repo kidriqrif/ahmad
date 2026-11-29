@@ -9,6 +9,7 @@ from conftest import FakeBrain
 from ahmad.assistant import Assistant
 from ahmad.core.store import is_halted
 from ahmad.server import Server
+from ahmad.voice.client import CoreClient
 
 
 async def _talk(path, *msgs):
@@ -65,6 +66,26 @@ async def test_kill_switch_over_the_socket_cancels_hung_work(settings, conn):
         w.close()
 
 
+async def test_request_cancelled_before_it_starts_still_gets_done(settings, conn):
+    hanging = {k: FakeBrain(hang=True) for k in ("claude", "nim", "local")}
+    srv = Server(settings, conn, Assistant(settings, conn, hanging), owner_uid=os.getuid())
+    async with await srv.start():
+        # both lines in one write, so the halt lands before the first request has run at all
+        r, w = await _talk(
+            settings.socket_path,
+            {"type": "hear", "id": 1, "text": "tell me a joke"},
+            {"type": "hear", "id": 2, "text": "stop everything"},
+        )
+        msgs = [json.loads(await asyncio.wait_for(r.readline(), 1)) for _ in range(3)]
+        assert sorted((m["type"], m["id"]) for m in msgs) == [("done", 1), ("done", 2), ("say", 2)]
+        try:
+            extra = await asyncio.wait_for(r.readline(), 0.2)
+        except TimeoutError:
+            extra = b""
+        assert extra == b""  # done only once
+        w.close()
+
+
 async def test_garbage_lines_are_ignored(settings, conn, brains):
     srv = Server(settings, conn, Assistant(settings, conn, brains), owner_uid=os.getuid())
     async with await srv.start():
@@ -105,3 +126,18 @@ async def test_alerts_go_only_to_subscribers(settings, conn, brains):
         assert len(srv.clients) == 1
         w.close()
         w2.close()
+
+
+async def test_client_drops_replies_it_gave_up_on(tmp_path):
+    async def core(r, w):
+        w.write(b'{"type": "say", "id": 99, "text": "stale"}\n')  # for a request cut off by a barge-in
+        w.write(b'{"type": "say", "id": null, "text": "stretch", "alert": true}\n')
+        await w.drain()
+        w.close()
+
+    async with await asyncio.start_unix_server(core, tmp_path / "s.sock"):
+        c = CoreClient(tmp_path / "s.sock")
+        await c.connect()
+        assert await asyncio.wait_for(c.alerts.get(), 1) == "stretch"
+        assert c.alerts.empty()  # the stale reply was never treated as a reminder
+        await c.close()

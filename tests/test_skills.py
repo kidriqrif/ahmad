@@ -94,6 +94,14 @@ async def test_reminder_lifecycle(settings, conn):
     srv = Server(settings, conn, assistant=object(), owner_uid=0)
     assert await srv.deliver_due() == 0  # no frontend connected: held
 
+    class Closed:
+        def is_closing(self):
+            return True
+
+    srv.clients.add(Closed())
+    assert await srv.deliver_due() == 0  # its frontend went away mid-send: still due
+    srv.clients.clear()
+
     sent = []
 
     class W:

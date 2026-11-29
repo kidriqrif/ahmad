@@ -86,7 +86,8 @@ def test_rules_file(tmp_path):
         "rules:\n  - said: stop asking about newsletters\n    kind: organise.newsletter\n    level: 1\n"
     )
     assert load_rules(p) == {"organise.newsletter": 1}
-    for bad in ("rules: [", "rules:\n  - kind: x\n", "rules:\n  - kind: x\n    level: 0\n", "- 1\n"):
+    bad_levels = [f"rules:\n  - kind: x\n    level: {v}\n" for v in ("0", "1.5", "true", '"1"')]
+    for bad in ("rules: [", "rules:\n  - kind: x\n", "- 1\n", "just words\n", *bad_levels):
         p.write_text(bad)
         assert load_rules(p) is None, bad
         assert level(Action("read.web"), rules=load_rules(p)) == 3  # never permissive

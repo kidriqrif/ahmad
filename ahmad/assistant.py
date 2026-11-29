@@ -12,7 +12,7 @@ from collections.abc import AsyncIterator
 from datetime import datetime
 
 from ahmad import intents, skills
-from ahmad.brains import BrainError, Claude, Local, Nim, footer, route
+from ahmad.brains import CHAINS, BrainError, Claude, Local, Nim, footer, is_private, route
 from ahmad.core.config import Settings
 from ahmad.core.store import audit, is_halted, is_paused, set_state
 from ahmad.policy import Gate
@@ -41,7 +41,9 @@ class Assistant:
         self.gate = Gate(conn, s.ahmad_home / "autonomy.yaml")
         self.skills = skills.Skills(s, conn, self._summarise)
         self.skills.register(self.gate)
-        self.history: deque[dict[str, str]] = deque(maxlen=12)  # rolling conversation memory
+        # rolling conversation memory; entries marked "local" are never sent to a remote brain
+        self.history: deque[dict] = deque(maxlen=12)
+        self.epoch = 0  # bumped by "start fresh", so turns still running can't write into the new history
         self.tasks: set[asyncio.Task] = set()
 
     def track(self, task: asyncio.Task) -> None:
@@ -81,8 +83,9 @@ class Assistant:
             return
         action = skills.match(n)
         if action:
+            epoch = self.epoch
             out = await self.gate.run(action)
-            self._remember(text, out.text)
+            self._remember(epoch, text, out.text, is_private(text))
             yield out.text
             return
         override, rest = intents.split_override(text)
@@ -90,12 +93,12 @@ class Assistant:
         audit(self.conn, "core", "brain.route", "routed", chain=chain, reason=reason)
         if chain[0] == "claude":
             yield "On it."  # Claude takes a few seconds; say something first
-        self.history.append({"role": "user", "content": rest})
-        answer, used = await self.think(chain, list(self.history))
+        epoch = self.epoch
+        answer, used = await self.think(chain, [*self.history, {"role": "user", "content": rest}])
         reply = speakable(answer)
         if used:
             reply = f"{reply} {footer(chain, used)}".strip()
-        self.history.append({"role": "assistant", "content": reply})
+        self._remember(epoch, rest, reply, chain == CHAINS["local"] or is_private(rest))
         yield reply
 
     async def think(
@@ -103,8 +106,13 @@ class Assistant:
     ) -> tuple[str, str | None]:
         system = system or self.system_prompt()
         for name in chain:
+            msgs = [
+                {"role": m["role"], "content": m["content"]}
+                for m in messages
+                if name == "local" or not m.get("local")
+            ]
             try:
-                answer = await self.brains[name].ask(system, messages)
+                answer = await self.brains[name].ask(system, msgs)
                 audit(self.conn, name, "brain.answer", "answered")
                 return answer, name
             except BrainError as e:
@@ -119,12 +127,15 @@ class Assistant:
 
     async def _summarise(self, question: str, sources: str) -> str | None:
         msgs = [{"role": "user", "content": f"Question: {question}\n\nSearch results:\n{sources}"}]
-        answer, used = await self.think(["nim", "local"], msgs, system=SEARCH_PROMPT)
+        chain = CHAINS["local"] if is_private(question) else ["nim", "local"]
+        answer, used = await self.think(chain, msgs, system=SEARCH_PROMPT)
         return speakable(answer) if used else None
 
-    def _remember(self, said: str, reply: str) -> None:
-        self.history.append({"role": "user", "content": said})
-        self.history.append({"role": "assistant", "content": reply})
+    def _remember(self, epoch: int, said: str, reply: str, local: bool) -> None:
+        if epoch != self.epoch:  # "start fresh" ran while this turn was in flight
+            return
+        self.history.append({"role": "user", "content": said, "local": local})
+        self.history.append({"role": "assistant", "content": reply, "local": local})
 
     def _command(self, cmd: intents.Command, verified: bool) -> str:
         if cmd.loosens and not verified:
@@ -145,6 +156,7 @@ class Assistant:
                 return "Okay, I'll handle the small stuff on my own again."
             case "start_fresh":
                 self.history.clear()
+                self.epoch += 1
                 return "Okay, fresh start."
             case "status":
                 if is_halted(self.conn):

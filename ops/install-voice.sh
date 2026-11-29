@@ -8,10 +8,12 @@ set -euo pipefail
 [[ $EUID -ne 0 ]] || { echo "run this as your own user, not root" >&2; exit 1; }
 
 REPO=$(cd "$(dirname "$0")/.." && pwd)
-DATA=${XDG_DATA_HOME:-$HOME/.local/share}/ahmad
+# Fixed paths, not XDG ones: the unit (%h/...) and ahmad-voice's defaults expect exactly these.
+DATA=$HOME/.local/share/ahmad
 VENV=$DATA/venv
 VOICE_DIR=$DATA/voice
-CONF=${XDG_CONFIG_HOME:-$HOME/.config}
+CONF=$HOME/.config
+UNITS=${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user  # where systemd --user looks
 HOTKEY=${AHMAD_HOTKEY:-<Super><Alt>a}
 KOKORO=https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0
 declare -A SHA256=(
@@ -39,7 +41,7 @@ done
 say "speech-to-text model"
 "$VENV/bin/python" -c "from faster_whisper import WhisperModel as W; W('base.en', compute_type='int8')"
 
-mkdir -p "$CONF/ahmad" "$CONF/systemd/user"
+mkdir -p "$CONF/ahmad" "$UNITS"
 if [[ ! -e $CONF/ahmad/voice.env ]]; then
   cat > "$CONF/ahmad/voice.env" <<'ENV'
 # ahmad-voice settings; restart after editing: systemctl --user restart ahmad-voice
@@ -50,7 +52,7 @@ if [[ ! -e $CONF/ahmad/voice.env ]]; then
 #AHMAD_END_SILENCE=0.8
 ENV
 fi
-install -m 644 "$REPO/ops/systemd/ahmad-voice.service" "$CONF/systemd/user/ahmad-voice.service"
+install -m 644 "$REPO/ops/systemd/ahmad-voice.service" "$UNITS/ahmad-voice.service"
 systemctl --user daemon-reload
 systemctl --user enable ahmad-voice.service
 if [[ ${1:-} == --start ]]; then

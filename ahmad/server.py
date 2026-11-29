@@ -48,6 +48,7 @@ class Server:
         self.a = assistant or Assistant(s, conn)
         self.owner_uid = pwd.getpwnam(s.ahmad_owner).pw_uid if owner_uid is None else owner_uid
         self.clients: set[asyncio.StreamWriter] = set()  # subscribed to alerts
+        self.pending: set[asyncio.Task] = set()  # done messages for cancelled requests
 
     async def start(self) -> asyncio.Server:
         path = self.s.socket_path
@@ -81,7 +82,9 @@ class Server:
                     await self.send(writer, {"type": "done", "id": mid})
                     continue
                 verified = msg.get("verified") is not False  # the frontend can only lower it
-                self.a.track(asyncio.create_task(self.respond(writer, mid, text, verified)))
+                task = asyncio.create_task(self.respond(writer, mid, text, verified))
+                task.add_done_callback(lambda t, mid=mid: self._done_if_cancelled(t, writer, mid))
+                self.a.track(task)
         except (ConnectionError, asyncio.LimitOverrunError, ValueError):
             pass
         finally:
@@ -98,17 +101,26 @@ class Server:
             await self.send(
                 writer, {"type": "say", "id": mid, "text": "Sorry, something went wrong on my side."}
             )
-        finally:
-            await self.send(writer, {"type": "done", "id": mid})
+        # a cancelled request gets its done from _done_if_cancelled, even if it never started
+        await self.send(writer, {"type": "done", "id": mid})
 
-    async def send(self, writer: asyncio.StreamWriter, msg: dict) -> None:
+    def _done_if_cancelled(self, task: asyncio.Task, writer: asyncio.StreamWriter, mid) -> None:
+        if task.cancelled():
+            t = asyncio.ensure_future(self.send(writer, {"type": "done", "id": mid}))
+            self.pending.add(t)
+            t.add_done_callback(self.pending.discard)
+
+    async def send(self, writer: asyncio.StreamWriter, msg: dict) -> bool:
+        """True if the frontend took it."""
         if writer.is_closing():
-            return
+            return False
         try:
             writer.write(json.dumps(msg).encode() + b"\n")
             await writer.drain()
+            return True
         except ConnectionError:
             self.clients.discard(writer)
+            return False
 
     async def deliver_due(self) -> int:
         """Speak due reminders. Held while halted or while no frontend has subscribed to alerts."""
@@ -118,15 +130,27 @@ class Server:
             "SELECT * FROM reminders WHERE delivered IS NULL AND cancelled IS NULL AND due <= ? ORDER BY due",
             (now(),),
         ).fetchall()
+        sent = 0
         for r in rows:
+            # sending can wait on a slow frontend, so check again before each one
+            still_due = self.conn.execute(
+                "SELECT 1 FROM reminders WHERE id=? AND delivered IS NULL AND cancelled IS NULL", (r["id"],)
+            ).fetchone()
+            if not still_due:
+                continue
             text = r["text"]
             if datetime.now(UTC) - datetime.fromisoformat(r["due"]) > LATE:
                 text = f"I missed this one earlier. {text}"
+            took = False
             for w in list(self.clients):
-                await self.send(w, {"type": "say", "id": None, "text": text, "alert": True})
-            self.conn.execute("UPDATE reminders SET delivered=? WHERE id=?", (now(), r["id"]))
-            audit(self.conn, "core", "message.owner", "delivered", 1, reminder=r["id"])
-        return len(rows)
+                if is_halted(self.conn):
+                    return sent  # whatever is left stays due for after the resume
+                took |= await self.send(w, {"type": "say", "id": None, "text": text, "alert": True})
+            if took:  # if no frontend took it, it stays due for the next one that subscribes
+                self.conn.execute("UPDATE reminders SET delivered=? WHERE id=?", (now(), r["id"]))
+                audit(self.conn, "core", "message.owner", "delivered", 1, reminder=r["id"])
+                sent += 1
+        return sent
 
     async def reminder_loop(self) -> None:
         while True:

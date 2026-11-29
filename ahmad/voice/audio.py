@@ -154,10 +154,12 @@ class Speaker:
 
     async def done(self) -> None:
         """Wait until everything written so far has been heard."""
-        p, self.p = self.p, None
+        p = self.p
         if p and p.returncode is None:
             p.stdin.close()
-            await p.wait()
+            await p.wait()  # self.p stays set meanwhile, so a barge-in's stop() can still kill it
+        if self.p is p:
+            self.p = None
 
     def stop(self) -> None:
         p, self.p = self.p, None

@@ -74,6 +74,43 @@ async def test_private_never_leaves_the_laptop(settings, conn, brains):
     assert brains["claude"].calls == 0 and brains["nim"].calls == 0
 
 
+async def test_private_turns_stay_out_of_remote_history(settings, conn, brains):
+    a = Assistant(settings, conn, brains)
+    await say(a, "my bank pin is 4321, remember it")
+    await say(a, "how are you")
+    assert brains["nim"].calls == 1
+    assert all("4321" not in m["content"] for m in brains["nim"].seen[0])
+    brains["nim"].fail = True  # the fallback local model may still see it
+    await say(a, "and what was it again")
+    assert any("4321" in m["content"] for m in brains["local"].seen[-1])
+    assert all(set(m) == {"role", "content"} for calls in brains["nim"].seen for m in calls)
+
+
+async def test_private_search_is_summarised_locally(settings, conn, brains):
+    a = Assistant(settings, conn, brains)
+    assert await a._summarise("is my medical result normal", "some page") == "from local"
+    assert brains["nim"].calls == 0
+
+
+async def test_start_fresh_beats_a_turn_in_flight(settings, conn, brains):
+    class Slow:
+        def __init__(self):
+            self.go = asyncio.Event()
+
+        async def ask(self, system, messages):
+            await self.go.wait()
+            return "late reply"
+
+    brains["nim"] = Slow()
+    a = Assistant(settings, conn, brains)
+    slow = asyncio.create_task(say(a, "tell me a story"))
+    await asyncio.sleep(0.01)
+    await say(a, "start fresh")
+    brains["nim"].go.set()
+    assert await slow == ["late reply"]
+    assert not a.history  # the old turn didn't write into the fresh conversation
+
+
 def test_router():
     assert route("tell me a joke") == (["nim", "local", "claude"], "simple")
     assert route("help me plan my week")[0][0] == "claude"

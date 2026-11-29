@@ -132,9 +132,11 @@ def _nim() -> Check:
 def _local_model() -> Check:
     from ahmad.core.config import Settings
 
-    model = Settings().ahmad_local_model
+    s = Settings()
+    model = s.ahmad_local_model
     try:
-        names = [m["name"] for m in httpx.get(OLLAMA_URL + "/api/tags", timeout=3).json().get("models", [])]
+        tags = httpx.get(s.ahmad_ollama_url + "/api/tags", timeout=3).json()
+        names = [m["name"] for m in tags.get("models", [])]
     except (httpx.HTTPError, ValueError, KeyError) as e:
         return Check("local-model", False, f"ollama unreachable ({type(e).__name__})", f"{ROOT_SETUP} ollama")
     ok = model in names

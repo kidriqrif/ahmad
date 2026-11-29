@@ -12,7 +12,8 @@ action passes one policy gate and lands in an append-only audit log. See
 ## Use it
 - **Talk:** press <kbd>Super</kbd>+<kbd>Alt</kbd>+<kbd>A</kbd>, wait for the two-note chime, and speak. Ahmad
   answers, then listens for 8 more seconds for a follow-up. Press the hotkey while he's talking to cut him off.
-- **Stop:** say "stop everything" at any time. He stays stopped, even across restarts, until you press the hotkey
+- **Stop:** say "stop everything". He only hears you during a turn, so if he isn't listening, press the hotkey
+  first (that also cuts him off mid-sentence). He stays stopped, even across restarts, until you press the hotkey
   and say "carry on".
 - **Type instead (developer tool):** `~/.local/share/ahmad/venv/bin/ahmad-voice send "what's the weather"`.
 - **Pick a brain:** add "use Claude for this", "use NIM" or "do it locally". Anything that sounds private
@@ -69,6 +70,6 @@ uv sync --python 3.12 --extra voice    # without --extra voice the voice tests a
 uv run pytest -q
 uv run ruff check .
 uv tool run --from shellcheck-py shellcheck ops/*.sh
-AHMAD_HOME=$(mktemp -d) ahmad hear "what time is it"   # one turn in-process, no service needed
-ahmad-voice file in.wav -o out.wav      # one spoken turn against the running core, files instead of devices
+AHMAD_HOME=$(mktemp -d) uv run ahmad hear "what time is it"   # one turn in-process, no service needed
+uv run ahmad-voice file in.wav -o out.wav     # one spoken turn against the running core, files instead of devices
 ```

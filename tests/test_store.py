@@ -44,4 +44,5 @@ def test_secrets_stay_out_of_repr_and_audit(settings, conn):
     secret = settings.nvidia_api_key.get_secret_value()
     assert secret not in repr(settings) and secret not in str(settings.model_dump())
     audit(conn, "core", "x", "ran", settings=settings)
-    assert secret not in str(conn.execute("SELECT detail FROM audit").fetchall())
+    details = [r["detail"] for r in conn.execute("SELECT detail FROM audit")]
+    assert details and all(secret not in d for d in details)

@@ -189,12 +189,17 @@ _PRIVATE = re.compile(
 CHAINS = {"claude": ["claude", "nim", "local"], "nim": ["nim", "local", "claude"], "local": ["local"]}
 
 
+def is_private(text: str) -> bool:
+    """Anything that sounds private stays on the laptop: the local model only."""
+    return bool(_PRIVATE.search(text.lower()))
+
+
 def route(text: str, override: str | None = None) -> tuple[list[str], str]:
     """Pick a fallback chain. Private requests never leave the laptop, even on fallback."""
     if override:
         return CHAINS[override], f"owner asked for {override}"
     low = text.lower()
-    if _PRIVATE.search(low):
+    if is_private(low):
         return CHAINS["local"], "private"
     if _COMPLEX.search(low) or len(low.split()) > 25:
         return CHAINS["claude"], "complex"

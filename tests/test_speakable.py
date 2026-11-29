@@ -1,7 +1,7 @@
 from datetime import datetime
 
 from ahmad.skills import _spoken_clock
-from ahmad.speakable import speakable
+from ahmad.speakable import sentences, speakable
 
 
 def test_markdown_and_links_become_speech():
@@ -16,6 +16,14 @@ def test_thinking_is_never_spoken():
 def test_long_answers_are_cut_and_offer_more():
     assert speakable("One. Two. Three. Four.") == "One. Two. Three. Four."
     assert speakable("One. Two. Three. Four. Five.") == "One. Two. Three. Four. Want more?"
+
+
+def test_titles_and_times_dont_end_sentences():
+    assert sentences("Meet Dr. Tan at 3 p.m. today. Bring the forms.") == [
+        "Meet Dr. Tan at 3 p.m. today.",
+        "Bring the forms.",
+    ]
+    assert sentences("It's 3 p.m. Bring an umbrella.") == ["It's 3 p.m.", "Bring an umbrella."]
 
 
 def test_clock():

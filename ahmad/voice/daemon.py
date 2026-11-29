@@ -46,6 +46,7 @@ class Voice:
         self.ears, self.mouth, self.sink, self.core, self.source = ears, mouth, sink, core, source
         self.end_silence = end_silence  # seconds of quiet that end a turn
         self.current: asyncio.Task | None = None
+        self.switching = asyncio.Lock()  # one conversation at a time, even if the hotkey is mashed
         self.marks: dict[str, float] = {}
         self.on_heard: Callable[[str], None] = lambda text: None
         self.on_said: Callable[[str], None] = lambda text: None
@@ -125,12 +126,13 @@ class Voice:
 
     async def interrupt_and(self, coro) -> None:
         """Stop whatever is playing or listening (barge-in), then start coro."""
-        old = self.current
-        if old and not old.done():
-            old.cancel()
-            await asyncio.gather(old, return_exceptions=True)
-        self.sink.stop()
-        self.current = asyncio.create_task(coro)
+        async with self.switching:
+            old = self.current
+            if old and not old.done():
+                old.cancel()
+                await asyncio.gather(old, return_exceptions=True)
+            self.sink.stop()
+            self.current = asyncio.create_task(coro)
 
     async def announce(self, text: str) -> None:
         try:
@@ -166,14 +168,16 @@ class Voice:
 
     async def on_trigger_conn(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         with contextlib.suppress(asyncio.TimeoutError, ConnectionError):
-            if (await asyncio.wait_for(reader.readline(), 2)).strip() == b"trigger":
-                await self.interrupt_and(self.conversation())
+            cmd = (await asyncio.wait_for(reader.readline(), 2)).strip()
+            if cmd in (b"trigger", b"ping"):
+                if cmd == b"trigger":
+                    await self.interrupt_and(self.conversation())
                 writer.write(b"ok\n")
                 await writer.drain()
         writer.close()
 
     async def serve(self, path: Path = TRIGGER) -> None:
-        if trigger(path):
+        if trigger(path, b"ping"):  # ping, not trigger: never start a turn in the other daemon
             raise SystemExit("ahmad-voice is already running")
         path.unlink(missing_ok=True)
         old = os.umask(0o177)  # socket mode 600: only the owner can poke it

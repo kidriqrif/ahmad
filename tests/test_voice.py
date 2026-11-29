@@ -118,3 +118,26 @@ def test_voice_blend():
     want = (k.get_voice_style("hm_omega") * 3 + k.get_voice_style("am_onyx")) / 4
     assert np.allclose(m.voice, want) and m.lang == "en-us"
     assert Mouth(VOICE_DIR, "bm_george").lang == "en-gb"
+
+
+async def test_ping_answers_without_starting_a_turn(tmp_path):
+    from ahmad.voice.client import trigger
+
+    v = voice()
+    path = tmp_path / "t.sock"
+    async with await asyncio.start_unix_server(v.on_trigger_conn, path):
+        assert await asyncio.to_thread(trigger, path, b"ping")
+    assert v.current is None  # a second daemon checking for this one never opens its mic
+
+
+async def test_hotkey_mashing_leaves_one_conversation():
+    v = voice()
+
+    def forever():
+        return asyncio.Event().wait()
+
+    await asyncio.gather(*(v.interrupt_and(forever()) for _ in range(3)))
+    await asyncio.sleep(0)
+    live = [t for t in asyncio.all_tasks() if t is not asyncio.current_task() and not t.done()]
+    assert live == [v.current]
+    v.current.cancel()

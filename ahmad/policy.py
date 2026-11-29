@@ -105,11 +105,16 @@ def load_rules(path: Path) -> dict[str, int] | None:
     if not path.exists():
         return {}
     try:
-        data = yaml.safe_load(path.read_text()) or {}
+        data = yaml.safe_load(path.read_text())
+        if data is None:  # an empty file
+            return {}
+        if not isinstance(data, dict):
+            return None
         out = {}
         for r in data.get("rules", []):
-            kind, lvl = r["kind"], int(r["level"])
-            if not isinstance(kind, str) or lvl not in (1, 2, 3):
+            kind, lvl = r["kind"], r["level"]
+            # exactly 1, 2 or 3: no "1", 1.5 or true coerced into a level
+            if not isinstance(kind, str) or type(lvl) is not int or lvl not in (1, 2, 3):
                 return None
             out[kind] = lvl
         return out
