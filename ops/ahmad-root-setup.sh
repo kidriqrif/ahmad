@@ -284,6 +284,8 @@ step_deploy() {
     install -m 644 app/ops/systemd/ahmad-core.service .config/systemd/user/
   ' _ "${AHMAD_HOME}" "${sha}"
   step_svc daemon-reload
+  # a running service keeps the old release's cwd and venv until restarted; try-restart skips a stopped one
+  ahmad_systemctl try-restart ahmad-core.service
   log "deploy: ${sha:0:12} is live"
 }
 
