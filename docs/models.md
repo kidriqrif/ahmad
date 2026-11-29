@@ -1,0 +1,24 @@
+# Model choices
+
+## NVIDIA NIM (checked 2026-11-29 against `GET /v1/models` with the free key)
+
+| Role  | Model                                    | Notes |
+|-------|------------------------------------------|-------|
+| heavy | `nvidia/nemotron-3.5-super-vl-120b-a12b` | Newer than the brief's `nemotron-3-super-120b-a12b`, which this key no longer lists. Also accepts images, so it is the free vision path for photos you send. |
+| fast  | `nvidia/nemotron-3.5-lightning-30b-a3b`  | Same as the brief. |
+| tiny  | `nvidia/nemotron-3.5-bolt-e4b`           | Same as the brief. Used by the router to label requests. |
+| alt heavy | `nvidia/nemotron-3-ultra-550b-a55b`  | Answered in 1.6 s on a trivial prompt. Kept as a fallback for hard tasks. |
+
+**Reasoning must be switched off per request.** The 3.5 super and lightning models think by default. With a small
+`max_tokens` they return `content: null` and `finish_reason: length`. Sending
+`"chat_template_kwargs": {"enable_thinking": false}` fixes it:
+
+- **super-vl:** 0.56 s.
+- **lightning:** 3.3 s.
+
+A `/no_think` prompt prefix does not work reliably. The NIM client sends the flag on every request unless a task needs reasoning.
+
+Latency varies a lot run to run on the free tier. The router treats NIM as "fast but not guaranteed": it uses a 6 s timeout, then falls back to local.
+
+## Local (Ollama)
+To be benchmarked in Phase 1. Candidates are small tool-calling models around 3–8B at Q4. The pick depends on tool-call reliability and tokens per second on the i7-1165G7.

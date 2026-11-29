@@ -1,0 +1,17 @@
+[Unit]
+Description=Ahmad core (brains, policy, skills, Telegram)
+After=network-online.target
+
+[Service]
+WorkingDirectory=%h/app
+EnvironmentFile=-%h/.ahmad/ahmad.env
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=%h/app/.venv/bin/ahmad run
+Restart=on-failure
+RestartSec=5
+# exit 78 (EX_CONFIG) = bad config or the Phase 0 stub: retrying can't fix it
+RestartPreventExitStatus=78
+NoNewPrivileges=true
+
+[Install]
+WantedBy=default.target
