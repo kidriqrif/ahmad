@@ -21,4 +21,7 @@ A `/no_think` prompt prefix does not work reliably. The NIM client sends the fla
 Latency varies a lot run to run on the free tier. The router treats NIM as "fast but not guaranteed": it uses a 6 s timeout, then falls back to local.
 
 ## Local (Ollama)
-To be benchmarked in Phase 1. Candidates are small tool-calling models around 3–8B at Q4. The pick depends on tool-call reliability and tokens per second on the i7-1165G7.
+`llama3.2:3b` is the default: 1.5 s for a warm short reply, 5.8 s from cold. `phi4-mini` and `qwen3:4b-instruct` work
+but are slower. Avoid the plain `qwen3:4b` tag: it is a thinking model that ignores `think: false`, takes about 20 s
+and answers with its reasoning. Numbers are in [benchmarks.md](benchmarks.md). Tool-call reliability gets tested when
+a phase first gives the local model tools.
