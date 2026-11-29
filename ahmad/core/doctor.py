@@ -12,8 +12,8 @@ from pathlib import Path
 
 import httpx
 
-OLLAMA_URL = os.environ.get("AHMAD_OLLAMA_URL", "http://127.0.0.1:11434")
-SEARXNG_URL = os.environ.get("AHMAD_SEARXNG_URL", "http://127.0.0.1:8888")
+from ahmad.core.config import Settings
+
 ENV_FILE = Path(os.environ.get("AHMAD_ENV_FILE", Path.home() / ".ahmad" / "ahmad.env"))
 IPC_DIR = Path(os.environ.get("AHMAD_IPC_DIR", "/run/ahmad"))
 ROOT_SETUP = "sudo /usr/local/sbin/ahmad-root-setup.sh"
@@ -42,11 +42,11 @@ def _http(name: str, url: str, path: str, fix: str) -> Check:
 
 
 def _ollama() -> Check:
-    return _http("ollama", OLLAMA_URL, "/api/version", f"{ROOT_SETUP} ollama")
+    return _http("ollama", Settings().ahmad_ollama_url, "/api/version", f"{ROOT_SETUP} ollama")
 
 
 def _searxng() -> Check:
-    return _http("searxng", SEARXNG_URL, "/healthz", f"{ROOT_SETUP} docker")
+    return _http("searxng", Settings().ahmad_searxng_url, "/healthz", f"{ROOT_SETUP} docker")
 
 
 def _claude() -> Check:
@@ -78,7 +78,6 @@ def _ipc() -> Check:
 
 
 def _store() -> Check:
-    from ahmad.core.config import Settings
     from ahmad.core.store import VERSION, open_store
 
     path = Settings().db_path
@@ -95,7 +94,6 @@ def _store() -> Check:
 
 
 def _rules() -> Check:
-    from ahmad.core.config import Settings
     from ahmad.policy import load_rules
 
     path = Settings().ahmad_home / "autonomy.yaml"
@@ -111,7 +109,6 @@ def _rules() -> Check:
 
 
 def _nim() -> Check:
-    from ahmad.core.config import Settings
 
     s = Settings()
     if s.nvidia_api_key is None:
@@ -130,7 +127,6 @@ def _nim() -> Check:
 
 
 def _local_model() -> Check:
-    from ahmad.core.config import Settings
 
     s = Settings()
     model = s.ahmad_local_model

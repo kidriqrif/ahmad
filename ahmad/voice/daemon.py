@@ -72,7 +72,7 @@ class Voice:
                 await self.earcon("nothing", wait=True)
             return False
         await self.earcon("heard")
-        text = await asyncio.to_thread(self.ears.transcribe, audio)
+        text = await asyncio.to_thread(self.ears.transcribe, audio, verified)
         self.marks["transcribed"] = time.monotonic()
         if not text:
             if verified:
@@ -146,10 +146,14 @@ class Voice:
     async def alerts(self) -> None:
         while True:
             text = await self.core.alerts.get()
-            while self.current and not self.current.done():  # never talk over a conversation
-                await asyncio.sleep(0.2)
-            await self.interrupt_and(self.announce(text))
-            await asyncio.gather(self.current, return_exceptions=True)
+            while True:
+                async with self.switching:  # checked under the lock, so a hotkey turn can't slip in between
+                    if self.current is None or self.current.done():
+                        self.current = task = asyncio.create_task(self.announce(text))
+                        break
+                    busy = self.current
+                await asyncio.wait({busy})  # never talk over a conversation; wait, then look again
+            await asyncio.wait({task})
 
     async def keep_core(self) -> None:
         delay = 1.0

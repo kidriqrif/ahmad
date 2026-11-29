@@ -7,7 +7,7 @@ import time
 from conftest import FakeBrain
 
 from ahmad.assistant import Assistant
-from ahmad.core.store import is_halted
+from ahmad.core.store import is_halted, now, set_state
 from ahmad.server import Server
 from ahmad.voice.client import CoreClient
 
@@ -84,6 +84,73 @@ async def test_request_cancelled_before_it_starts_still_gets_done(settings, conn
             extra = b""
         assert extra == b""  # done only once
         w.close()
+
+
+async def test_done_is_sent_once_even_if_cancelled_while_it_drains(settings, conn, brains):
+    srv = Server(settings, conn, Assistant(settings, conn, brains), owner_uid=os.getuid())
+    real_send, stuck = srv.send, asyncio.Event()
+
+    async def slow_send(w, msg):  # the done frame goes out, then drain() hangs on a slow frontend
+        took = await real_send(w, msg)
+        if msg["type"] == "done":
+            await stuck.wait()
+        return took
+
+    srv.send = slow_send
+    async with await srv.start():
+        r, w = await _talk(settings.socket_path, {"type": "hear", "id": 1, "text": "how are you"})
+        try:
+            assert [m["text"] for m in await _until_done(r, 1)] == ["from nim"]
+            srv.a.halt()  # cancels every request still running
+            try:
+                extra = await asyncio.wait_for(r.readline(), 0.2)
+            except TimeoutError:
+                extra = b""
+            assert extra == b""  # no second done
+        finally:
+            stuck.set()
+            w.close()
+
+
+class Frontend:
+    def __init__(self, on_drain):
+        self.texts, self.on_drain = [], on_drain
+
+    def is_closing(self):
+        return False
+
+    def write(self, b):
+        self.texts.append(json.loads(b)["text"])
+
+    async def drain(self):
+        self.on_drain()
+
+
+def _due(conn, *texts):
+    for t in texts:
+        conn.execute("INSERT INTO reminders(due, text, created) VALUES (?, ?, ?)", (now(), t, now()))
+    return lambda t: conn.execute("SELECT delivered FROM reminders WHERE text=?", (t,)).fetchone()[0]
+
+
+async def test_reminder_cancelled_mid_delivery_is_not_spoken(settings, conn):
+    delivered = _due(conn, "Reminder: stretch.", "Reminder: eat.")
+    cancel = "UPDATE reminders SET cancelled=? WHERE text='Reminder: eat.'"
+    srv = Server(settings, conn, assistant=object(), owner_uid=0)
+    fe = Frontend(lambda: conn.execute(cancel, (now(),)))  # "cancel my reminders" lands while one is sent
+    srv.clients.add(fe)
+    assert await srv.deliver_due() == 1
+    assert fe.texts == ["Reminder: stretch."]
+    assert delivered("Reminder: stretch.") and not delivered("Reminder: eat.")
+
+
+async def test_halt_mid_delivery_holds_the_rest(settings, conn):
+    delivered = _due(conn, "Reminder: stretch.", "Reminder: eat.")
+    srv = Server(settings, conn, assistant=object(), owner_uid=0)
+    fe = Frontend(lambda: set_state(conn, "halt", "1"))
+    srv.clients.add(fe)
+    assert await srv.deliver_due() == 1
+    assert fe.texts == ["Reminder: stretch."]
+    assert not delivered("Reminder: eat.")  # still due, for after "carry on"
 
 
 async def test_garbage_lines_are_ignored(settings, conn, brains):

@@ -7,16 +7,17 @@ import re
 MAX_SENTENCES = 4
 
 _SENT = re.compile(r"(?<=[.!?])\s+")
-_TITLE = re.compile(r"\b(?:Dr|Mr|Mrs|Ms|Prof|St|vs|etc|e\.g|i\.e)\.$", re.I)
+_TITLE = re.compile(r"\b(?:Dr|Mr|Mrs|Ms|Prof|St|vs|e\.g|i\.e)\.$", re.I)  # a name or example follows
+_ABBR = re.compile(r"(?:\b(?:[a-z]\.){2,}|\betc\.)$", re.I)  # p.m., U.S., etc.: may end a sentence or not
 
 
 def sentences(text: str) -> list[str]:
-    """Split after . ! or ?, but not after a title ("Dr. Tan") or before a lowercase word ("3 p.m. today")."""
+    """Split after . ! or ?, but not after a title ("Dr. Tan") or inside an abbreviation ("3 p.m. today")."""
     out: list[str] = []
     for p in (p.strip() for p in _SENT.split(text)):
         if not p:
             continue
-        if out and (_TITLE.search(out[-1]) or p[0].islower()):
+        if out and (_TITLE.search(out[-1]) or (_ABBR.search(out[-1]) and p[0].islower())):
             out[-1] += " " + p
         else:
             out.append(p)

@@ -24,6 +24,8 @@ def test_titles_and_times_dont_end_sentences():
         "Bring the forms.",
     ]
     assert sentences("It's 3 p.m. Bring an umbrella.") == ["It's 3 p.m.", "Bring an umbrella."]
+    # a lowercase start alone doesn't glue sentences together, so long answers are still cut
+    assert speakable("one. two. three. four. five.") == "one. two. three. four. Want more?"
 
 
 def test_clock():

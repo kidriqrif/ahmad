@@ -18,7 +18,9 @@ Stt = typer.Option("base.en", envvar="AHMAD_STT_MODEL", help="faster-whisper mod
 Voice_ = typer.Option("am_michael", envvar="AHMAD_VOICE", help="Kokoro voice")
 TtsModel = typer.Option("kokoro-v1.0.int8.onnx", envvar="AHMAD_TTS_MODEL", help="file in --voice-dir")
 VoiceDir = typer.Option(VOICE_DIR, envvar="AHMAD_VOICE_DIR")
-EndSilence = typer.Option(0.8, envvar="AHMAD_END_SILENCE", help="seconds of quiet that end a turn")
+EndSilence = typer.Option(
+    0.8, min=0.3, max=3.0, envvar="AHMAD_END_SILENCE", help="seconds of quiet that end a turn"
+)
 Out = typer.Option(..., "-o", "--out", help="WAV file to write")
 
 

@@ -48,7 +48,7 @@ class Server:
         self.a = assistant or Assistant(s, conn)
         self.owner_uid = pwd.getpwnam(s.ahmad_owner).pw_uid if owner_uid is None else owner_uid
         self.clients: set[asyncio.StreamWriter] = set()  # subscribed to alerts
-        self.pending: set[asyncio.Task] = set()  # done messages for cancelled requests
+        self.pending: set[asyncio.Task] = set()  # done messages still being sent
 
     async def start(self) -> asyncio.Server:
         path = self.s.socket_path
@@ -83,7 +83,8 @@ class Server:
                     continue
                 verified = msg.get("verified") is not False  # the frontend can only lower it
                 task = asyncio.create_task(self.respond(writer, mid, text, verified))
-                task.add_done_callback(lambda t, mid=mid: self._done_if_cancelled(t, writer, mid))
+                # done comes only from here, once, whether the request finished, failed or was cancelled
+                task.add_done_callback(lambda t, mid=mid: self._send_done(writer, mid))
                 self.a.track(task)
         except (ConnectionError, asyncio.LimitOverrunError, ValueError):
             pass
@@ -101,14 +102,11 @@ class Server:
             await self.send(
                 writer, {"type": "say", "id": mid, "text": "Sorry, something went wrong on my side."}
             )
-        # a cancelled request gets its done from _done_if_cancelled, even if it never started
-        await self.send(writer, {"type": "done", "id": mid})
 
-    def _done_if_cancelled(self, task: asyncio.Task, writer: asyncio.StreamWriter, mid) -> None:
-        if task.cancelled():
-            t = asyncio.ensure_future(self.send(writer, {"type": "done", "id": mid}))
-            self.pending.add(t)
-            t.add_done_callback(self.pending.discard)
+    def _send_done(self, writer: asyncio.StreamWriter, mid) -> None:
+        t = asyncio.ensure_future(self.send(writer, {"type": "done", "id": mid}))
+        self.pending.add(t)
+        t.add_done_callback(self.pending.discard)
 
     async def send(self, writer: asyncio.StreamWriter, msg: dict) -> bool:
         """True if the frontend took it."""

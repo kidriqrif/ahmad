@@ -87,7 +87,12 @@ def test_rules_file(tmp_path):
     )
     assert load_rules(p) == {"organise.newsletter": 1}
     bad_levels = [f"rules:\n  - kind: x\n    level: {v}\n" for v in ("0", "1.5", "true", '"1"')]
-    for bad in ("rules: [", "rules:\n  - kind: x\n", "- 1\n", "just words\n", *bad_levels):
+    twice = [
+        "rules:\n  - kind: x\n    level: 3\n    level: 1\n",  # a key twice: which one did the owner mean?
+        "rules:\n  - kind: x\n    level: 3\nrules:\n  - kind: x\n    level: 1\n",
+        "rules:\n  - kind: x\n    level: 3\n  - kind: x\n    level: 1\n",  # the same kind twice
+    ]
+    for bad in ("rules: [", "rules:\n  - kind: x\n", "- 1\n", "just words\n", *bad_levels, *twice):
         p.write_text(bad)
         assert load_rules(p) is None, bad
         assert level(Action("read.web"), rules=load_rules(p)) == 3  # never permissive

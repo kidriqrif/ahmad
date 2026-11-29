@@ -94,11 +94,14 @@ class Assistant:
         if chain[0] == "claude":
             yield "On it."  # Claude takes a few seconds; say something first
         epoch = self.epoch
-        answer, used = await self.think(chain, [*self.history, {"role": "user", "content": rest}])
+        msgs = [*self.history, {"role": "user", "content": rest}]
+        answer, used = await self.think(chain, msgs)
         reply = speakable(answer)
         if used:
             reply = f"{reply} {footer(chain, used)}".strip()
-        self._remember(epoch, rest, reply, chain == CHAINS["local"] or is_private(rest))
+        # a reply the local model built from private turns is private too
+        saw_private = used == "local" and any(m.get("local") for m in msgs)
+        self._remember(epoch, rest, reply, chain == CHAINS["local"] or is_private(rest) or saw_private)
         yield reply
 
     async def think(

@@ -100,12 +100,22 @@ def level(
     return lvl
 
 
+class _StrictLoader(yaml.SafeLoader):
+    """A key given twice is ambiguous (`level: 3` then `level: 1`), so the file counts as malformed."""
+
+    def construct_mapping(self, node, deep=False):
+        keys = [self.construct_object(k, deep=True) for k, _ in node.value]
+        if len(keys) != len(set(keys)):
+            raise yaml.constructor.ConstructorError(None, None, "duplicate key", node.start_mark)
+        return super().construct_mapping(node, deep)
+
+
 def load_rules(path: Path) -> dict[str, int] | None:
     """Missing file: no rules. Malformed file: None, which makes every action Level 3."""
     if not path.exists():
         return {}
     try:
-        data = yaml.safe_load(path.read_text())
+        data = yaml.load(path.read_text(), _StrictLoader)  # noqa: S506 (a SafeLoader)
         if data is None:  # an empty file
             return {}
         if not isinstance(data, dict):
@@ -114,7 +124,7 @@ def load_rules(path: Path) -> dict[str, int] | None:
         for r in data.get("rules", []):
             kind, lvl = r["kind"], r["level"]
             # exactly 1, 2 or 3: no "1", 1.5 or true coerced into a level
-            if not isinstance(kind, str) or type(lvl) is not int or lvl not in (1, 2, 3):
+            if not isinstance(kind, str) or type(lvl) is not int or lvl not in (1, 2, 3) or kind in out:
                 return None
             out[kind] = lvl
         return out

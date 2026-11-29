@@ -26,14 +26,15 @@ class FakeEars:
 
     def __init__(self, *heard):
         self.heard = list(heard or ["what time is it"])
-        self.timeouts = []
+        self.timeouts, self.hints = [], []
 
     async def capture(self, source, start_timeout, end_silence):
         self.timeouts.append(start_timeout)
         await source.aclose()
         return np.zeros(1600, np.float32) if self.heard else None
 
-    def transcribe(self, audio):
+    def transcribe(self, audio, hint=True):
+        self.hints.append(hint)
         return self.heard.pop(0)
 
 
@@ -71,6 +72,7 @@ async def test_turn_then_unverified_follow_up():
     # heard without a key press, so the follow-up goes as unverified
     assert core.asked == [("what time is it", True), ("and the date", False)]
     assert v.ears.timeouts == [daemon.FIRST_WORDS, daemon.FOLLOW_UP, daemon.FOLLOW_UP]
+    assert v.ears.hints == [True, False]  # the names hint makes Whisper hear words in a TV's babble
 
 
 async def test_nothing_heard_plays_the_nothing_cue():
@@ -94,6 +96,45 @@ async def test_barge_in_cancels_the_current_turn():
     await v.interrupt_and(v.announce("Reminder: stretch."))
     assert first.cancelled()
     await v.current
+
+
+async def test_reminder_never_cuts_off_a_turn_the_hotkey_just_started():
+    v = voice()
+    over = asyncio.create_task(asyncio.sleep(0))
+    await over
+    alerts = asyncio.create_task(v.alerts())
+    async with v.switching:  # mid hotkey press: the old conversation is over, the new one not in yet
+        v.current = over
+        await v.core.alerts.put("Reminder: stretch.")
+        await asyncio.sleep(0.3)
+        new = v.current = asyncio.create_task(asyncio.Event().wait())
+    await asyncio.sleep(0.3)
+    assert not new.done() and not v.sink.parts  # the reminder waits for the conversation
+    new.cancel()
+    await asyncio.sleep(0.3)
+    assert v.sink.parts  # then it plays
+    alerts.cancel()
+    await asyncio.gather(alerts, v.current, return_exceptions=True)
+
+
+async def test_barge_in_kills_audio_still_draining(monkeypatch):
+    from ahmad.voice import audio
+
+    real = asyncio.create_subprocess_exec
+
+    def fake_pw_play(*args, **kw):  # stands in for pw-play: takes the audio, then keeps "playing"
+        return real("sh", "-c", "cat >/dev/null; exec sleep 30", **kw)
+
+    monkeypatch.setattr(audio.asyncio, "create_subprocess_exec", fake_pw_play)
+    sp = audio.Speaker()
+    await sp.play(np.zeros(240, np.float32))
+    p = sp.p
+    waiting = asyncio.create_task(sp.done())
+    await asyncio.sleep(0.1)
+    waiting.cancel()  # the hotkey's barge-in cancels the turn while done() waits...
+    await asyncio.gather(waiting, return_exceptions=True)
+    sp.stop()  # ...and then stops the speaker
+    assert await asyncio.wait_for(p.wait(), 2) != 0
 
 
 @pytest.mark.skipif(not (VOICE_DIR / "voices-v1.0.bin").exists(), reason="Kokoro files not downloaded")

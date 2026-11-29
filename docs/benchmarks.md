@@ -20,8 +20,10 @@ floor, not a promise.
 **Names hint.** With 24 more clips of names ("use Claude for this", "Ahmad, what time is it", "use NIM"), `base.en`
 with no prompt heard "use cloth", "Use NIMM" and "Amad". Passing `"Ahmad, Claude, NIM, Singapore."` as Whisper's
 initial prompt cut WER on that set from 6.1% to 2.6% clean, and from 8.9% to 7.5% noisy, at no cost in time.
-Five junk clips (hiss at three levels, a 120 Hz hum, a cough-like burst) still came out empty, so the hint doesn't
-make Whisper invent words. It is on by default.
+Five junk clips (hiss at three levels, a 120 Hz hum, a cough-like burst) still came out empty. Word-like junk is
+different: of 16 clips of reversed speech and babble (think of a TV) that got past the VAD, Whisper wrote out a
+sentence nobody said for 14 with the hint and for 7 without it. None of those sentences contained a hinted name. So
+the hint is used only on hotkey turns, where the owner has just pressed the key, and never in the follow-up window.
 
 ## Text to speech (Kokoro v1.0, `am_michael`)
 | Model | Load | First sentence | Real-time factor |

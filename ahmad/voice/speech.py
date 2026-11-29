@@ -61,7 +61,9 @@ class Ears:
         pad = MIC_RATE // 4
         return audio[max(0, segs[0]["start"] - pad) : segs[-1]["end"] + pad]
 
-    def transcribe(self, audio: np.ndarray) -> str:
+    def transcribe(self, audio: np.ndarray, hint: bool = True) -> str:
+        """hint: prime Whisper with the names. Only for hotkey turns: on background babble it makes
+        Whisper write out sentences nobody said about twice as often."""
         segments, _ = self.model.transcribe(
             audio,
             language="en",
@@ -69,7 +71,7 @@ class Ears:
             vad_filter=False,
             condition_on_previous_text=False,
             without_timestamps=True,
-            initial_prompt=HINT,
+            initial_prompt=HINT if hint else None,
         )
         text = " ".join(
             s.text.strip()
