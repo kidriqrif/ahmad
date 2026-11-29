@@ -6,16 +6,26 @@ The owner reviews and merges into `main`.
 Status: **Phase 0 (setup)**. See [spec/SPEC-phase0.md](spec/SPEC-phase0.md) and [docs/models.md](docs/models.md).
 
 ## Root setup (owner only)
-`ops/ahmad-root-setup.sh` is the only thing that runs as root. Read it first, then install it:
+`ops/ahmad-root-setup.sh` is the only thing that runs as root. Review the root-owned copy, never the
+working tree: anything running as you can change `~/ahmad` between your review and the install.
 
+**First install.** Until the sudoers rule exists, the installed copy still needs your password to run.
 ```
-sudo install -o root -g root -m 755 ~/ahmad/ops/ahmad-root-setup.sh /usr/local/sbin/
+sudo install -o root -g root -m 755 ~/ahmad/ops/ahmad-root-setup.sh /usr/local/sbin/ahmad-root-setup.sh
+less /usr/local/sbin/ahmad-root-setup.sh      # review this copy
 echo 'kidriqrif ALL=(root) NOPASSWD: /usr/local/sbin/ahmad-root-setup.sh' | sudo tee /etc/sudoers.d/ahmad-setup
 sudo chmod 440 /etc/sudoers.d/ahmad-setup && sudo visudo -c
 ```
 
-- **Revoke:** `sudo rm /etc/sudoers.d/ahmad-setup`.
-- **After any change:** re-run the `install` line, after `diff /usr/local/sbin/ahmad-root-setup.sh ops/ahmad-root-setup.sh`.
+**Update.** Stage a root-owned copy, review it, then swap it in. The rule covers only the exact path,
+so the staged `.new` file can't run without your password.
+```
+sudo install -o root -g root -m 755 ~/ahmad/ops/ahmad-root-setup.sh /usr/local/sbin/ahmad-root-setup.sh.new
+diff /usr/local/sbin/ahmad-root-setup.sh /usr/local/sbin/ahmad-root-setup.sh.new
+sudo mv /usr/local/sbin/ahmad-root-setup.sh.new /usr/local/sbin/ahmad-root-setup.sh
+```
+
+**Revoke:** `sudo rm /etc/sudoers.d/ahmad-setup`.
 
 Steps, each safe to re-run: `apt`, `ollama`, `docker`, `user`, `linger`, `import-env`, `deploy`, `svc <action>`, `doctor`.
 

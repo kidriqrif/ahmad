@@ -22,6 +22,15 @@ def test_env_file_permissions(tmp_path, monkeypatch):
     assert doctor._env_file().ok is False
     f.chmod(0o600)
     assert doctor._env_file().ok is True
+    f.chmod(0o000)  # passes the mode test, but the service can't read it
+    assert doctor._env_file().ok is False
+
+
+def test_env_file_must_be_a_regular_file(tmp_path, monkeypatch):
+    d = tmp_path / "ahmad.env"
+    d.mkdir(mode=0o700)
+    monkeypatch.setattr(doctor, "ENV_FILE", d)
+    assert doctor._env_file().ok is False
 
 
 def _fake_get(status):
@@ -34,7 +43,9 @@ def _fake_get(status):
 def test_http_check_requires_success_status(monkeypatch):
     for status, ok in ((200, True), (204, True), (401, False), (404, False), (503, False)):
         monkeypatch.setattr(doctor.httpx, "get", _fake_get(status))
-        assert doctor._ollama().ok is ok, status
+        c = doctor._ollama()
+        assert c.ok is ok, status
+        assert bool(c.fix) is not ok, status  # repair hint only when broken
 
 
 def test_run_stub_exits_78_so_systemd_does_not_restart_loop():

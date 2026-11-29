@@ -16,6 +16,7 @@ OLLAMA_URL = os.environ.get("AHMAD_OLLAMA_URL", "http://127.0.0.1:11434")
 SEARXNG_URL = os.environ.get("AHMAD_SEARXNG_URL", "http://127.0.0.1:8888")
 ENV_FILE = Path(os.environ.get("AHMAD_ENV_FILE", Path.home() / ".ahmad" / "ahmad.env"))
 IPC_DIR = Path(os.environ.get("AHMAD_IPC_DIR", "/run/ahmad"))
+ROOT_SETUP = "sudo /usr/local/sbin/ahmad-root-setup.sh"
 
 
 @dataclass
@@ -35,17 +36,17 @@ def _python() -> Check:
 def _http(name: str, url: str, path: str, fix: str) -> Check:
     try:
         r = httpx.get(url + path, timeout=3)
-        return Check(name, r.is_success, f"{url} -> HTTP {r.status_code}", fix)
+        return Check(name, r.is_success, f"{url} -> HTTP {r.status_code}", "" if r.is_success else fix)
     except httpx.HTTPError as e:
         return Check(name, False, f"{url} unreachable ({type(e).__name__})", fix)
 
 
 def _ollama() -> Check:
-    return _http("ollama", OLLAMA_URL, "/api/version", "sudo /usr/local/sbin/ahmad-root-setup.sh ollama")
+    return _http("ollama", OLLAMA_URL, "/api/version", f"{ROOT_SETUP} ollama")
 
 
 def _searxng() -> Check:
-    return _http("searxng", SEARXNG_URL, "/healthz", "sudo /usr/local/sbin/ahmad-root-setup.sh docker")
+    return _http("searxng", SEARXNG_URL, "/healthz", f"{ROOT_SETUP} docker")
 
 
 def _claude() -> Check:
@@ -60,8 +61,11 @@ def _claude() -> Check:
 
 def _env_file() -> Check:
     if not ENV_FILE.exists():
-        fix = "put keys in ~/.config/ahmad-staging/ahmad.env, then run ahmad-root-setup.sh import-env"
+        fix = f"put keys in ~/.config/ahmad-staging/ahmad.env, then: {ROOT_SETUP} import-env"
         return Check("secrets", False, f"{ENV_FILE} missing", fix)
+    if not (ENV_FILE.is_file() and os.access(ENV_FILE, os.R_OK)):
+        fix = f"make it a regular file, then chmod 600 {ENV_FILE}"
+        return Check("secrets", False, f"{ENV_FILE} is not a readable file", fix)
     mode = stat.S_IMODE(ENV_FILE.stat().st_mode)
     ok = mode & 0o077 == 0
     return Check("secrets", ok, f"{ENV_FILE} mode {oct(mode)}", "" if ok else f"chmod 600 {ENV_FILE}")
@@ -69,7 +73,7 @@ def _env_file() -> Check:
 
 def _ipc() -> Check:
     ok = IPC_DIR.is_dir() and os.access(IPC_DIR, os.W_OK)
-    return Check("ipc", ok, str(IPC_DIR), "" if ok else "sudo /usr/local/sbin/ahmad-root-setup.sh user")
+    return Check("ipc", ok, str(IPC_DIR), "" if ok else f"{ROOT_SETUP} user")
 
 
 CHECKS: list[Callable[[], Check]] = [_python, _env_file, _claude, _ollama, _searxng, _ipc]

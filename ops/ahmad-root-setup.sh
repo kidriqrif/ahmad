@@ -1,10 +1,8 @@
-#!/usr/bin/env bash
+#!/bin/bash
 # ahmad-root-setup.sh: the ONLY root entry point for the Ahmad build.
 #
-# Install (after reading this file):
-#   sudo install -o root -g root -m 755 ops/ahmad-root-setup.sh /usr/local/sbin/
-#   echo 'kidriqrif ALL=(root) NOPASSWD: /usr/local/sbin/ahmad-root-setup.sh' | sudo tee /etc/sudoers.d/ahmad-setup
-#   sudo chmod 440 /etc/sudoers.d/ahmad-setup && sudo visudo -c
+# Install and update: see README "Root setup". Always review the root-owned copy in /usr/local/sbin,
+# never the working tree, which anything running as the owner can change.
 # Revoke: sudo rm /etc/sudoers.d/ahmad-setup
 #
 # Design rules:
@@ -32,6 +30,7 @@ OLLAMA_SHA256="8eb99f9dd91c82f4c51a2c891415bfbdf07bd43f627d82514c47dfd613d2070f"
 OLLAMA_PORT="11434"
 SEARXNG_IMAGE="docker.io/searxng/searxng:2026.11.28-d96f0ec9b@sha256:cf1291dbfb8f21585ebbaeb2665d5ecd10431c62cbbcf6503301f362a9c3f6db"
 SEARXNG_PORT="8888"
+UV_VERSION="0.13.10"                    # builds every release; bump only after review
 
 APT_PACKAGES=(
   git curl ca-certificates zstd rsync jq acl sqlite3
@@ -240,9 +239,10 @@ d ${IPC_DIR} 2770 ${AHMAD_USER} ${OWNER} -
 EOF
   systemd-tmpfiles --create /etc/tmpfiles.d/ahmad.conf
 
-  if ! as_ahmad test -x "${AHMAD_HOME}/.local/bin/uv"; then
-    log "user: installing uv for ${AHMAD_USER} (pipx, unprivileged)"
-    as_ahmad pipx install uv >/dev/null
+  local uv_now; uv_now="$(as_ahmad "${AHMAD_HOME}/.local/bin/uv" --version 2>/dev/null || true)"
+  if [[ "${uv_now}" != "uv ${UV_VERSION} "* ]]; then
+    log "user: installing uv ${UV_VERSION} for ${AHMAD_USER} (pipx, unprivileged)"
+    as_ahmad pipx install --force "uv==${UV_VERSION}" >/dev/null
   fi
 }
 
@@ -269,7 +269,7 @@ step_deploy() {
     as_ahmad install -d -m 750 "${AHMAD_HOME}/releases" "${rel}"
     as_owner git -C "${SRC_REPO}" archive --format=tar "${sha}" | as_ahmad tar -x -C "${rel}"
     # shellcheck disable=SC2016  # values go in as positional args, never spliced into the script
-    as_ahmad bash -c 'cd "$1" && "$2/.local/bin/uv" sync --frozen --python 3.12 --no-dev && touch .deployed' \
+    as_ahmad bash -c 'cd "$1" && "$2/.local/bin/uv" sync --locked --python 3.12 --no-dev && touch .deployed' \
       _ "${rel}" "${AHMAD_HOME}" || die "deploy: uv sync failed; the previous release is still live"
   fi
   # shellcheck disable=SC2016  # same: positional args
@@ -277,7 +277,9 @@ step_deploy() {
     set -e
     cd "$1"
     if [ -d app ] && [ ! -L app ]; then mv app "releases/pre-symlink.$(date +%s)"; fi
-    ln -sfn "releases/$2" app.new && mv -T app.new app
+    # separate lines: set -e ignores a failure in the left side of &&
+    ln -sfn "releases/$2" app.new
+    mv -T app.new app
     install -d .config/systemd/user
     install -m 644 app/ops/systemd/ahmad-core.service .config/systemd/user/
   ' _ "${AHMAD_HOME}" "${sha}"
