@@ -74,3 +74,34 @@ async def test_garbage_lines_are_ignored(settings, conn, brains):
         await w.drain()
         assert [m["text"] for m in await _until_done(r, 3)] == ["from nim"]
         w.close()
+
+
+async def test_follow_up_turns_cannot_loosen(settings, conn, brains):
+    from ahmad.core.store import set_state
+
+    srv = Server(settings, conn, Assistant(settings, conn, brains), owner_uid=os.getuid())
+    set_state(conn, "halt", "1")
+    async with await srv.start():
+        r, w = await _talk(
+            settings.socket_path, {"type": "hear", "id": 1, "text": "carry on", "verified": False}
+        )
+        await _until_done(r, 1)
+        assert is_halted(conn)
+        w.write(b'{"type": "hear", "id": 2, "text": "carry on", "verified": "no"}\n')  # only False lowers
+        await w.drain()
+        await _until_done(r, 2)
+        assert not is_halted(conn)
+        w.close()
+
+
+async def test_alerts_go_only_to_subscribers(settings, conn, brains):
+    srv = Server(settings, conn, Assistant(settings, conn, brains), owner_uid=os.getuid())
+    async with await srv.start():
+        _r, w = await _talk(settings.socket_path, {"type": "hear", "id": 1, "text": "what time is it"})
+        await asyncio.sleep(0.05)
+        assert not srv.clients  # a text client that never reads alerts must not swallow reminders
+        r2, w2 = await _talk(settings.socket_path, {"type": "hello", "alerts": True})
+        await asyncio.sleep(0.05)
+        assert len(srv.clients) == 1
+        w.close()
+        w2.close()

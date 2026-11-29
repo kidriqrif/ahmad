@@ -26,6 +26,7 @@ class FakeBrain:
 def settings(tmp_path):
     (tmp_path / "ipc").mkdir()
     return Settings(
+        _env_file=None,  # never read the real ~/.ahmad/ahmad.env
         ahmad_home=tmp_path / "home",
         ahmad_ipc_dir=tmp_path / "ipc",
         ahmad_work=tmp_path,

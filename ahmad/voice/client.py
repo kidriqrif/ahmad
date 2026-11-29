@@ -21,9 +21,16 @@ class CoreClient:
         self.writer: asyncio.StreamWriter | None = None
         self.reader_task: asyncio.Task | None = None
 
-    async def connect(self) -> None:
+    async def connect(self, alerts: bool = False) -> None:
+        """alerts=True subscribes to reminders; only a frontend that will speak them should."""
         reader, self.writer = await asyncio.open_unix_connection(self.path, limit=64 * 1024)
         self.reader_task = asyncio.create_task(self._read(reader))
+        if alerts:
+            await self._send({"type": "hello", "alerts": True})
+
+    async def _send(self, msg: dict) -> None:
+        self.writer.write(json.dumps(msg).encode() + b"\n")
+        await self.writer.drain()
 
     @property
     def connected(self) -> bool:
@@ -45,14 +52,17 @@ class CoreClient:
             for q in self.replies.values():  # wake anyone waiting on a reply
                 await q.put({"type": "done"})
 
-    async def ask(self, text: str) -> AsyncIterator[str]:
-        """Send one transcript and yield each line Ahmad says back."""
+    async def ask(self, text: str, verified: bool = True) -> AsyncIterator[str]:
+        """Send one transcript and yield each line Ahmad says back. verified=False for speech heard
+        without a key press, so it can never loosen anything."""
         mid = next(self.ids)
         q: asyncio.Queue = asyncio.Queue()
         self.replies[mid] = q
         try:
-            self.writer.write(json.dumps({"type": "hear", "id": mid, "text": text}).encode() + b"\n")
-            await self.writer.drain()
+            msg = {"type": "hear", "id": mid, "text": text}
+            if not verified:
+                msg["verified"] = False
+            await self._send(msg)
             while (msg := await q.get())["type"] != "done":
                 if msg.get("text"):
                     yield msg["text"]

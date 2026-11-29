@@ -1,4 +1,5 @@
-"""Settings, read from the process environment (systemd fills it from `ahmad.env`)."""
+"""Settings, read from the process environment (systemd fills it from `ahmad.env`) and, for commands run
+outside the service such as `ahmad doctor`, from ~/.ahmad/ahmad.env directly. The environment wins."""
 
 from __future__ import annotations
 
@@ -9,7 +10,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(extra="ignore")
+    model_config = SettingsConfigDict(extra="ignore", env_file=Path.home() / ".ahmad" / "ahmad.env")
 
     # AHMAD_* paths; tests point them at temp dirs
     ahmad_home: Path = Path.home() / ".ahmad"

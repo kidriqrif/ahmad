@@ -2,10 +2,12 @@
 
 Frontend -> core:  {"type": "hear", "id": 1, "text": "what time is it"}
 Core -> frontend:  {"type": "say", "id": 1, "text": "It's 9 p.m."} ... then {"type": "done", "id": 1}
-Core -> frontend:  {"type": "say", "id": null, "text": "Reminder: ...", "alert": true}   (unprompted)
+Frontend -> core:  {"type": "hello", "alerts": true}   (subscribe to unprompted speech: reminders)
+Core -> frontend:  {"type": "say", "id": null, "text": "Reminder: ...", "alert": true}   (subscribers only)
 
-Only the owner's uid may connect (SO_PEERCRED). The owner's audio frontend is the only client, so a
-connection from it counts as a verified speaker until the wake-word speaker check exists.
+Only the owner's uid may connect (SO_PEERCRED). A hotkey press is physical presence, so a turn from the
+owner counts as a verified speaker unless the frontend says otherwise: it sends "verified": false for
+turns heard without a key press (the follow-up window), which can never loosen anything.
 """
 
 from __future__ import annotations
@@ -45,7 +47,7 @@ class Server:
         self.s, self.conn = s, conn
         self.a = assistant or Assistant(s, conn)
         self.owner_uid = pwd.getpwnam(s.ahmad_owner).pw_uid if owner_uid is None else owner_uid
-        self.clients: set[asyncio.StreamWriter] = set()
+        self.clients: set[asyncio.StreamWriter] = set()  # subscribed to alerts
 
     async def start(self) -> asyncio.Server:
         path = self.s.socket_path
@@ -61,13 +63,15 @@ class Server:
             audit(self.conn, "core", "ipc.connect", "refused", uid=uid)
             writer.close()
             return
-        self.clients.add(writer)
         try:
             while line := await reader.readline():
                 try:
                     msg = json.loads(line)
+                    if msg.get("type") == "hello" and msg.get("alerts") is True:
+                        self.clients.add(writer)
+                        continue
                     text, mid = str(msg["text"])[:2000], msg.get("id")
-                except (ValueError, KeyError, TypeError):
+                except (ValueError, KeyError, TypeError, AttributeError):
                     continue
                 if msg.get("type") != "hear":
                     continue
@@ -76,16 +80,17 @@ class Server:
                     await self.send(writer, {"type": "say", "id": mid, "text": self.a.halt()})
                     await self.send(writer, {"type": "done", "id": mid})
                     continue
-                self.a.track(asyncio.create_task(self.respond(writer, mid, text)))
+                verified = msg.get("verified") is not False  # the frontend can only lower it
+                self.a.track(asyncio.create_task(self.respond(writer, mid, text, verified)))
         except (ConnectionError, asyncio.LimitOverrunError, ValueError):
             pass
         finally:
             self.clients.discard(writer)
             writer.close()
 
-    async def respond(self, writer: asyncio.StreamWriter, mid, text: str) -> None:
+    async def respond(self, writer: asyncio.StreamWriter, mid, text: str, verified: bool = True) -> None:
         try:
-            async for line in self.a.hear(text, verified=True):
+            async for line in self.a.hear(text, verified=verified):
                 if line:
                     await self.send(writer, {"type": "say", "id": mid, "text": line})
         except Exception as e:  # one bad request must not take the service down
@@ -106,7 +111,7 @@ class Server:
             self.clients.discard(writer)
 
     async def deliver_due(self) -> int:
-        """Speak due reminders. Held while halted or while no frontend is connected."""
+        """Speak due reminders. Held while halted or while no frontend has subscribed to alerts."""
         if not self.clients or is_halted(self.conn):
             return 0
         rows = self.conn.execute(
