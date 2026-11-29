@@ -1,0 +1,304 @@
+"""Built-in skills: time and date, weather, web search, reminders and timers.
+
+Each skill is a policy kind with one handler; the gate runs it. `match()` maps a normalised
+transcript to an Action, or None so the request goes to the brains.
+"""
+
+from __future__ import annotations
+
+import re
+import sqlite3
+from collections.abc import Awaitable, Callable
+from datetime import UTC, datetime, timedelta
+from urllib.parse import urlparse
+
+import httpx
+
+from ahmad.core.config import Settings
+from ahmad.core.store import now
+from ahmad.policy import Action, Gate
+
+_NUM = {
+    "a": 1,
+    "an": 1,
+    "one": 1,
+    "two": 2,
+    "three": 3,
+    "four": 4,
+    "five": 5,
+    "six": 6,
+    "seven": 7,
+    "eight": 8,
+    "nine": 9,
+    "ten": 10,
+    "eleven": 11,
+    "twelve": 12,
+    "fifteen": 15,
+    "twenty": 20,
+    "thirty": 30,
+    "forty": 40,
+    "forty five": 45,
+    "fifty": 50,
+    "sixty": 60,
+    "ninety": 90,
+}
+_UNIT = {"second": 1, "sec": 1, "minute": 60, "min": 60, "hour": 3600, "hr": 3600}
+_N = r"(\d+|forty five|" + "|".join(k for k in _NUM if k != "forty five") + r")"
+DUR = rf"(?:{_N}\s*(second|sec|minute|min|hour|hr)s?|half an hour)"
+CLOCK = r"(\d{1,2})(?::|\s)?(\d{2})?\s*(am|pm|a m|p m)?"
+
+_TIME = re.compile(
+    r"^(?:what(?:s| is) the time(?: now)?|what time is it(?: now)?|time now|what time now|"
+    r"tell me the time)$"
+)
+_DATE = re.compile(
+    r"^(?:what(?:s| is) (?:the date|todays date|the day)(?: today)?|what day is (?:it|today)|"
+    r"whats today)$"
+)
+_WEATHER = re.compile(r"\b(weather|going to rain|will it rain|is it raining|how hot|temperature)\b")
+_SEARCH = re.compile(r"^(?:search (?:the web |online )?for|search|look up|google) (.+)$")
+_TIMER = re.compile(rf"^(?:set |start )?(?:a |an )?(?:timer (?:for )?{DUR}|{DUR} timer)$")
+_IN = re.compile(rf"^remind me (?:in|after) {DUR} (?:to )?(.+)$")
+_IN_END = re.compile(rf"^remind me (?:to )?(.+?) (?:in|after) {DUR}$")
+_AT = re.compile(rf"^remind me (tomorrow )?(?:at )?{CLOCK} (tomorrow )?(?:to )?(.+)$")
+_AT_END = re.compile(rf"^remind me (?:to )?(.+?) (tomorrow )?at {CLOCK}( tomorrow)?$")
+_LIST = re.compile(
+    r"^(?:(?:what|which|any) (?:are )?(?:my )?(?:reminders|timers)|(?:do i have|have i got) any "
+    r"(?:reminders|timers)|list (?:my )?(?:reminders|timers))(?: do i have)?$"
+)
+_CANCEL = re.compile(r"^(?:cancel|delete|clear|remove) (?:all )?(?:of )?(?:my |the )?(?:reminders?|timers?)$")
+
+_WMO = {
+    0: "clear",
+    1: "mostly clear",
+    2: "partly cloudy",
+    3: "cloudy",
+    45: "hazy",
+    48: "foggy",
+    51: "drizzling",
+    53: "drizzling",
+    55: "drizzling",
+    61: "raining lightly",
+    63: "raining",
+    65: "pouring",
+    80: "showery",
+    81: "showery",
+    82: "pouring",
+    95: "thundery",
+    96: "thundery",
+    99: "thundery",
+}
+
+
+def _seconds(n: str | None, unit: str | None) -> int:
+    if n is None:  # "half an hour"
+        return 1800
+    return int(n if n.isdigit() else _NUM[n]) * _UNIT[unit]
+
+
+def _you(task: str) -> str:
+    """'call my mum' -> 'call your mum', so the reminder reads back naturally."""
+    swap = {"my": "your", "me": "you", "i": "you", "im": "youre", "mine": "yours", "myself": "yourself"}
+    return " ".join(swap.get(w, w) for w in task.split())
+
+
+def _at(hour: str, minute: str | None, ampm: str | None, tomorrow: bool, base: datetime) -> datetime | None:
+    h, m = int(hour), int(minute or 0)
+    if h > 23 or m > 59:
+        return None
+    ap = (ampm or "").replace(" ", "")
+    if ap == "pm" and h < 12:
+        h += 12
+    if ap == "am" and h == 12:
+        h = 0
+    t = base.replace(hour=h, minute=m, second=0, microsecond=0)
+    if tomorrow:
+        return t + timedelta(days=1)
+    if t <= base and not ap and h < 12:
+        t += timedelta(hours=12)  # "7" at 3 pm means 7 pm
+    while t <= base:
+        t += timedelta(days=1)
+    return t
+
+
+def _spoken_clock(t: datetime) -> str:
+    s = t.strftime("%I:%M %p").lstrip("0").replace(":00", "").lower()
+    return s.replace("am", "a.m.").replace("pm", "p.m.")
+
+
+def _dot(s: str) -> str:
+    return s if s.endswith(".") else s + "."
+
+
+def _spoken_dur(sec: int, adjective: bool = False) -> str:
+    if sec % 3600 == 0:
+        n, u = sec // 3600, "hour"
+    elif sec % 60 == 0:
+        n, u = sec // 60, "minute"
+    else:
+        n, u = sec, "second"
+    return f"{n} {u}{'' if n == 1 or adjective else 's'}"  # "5 minutes", but "a 5 minute timer"
+
+
+def match(n: str, base: datetime | None = None) -> Action | None:
+    """Map a normalised transcript to a skill action."""
+    base = base or datetime.now().astimezone()
+    if _TIME.match(n):
+        return Action("read.time", details={"what": "time"})
+    if _DATE.match(n):
+        return Action("read.time", details={"what": "date"})
+    if m := _TIMER.match(n):
+        sec = _seconds(m[1], m[2]) if m[1] else _seconds(m[3], m[4]) if m[3] else 1800  # else half an hour
+        return Action(
+            "self.reminder",
+            target="timer",
+            details={
+                "due": base + timedelta(seconds=sec),
+                "text": f"Your {_spoken_dur(sec, True)} timer is done.",
+                "confirm": f"Okay, {_spoken_dur(sec, True)} timer, starting now.",
+            },
+        )
+    if (m := _IN.match(n)) or (m := _IN_END.match(n)):
+        if m.re is _IN:
+            sec, task = _seconds(m[1], m[2]), m[3]
+        else:
+            sec, task = _seconds(m[2], m[3]), m[1]
+        return _reminder(base + timedelta(seconds=sec), task, f"in {_spoken_dur(sec)}")
+    if (m := _AT.match(n)) or (m := _AT_END.match(n)):
+        if m.re is _AT:
+            tmr, (h, mi, ap), task = bool(m[1] or m[5]), (m[2], m[3], m[4]), m[6]
+        else:
+            task, tmr, (h, mi, ap) = m[1], bool(m[2] or m[6]), (m[3], m[4], m[5])
+        due = _at(h, mi, ap, tmr, base)
+        if due is None:
+            return None
+        when = ("tomorrow at " if due.date() > base.date() else "at ") + _spoken_clock(due)
+        return _reminder(due, task, when)
+    if _LIST.match(n):
+        return Action("read.reminders")
+    if _CANCEL.match(n):
+        return Action("organise.reminders", target="all")
+    if m := _SEARCH.match(n):
+        return Action("read.web", target=m[1])
+    if _WEATHER.search(n) and len(n.split()) <= 12:
+        return Action("read.weather")
+    return None
+
+
+def _reminder(due: datetime, task: str, when: str) -> Action:
+    task = _you(task.strip())
+    return Action(
+        "self.reminder",
+        target="reminder",
+        details={
+            "due": due,
+            "text": _dot(f"Reminder: {task}"),
+            "confirm": _dot(f"Okay, I'll remind you to {task} {when}"),
+        },
+    )
+
+
+Think = Callable[[str, str], Awaitable[str | None]]
+
+
+class Skills:
+    def __init__(self, s: Settings, conn: sqlite3.Connection, summarise: Think):
+        self.s, self.conn, self.summarise = s, conn, summarise
+
+    def register(self, gate: Gate) -> None:
+        gate.register("read.time", self.time)
+        gate.register("read.weather", self.weather)
+        gate.register("read.web", self.search)
+        gate.register("self.reminder", self.add_reminder)
+        gate.register("read.reminders", self.list_reminders)
+        gate.register("organise.reminders", self.cancel_reminders)
+
+    async def time(self, a: Action) -> str:
+        t = datetime.now().astimezone()
+        if a.details.get("what") == "date":
+            return f"It's {t:%A}, {t.day} {t:%B}."
+        return _dot(f"It's {_spoken_clock(t)}")
+
+    async def weather(self, a: Action) -> str:
+        params = {
+            "latitude": self.s.ahmad_lat,
+            "longitude": self.s.ahmad_lon,
+            "timezone": "auto",
+            "forecast_days": 1,
+            "current": "temperature_2m,weather_code",
+            "daily": "temperature_2m_max,temperature_2m_min,precipitation_probability_max",
+        }
+        try:
+            async with httpx.AsyncClient() as c:
+                r = await c.get("https://api.open-meteo.com/v1/forecast", params=params, timeout=5)
+                r.raise_for_status()
+                d = r.json()
+            cur, day = d["current"], d["daily"]
+            desc = _WMO.get(int(cur["weather_code"]), "a bit mixed")
+            rain = day["precipitation_probability_max"][0]
+            return (
+                f"It's {round(cur['temperature_2m'])} degrees and {desc} in {self.s.ahmad_place}. "
+                f"Today's high is {round(day['temperature_2m_max'][0])}, with a {rain} percent chance "
+                f"of rain."
+            )
+        except (httpx.HTTPError, KeyError, IndexError, TypeError, ValueError):
+            return "I couldn't get the weather just now."
+
+    async def search(self, a: Action) -> str:
+        try:
+            async with httpx.AsyncClient() as c:
+                r = await c.get(
+                    f"{self.s.ahmad_searxng_url}/search", params={"q": a.target, "format": "json"}, timeout=8
+                )
+                r.raise_for_status()
+                results = r.json().get("results", [])[:5]
+        except (httpx.HTTPError, ValueError):
+            return "My search isn't working right now."
+        if not results:
+            return f"I couldn't find anything for {a.target}."
+        sources = "\n".join(
+            f"[{urlparse(x.get('url', '')).netloc.removeprefix('www.')}] {x.get('title', '')}: "
+            f"{x.get('content', '')[:300]}"
+            for x in results
+        )
+        answer = await self.summarise(a.target, sources)
+        if answer:
+            return answer
+        top = results[0]
+        return (
+            f"The top result is {top.get('title', 'untitled')}, from "
+            f"{urlparse(top.get('url', '')).netloc.removeprefix('www.')}."
+        )
+
+    async def add_reminder(self, a: Action) -> str:
+        due: datetime = a.details["due"]
+        self.conn.execute(
+            "INSERT INTO reminders(due, text, created) VALUES (?,?,?)",
+            (due.astimezone(UTC).isoformat(timespec="seconds"), a.details["text"], now()),
+        )
+        return a.details["confirm"]
+
+    def pending(self) -> list[sqlite3.Row]:
+        return self.conn.execute(
+            "SELECT * FROM reminders WHERE delivered IS NULL AND cancelled IS NULL ORDER BY due"
+        ).fetchall()
+
+    async def list_reminders(self, a: Action) -> str:
+        rows = self.pending()
+        if not rows:
+            return "You've got nothing coming up."
+        items = []
+        for r in rows[:5]:
+            due = datetime.fromisoformat(r["due"]).astimezone()
+            what = r["text"].removeprefix("Reminder: ").rstrip(".")
+            if what.startswith("Your "):
+                what = "a timer"
+            items.append(f"{what} at {_spoken_clock(due)}")
+        head = f"You've got {len(rows)}: " if len(rows) > 1 else "You've got one: "
+        return _dot(head + ", then ".join(items))
+
+    async def cancel_reminders(self, a: Action) -> str:
+        n = self.conn.execute(
+            "UPDATE reminders SET cancelled=? WHERE delivered IS NULL AND cancelled IS NULL", (now(),)
+        ).rowcount
+        return f"Okay, cancelled {n}." if n else "There was nothing to cancel."

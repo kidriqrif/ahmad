@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+
 import typer
 from rich.console import Console
 from rich.table import Table
@@ -30,6 +32,31 @@ def doctor() -> None:
 
 @app.command()
 def run() -> None:
-    """Run the Ahmad core service (filled in from Phase 1)."""
-    console.print("ahmad core: not implemented yet (Phase 1)")
-    raise typer.Exit(EX_CONFIG)
+    """Run the Ahmad core service: brains, policy and skills behind /run/ahmad/core.sock."""
+    from ahmad.core.config import Settings
+    from ahmad.server import serve
+
+    s = Settings()
+    if not s.ahmad_ipc_dir.is_dir():
+        console.print(f"ahmad core: {s.ahmad_ipc_dir} is missing (sudo ahmad-root-setup.sh user)")
+        raise typer.Exit(EX_CONFIG)
+    asyncio.run(serve(s))
+
+
+@app.command()
+def hear(
+    transcript: str, verified: bool = typer.Option(False, help="treat the speaker as the owner")
+) -> None:
+    """Developer harness: feed one transcript through Ahmad and print what it would say."""
+    from ahmad.assistant import Assistant
+    from ahmad.core.config import Settings
+    from ahmad.core.store import open_store
+
+    s = Settings()
+
+    async def go() -> None:
+        a = Assistant(s, open_store(s.db_path))
+        async for line in a.hear(transcript, verified=verified):
+            typer.echo(line)
+
+    asyncio.run(go())

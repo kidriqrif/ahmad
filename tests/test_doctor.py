@@ -60,9 +60,10 @@ def test_http_check_requires_success_status(monkeypatch):
         assert bool(c.fix) is not ok, status  # repair hint only when broken
 
 
-def test_run_stub_exits_78_so_systemd_does_not_restart_loop():
+def test_run_config_error_exits_78_so_systemd_does_not_restart_loop(tmp_path, monkeypatch):
     from typer.testing import CliRunner
 
     from ahmad.cli import app
 
+    monkeypatch.setenv("AHMAD_IPC_DIR", str(tmp_path / "missing"))
     assert CliRunner().invoke(app, ["run"]).exit_code == 78

@@ -1,0 +1,66 @@
+"""Talks to ahmad core over its socket. Stdlib only, so `ahmad-voice send` works without the voice extra."""
+
+from __future__ import annotations
+
+import asyncio
+import itertools
+import json
+import os
+from collections.abc import AsyncIterator
+from pathlib import Path
+
+SOCKET = Path(os.environ.get("AHMAD_IPC_DIR", "/run/ahmad")) / "core.sock"
+
+
+class CoreClient:
+    def __init__(self, path: Path = SOCKET):
+        self.path = path
+        self.ids = itertools.count(1)
+        self.replies: dict[int, asyncio.Queue] = {}
+        self.alerts: asyncio.Queue[str] = asyncio.Queue()  # reminders and other unprompted speech
+        self.writer: asyncio.StreamWriter | None = None
+        self.reader_task: asyncio.Task | None = None
+
+    async def connect(self) -> None:
+        reader, self.writer = await asyncio.open_unix_connection(self.path, limit=64 * 1024)
+        self.reader_task = asyncio.create_task(self._read(reader))
+
+    @property
+    def connected(self) -> bool:
+        return self.writer is not None and not self.writer.is_closing() and not self.reader_task.done()
+
+    async def _read(self, reader: asyncio.StreamReader) -> None:
+        try:
+            while line := await reader.readline():
+                try:
+                    msg = json.loads(line)
+                except ValueError:
+                    continue
+                q = self.replies.get(msg.get("id"))
+                if q is not None:
+                    await q.put(msg)
+                elif msg.get("type") == "say" and msg.get("text"):
+                    await self.alerts.put(msg["text"])
+        finally:
+            for q in self.replies.values():  # wake anyone waiting on a reply
+                await q.put({"type": "done"})
+
+    async def ask(self, text: str) -> AsyncIterator[str]:
+        """Send one transcript and yield each line Ahmad says back."""
+        mid = next(self.ids)
+        q: asyncio.Queue = asyncio.Queue()
+        self.replies[mid] = q
+        try:
+            self.writer.write(json.dumps({"type": "hear", "id": mid, "text": text}).encode() + b"\n")
+            await self.writer.drain()
+            while (msg := await q.get())["type"] != "done":
+                if msg.get("text"):
+                    yield msg["text"]
+        finally:
+            self.replies.pop(mid, None)
+
+    async def close(self) -> None:
+        if self.writer:
+            self.writer.close()
+        if self.reader_task:
+            self.reader_task.cancel()

@@ -77,7 +77,84 @@ def _ipc() -> Check:
     return Check("ipc", ok, str(IPC_DIR), "" if ok else f"{ROOT_SETUP} user")
 
 
-CHECKS: list[Callable[[], Check]] = [_python, _env_file, _claude, _ollama, _searxng, _ipc]
+def _store() -> Check:
+    from ahmad.core.config import Settings
+    from ahmad.core.store import VERSION, open_store
+
+    path = Settings().db_path
+    conn = open_store(path)
+    try:
+        v = conn.execute("PRAGMA user_version").fetchone()[0]
+    finally:
+        conn.close()
+    mode = stat.S_IMODE(path.stat().st_mode)
+    ok = v == VERSION and mode == 0o600
+    return Check(
+        "store", ok, f"{path} schema v{v}/{VERSION} mode {oct(mode)}", "" if ok else f"chmod 600 {path}"
+    )
+
+
+def _rules() -> Check:
+    from ahmad.core.config import Settings
+    from ahmad.policy import load_rules
+
+    path = Settings().ahmad_home / "autonomy.yaml"
+    rules = load_rules(path)
+    if rules is None:
+        return Check(
+            "rules",
+            False,
+            f"{path} is malformed: every action needs approval until it's fixed",
+            "fix the YAML: rules: [{said: ..., kind: ..., level: 1|2|3}]",
+        )
+    return Check("rules", True, f"{len(rules)} owner rule(s)" if rules else "defaults (no autonomy.yaml)")
+
+
+def _nim() -> Check:
+    from ahmad.core.config import Settings
+
+    s = Settings()
+    if s.nvidia_api_key is None:
+        return Check("nim", False, "NVIDIA_API_KEY not set", f"add it, then: {ROOT_SETUP} import-env")
+    try:
+        r = httpx.get(
+            f"{s.ahmad_nim_url}/models",
+            timeout=5,
+            headers={"Authorization": f"Bearer {s.nvidia_api_key.get_secret_value()}"},
+        )
+    except httpx.HTTPError as e:
+        return Check("nim", False, f"unreachable ({type(e).__name__})", "check the network")
+    ok = r.is_success and s.ahmad_nim_model in r.text
+    detail = f"HTTP {r.status_code}, {s.ahmad_nim_model} {'listed' if ok else 'missing'}"
+    return Check("nim", ok, detail, "" if ok else "check the key, or set AHMAD_NIM_MODEL to a listed model")
+
+
+def _local_model() -> Check:
+    from ahmad.core.config import Settings
+
+    model = Settings().ahmad_local_model
+    try:
+        names = [m["name"] for m in httpx.get(OLLAMA_URL + "/api/tags", timeout=3).json().get("models", [])]
+    except (httpx.HTTPError, ValueError, KeyError) as e:
+        return Check("local-model", False, f"ollama unreachable ({type(e).__name__})", f"{ROOT_SETUP} ollama")
+    ok = model in names
+    return Check(
+        "local-model", ok, model + (" pulled" if ok else " not pulled"), "" if ok else f"ollama pull {model}"
+    )
+
+
+CHECKS: list[Callable[[], Check]] = [
+    _python,
+    _env_file,
+    _store,
+    _rules,
+    _claude,
+    _nim,
+    _ollama,
+    _local_model,
+    _searxng,
+    _ipc,
+]
 
 
 def run_checks() -> list[Check]:

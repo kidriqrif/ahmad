@@ -1,0 +1,115 @@
+"""The one SQLite helper: schema migrations, the append-only audit log, halt state, reminders."""
+
+from __future__ import annotations
+
+import json
+import os
+import sqlite3
+from datetime import UTC, datetime
+from pathlib import Path
+
+# Each entry migrates from version i to i+1. Append only; never edit a shipped entry.
+MIGRATIONS = [
+    """
+    CREATE TABLE audit(
+      id INTEGER PRIMARY KEY,
+      ts TEXT NOT NULL,
+      actor TEXT NOT NULL,
+      kind TEXT NOT NULL,
+      level INTEGER,
+      decision TEXT NOT NULL,
+      detail TEXT NOT NULL DEFAULT '{}'
+    );
+    CREATE TRIGGER audit_no_update BEFORE UPDATE ON audit
+      BEGIN SELECT RAISE(ABORT, 'audit is append-only'); END;
+    CREATE TRIGGER audit_no_delete BEFORE DELETE ON audit
+      BEGIN SELECT RAISE(ABORT, 'audit is append-only'); END;
+    CREATE TABLE state(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+    CREATE TABLE reminders(
+      id INTEGER PRIMARY KEY,
+      due TEXT NOT NULL,
+      text TEXT NOT NULL,
+      created TEXT NOT NULL,
+      delivered TEXT,
+      cancelled TEXT
+    );
+    """,
+]
+VERSION = len(MIGRATIONS)
+ACTORS = {"owner", "core", "claude", "nim", "local", "ahmadctl"}
+
+
+def now() -> str:
+    return datetime.now(UTC).isoformat(timespec="seconds")
+
+
+def open_store(path: Path) -> sqlite3.Connection:
+    """Open (and create or migrate) the DB. The file and its -wal/-shm are mode 600."""
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    old = os.umask(0o077)  # covers the -wal and -shm files SQLite creates later too
+    try:
+        conn = sqlite3.connect(path, isolation_level=None)  # autocommit; BEGIN where needed
+        conn.execute("PRAGMA journal_mode=WAL")
+    finally:
+        os.umask(old)
+    for p in (path, Path(f"{path}-wal"), Path(f"{path}-shm")):
+        if p.exists():
+            p.chmod(0o600)
+    conn.row_factory = sqlite3.Row
+    _migrate(conn)
+    return conn
+
+
+def _migrate(conn: sqlite3.Connection) -> None:
+    v = conn.execute("PRAGMA user_version").fetchone()[0]
+    for i in range(v, VERSION):
+        conn.execute("BEGIN")
+        try:
+            # executescript would commit our BEGIN; run statements one by one instead
+            for stmt in _split(MIGRATIONS[i]):
+                conn.execute(stmt)
+            conn.execute(f"PRAGMA user_version={i + 1}")
+            conn.execute("COMMIT")
+        except BaseException:
+            conn.execute("ROLLBACK")
+            raise
+
+
+def _split(script: str) -> list[str]:
+    out, buf = [], ""
+    for line in script.splitlines(keepends=True):
+        buf += line
+        if sqlite3.complete_statement(buf):
+            out.append(buf.strip())
+            buf = ""
+    return [s for s in out if s]
+
+
+def audit(
+    conn: sqlite3.Connection, actor: str, kind: str, decision: str, level: int | None = None, **detail
+) -> None:
+    assert actor in ACTORS, actor
+    conn.execute(
+        "INSERT INTO audit(ts, actor, kind, level, decision, detail) VALUES (?,?,?,?,?,?)",
+        (now(), actor, kind, level, decision, json.dumps(detail, default=str)),
+    )
+
+
+def get_state(conn: sqlite3.Connection, key: str, default: str = "") -> str:
+    row = conn.execute("SELECT value FROM state WHERE key=?", (key,)).fetchone()
+    return row[0] if row else default
+
+
+def set_state(conn: sqlite3.Connection, key: str, value: str) -> None:
+    conn.execute(
+        "INSERT INTO state(key, value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+        (key, value),
+    )
+
+
+def is_halted(conn: sqlite3.Connection) -> bool:
+    return get_state(conn, "halt") == "1"
+
+
+def is_paused(conn: sqlite3.Connection) -> bool:
+    return get_state(conn, "autonomy_paused") == "1"

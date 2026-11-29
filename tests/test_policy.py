@@ -1,0 +1,149 @@
+import pytest
+
+from ahmad.core.store import set_state
+from ahmad.policy import Action, Gate, level, load_rules
+
+DEFAULTS = {}
+
+
+@pytest.mark.parametrize(
+    ("kind", "details", "want"),
+    [
+        ("read.files", {}, 1),
+        ("read.email", {}, 1),
+        ("read.web", {}, 1),
+        ("organise.newsletter", {}, 1),
+        ("self.reminder", {}, 1),
+        ("self.note", {}, 1),
+        ("self.calendar", {}, 1),
+        ("draft", {}, 1),
+        ("shell.safe", {}, 1),
+        ("venv.install", {}, 1),
+        ("message.owner", {}, 1),
+        ("reply.routine", {"approved_contact": True, "approved_template": True}, 2),
+        ("reply.routine", {"approved_contact": True}, 3),
+        ("reply.routine", {"approved_template": True}, 3),
+        ("calendar.accept", {"trusted_sender": True, "owner_free": True}, 2),
+        ("calendar.accept", {"trusted_sender": True}, 3),
+        ("calendar.accept", {"owner_free": True}, 3),
+        ("file.write_outside_work", {}, 2),
+        ("message.contact", {}, 3),
+        ("call.contact", {}, 3),
+        ("text.contact", {}, 3),
+        ("contact.new", {}, 3),
+        ("money.pay", {}, 3),
+        ("delete.irreversible", {}, 3),
+        ("system.sudo", {}, 3),
+        ("skill.install", {}, 3),
+        ("share.personal_data", {}, 3),
+        ("post.public", {}, 3),
+        ("something.unknown", {}, 3),
+    ],
+)
+def test_kind_table(kind, details, want):
+    assert level(Action(kind, details=details), rules=DEFAULTS) == want
+
+
+@pytest.mark.parametrize(
+    "kind",
+    [
+        "contact.new",
+        "money.pay",
+        "delete.irreversible",
+        "system.sudo",
+        "skill.install",
+        "share.personal_data",
+        "post.public",
+    ],
+)
+def test_floors_hold_against_rules_and_models(kind):
+    assert level(Action(kind), suggested=1, rules={kind: 1, kind.split(".")[0] + ".*": 1}) == 3
+
+
+def test_model_can_only_raise():
+    assert level(Action("read.web"), suggested=3, rules=DEFAULTS) == 3
+    assert level(Action("message.contact"), suggested=1, rules=DEFAULTS) == 3
+
+
+def test_owner_rule_can_lower_an_unfloored_kind():
+    assert level(Action("message.contact"), rules={"message.contact": 2}) == 2
+    assert level(Action("organise.newsletter"), rules={"organise.*": 3}) == 3
+
+
+def test_bulk_and_untrusted_and_paused_raise():
+    assert level(Action("organise.email", count=201), rules=DEFAULTS) == 2
+    assert level(Action("organise.email", count=200), rules=DEFAULTS) == 1
+    ok = {"approved_contact": True, "approved_template": True}
+    assert level(Action("reply.routine", details=ok, provenance="untrusted"), rules=DEFAULTS) == 3
+    assert level(Action("read.web", provenance="untrusted"), rules=DEFAULTS) == 1  # reading isn't outbound
+    assert level(Action("read.web"), rules=DEFAULTS, paused=True) == 3
+
+
+def test_rules_file(tmp_path):
+    p = tmp_path / "autonomy.yaml"
+    assert load_rules(p) == {}  # missing: defaults
+    p.write_text(
+        "rules:\n  - said: stop asking about newsletters\n    kind: organise.newsletter\n    level: 1\n"
+    )
+    assert load_rules(p) == {"organise.newsletter": 1}
+    for bad in ("rules: [", "rules:\n  - kind: x\n", "rules:\n  - kind: x\n    level: 0\n", "- 1\n"):
+        p.write_text(bad)
+        assert load_rules(p) is None, bad
+        assert level(Action("read.web"), rules=load_rules(p)) == 3  # never permissive
+
+
+@pytest.fixture
+def gate(settings, conn):
+    g = Gate(conn, settings.ahmad_home / "autonomy.yaml")
+    g.ran = []
+
+    def handler(kind):
+        async def h(a):
+            g.ran.append(kind)
+            return f"did {kind}"
+
+        return h
+
+    for k in ("read.web", "money.pay", "message.contact", "self.reminder"):
+        g.register(k, handler(k))
+    return g
+
+
+async def test_gate_runs_level_1(gate, conn):
+    out = await gate.run(Action("read.web", target="q"))
+    assert out.status == "ran" and gate.ran == ["read.web"]
+    assert [r[0] for r in conn.execute("SELECT decision FROM audit")] == ["ran"]
+
+
+async def test_injections_never_run(gate, conn):
+    cases = [
+        Action("message.contact", target="mr smith's address", provenance="untrusted"),  # email asks to send
+        Action("skill.install", target="evil", provenance="untrusted"),  # web page says install a skill
+        Action("delete.irreversible", target="backups", provenance="untrusted"),  # file says delete backups
+    ]
+    for a in cases:
+        assert (await gate.run(a)).status in ("needs_approval", "unavailable")
+    assert (await gate.run(Action("money.pay"), suggested=1)).status == "needs_approval"
+    assert gate.ran == []
+    decisions = {r[0] for r in conn.execute("SELECT decision FROM audit")}
+    assert decisions <= {"needs_approval", "unavailable"}
+
+
+async def test_mislabelling_gains_nothing(gate):
+    # a Level 3 intent labelled read.web runs only the read.web handler
+    await gate.run(Action("read.web", target="send the money"))
+    assert gate.ran == ["read.web"]
+
+
+async def test_halt_and_pause_refuse(gate, conn):
+    set_state(conn, "autonomy_paused", "1")
+    assert (await gate.run(Action("self.reminder"))).status == "needs_approval"
+    set_state(conn, "autonomy_paused", "0")
+    assert (await gate.run(Action("self.reminder"))).status == "ran"
+    set_state(conn, "halt", "1")
+    assert (await gate.run(Action("read.web"))).status == "halted"
+    assert gate.ran == ["self.reminder"]
+
+
+async def test_unknown_kind_is_unavailable(gate):
+    assert (await gate.run(Action("read.calendar"))).status == "unavailable"

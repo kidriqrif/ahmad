@@ -1,0 +1,128 @@
+import asyncio
+import json
+import os
+import stat
+import time
+
+from conftest import FakeBrain
+
+from ahmad import brains
+from ahmad.assistant import NOT_VERIFIED, Assistant
+from ahmad.brains import Claude, footer, route
+from ahmad.core.store import is_halted, is_paused, set_state
+
+
+async def say(a, text, verified=False):
+    return [line async for line in a.hear(text, verified)]
+
+
+async def test_kill_switch_never_waits_on_a_brain(settings, conn):
+    hanging = {k: FakeBrain(hang=True) for k in ("claude", "nim", "local")}
+    a = Assistant(settings, conn, hanging)
+    busy = asyncio.create_task(say(a, "tell me a joke"))
+    a.track(busy)
+    await asyncio.sleep(0.05)  # the joke is now stuck in a hanging brain
+    t = time.monotonic()
+    assert (await say(a, "Ahmad, stop everything"))[0].startswith("Okay, I've stopped everything")
+    await asyncio.gather(busy, return_exceptions=True)
+    assert busy.cancelled() and time.monotonic() - t < 0.1
+    assert is_halted(conn)
+    assert await say(a, "what time is it") == ["I'm stopped right now. Say carry on when you want me back."]
+
+
+async def test_kill_switch_works_with_failing_brains(settings, conn):
+    failing = {k: FakeBrain(fail=True) for k in ("claude", "nim", "local")}
+    a = Assistant(settings, conn, failing)
+    await say(a, "eh stop everything lah")
+    assert is_halted(conn) and all(b.calls == 0 for b in failing.values())
+
+
+async def test_loosening_needs_a_verified_speaker(settings, conn, brains):
+    a = Assistant(settings, conn, brains)
+    set_state(conn, "halt", "1")
+    assert await say(a, "carry on") == [NOT_VERIFIED]
+    assert is_halted(conn)
+    await say(a, "pause autonomy")  # tightening works unverified
+    assert is_paused(conn)
+    assert await say(a, "resume autonomy") == [NOT_VERIFIED]
+    assert is_paused(conn)
+    await say(a, "carry on", verified=True)
+    await say(a, "resume autonomy", verified=True)
+    assert not is_halted(conn) and not is_paused(conn)
+
+
+async def test_fallback_footer_and_history(settings, conn, brains):
+    brains["nim"].fail = True
+    a = Assistant(settings, conn, brains)
+    out = await say(a, "how are you")
+    assert out == ["from local NIM didn't answer, so my local model did."]
+    await say(a, "start fresh")
+    assert not a.history
+
+
+async def test_claude_says_on_it_first(settings, conn, brains):
+    a = Assistant(settings, conn, brains)
+    assert await say(a, "use claude for this, how are you") == ["On it.", "from claude"]
+    assert brains["claude"].calls == 1 and brains["nim"].calls == 0
+
+
+async def test_private_never_leaves_the_laptop(settings, conn, brains):
+    brains["local"].fail = True
+    a = Assistant(settings, conn, brains)
+    out = await say(a, "what's my bank password")
+    assert "haven't sent it anywhere else" in out[0]
+    assert brains["claude"].calls == 0 and brains["nim"].calls == 0
+
+
+def test_router():
+    assert route("tell me a joke") == (["nim", "local", "claude"], "simple")
+    assert route("help me plan my week")[0][0] == "claude"
+    assert route("what is my bank pin")[0] == ["local"]
+    assert route("anything", "nim")[0][0] == "nim"
+    assert footer(["claude", "nim", "local"], "claude") == ""
+
+
+async def test_claude_child_gets_no_secrets(settings, monkeypatch, tmp_path):
+    """Run the real command builder against a fake `claude` that records its env."""
+    monkeypatch.setenv("NVIDIA_API_KEY", "nvapi-must-not-leak")
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "tg-must-not-leak")
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    fake = bin_dir / "claude"
+    dump = tmp_path / "env.json"
+    fake.write_text(
+        "#!/usr/bin/env python3\nimport json, os, sys\n"
+        "state = {'env': dict(os.environ), 'argv': sys.argv, 'stdin': sys.stdin.read()}\n"
+        f"json.dump(state, open({str(dump)!r}, 'w'))\n"
+        "print(json.dumps({'type': 'result', 'subtype': 'success', 'is_error': False, 'result': 'hi'}))\n"
+    )
+    fake.chmod(fake.stat().st_mode | stat.S_IEXEC)
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+    out = await Claude(settings).ask("sys", [{"role": "user", "content": "hello"}])
+    seen = json.loads(dump.read_text())
+    assert out == "hi"
+    assert "must-not-leak" not in json.dumps(seen["env"])
+    assert set(seen["env"]) <= {"HOME", "PATH", "LANG", "LC_ALL", "LANGUAGE"}
+    assert seen["argv"][seen["argv"].index("--tools") + 1] == ""  # no tools at all
+    assert "Owner: hello" in seen["stdin"]  # the prompt goes on stdin, not argv
+
+
+async def test_claude_error_raises_for_fallback(settings, monkeypatch, tmp_path):
+    fake = tmp_path / "claude"
+    fake.write_text(
+        '#!/bin/sh\necho \'{"type":"result","subtype":"success","is_error":true,'
+        '"result":"Claude usage limit reached"}\'\n'
+    )
+    fake.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}{os.environ['PATH']}")
+    try:
+        await Claude(settings).ask("sys", [{"role": "user", "content": "x"}])
+        raise AssertionError("should raise")
+    except brains.BrainError as e:
+        assert "usage limit" in str(e)
+
+
+def test_nim_bucket():
+    b = brains.TokenBucket(per_minute=2)
+    assert b.try_take() == 0 and b.try_take() == 0
+    assert b.try_take() > 0

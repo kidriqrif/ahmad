@@ -1,0 +1,141 @@
+"""`ahmad run`: the core service. JSON lines over a unix socket in /run/ahmad.
+
+Frontend -> core:  {"type": "hear", "id": 1, "text": "what time is it"}
+Core -> frontend:  {"type": "say", "id": 1, "text": "It's 9 p.m."} ... then {"type": "done", "id": 1}
+Core -> frontend:  {"type": "say", "id": null, "text": "Reminder: ...", "alert": true}   (unprompted)
+
+Only the owner's uid may connect (SO_PEERCRED). The owner's audio frontend is the only client, so a
+connection from it counts as a verified speaker until the wake-word speaker check exists.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import pwd
+import socket
+import sqlite3
+import struct
+from datetime import UTC, datetime, timedelta
+
+from ahmad import intents
+from ahmad.assistant import Assistant
+from ahmad.core.config import Settings
+from ahmad.core.store import audit, is_halted, now, open_store
+
+MAX_LINE = 64 * 1024
+LATE = timedelta(minutes=2)
+
+
+def peer_uid(writer: asyncio.StreamWriter) -> int:
+    sock: socket.socket = writer.get_extra_info("socket")
+    _pid, uid, _gid = struct.unpack("3i", sock.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
+    return uid
+
+
+class Server:
+    def __init__(
+        self,
+        s: Settings,
+        conn: sqlite3.Connection,
+        assistant: Assistant | None = None,
+        owner_uid: int | None = None,
+    ):
+        self.s, self.conn = s, conn
+        self.a = assistant or Assistant(s, conn)
+        self.owner_uid = pwd.getpwnam(s.ahmad_owner).pw_uid if owner_uid is None else owner_uid
+        self.clients: set[asyncio.StreamWriter] = set()
+
+    async def start(self) -> asyncio.Server:
+        path = self.s.socket_path
+        path.unlink(missing_ok=True)  # stale socket from a crash
+        srv = await asyncio.start_unix_server(self.on_client, path, limit=MAX_LINE)
+        # the owner reaches it through the setgid dir's group; connecting needs write permission
+        os.chmod(path, 0o660)
+        return srv
+
+    async def on_client(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        uid = peer_uid(writer)
+        if uid != self.owner_uid:
+            audit(self.conn, "core", "ipc.connect", "refused", uid=uid)
+            writer.close()
+            return
+        self.clients.add(writer)
+        try:
+            while line := await reader.readline():
+                try:
+                    msg = json.loads(line)
+                    text, mid = str(msg["text"])[:2000], msg.get("id")
+                except (ValueError, KeyError, TypeError):
+                    continue
+                if msg.get("type") != "hear":
+                    continue
+                if intents.is_kill(text):
+                    # handled inline, never queued behind a brain call
+                    await self.send(writer, {"type": "say", "id": mid, "text": self.a.halt()})
+                    await self.send(writer, {"type": "done", "id": mid})
+                    continue
+                self.a.track(asyncio.create_task(self.respond(writer, mid, text)))
+        except (ConnectionError, asyncio.LimitOverrunError, ValueError):
+            pass
+        finally:
+            self.clients.discard(writer)
+            writer.close()
+
+    async def respond(self, writer: asyncio.StreamWriter, mid, text: str) -> None:
+        try:
+            async for line in self.a.hear(text, verified=True):
+                if line:
+                    await self.send(writer, {"type": "say", "id": mid, "text": line})
+        except Exception as e:  # one bad request must not take the service down
+            audit(self.conn, "core", "core.error", "failed", error=repr(e)[:300])
+            await self.send(
+                writer, {"type": "say", "id": mid, "text": "Sorry, something went wrong on my side."}
+            )
+        finally:
+            await self.send(writer, {"type": "done", "id": mid})
+
+    async def send(self, writer: asyncio.StreamWriter, msg: dict) -> None:
+        if writer.is_closing():
+            return
+        try:
+            writer.write(json.dumps(msg).encode() + b"\n")
+            await writer.drain()
+        except ConnectionError:
+            self.clients.discard(writer)
+
+    async def deliver_due(self) -> int:
+        """Speak due reminders. Held while halted or while no frontend is connected."""
+        if not self.clients or is_halted(self.conn):
+            return 0
+        rows = self.conn.execute(
+            "SELECT * FROM reminders WHERE delivered IS NULL AND cancelled IS NULL AND due <= ? ORDER BY due",
+            (now(),),
+        ).fetchall()
+        for r in rows:
+            text = r["text"]
+            if datetime.now(UTC) - datetime.fromisoformat(r["due"]) > LATE:
+                text = f"I missed this one earlier. {text}"
+            for w in list(self.clients):
+                await self.send(w, {"type": "say", "id": None, "text": text, "alert": True})
+            self.conn.execute("UPDATE reminders SET delivered=? WHERE id=?", (now(), r["id"]))
+            audit(self.conn, "core", "message.owner", "delivered", 1, reminder=r["id"])
+        return len(rows)
+
+    async def reminder_loop(self) -> None:
+        while True:
+            await asyncio.sleep(1)
+            try:
+                await self.deliver_due()
+            except sqlite3.Error as e:
+                audit(self.conn, "core", "core.error", "failed", error=repr(e)[:300])
+
+
+async def serve(s: Settings) -> None:
+    conn = open_store(s.db_path)
+    server = Server(s, conn)
+    srv = await server.start()
+    audit(conn, "core", "core.start", "started")
+    async with srv:
+        await asyncio.gather(srv.serve_forever(), server.reminder_loop())

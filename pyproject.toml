@@ -17,6 +17,14 @@ dependencies = [
 [project.scripts]
 ahmad = "ahmad.cli:app"
 ahmadctl = "ahmad.ctl:app"
+ahmad-voice = "ahmad.voice.cli:app"
+
+[project.optional-dependencies]
+voice = [
+    "faster-whisper>=1.2.1",
+    "kokoro-onnx>=0.6.1",
+    "numpy>=2.5.5",
+]
 
 [dependency-groups]
 dev = [
