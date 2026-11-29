@@ -1,0 +1,48 @@
+# secrets and personal data: never committed
+*.env
+.env*
+!*.env.example
+ahmad.env
+secrets/
+.ahmad/
+persona.md
+autonomy.yaml
+!*.example.*
+
+# voice data: recordings, enrollment embeddings, trained wake models
+data/
+recordings/
+*.wav
+*.ogg
+*.oga
+*.opus
+*.mp3
+*.flac
+!tests/fixtures/audio/*.wav
+*.npy
+*.pt
+*.onnx
+*.tflite
+models/
+
+# runtime state
+*.db
+*.db-*
+*.sqlite*
+logs/
+*.log
+graphify-out/
+
+# python / tooling
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+dist/
+build/
+*.egg-info/
+ahmad_build_prompt.md
