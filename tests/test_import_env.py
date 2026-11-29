@@ -42,13 +42,13 @@ def test_merges_over_existing_keys(home):
     assert env_file(home).read_text() == "A=new\nB=keep\n"
 
 
-@pytest.mark.parametrize("bad", ["just SECRETVAL", "1BAD=SECRETVAL", "A-B=SECRETVAL", "=SECRETVAL"])
+@pytest.mark.parametrize("bad", ["just PAYLOAD", "1BAD=PAYLOAD", "A-B=PAYLOAD", "=PAYLOAD"])
 def test_rejects_unparseable_line_and_changes_nothing(home, bad):
     assert run(home, "A=1\n").returncode == 0
     before = env_file(home).read_text()
     r = run(home, f"B=2\n{bad}\n")
     assert r.returncode != 0
-    assert "line 2" in r.stderr and "SECRETVAL" not in r.stderr  # says where, never what
+    assert "line 2" in r.stderr and "PAYLOAD" not in r.stderr  # says where, never what
     assert env_file(home).read_text() == before
 
 
