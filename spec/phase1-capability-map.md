@@ -14,7 +14,7 @@ same policy gate and audit log every later feature will use. Each module then gr
 | `brains` | Claude CLI (no tools, scrubbed env), NIM (token bucket, thinking off), Ollama; rules router with spoken overrides and a fallback footer; routes audited | Labeller model, Claude session resume, `ask_claude` advisor | this file |
 | `skills` | Time and date, Singapore weather (Open-Meteo), web search (SearXNG, summarised), reminders and timers | Everything that acts for the owner (Phases 3 to 6) | this file |
 | `frontend-ipc` | `ahmad run` serving JSON lines on `/run/ahmad/core.sock`, owner uid only, alert subscription | Telegram as a second frontend (Phase 2) | this file |
-| `voice` | Owner-side daemon: hotkey trigger, Silero VAD endpointing, faster-whisper with a names hint, Kokoro by sentence, earcons, barge-in, follow-up window | PipeWire echo cancel, a Malay-accented English voice | this file |
+| `voice` | Owner-side daemon: hotkey trigger, Silero VAD endpointing, faster-whisper with a names hint on hotkey turns, Kokoro by sentence, earcons, barge-in, follow-up window | PipeWire echo cancel, a Malay-accented English voice | this file |
 | `wake` | Nothing: the hotkey stands in for the wake word | Custom "Ahmad" wake word, voice enrollment, speaker check | later spec |
 
 ## brains (skeleton)

@@ -81,10 +81,10 @@ async def test_private_turns_stay_out_of_remote_history(settings, conn, brains):
     assert brains["nim"].calls == 1
     assert all("4321" not in m["content"] for m in brains["nim"].seen[0])
     brains["nim"].fail = True  # the fallback local model may still see it
+    brains["local"].reply = "it was 4321"  # and answers from the private turn...
     await say(a, "and what was it again")
     assert any("4321" in m["content"] for m in brains["local"].seen[-1])
     assert all(set(m) == {"role", "content"} for calls in brains["nim"].seen for m in calls)
-    brains["local"].reply = "it was 4321"  # local answered from the private turn...
     brains["nim"].fail = False
     await say(a, "thanks")
     assert all("4321" not in m["content"] for m in brains["nim"].seen[-1])  # ...so NIM never sees that
