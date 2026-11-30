@@ -19,7 +19,10 @@ COMMANDS: dict[str, tuple[bool, list[str]]] = {
         False,
         ["pause autonomy", "dont do anything on your own", "stop doing things on your own"],
     ),
-    "resume_autonomy": (True, ["resume autonomy", "you can do things on your own again"]),
+    "resume_autonomy": (
+        True,
+        ["resume autonomy", "you can do things on your own again", "you can do things on your own"],
+    ),
     "start_fresh": (False, ["start fresh", "start over", "new conversation", "forget this conversation"]),
     "status": (False, ["are you there", "status", "are you stopped"]),
     "read_rules": (False, ["what are my rules", "what are your rules", "read me my rules"]),

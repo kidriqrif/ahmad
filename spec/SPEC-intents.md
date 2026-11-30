@@ -28,7 +28,7 @@ answers in plain English.
 | halt | stop everything, stop all, halt everything, emergency stop | no |
 | resume after halt | carry on, resume, start again, you can carry on | yes |
 | pause autonomy | pause autonomy, don't do anything on your own, stop doing things on your own | no |
-| resume autonomy | resume autonomy, you can do things on your own again | yes |
+| resume autonomy | resume autonomy, you can do things on your own (again) | yes |
 | start fresh | start fresh, start over, new conversation, forget this conversation | no |
 | status | are you there, status, are you stopped | no |
 | read rules | what are my rules, what are your rules, read me my rules | no |
