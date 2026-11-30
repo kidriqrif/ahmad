@@ -11,11 +11,11 @@ from collections import deque
 from collections.abc import AsyncIterator
 from datetime import datetime
 
-from ahmad import intents, skills
+from ahmad import intents, policy, skills
 from ahmad.brains import CHAINS, BrainError, Claude, Local, Nim, footer, is_private, route
 from ahmad.core.config import Settings
 from ahmad.core.store import audit, is_halted, is_paused, set_state
-from ahmad.policy import Gate
+from ahmad.policy import Gate, load_rules, name_of, save_rule
 from ahmad.speakable import speakable
 
 PERSONA = """You are Ahmad, a voice assistant and a friend to your owner, who lives in Singapore. You're a \
@@ -32,6 +32,7 @@ from. No links."""
 
 HALTED = "I'm stopped right now. Say carry on when you want me back."
 NOT_VERIFIED = "I can only do that when I'm sure it's you, so I've left things as they are."
+YES_UNVERIFIED = "I can only take a yes when I'm sure it's you. Press the key and say yes."
 
 
 class Assistant:
@@ -45,6 +46,8 @@ class Assistant:
         self.history: deque[dict] = deque(maxlen=12)
         self.epoch = 0  # bumped by "start fresh", so turns still running can't write into the new history
         self.tasks: set[asyncio.Task] = set()
+        # the question Ahmad just asked: ("approval", id) or ("offer", kind). Any other turn closes it.
+        self.open: tuple[str, int | str] | None = None
 
     def track(self, task: asyncio.Task) -> None:
         """Register a running task so a halt can cancel it."""
@@ -74,9 +77,17 @@ class Assistant:
         n = intents.normalise(text)
         if not n:
             return
+        said = intents.match_reply(text)
+        if said and self.open:
+            yield await self._reply(said, verified)
+            return
+        self.open = None
         cmd = intents.match_command(text)
         if cmd:
-            yield self._command(cmd, verified)
+            yield await self._command(cmd, verified)
+            return
+        if rule := intents.match_rule(text):
+            yield self._rule(*rule, n, verified)
             return
         if is_halted(self.conn):
             yield HALTED
@@ -85,6 +96,8 @@ class Assistant:
         if action:
             epoch = self.epoch
             out = await self.gate.run(action)
+            if out.status == "needs_approval":
+                self.open = ("approval", out.approval)
             self._remember(epoch, text, out.text, is_private(text))
             yield out.text
             return
@@ -140,7 +153,80 @@ class Assistant:
         self.history.append({"role": "user", "content": said, "local": local})
         self.history.append({"role": "assistant", "content": reply, "local": local})
 
-    def _command(self, cmd: intents.Command, verified: bool) -> str:
+    async def _reply(self, said: str, verified: bool) -> str:
+        what, ref = self.open
+        if said == "yes" and not verified:  # the question stays open for a verified yes
+            audit(self.conn, "owner", f"{what}.reply", "refused_unverified")
+            return YES_UNVERIFIED
+        self.open = None
+        if what == "offer":
+            self.gate.offered(ref)
+            audit(self.conn, "owner", "policy.learn", "accepted" if said == "yes" else "declined", covers=ref)
+            if said == "no":
+                return "Okay, I'll keep asking."
+            return self._save(
+                ref, policy.allowed_level(ref), f"yes to handling {name_of(ref)} without asking"
+            )
+        if said == "no":
+            text = self.gate.reject(ref).text
+        else:
+            kind = self.gate.kind_of(ref)
+            out = await self.gate.approve(ref)
+            text = out.text
+            if out.status == "ran" and self.gate.offer_due(kind):
+                self.open = ("offer", kind)
+                return (
+                    f"{text} You've said yes to {name_of(kind)} a few times now. Want me to stop asking? "
+                    "Press the key and say yes, or say no."
+                )
+        if waiting := self.gate.waiting():
+            self.open = ("approval", waiting[0])
+            return f"{text} Next one. {self.gate.ask(waiting[0])}"
+        return text
+
+    def _rule(self, verb: str, x: str, said: str, verified: bool) -> str:
+        kind = policy.kind_for(x)
+        if kind is None:
+            audit(self.conn, "owner", "policy.rule", "unknown", said=said)
+            return f"I don't know what {x} covers yet, so I haven't changed anything."
+        if verb == "ask":
+            return self._save(kind, 3, said)
+        if not verified:
+            audit(self.conn, "owner", "policy.rule", "refused_unverified", covers=kind)
+            return NOT_VERIFIED
+        if policy.is_floored(kind):
+            audit(self.conn, "owner", "policy.rule", "refused_floored", covers=kind)
+            return (
+                f"{name_of(kind).capitalize()} always needs your okay. That's built in, so I can't change it."
+            )
+        return self._save(kind, policy.allowed_level(kind), said)
+
+    def _save(self, kind: str, lvl: int, said: str) -> str:
+        if not save_rule(self.gate.rules_path, kind, lvl, said):
+            audit(self.conn, "owner", "policy.rule", "refused_malformed", lvl, covers=kind)
+            return "Your rules file is broken, so I can't save that. It needs fixing by hand first."
+        audit(self.conn, "owner", "policy.rule", "saved", lvl, covers=kind)
+        name = name_of(kind)
+        return {
+            3: f"Okay, I'll always ask you first about {name}.",
+            2: f"Okay, I'll handle {name} myself and tell you after.",
+            1: f"Okay, I'll just do {name} without asking.",
+        }[lvl]
+
+    def _read_rules(self) -> str:
+        rules = load_rules(self.gate.rules_path)
+        if rules is None:
+            return "Your rules file is broken, so I'm asking you about everything until it's fixed."
+        say = {3: "always ask about {}", 2: "handle {} and tell you after", 1: "just do {}"}
+        parts = [say[lvl].format(name_of(k)) for k, lvl in rules.items()]
+        head = (
+            "You've told me to " + _and(parts) + "."
+            if parts
+            else "You haven't set any rules, so I'm on my defaults."
+        )
+        return f"{head} Money, new contacts, deleting things and system changes always need your okay."
+
+    async def _command(self, cmd: intents.Command, verified: bool) -> str:
         if cmd.loosens and not verified:
             audit(self.conn, "owner", f"command.{cmd.name}", "refused_unverified")
             return NOT_VERIFIED
@@ -161,6 +247,21 @@ class Assistant:
                 self.history.clear()
                 self.epoch += 1
                 return "Okay, fresh start."
+            case "read_rules":
+                return self._read_rules()
+            case "whats_waiting":
+                waiting = self.gate.waiting()
+                if not waiting:
+                    return "Nothing's waiting for you."
+                self.open = ("approval", waiting[0])
+                head = (
+                    "One thing's waiting."
+                    if len(waiting) == 1
+                    else f"{len(waiting)} things are waiting. First one."
+                )
+                return f"{head} {self.gate.ask(waiting[0])}"
+            case "undo":
+                return await self.gate.undo()
             case "status":
                 if is_halted(self.conn):
                     return HALTED
@@ -168,6 +269,10 @@ class Assistant:
                     return "I'm here, but autonomy's paused."
                 return "I'm here."
         return "Okay."
+
+
+def _and(parts: list[str]) -> str:
+    return parts[0] if len(parts) == 1 else ", ".join(parts[:-1]) + " and " + parts[-1]
 
 
 def _in_loop() -> bool:

@@ -8,9 +8,9 @@ same policy gate and audit log every later feature will use. Each module then gr
 
 | Module | In the skeleton | Deferred (next PRs) | Spec |
 |---|---|---|---|
-| `core` | Settings, SQLite store, append-only audit log, halt flag, reminders table, `ahmad hear` harness | Evening recap from the audit log (Phase 4) | `SPEC-core.md` |
-| `policy` | Kind table, floors, raises, `autonomy.yaml` rules, the gate as the only runner of handlers, every decision audited | Approval queue, learning offers, undo journal, `ahmadctl request` | `SPEC-policy.md` |
-| `intents` | English kill switch matched before any brain, resume, pause/resume autonomy, start fresh, status, brain overrides | Rule commands, "what's waiting", undo, approval replies | `SPEC-intents.md` |
+| `core` | Settings, SQLite store, append-only audit log, halt flag, reminders, approvals and undo tables, `ahmad hear` harness | Evening recap from the audit log (Phase 4) | `SPEC-core.md` |
+| `policy` | Kind table, floors, raises, `autonomy.yaml` rules, the gate as the only runner of handlers, every decision audited, approval queue, learning offers, undo journal | `ahmadctl request`, a timed round-up of waiting approvals | `SPEC-policy.md` |
+| `intents` | English kill switch matched before any brain, resume, pause/resume autonomy, start fresh, status, brain overrides, rule commands, "what's waiting", undo, approval replies | "Change it to …" | `SPEC-intents.md` |
 | `brains` | Claude CLI (no tools, scrubbed env), NIM (token bucket, thinking off), Ollama; rules router with spoken overrides and a fallback footer; routes audited | Labeller model, Claude session resume, `ask_claude` advisor | this file |
 | `skills` | Time and date, Singapore weather (Open-Meteo), web search (SearXNG, summarised), reminders and timers | Everything that acts for the owner (Phases 3 to 6) | this file |
 | `frontend-ipc` | `ahmad run` serving JSON lines on `/run/ahmad/core.sock`, owner uid only, alert subscription | Telegram as a second frontend (Phase 2) | this file |
@@ -65,7 +65,8 @@ frontend can only lower that.
 
 ## Pull requests
 1. The walking skeleton: everything in the "in the skeleton" column.
-2. Then one PR per deepened module: approvals and undo, rule commands, the labeller, Telegram, wake word.
+2. Then one PR per deepened module: the labeller, Telegram, wake word. (Approvals, undo and rule commands joined
+   the skeleton PR overnight on 2026-12-01.)
 
 Each PR goes from `agent-staging` to `main`, gets a CodeRabbit review, and the owner merges.
 

@@ -23,13 +23,15 @@ one halt switch. Nothing here talks to a brain, a mic or the network.
   all actions. It survives a restart, so a crash never quietly resumes work. Only an explicit, verified resume
   clears it.
 - **Reminders.** A table of due time (UTC), text, and delivered or cancelled times.
+- **Approvals and undo** (schema v2). Tables for queued Level 3 actions and for undo entries; see `SPEC-policy.md`.
 - **`ahmad hear "<transcript>"`.** A developer harness. It feeds one transcript through the same path the socket
   uses and prints what Ahmad would say. It is for tests and PR evidence, not a text interface for the owner.
 
 ## Success criteria (all tested)
 1. An `UPDATE` or `DELETE` on `audit` raises, and the row is unchanged.
 2. A secret set in the settings never shows up in `repr(settings)`, in a model dump, or in any audit row.
-3. Opening a v0 database migrates it to the current version. Opening it again changes nothing.
+3. Opening a v0 or v1 database migrates it to the current version, keeping its rows. Opening it again changes
+   nothing.
 4. With halt set, a running request stuck in a hanging brain is cancelled within 100 ms. The flag is still set after
    reopening the store.
 5. `ahmad doctor` has a `store` check: the DB opens, it is at the current schema version, and it is mode 600.

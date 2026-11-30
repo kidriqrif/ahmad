@@ -22,7 +22,49 @@ COMMANDS: dict[str, tuple[bool, list[str]]] = {
     "resume_autonomy": (True, ["resume autonomy", "you can do things on your own again"]),
     "start_fresh": (False, ["start fresh", "start over", "new conversation", "forget this conversation"]),
     "status": (False, ["are you there", "status", "are you stopped"]),
+    "read_rules": (False, ["what are my rules", "what are your rules", "read me my rules"]),
+    "whats_waiting": (
+        False,
+        [
+            "whats waiting",
+            "whats waiting for me",
+            "is anything waiting",
+            "is anything waiting for me",
+            "any approvals",
+        ],
+    ),
+    # undo doesn't loosen: the inverse action goes through the gate like anything else
+    "undo": (False, ["undo that", "undo", "cancel that", "take that back"]),
 }
+
+# Answers to the question Ahmad just asked (an approval or a learning offer). Elsewhere they pass through.
+# "yes" loosens, so it needs a verified speaker; "no" always works.
+REPLIES: dict[str, list[str]] = {
+    "yes": ["yes", "yeah", "yep", "yes do it", "do it", "just do it", "go ahead", "confirm"],
+    "no": [
+        "no",
+        "nope",
+        "no thanks",
+        "dont",
+        "dont do it",
+        "no dont",
+        "leave it",
+        "not now",
+        "cancel that",
+        "cancel it",
+    ],
+}
+
+# Rule commands. X is looked up in policy.ALIASES. "allow" loosens, so it needs a verified speaker.
+RULES: dict[str, list[str]] = {
+    "ask": [r"always ask me (?:about|before) (.+)", r"always check with me (?:about|before) (.+)"],
+    "allow": [
+        r"(?:you can )?just (?:do|handle) (.+?)(?: yourself| on your own)?",
+        r"stop asking me (?:about|before) (.+)",
+        r"you can (?:do|handle) (.+?) (?:yourself|on your own)",
+    ],
+}
+_PRONOUN = {"it", "that", "this", "them", "those"}  # "just do it" is a reply, not a rule
 
 # Brain overrides: removed from the utterance; the rest goes to the router.
 OVERRIDES = {
@@ -62,11 +104,30 @@ class Command:
     loosens: bool
 
 
+def _plain(text: str) -> str:
+    return " ".join(_FILLER.sub(" ", normalise(text)).split())
+
+
 def match_command(text: str) -> Command | None:
-    n = " ".join(_FILLER.sub(" ", normalise(text)).split())
+    n = _plain(text)
     for name, (loosens, phrases) in COMMANDS.items():
         if n in phrases:
             return Command(name, loosens)
+    return None
+
+
+def match_reply(text: str) -> str | None:
+    n = _plain(text)
+    return next((said for said, phrases in REPLIES.items() if n in phrases), None)
+
+
+def match_rule(text: str) -> tuple[str, str] | None:
+    """('ask' | 'allow', what the owner called X), or None."""
+    n = _plain(text)
+    for verb, patterns in RULES.items():
+        for p in patterns:
+            if (m := re.fullmatch(p, n)) and m[1] not in _PRONOUN:
+                return verb, m[1]
     return None
 
 

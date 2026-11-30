@@ -16,7 +16,7 @@ import httpx
 
 from ahmad.core.config import Settings
 from ahmad.core.store import now
-from ahmad.policy import Action, Gate
+from ahmad.policy import Action, Gate, journal
 
 _NUM = {
     "a": 1,
@@ -146,9 +146,9 @@ def match(n: str, base: datetime | None = None) -> Action | None:
     """Map a normalised transcript to a skill action."""
     base = base or datetime.now().astimezone()
     if _TIME.match(n):
-        return Action("read.time", details={"what": "time"})
+        return Action("read.time", details={"what": "time"}, summary="tell you the time")
     if _DATE.match(n):
-        return Action("read.time", details={"what": "date"})
+        return Action("read.time", details={"what": "date"}, summary="tell you the date")
     if m := _TIMER.match(n):
         sec = _seconds(m[1], m[2]) if m[1] else _seconds(m[3], m[4]) if m[3] else 1800  # else half an hour
         return Action(
@@ -159,6 +159,7 @@ def match(n: str, base: datetime | None = None) -> Action | None:
                 "text": f"Your {_spoken_dur(sec, True)} timer is done.",
                 "confirm": f"Okay, {_spoken_dur(sec, True)} timer, starting now.",
             },
+            summary=f"start a {_spoken_dur(sec, True)} timer",
         )
     if (m := _IN.match(n)) or (m := _IN_END.match(n)):
         if m.re is _IN:
@@ -177,13 +178,13 @@ def match(n: str, base: datetime | None = None) -> Action | None:
         when = ("tomorrow at " if due.date() > base.date() else "at ") + _spoken_clock(due)
         return _reminder(due, task, when)
     if _LIST.match(n):
-        return Action("read.reminders")
+        return Action("read.reminders", summary="read out your reminders")
     if _CANCEL.match(n):
-        return Action("organise.reminders", target="all")
+        return Action("organise.reminders", target="all", summary="cancel all your reminders")
     if m := _SEARCH.match(n):
-        return Action("read.web", target=m[1])
+        return Action("read.web", target=m[1], summary=f"search the web for {m[1]}")
     if _WEATHER.search(n) and len(n.split()) <= 12:
-        return Action("read.weather")
+        return Action("read.weather", summary="check the weather")
     return None
 
 
@@ -197,6 +198,7 @@ def _reminder(due: datetime, task: str, when: str) -> Action:
             "text": _dot(f"Reminder: {task}"),
             "confirm": _dot(f"Okay, I'll remind you to {task} {when}"),
         },
+        summary=f"remind you to {task} {when}",
     )
 
 
@@ -274,10 +276,14 @@ class Skills:
 
     async def add_reminder(self, a: Action) -> str:
         due: datetime = a.details["due"]
-        self.conn.execute(
+        cur = self.conn.execute(
             "INSERT INTO reminders(due, text, created) VALUES (?,?,?)",
             (due.astimezone(UTC).isoformat(timespec="seconds"), a.details["text"], now()),
         )
+        undo = Action(
+            "organise.reminders", target="one", details={"id": cur.lastrowid}, summary="cancel that reminder"
+        )
+        journal(self.conn, undo)
         return a.details["confirm"]
 
     def pending(self) -> list[sqlite3.Row]:
@@ -300,6 +306,16 @@ class Skills:
         return _dot(head + ", then ".join(items))
 
     async def cancel_reminders(self, a: Action) -> str:
+        if a.target == "one":  # from "undo that"
+            n = self.conn.execute(
+                "UPDATE reminders SET cancelled=? WHERE id=? AND delivered IS NULL AND cancelled IS NULL",
+                (now(), a.details["id"]),
+            ).rowcount
+            return (
+                "Okay, I've cancelled that reminder."
+                if n
+                else "That one's already gone off, so I can't undo it."
+            )
         n = self.conn.execute(
             "UPDATE reminders SET cancelled=? WHERE delivered IS NULL AND cancelled IS NULL", (now(),)
         ).rowcount

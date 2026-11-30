@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import os
 import sqlite3
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 # Each entry migrates from version i to i+1. Append only; never edit a shipped entry.
@@ -34,13 +34,33 @@ MIGRATIONS = [
       cancelled TEXT
     );
     """,
+    """
+    CREATE TABLE approvals(
+      id INTEGER PRIMARY KEY,
+      kind TEXT NOT NULL,
+      action TEXT NOT NULL,
+      reason TEXT NOT NULL,
+      created TEXT NOT NULL,
+      expires TEXT NOT NULL,
+      decided TEXT,
+      decision TEXT
+    );
+    CREATE TABLE undo(
+      id INTEGER PRIMARY KEY,
+      inverse TEXT NOT NULL,
+      created TEXT NOT NULL,
+      expires TEXT NOT NULL,
+      undone TEXT
+    );
+    """,
 ]
 VERSION = len(MIGRATIONS)
 ACTORS = {"owner", "core", "claude", "nim", "local", "ahmadctl"}
 
 
-def now() -> str:
-    return datetime.now(UTC).isoformat(timespec="seconds")
+def now(after: timedelta = timedelta(0)) -> str:
+    """UTC, ISO, to the second: rows compare as strings."""
+    return (datetime.now(UTC) + after).isoformat(timespec="seconds")
 
 
 def open_store(path: Path) -> sqlite3.Connection:

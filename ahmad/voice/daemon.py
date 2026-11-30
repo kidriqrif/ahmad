@@ -140,6 +140,9 @@ class Voice:
             for s in sentences(text):
                 await self.sink.play(await self.speak(s))
             await self.sink.done()
+        except asyncio.CancelledError:
+            self.core.alerts.put_nowait(text)  # cut off by the hotkey: say it again once that's over
+            raise
         finally:
             self.sink.stop()
 

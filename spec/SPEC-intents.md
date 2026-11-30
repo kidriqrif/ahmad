@@ -1,6 +1,6 @@
 # Spec: intents — V1
 
-Status: implemented for the skeleton's commands (Phase 1 walking skeleton). Module map:
+Status: implemented, including rule commands, approval replies and undo (Phase 1). Module map:
 `spec/phase1-capability-map.md`. Depends on `policy`.
 
 ## Objective
@@ -31,9 +31,24 @@ answers in plain English.
 | resume autonomy | resume autonomy, you can do things on your own again | yes |
 | start fresh | start fresh, start over, new conversation, forget this conversation | no |
 | status | are you there, status, are you stopped | no |
+| read rules | what are my rules, what are your rules, read me my rules | no |
+| what's waiting | what's waiting (for me), is anything waiting (for me), any approvals | no |
+| undo | undo that, undo, cancel that, take that back | no (the inverse goes through the gate) |
+| always ask about X | always ask me about/before X, always check with me about/before X | no |
+| just do X | (you can) just do/handle X (yourself), stop asking me about/before X, you can do/handle X yourself | yes |
+| approval reply: yes | yes, yeah, yep, yes do it, do it, just do it, go ahead, confirm | yes |
+| approval reply: no | no, nope, no thanks, don't, don't do it, no don't, leave it, not now, cancel that, cancel it | no |
 | force a brain | use Claude (for this), ask Claude, use NIM, do it locally, keep it local (anywhere in the request) | no |
 
 - **Brain override** is removed from the utterance and passed to the router with the rest.
+- **Approval replies** count only while Ahmad has just asked something: an approval (inline, or from "what's
+  waiting") or a learning offer. Any other turn closes the question. Elsewhere "yes" and "no" pass through to
+  the brains. A "yes" heard without a verified speaker is refused with "press the key and say yes", and the question
+  stays open; "no" works from any turn. "What's waiting" goes through items one at a time, oldest first.
+- **Rule commands.** X is matched against an alias list per policy kind, such as "newsletters" →
+  `organise.newsletter`. An unknown X gets "I don't know what that covers yet", and no rule is saved. "Always ask"
+  works from any turn. "Just do X" needs a verified speaker, and for a floored kind it is refused with the reason.
+  "It", "that" and "this" are never X, so "just do it" stays an approval reply.
 - **Replies** are short plain-English sentences, such as "Okay, I've stopped everything."
 
 ## Success criteria (implemented and tested)
@@ -42,21 +57,12 @@ answers in plain English.
 3. The kill switch fires mid-sentence. No other command does: "can you resume the download" passes through.
 4. Every loosening command is refused without a verified speaker, and nothing changes. Every tightening command
    still works.
-5. A follow-up turn sent as unverified can't resume after a halt.
+5. A follow-up turn sent as unverified can't resume after a halt, approve anything, accept a learning offer, or
+   loosen a rule.
+6. "Cancel that" answers an open question before it undoes anything.
 
-## Next (deferred from the skeleton)
-| Command | Phrasings |
-|---|---|
-| read rules | what are my rules |
-| always ask about X | always ask me about X |
-| just do X | you can just do X, just handle X |
-| what's waiting | what's waiting for me |
-| undo | undo that, cancel that |
-| approval reply (only while an approval is being asked) | yes, no, confirm, change it to … |
-
-X in rule commands is matched against an alias list per policy kind, such as "newsletters" → `organise.newsletter`.
-An unknown X gets "I don't know what that covers yet", and no rule is saved. "You can just do X" for a floored kind
-is refused with the reason said. Approval replies outside an open approval pass through unchanged.
+## Next
+- "Change it to …" as an approval reply, once an action has something to change.
 
 ## Boundaries
 - Always: all phrasings live in one table in code, so adding one is a one-line change plus its test.

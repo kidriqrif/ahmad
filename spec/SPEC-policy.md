@@ -1,6 +1,7 @@
 # Spec: policy — V1
 
-Status: gate and levels implemented (Phase 1 walking skeleton); approvals, learning and undo are next.
+Status: gate, levels, approval queue, learning offers and the undo journal implemented (Phase 1).
+`ahmadctl request` is next.
 Module map: `spec/phase1-capability-map.md`. Depends on `core`.
 
 ## Objective
@@ -42,9 +43,21 @@ is also the only thing that runs actions.
 - **Rules.** `autonomy.yaml` holds plain-language rules: the owner's words, the kind (or `prefix.*`), and the level.
   A missing file means defaults. A malformed file means every action is Level 3 until it is fixed, and
   `ahmad doctor` reports it.
-- **Level 3 in the skeleton.** There is no approval queue yet, so a Level 3 action is refused and Ahmad says it
-  needs the owner's okay and that he can't ask for approvals yet.
-- **Every decision is audited**, including refusals.
+- **Approval queue.** A Level 3 action is stored with the action, why it is Level 3 (rules file broken, autonomy
+  paused, floored, untrusted request, the owner's rule, or the default) and a 12-hour expiry. Ahmad asks right
+  away: what he wants to do, why he's asking, that nothing happens if it's left, and how to answer. Expiry is safe:
+  nothing happens, and it is audited. An approval runs the kind's handler exactly once, and never while halted.
+  Rejected and expired items never run.
+- **Learning.** After 3 approvals of one kind that was only Level 3 by default, Ahmad offers, in that same reply, to
+  stop asking. Nothing changes unless the owner says yes, and counting starts again after any answer. Floored kinds,
+  kinds the owner's own rule says to ask about, and approvals caused by a pause or untrusted text never count.
+  Accepting sets the kind to Level 1 if its base level is 1, otherwise Level 2 (do it, then say so).
+- **Rules by voice.** Rule commands (see `SPEC-intents.md`) rewrite `autonomy.yaml` atomically, keeping its file
+  mode. A malformed file is never overwritten.
+- **Undo journal.** An action that can be reversed stores its inverse action for 24 hours. "Undo that" sends the
+  newest live inverse through the gate, like any other action. Setting a reminder is the first undoable action:
+  its inverse cancels that one reminder, and says so if it has already gone off.
+- **Every decision is audited**, including refusals, expiries and rule changes.
 
 ## Success criteria (implemented and tested)
 1. A table test checks every row above, including the conditions on `reply.routine` and `calendar.accept`, and each
@@ -54,15 +67,13 @@ is also the only thing that runs actions.
 3. Mislabelling gains nothing: a Level 3 request labelled `read.web` runs only the `read.web` handler.
 4. Paused autonomy makes a Level 1 action Level 3. Resuming restores the previous levels.
 5. A malformed `autonomy.yaml` makes everything Level 3. It never falls back to permissive defaults.
+6. An approval runs once; a second yes, a rejected item and an expired item run nothing. Halted, it runs nothing.
+7. Learning is offered after the third default approval, never for a floored kind, and changes nothing on a no.
+8. Undo cancels the reminder just set, says so when it already went off, and finds nothing after 24 hours.
+9. A v1 database with rows migrates to v2 with the rows intact.
 
-## Next (deferred from the skeleton)
-- **Approval queue.** A Level 3 item stores the action, why, what happens if it's ignored, and an expiry. Expiry is
-  safe: nothing happens, and it is audited. An approval runs the kind's handler. Pending items come back in one
-  batch for a spoken round-up.
-- **Learning.** After 3 approvals of the same kind, an offer to lower it is queued for the owner. Nothing changes
-  unless the owner says yes. Floored kinds are never offered.
-- **Undo journal.** A Level 2 action keeps an undo entry for 24 hours. "Undo that" reverses the newest live one, and
-  says so when there is nothing left to undo.
+## Next
+- **Spoken round-up** of waiting approvals at a quiet time (Phase 4). Until then the owner asks "what's waiting".
 - **`ahmadctl request <kind> ...`** submits an action to the gate, as Claude's shell will in later phases. Its
   provenance is always `untrusted`. Exit codes: 0 ran, 75 queued (prints the id), 77 refused, 69 no handler,
   64 bad usage.

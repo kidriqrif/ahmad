@@ -98,6 +98,16 @@ async def test_barge_in_cancels_the_current_turn():
     await v.current
 
 
+async def test_reminder_cut_off_by_the_hotkey_is_said_again_later():
+    v = voice()
+    v.sink.done = lambda: asyncio.Event().wait()  # still playing
+    await v.interrupt_and(v.announce("Reminder: stretch."))
+    await asyncio.sleep(0.05)
+    await v.interrupt_and(asyncio.Event().wait())  # the owner presses the hotkey mid-reminder
+    assert v.core.alerts.get_nowait() == "Reminder: stretch."
+    v.current.cancel()
+
+
 async def test_reminder_never_cuts_off_a_turn_the_hotkey_just_started():
     v = voice()
     over = asyncio.create_task(asyncio.sleep(0))
