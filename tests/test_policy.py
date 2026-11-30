@@ -86,6 +86,8 @@ def test_rules_file(tmp_path):
         "rules:\n  - said: stop asking about newsletters\n    kind: organise.newsletter\n    level: 1\n"
     )
     assert load_rules(p) == {"organise.newsletter": 1}
+    p.write_text("base: &b\n  level: 3\nrules:\n  - <<: *b\n    kind: organise.newsletter\n    level: 1\n")
+    assert load_rules(p) == {"organise.newsletter": 1}  # YAML merge keys work; the explicit key wins
     bad_levels = [f"rules:\n  - kind: x\n    level: {v}\n" for v in ("0", "1.5", "true", '"1"')]
     twice = [
         "rules:\n  - kind: x\n    level: 3\n    level: 1\n",  # a key twice: which one did the owner mean?

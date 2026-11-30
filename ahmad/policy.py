@@ -104,7 +104,8 @@ class _StrictLoader(yaml.SafeLoader):
     """A key given twice is ambiguous (`level: 3` then `level: 1`), so the file counts as malformed."""
 
     def construct_mapping(self, node, deep=False):
-        keys = [self.construct_object(k, deep=True) for k, _ in node.value]
+        merge = "tag:yaml.org,2002:merge"  # `<<: *base` is YAML's own override, not a key given twice
+        keys = [self.construct_object(k, deep=True) for k, _ in node.value if k.tag != merge]
         if len(keys) != len(set(keys)):
             raise yaml.constructor.ConstructorError(None, None, "duplicate key", node.start_mark)
         return super().construct_mapping(node, deep)
