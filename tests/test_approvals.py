@@ -71,9 +71,9 @@ def test_every_reply_phrasing(said, phrase):
         ("Ahmad, always ask me before web searches", ("ask", "web searches")),
         ("always check with me about the weather", ("ask", "the weather")),
         ("always check with me before payments", ("ask", "payments")),
-        ("you can just do reminders", ("allow", "reminders")),
-        ("just handle newsletters", ("allow", "newsletters")),
-        ("just do timers on your own", ("allow", "timers")),
+        ("you can just do reminders", ("just", "reminders")),
+        ("just handle newsletters", ("just", "newsletters")),
+        ("just do timers on your own", ("just", "timers")),
         ("stop asking me about searches", ("allow", "searches")),
         ("stop asking me before the weather", ("allow", "the weather")),
         ("you can handle drafts yourself", ("allow", "drafts")),
@@ -175,6 +175,16 @@ async def test_inline_ask_then_yes_needs_the_key(ahmad, settings, conn):
     assert conn.execute("SELECT count(*) FROM reminders").fetchone()[0] == 1
 
 
+async def test_yes_while_halted_doesnt_ask_again(ahmad, conn):
+    n = (await ahmad.gate.run(queue())).approval
+    ahmad.open = ("approval", n)
+    set_state(conn, "halt", "1")
+    assert (
+        await say(ahmad, "yes", verified=True) == "I'm stopped right now. Say carry on when you want me back."
+    )
+    assert ahmad.ran == [] and ahmad.gate.waiting() == [n]
+
+
 async def test_no_works_from_any_turn(ahmad, conn):
     n = (await ahmad.gate.run(queue())).approval
     ahmad.open = ("approval", n)
@@ -263,9 +273,25 @@ async def test_floored_kinds_are_refused_with_the_reason(ahmad, settings):
 
 
 async def test_unknown_x_changes_nothing(ahmad, settings):
-    reply = await say(ahmad, "just handle the booking", verified=True)
+    reply = await say(ahmad, "always ask me about the booking", verified=True)
     assert reply == "I don't know what the booking covers yet, so I haven't changed anything."
     assert not (settings.ahmad_home / "autonomy.yaml").exists()
+
+
+async def test_just_do_with_an_unknown_x_is_an_ordinary_request(ahmad, settings, brains):
+    assert await say(ahmad, "just do the maths for me", verified=True) == "from nim"
+    assert not (settings.ahmad_home / "autonomy.yaml").exists()
+
+
+async def test_a_rule_that_cant_be_written_says_so(ahmad, monkeypatch):
+    def full(*a):
+        raise OSError("disk full")
+
+    monkeypatch.setattr("ahmad.assistant.save_rule", full)
+    assert (
+        await say(ahmad, "always ask me about reminders")
+        == "I couldn't save that rule, so nothing's changed."
+    )
 
 
 async def test_a_broken_rules_file_is_never_overwritten(ahmad, settings):
@@ -309,6 +335,15 @@ async def test_undo_expires(ahmad, conn):
     conn.execute("UPDATE undo SET expires='2000-01-01T00:00:00+00:00'")
     assert await say(ahmad, "undo") == "There's nothing I can undo."
     assert len(ahmad.skills.pending()) == 1
+
+
+async def test_undo_while_paused_asks_and_a_yes_does_it(ahmad, conn):
+    await say(ahmad, "remind me in 5 minutes to stretch", verified=True)
+    set_state(conn, "autonomy_paused", "1")
+    asked = await say(ahmad, "undo that", verified=True)
+    assert "cancel that reminder" in asked and len(ahmad.skills.pending()) == 1
+    assert await say(ahmad, "yes", verified=True) == "Okay, I've cancelled that reminder."
+    assert ahmad.skills.pending() == []
 
 
 async def test_cancel_that_answers_an_open_question_first(ahmad):

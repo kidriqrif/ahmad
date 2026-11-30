@@ -34,7 +34,8 @@ is also the only thing that runs actions.
 | `skill.install`, `share.personal_data`, `post.public` | 3, floored | |
 | anything else | 3 | |
 
-- **Level.** Start from the base level, or the owner's rule for that kind if there is one. Then take the maximum with
+- **Level.** Start from the base level, or the owner's rule for that kind if there is one. The conditions on
+  `reply.routine` and `calendar.accept` apply after the rule, so no rule skips them. Then take the maximum with
   the level a model suggested (a model can only raise a level), and apply the raises:
   - a Level 1 action over 200 items is Level 2;
   - an outbound or sharing action with `untrusted` provenance is Level 3;

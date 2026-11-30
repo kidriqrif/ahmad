@@ -86,8 +86,8 @@ class Assistant:
         if cmd:
             yield await self._command(cmd, verified)
             return
-        if rule := intents.match_rule(text):
-            yield self._rule(*rule, n, verified)
+        if (rule := intents.match_rule(text)) and (reply := self._rule(*rule, n, verified)):
+            yield reply
             return
         if is_halted(self.conn):
             yield HALTED
@@ -173,6 +173,8 @@ class Assistant:
             kind = self.gate.kind_of(ref)
             out = await self.gate.approve(ref)
             text = out.text
+            if out.status == "halted":  # it stays waiting for after "carry on"; don't ask it again now
+                return text
             if out.status == "ran" and self.gate.offer_due(kind):
                 self.open = ("offer", kind)
                 return (
@@ -184,9 +186,12 @@ class Assistant:
             return f"{text} Next one. {self.gate.ask(waiting[0])}"
         return text
 
-    def _rule(self, verb: str, x: str, said: str, verified: bool) -> str:
+    def _rule(self, verb: str, x: str, said: str, verified: bool) -> str | None:
+        """What to say, or None to treat the words as an ordinary request."""
         kind = policy.kind_for(x)
         if kind is None:
+            if verb == "just":
+                return None
             audit(self.conn, "owner", "policy.rule", "unknown", said=said)
             return f"I don't know what {x} covers yet, so I haven't changed anything."
         if verb == "ask":
@@ -202,7 +207,12 @@ class Assistant:
         return self._save(kind, policy.allowed_level(kind), said)
 
     def _save(self, kind: str, lvl: int, said: str) -> str:
-        if not save_rule(self.gate.rules_path, kind, lvl, said):
+        try:
+            saved = save_rule(self.gate.rules_path, kind, lvl, said)
+        except OSError as e:
+            audit(self.conn, "owner", "policy.rule", "failed", lvl, covers=kind, error=str(e)[:200])
+            return "I couldn't save that rule, so nothing's changed."
+        if not saved:
             audit(self.conn, "owner", "policy.rule", "refused_malformed", lvl, covers=kind)
             return "Your rules file is broken, so I can't save that. It needs fixing by hand first."
         audit(self.conn, "owner", "policy.rule", "saved", lvl, covers=kind)
@@ -261,7 +271,10 @@ class Assistant:
                 )
                 return f"{head} {self.gate.ask(waiting[0])}"
             case "undo":
-                return await self.gate.undo()
+                out = await self.gate.undo()
+                if out.status == "needs_approval":
+                    self.open = ("approval", out.approval)
+                return out.text
             case "status":
                 if is_halted(self.conn):
                     return HALTED

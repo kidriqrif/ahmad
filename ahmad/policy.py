@@ -160,13 +160,14 @@ def level(
     if _match(FLOORED, k):
         return 3
     lvl = _match(BASE, k) or 3
+    rule = _match(rules, k)
+    if rule is not None:
+        lvl = rule  # owner rules may lower an unfloored kind
+    # after the rule: no rule skips these checks
     if k == "reply.routine" and not (d.get("approved_contact") and d.get("approved_template")):
         lvl = 3
     if k == "calendar.accept" and not (d.get("trusted_sender") and d.get("owner_free")):
         lvl = 3
-    rule = _match(rules, k)
-    if rule is not None:
-        lvl = rule  # owner rules may lower an unfloored kind
     lvl = max(lvl, suggested or 1)  # a model can only raise
     if lvl == 1 and action.count > BULK:
         lvl = 2
@@ -348,16 +349,16 @@ class Gate:
     def offered(self, kind: str) -> None:
         set_state(self.conn, f"offered:{kind}", now())  # counting starts again from here
 
-    async def undo(self) -> str:
+    async def undo(self) -> Outcome:
         row = self.conn.execute(
             "SELECT * FROM undo WHERE undone IS NULL AND expires > ? ORDER BY id DESC LIMIT 1", (now(),)
         ).fetchone()
         if row is None:
-            return "There's nothing I can undo."
+            return Outcome("gone", "There's nothing I can undo.")
         out = await self.run(_load(row["inverse"]), actor="owner")
-        if out.status in ("ran", "needs_approval"):
+        if out.status == "ran":  # a queued inverse stays undoable until it actually runs
             self.conn.execute("UPDATE undo SET undone=? WHERE id=?", (now(), row["id"]))
-        return out.text
+        return out
 
 
 def _reason(action: Action, rules: dict[str, int] | None, paused: bool) -> str:

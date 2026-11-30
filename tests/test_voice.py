@@ -108,6 +108,23 @@ async def test_reminder_cut_off_by_the_hotkey_is_said_again_later():
     v.current.cancel()
 
 
+async def test_stop_everything_drops_a_reminder_held_back():
+    v = voice(ears=FakeEars("stop everything"))
+    v.sink.done = lambda: asyncio.Event().wait()  # the reminder is still playing
+    alerts = asyncio.create_task(v.alerts())
+    await v.core.alerts.put("Reminder: stretch.")
+    await asyncio.sleep(0.05)
+    v.sink.done = WavSink().done
+    await v.interrupt_and(v.turn())  # the owner presses the key mid-reminder and says stop everything
+    await asyncio.wait({v.current})
+    await asyncio.sleep(0.05)
+    alerts.cancel()
+    assert v.core.alerts.empty() and v.current is not None and v.current.done()
+    alert = daemon.EARCONS["alert"]
+    assert sum(p is alert for p in v.sink.parts) == 1  # the reminder never came back
+    assert v.core.asked == [("stop everything", True)]
+
+
 async def test_reminder_never_cuts_off_a_turn_the_hotkey_just_started():
     v = voice()
     over = asyncio.create_task(asyncio.sleep(0))

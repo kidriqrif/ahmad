@@ -70,6 +70,13 @@ def test_owner_rule_can_lower_an_unfloored_kind():
     assert level(Action("organise.newsletter"), rules={"organise.*": 3}) == 3
 
 
+def test_no_rule_skips_the_reply_and_invite_checks():
+    assert level(Action("reply.routine"), rules={"reply.routine": 1}) == 3
+    assert level(Action("calendar.accept"), rules={"calendar.accept": 1}) == 3
+    ok = {"approved_contact": True, "approved_template": True}
+    assert level(Action("reply.routine", details=ok), rules={"reply.routine": 1}) == 1
+
+
 def test_bulk_and_untrusted_and_paused_raise():
     assert level(Action("organise.email", count=201), rules=DEFAULTS) == 2
     assert level(Action("organise.email", count=200), rules=DEFAULTS) == 1

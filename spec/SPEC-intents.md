@@ -36,7 +36,7 @@ answers in plain English.
 | undo | undo that, undo, cancel that, take that back | no (the inverse goes through the gate) |
 | always ask about X | always ask me about/before X, always check with me about/before X | no |
 | just do X | (you can) just do/handle X (yourself), stop asking me about/before X, you can do/handle X yourself | yes |
-| approval reply: yes | yes, yeah, yep, yes do it, do it, just do it, go ahead, confirm | yes |
+| approval reply: yes | yes, yeah, yep, yup, okay, ok, sure, yes/yeah/okay do it, (just) do it, go ahead, confirm | yes |
 | approval reply: no | no, nope, no thanks, don't, don't do it, no don't, leave it, not now, cancel that, cancel it | no |
 | force a brain | use Claude (for this), ask Claude, use NIM, do it locally, keep it local (anywhere in the request) | no |
 
@@ -48,7 +48,8 @@ answers in plain English.
 - **Rule commands.** X is matched against an alias list per policy kind, such as "newsletters" →
   `organise.newsletter`. An unknown X gets "I don't know what that covers yet", and no rule is saved. "Always ask"
   works from any turn. "Just do X" needs a verified speaker, and for a floored kind it is refused with the reason.
-  "It", "that" and "this" are never X, so "just do it" stays an approval reply.
+  "It", "that" and "this" are never X, so "just do it" stays an approval reply. "Just do/handle X" with an unknown
+  X is an ordinary request ("just do the maths for me"), so it passes through to skills and the brains.
 - **Replies** are short plain-English sentences, such as "Okay, I've stopped everything."
 
 ## Success criteria (implemented and tested)

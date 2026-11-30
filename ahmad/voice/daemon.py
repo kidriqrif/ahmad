@@ -19,6 +19,7 @@ from pathlib import Path
 
 import numpy as np
 
+from ahmad.intents import is_kill
 from ahmad.speakable import sentences
 from ahmad.voice.audio import EARCONS, mic_source
 from ahmad.voice.client import TRIGGER, CoreClient, trigger
@@ -48,6 +49,7 @@ class Voice:
         self.current: asyncio.Task | None = None
         self.switching = asyncio.Lock()  # one conversation at a time, even if the hotkey is mashed
         self.marks: dict[str, float] = {}
+        self.halts = 0  # bumped by "stop everything", so a reminder held back here is dropped, not said
         self.on_heard: Callable[[str], None] = lambda text: None
         self.on_said: Callable[[str], None] = lambda text: None
 
@@ -79,6 +81,10 @@ class Voice:
                 await self.earcon("nothing", wait=True)
             return False
         self.on_heard(text)
+        if is_kill(text):  # core holds reminders while halted; drop the ones held back here too
+            self.halts += 1
+            while not self.core.alerts.empty():
+                self.core.alerts.get_nowait()
         await self.reply(text, verified)
         return True
 
@@ -149,14 +155,18 @@ class Voice:
     async def alerts(self) -> None:
         while True:
             text = await self.core.alerts.get()
-            while True:
+            halts, task = self.halts, None
+            while task is None:
                 async with self.switching:  # checked under the lock, so a hotkey turn can't slip in between
+                    if self.halts != halts:
+                        break  # "stop everything" was said while this waited
                     if self.current is None or self.current.done():
                         self.current = task = asyncio.create_task(self.announce(text))
                         break
                     busy = self.current
                 await asyncio.wait({busy})  # never talk over a conversation; wait, then look again
-            await asyncio.wait({task})
+            if task:
+                await asyncio.wait({task})
 
     async def keep_core(self) -> None:
         delay = 1.0

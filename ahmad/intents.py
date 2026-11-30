@@ -40,7 +40,22 @@ COMMANDS: dict[str, tuple[bool, list[str]]] = {
 # Answers to the question Ahmad just asked (an approval or a learning offer). Elsewhere they pass through.
 # "yes" loosens, so it needs a verified speaker; "no" always works.
 REPLIES: dict[str, list[str]] = {
-    "yes": ["yes", "yeah", "yep", "yes do it", "do it", "just do it", "go ahead", "confirm"],
+    "yes": [
+        "yes",
+        "yeah",
+        "yep",
+        "yup",
+        "okay",
+        "ok",
+        "sure",
+        "yes do it",
+        "yeah do it",
+        "okay do it",
+        "do it",
+        "just do it",
+        "go ahead",
+        "confirm",
+    ],
     "no": [
         "no",
         "nope",
@@ -55,14 +70,15 @@ REPLIES: dict[str, list[str]] = {
     ],
 }
 
-# Rule commands. X is looked up in policy.ALIASES. "allow" loosens, so it needs a verified speaker.
+# Rule commands. X is looked up in policy.ALIASES. "allow" and "just" loosen, so they need a verified speaker.
+# "just" is "allow" for a known X; with an unknown X it's an ordinary request ("just do the maths").
 RULES: dict[str, list[str]] = {
     "ask": [r"always ask me (?:about|before) (.+)", r"always check with me (?:about|before) (.+)"],
     "allow": [
-        r"(?:you can )?just (?:do|handle) (.+?)(?: yourself| on your own)?",
         r"stop asking me (?:about|before) (.+)",
         r"you can (?:do|handle) (.+?) (?:yourself|on your own)",
     ],
+    "just": [r"(?:you can )?just (?:do|handle) (.+?)(?: yourself| on your own)?"],
 }
 _PRONOUN = {"it", "that", "this", "them", "those"}  # "just do it" is a reply, not a rule
 
@@ -122,7 +138,7 @@ def match_reply(text: str) -> str | None:
 
 
 def match_rule(text: str) -> tuple[str, str] | None:
-    """('ask' | 'allow', what the owner called X), or None."""
+    """('ask' | 'allow' | 'just', what the owner called X), or None."""
     n = _plain(text)
     for verb, patterns in RULES.items():
         for p in patterns:
