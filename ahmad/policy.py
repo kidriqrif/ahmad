@@ -129,7 +129,7 @@ def load_rules(path: Path) -> dict[str, int] | None:
                 return None
             out[kind] = lvl
         return out
-    except (OSError, yaml.YAMLError, AttributeError, KeyError, TypeError, ValueError):
+    except (OSError, yaml.YAMLError, AttributeError, KeyError, TypeError, ValueError, RecursionError):
         return None
 
 

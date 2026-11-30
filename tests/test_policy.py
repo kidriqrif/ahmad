@@ -93,6 +93,7 @@ def test_rules_file(tmp_path):
         "rules:\n  - kind: x\n    level: 3\n    level: 1\n",  # a key twice: which one did the owner mean?
         "rules:\n  - kind: x\n    level: 3\nrules:\n  - kind: x\n    level: 1\n",
         "rules:\n  - kind: x\n    level: 3\n  - kind: x\n    level: 1\n",  # the same kind twice
+        "rules: " + "[" * 5000 + "]" * 5000 + "\n",  # nested too deep for the parser
     ]
     for bad in ("rules: [", "rules:\n  - kind: x\n", "- 1\n", "just words\n", *bad_levels, *twice):
         p.write_text(bad)
