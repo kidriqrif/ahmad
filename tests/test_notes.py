@@ -64,6 +64,8 @@ def test_notes_keep_what_was_said():
         ("Note that use C++.", "use C++"),
         ("Add #42 to my to-do list.", "#42"),
         ("note that it's done!", "it's done"),
+        ("Note that #a.", "#a"),
+        ("Add C! to my to-do list.", "C!"),
     ],
 )
 def test_notes_keep_punctuation_at_the_edges(said, text):

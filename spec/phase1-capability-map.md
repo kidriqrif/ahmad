@@ -18,8 +18,9 @@ same policy gate and audit log every later feature will use. Each module then gr
 | `wake` | Nothing: the hotkey stands in for the wake word | Custom "Ahmad" wake word, voice enrollment, speaker check | later spec |
 
 ## brains (skeleton)
-- **Router, rules only.** A spoken override ("use Claude for this", "do it locally") wins. Anything that looks
-  private (passwords, bank, medical) goes to the local model only and never leaves the laptop. Planning and other
+- **Router, rules only.** A spoken override ("use Claude for this", "do it locally") wins, even over the privacy
+  rule, because the owner chose the brain out loud. Without one, anything that looks private (passwords, bank,
+  medical) goes to the local model only and never leaves the laptop. Planning and other
   long jobs go to Claude first. Everything else goes to NIM first. Each chain falls back to the next brain, and a
   short spoken footer says when that happened.
 - **Claude** runs as `claude -p` with no tools, no MCP servers, no session persistence and an environment of only

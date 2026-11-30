@@ -112,7 +112,8 @@ def _original(raw: str, said: str) -> str:
     if not raw:
         return said
     word = lambda w: "['’]?".join(map(re.escape, w))  # noqa: E731  ("dont" was "don't")
-    m = re.search(r"[^a-z0-9]+".join(map(word, said.split())), raw, re.I)
+    words = r"[^a-z0-9]+".join(map(word, said.split()))
+    m = re.search(rf"(?<![a-z0-9]){words}(?![a-z0-9])", raw, re.I)  # whole words: not the "a" in "that"
     if not m:
         return said
     start, end = m.span()  # widen to whole words, so "C++" keeps its "++"
@@ -120,7 +121,10 @@ def _original(raw: str, said: str) -> str:
         start -= 1
     while end < len(raw) and not raw[end].isspace():
         end += 1
-    return raw[start:end].rstrip(".!?,")  # drop only the sentence's own full stop
+    s = raw[start:end]
+    return (
+        s if raw[end:].strip() else s.rstrip(".!?,")
+    )  # only the utterance's end: "Add C! to my list" keeps "!"
 
 
 def _you(task: str) -> str:
@@ -222,7 +226,9 @@ def match(n: str, base: datetime | None = None, raw: str = "") -> Action | None:
     if m := _NOTE.match(n):
         what = _original(raw, m[1])
         return Action("self.note", target="note", details={"text": what}, summary="make a note")
-    if (m := _SEARCH.match(n)) and not is_private(n):  # a private one goes to the local model, not SearXNG
+    if m := _SEARCH.match(n):
+        if is_private(n):  # to the local model, never SearXNG, and never another skill either
+            return None
         return Action("read.web", target=m[1], summary=f"search the web for {m[1]}")
     if _WEATHER.search(n) and len(n.split()) <= 12:
         return Action("read.weather", summary="check the weather")

@@ -93,7 +93,12 @@ async def test_private_turns_stay_out_of_remote_history(settings, conn, brains):
 
 
 @pytest.mark.parametrize(
-    "said", ["search for medical advice about my diagnosis", "search for my bank's opening hours"]
+    "said",
+    [
+        "search for medical advice about my diagnosis",
+        "search for my bank's opening hours",
+        "search for medical advice about hot weather",  # not a weather report either
+    ],
 )
 async def test_a_private_search_never_reaches_searxng(settings, conn, brains, said):
     assert skills.match(normalise(said), raw=said) is None  # so no web search runs
