@@ -181,6 +181,17 @@ async def test_inline_ask_then_yes_needs_the_key(ahmad, settings, conn):
     assert conn.execute("SELECT count(*) FROM reminders").fetchone()[0] == 1
 
 
+async def test_a_reminder_approved_later_says_the_clock_time(ahmad, conn):
+    set_state(conn, "autonomy_paused", "1")
+    await say(ahmad, "remind me in 5 minutes to stretch", verified=True)
+    [(n, raw)] = conn.execute("SELECT id, action FROM approvals").fetchall()
+    late = _load(raw)
+    late.details["made"] -= timedelta(minutes=3)  # asked 3 minutes ago: "in 5 minutes" would be wrong now
+    conn.execute("UPDATE approvals SET action=? WHERE id=?", (_dump(late), n))
+    assert (await say(ahmad, "yes", verified=True)).startswith("Okay, it's set for ")
+    assert conn.execute("SELECT count(*) FROM reminders").fetchone()[0] == 1
+
+
 async def test_a_reminder_approved_after_its_time_isnt_set(ahmad, conn):
     set_state(conn, "autonomy_paused", "1")
     await say(ahmad, "remind me in 5 minutes to stretch", verified=True)

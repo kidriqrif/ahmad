@@ -175,6 +175,7 @@ def match(n: str, base: datetime | None = None, raw: str = "") -> Action | None:
             target="timer",
             details={
                 "due": base + timedelta(seconds=sec),
+                "made": base,
                 "text": f"Your {_spoken_dur(sec, True)} timer is done.",
                 "confirm": f"Okay, {_spoken_dur(sec, True)} timer, starting now.",
             },
@@ -185,7 +186,7 @@ def match(n: str, base: datetime | None = None, raw: str = "") -> Action | None:
             sec, task = _seconds(m[1], m[2]), m[3]
         else:
             sec, task = _seconds(m[2], m[3]), m[1]
-        return _reminder(base + timedelta(seconds=sec), task, f"in {_spoken_dur(sec)}")
+        return _reminder(base + timedelta(seconds=sec), task, f"in {_spoken_dur(sec)}", base)
     if (m := _AT.match(n)) or (m := _AT_END.match(n)):
         if m.re is _AT:
             tmr, (h, mi, ap), task = bool(m[1] or m[5]), (m[2], m[3], m[4]), m[6]
@@ -195,7 +196,7 @@ def match(n: str, base: datetime | None = None, raw: str = "") -> Action | None:
         if due is None:
             return None
         when = ("tomorrow at " if due.date() > base.date() else "at ") + _spoken_clock(due)
-        return _reminder(due, task, when)
+        return _reminder(due, task, when, base)
     if _LIST.match(n):
         return Action("read.reminders", summary="read out your reminders")
     if _CANCEL.match(n):
@@ -220,13 +221,14 @@ def match(n: str, base: datetime | None = None, raw: str = "") -> Action | None:
     return None
 
 
-def _reminder(due: datetime, task: str, when: str) -> Action:
+def _reminder(due: datetime, task: str, when: str, made: datetime) -> Action:
     task = _you(task.strip())
     return Action(
         "self.reminder",
         target="reminder",
         details={
             "due": due,
+            "made": made,
             "text": _dot(f"Reminder: {task}"),
             "confirm": _dot(f"Okay, I'll remind you to {task} {when}"),
         },
@@ -315,6 +317,9 @@ class Skills:
             raise Failed(
                 f"That was for {_spoken_clock(due.astimezone())}, which has passed, so I haven't set it."
             )
+        said = a.details["confirm"]
+        if datetime.now(UTC) - a.details.get("made", due) > timedelta(minutes=1):  # approved a while later
+            said = f"Okay, it's set for {_spoken_clock(due.astimezone())}."  # "in 5 minutes" would be wrong now
         cur = self.conn.execute(
             "INSERT INTO reminders(due, text, created) VALUES (?,?,?)",
             (due.astimezone(UTC).isoformat(timespec="seconds"), a.details["text"], now()),
@@ -323,7 +328,7 @@ class Skills:
             "organise.reminders", target="one", details={"id": cur.lastrowid}, summary="cancel that reminder"
         )
         journal(self.conn, undo)
-        return a.details["confirm"]
+        return said
 
     def pending(self) -> list[sqlite3.Row]:
         return self.conn.execute(
