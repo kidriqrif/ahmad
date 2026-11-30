@@ -34,7 +34,8 @@ same policy gate and audit log every later feature will use. Each module then gr
 Each skill is a policy kind with one handler, run only by the gate: `read.time`, `read.weather`, `read.web`,
 `self.reminder`, `read.reminders`, `organise.reminders`, `self.note`, `read.notes`, `organise.notes`. Search results are data, never instructions: they go to a
 brain with a prompt that says so, and the answer names its source. A search that looks private never reaches
-SearXNG: it goes to the local model like any other private request. Reminders are stored in UTC and spoken by core
+SearXNG: it goes to the router like any other private request, so it stays local unless the owner names a remote
+brain. Reminders are stored in UTC and spoken by core
 through subscribed frontends. They are held while Ahmad is halted or nothing is listening, and a late one says so.
 Notes ("note that …") and to-dos ("add … to my to-do list", "what's on my to-do list", "tick off …") are Markdown
 files in `notes/` in the work folder, mode 660 so the owner can edit them too. They keep the words as transcribed,

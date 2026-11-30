@@ -107,24 +107,24 @@ def _seconds(n: str | None, unit: str | None) -> int:
     return int(n if n.isdigit() else _NUM[n]) * _UNIT[unit]
 
 
-def _original(raw: str, said: str) -> str:
-    """Find the normalised words `said` in the raw transcript, to keep its case and punctuation ("4471-B")."""
+def _original(raw: str, said: str, tail: str) -> str:
+    """Find the normalised words `said` in the raw transcript, to keep its case and punctuation ("4471-B").
+    `tail` is what the command has after them, so "Note that #note." finds the payload, not the "Note"
+    that starts the command."""
     if not raw:
         return said
     word = lambda w: "['’]?".join(map(re.escape, w))  # noqa: E731  ("dont" was "don't")
     words = r"[^a-z0-9]+".join(map(word, said.split()))
-    m = re.search(rf"(?<![a-z0-9]){words}(?![a-z0-9])", raw, re.I)  # whole words: not the "a" in "that"
-    if not m:
-        return said
-    start, end = m.span()  # widen to whole words, so "C++" keeps its "++"
-    while start and not raw[start - 1].isspace():
-        start -= 1
-    while end < len(raw) and not raw[end].isspace():
-        end += 1
-    s = raw[start:end]
-    return (
-        s if raw[end:].strip() else s.rstrip(".!?,")
-    )  # only the utterance's end: "Add C! to my list" keeps "!"
+    for m in reversed(list(re.finditer(rf"(?<![a-z0-9]){words}(?![a-z0-9])", raw, re.I))):
+        start, end = m.span()  # widen to whole words, so "C++" keeps its "++"
+        while start and not raw[start - 1].isspace():
+            start -= 1
+        while end < len(raw) and not raw[end].isspace():
+            end += 1
+        if normalise(raw[end:]).split() == tail.split():
+            s = raw[start:end]  # strip only the utterance's own end: "Add C! to my list" keeps its "!"
+            return s if raw[end:].strip() else s.rstrip(".!?,")
+    return said
 
 
 def _you(task: str) -> str:
@@ -214,7 +214,7 @@ def match(n: str, base: datetime | None = None, raw: str = "") -> Action | None:
     if _CANCEL.match(n):
         return Action("organise.reminders", target="all", summary="cancel all your reminders")
     if m := _TODO_ADD.match(n):
-        what = _original(raw, m[1])
+        what = _original(raw, m[1], n[m.end(1) :])
         return Action(
             "self.note", target="todo", details={"text": what}, summary=f"add {what} to your to-do list"
         )
@@ -224,7 +224,7 @@ def match(n: str, base: datetime | None = None, raw: str = "") -> Action | None:
         what = m[1] or m[2] or m[3]
         return Action("organise.notes", target="tick", details={"what": what}, summary=f"tick off {what}")
     if m := _NOTE.match(n):
-        what = _original(raw, m[1])
+        what = _original(raw, m[1], n[m.end(1) :])
         return Action("self.note", target="note", details={"text": what}, summary="make a note")
     if m := _SEARCH.match(n):
         if is_private(n):  # to the local model, never SearXNG, and never another skill either

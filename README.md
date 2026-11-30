@@ -17,7 +17,8 @@ action passes one policy gate and lands in an append-only audit log. See
   and say "carry on".
 - **Type instead (developer tool):** `~/.local/share/ahmad/venv/bin/ahmad-voice send "what's the weather"`.
 - **Pick a brain:** add "use Claude for this", "use NIM" or "do it locally". Anything that sounds private
-  (passwords, bank, medical) stays on the local model.
+  (passwords, bank, medical) stays on the local model, unless you name a remote brain: then that one turn's words
+  go to it (never your earlier private turns).
 
 ## Where things run
 | Piece | Runs as | Unit | Logs |
