@@ -81,6 +81,18 @@ async def test_todo_add_read_tick_and_undo(ahmad, settings):
     assert lines(settings, "todo.md") == ["- [ ] buy milk"]
 
 
+async def test_tick_off_matches_despite_punctuation(ahmad, settings):
+    await say(ahmad, "Add call Sam's mum to my to-do list.")
+    assert await say(ahmad, "tick off Sam's mum") == "Okay, ticked off call Sam's mum."
+
+
+async def test_notes_never_reach_a_remote_brain(ahmad, brains):
+    await say(ahmad, "Note that the gate code is 4471.")
+    await say(ahmad, "what's on my to-do list")
+    await say(ahmad, "what's a good name for a cat")
+    assert brains["nim"].calls == 1 and "4471" not in str(brains["nim"].seen)
+
+
 async def test_tick_off_something_not_there(ahmad):
     assert await say(ahmad, "tick off the eggs") == "I couldn't find the eggs on your to-do list."
 

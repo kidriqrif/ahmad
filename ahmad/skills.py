@@ -18,6 +18,7 @@ import httpx
 
 from ahmad.core.config import Settings
 from ahmad.core.store import now
+from ahmad.intents import normalise
 from ahmad.policy import Action, Gate, journal
 
 _NUM = {
@@ -400,8 +401,10 @@ class Skills:
         if a.target == "tick":
             path = self._file("todo.md")
             lines = self._lines(path)
-            want = d["what"].lower()
-            i = next((i for i, x in enumerate(lines) if x.startswith("- [ ] ") and want in x.lower()), None)
+            want = d["what"]  # normalised, so compare with the lines normalised too ("sams" vs "Sam's")
+            i = next(
+                (i for i, x in enumerate(lines) if x.startswith("- [ ] ") and want in normalise(x[6:])), None
+            )
             if i is None:
                 return f"I couldn't find {d['what']} on your to-do list."
             old, lines[i] = lines[i], "- [x] " + lines[i][6:]

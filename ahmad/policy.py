@@ -356,7 +356,7 @@ class Gate:
         if row is None:
             return Outcome("gone", "There's nothing I can undo.")
         out = await self.run(_load(row["inverse"]), actor="owner")
-        if out.status == "ran":  # a queued inverse stays undoable until it actually runs
+        if out.status in ("ran", "needs_approval"):  # a queued inverse is answered through the approval
             self.conn.execute("UPDATE undo SET undone=? WHERE id=?", (now(), row["id"]))
         return out
 

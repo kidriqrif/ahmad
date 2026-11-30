@@ -192,6 +192,14 @@ async def test_no_works_from_any_turn(ahmad, conn):
     assert ahmad.ran == [] and ahmad.gate.waiting() == []
 
 
+async def test_an_ask_stays_out_of_what_the_brains_see(ahmad, conn, brains):
+    set_state(conn, "autonomy_paused", "1")
+    await say(ahmad, "remind me in 5 minutes to stretch", verified=True)
+    await say(ahmad, "thank you")  # noise in the follow-up window closes the question
+    await say(ahmad, "yes", verified=True)
+    assert "stretch" not in str(brains["nim"].seen)
+
+
 async def test_yes_with_nothing_asked_goes_to_the_brains(ahmad, brains):
     await ahmad.gate.run(queue())  # waiting, but Ahmad isn't asking about it right now
     assert await say(ahmad, "yes", verified=True) == "from nim"
@@ -344,6 +352,7 @@ async def test_undo_while_paused_asks_and_a_yes_does_it(ahmad, conn):
     assert "cancel that reminder" in asked and len(ahmad.skills.pending()) == 1
     assert await say(ahmad, "yes", verified=True) == "Okay, I've cancelled that reminder."
     assert ahmad.skills.pending() == []
+    assert await say(ahmad, "undo that", verified=True) == "There's nothing I can undo."
 
 
 async def test_cancel_that_answers_an_open_question_first(ahmad):
