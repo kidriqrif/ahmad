@@ -6,6 +6,7 @@ The gate is the only thing that runs an action's handler, and only the handler b
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import sqlite3
@@ -328,6 +329,10 @@ class Gate:
             self._close(approval, "failed")
             audit(self.conn, "owner", action.kind, "failed", 3, target=action.target, approval=approval)
             return Outcome("failed", str(e), 3)
+        except asyncio.CancelledError:  # a halt (or a shutdown) stopped it mid-run: never counts as approved
+            self._close(approval, "cancelled")
+            audit(self.conn, "owner", action.kind, "cancelled", 3, target=action.target, approval=approval)
+            raise
         audit(self.conn, "owner", action.kind, "approved", 3, target=action.target, approval=approval)
         return Outcome("ran", text, 3)
 

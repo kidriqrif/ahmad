@@ -49,7 +49,7 @@ is also the only thing that runs actions.
   away: what he wants to do, why he's asking, that nothing happens if it's left, and how to answer. Expiry is safe:
   nothing happens, and it is audited. An approval runs the kind's handler exactly once, and never while halted.
   Rejected and expired items never run. A reminder approved after its time has passed is not set, and Ahmad
-  says so.
+  says so. A halt while an approved action is running closes it as cancelled, audited, so it never counts as done.
 - **Learning.** After 3 approvals of one kind that was only Level 3 by default, Ahmad offers, in that same reply, to
   stop asking. Nothing changes unless the owner says yes, and counting starts again after any answer. Floored kinds,
   kinds the owner's own rule says to ask about, and approvals caused by a pause or untrusted text never count.
@@ -59,7 +59,9 @@ is also the only thing that runs actions.
 - **Undo journal.** An action that can be reversed stores its inverse action for 24 hours. "Undo that" sends the
   newest live inverse through the gate, like any other action. Undoable so far: setting a reminder (the inverse
   cancels that one reminder, and says so if it has already gone off), and adding or ticking off a note or to-do.
-- **A handler that fails** (the notes folder can't be written, say) says why, is audited as failed, and counts as
+  A note's inverse names its exact line; if that line has changed, Ahmad leaves the file alone, even when an
+  identical line sits elsewhere.
+- **A handler that fails** (the notes folder can't be read or written, say) says why, is audited as failed, and counts as
   not done. An undo that fails when it runs straight away stays in the journal, so "undo that" can be said again
   once the cause is fixed. (An undo queued for approval, say while autonomy is paused, leaves the journal when it
   is queued; if it then fails, it can't be retried.)

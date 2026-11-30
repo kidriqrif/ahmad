@@ -16,6 +16,7 @@ from urllib.parse import urlparse
 
 import httpx
 
+from ahmad.brains import is_private
 from ahmad.core.config import Settings
 from ahmad.core.store import now
 from ahmad.intents import normalise
@@ -112,7 +113,14 @@ def _original(raw: str, said: str) -> str:
         return said
     word = lambda w: "['’]?".join(map(re.escape, w))  # noqa: E731  ("dont" was "don't")
     m = re.search(r"[^a-z0-9]+".join(map(word, said.split())), raw, re.I)
-    return m[0] if m else said
+    if not m:
+        return said
+    start, end = m.span()  # widen to whole words, so "C++" keeps its "++"
+    while start and not raw[start - 1].isspace():
+        start -= 1
+    while end < len(raw) and not raw[end].isspace():
+        end += 1
+    return raw[start:end].rstrip(".!?,")  # drop only the sentence's own full stop
 
 
 def _you(task: str) -> str:
@@ -214,7 +222,7 @@ def match(n: str, base: datetime | None = None, raw: str = "") -> Action | None:
     if m := _NOTE.match(n):
         what = _original(raw, m[1])
         return Action("self.note", target="note", details={"text": what}, summary="make a note")
-    if m := _SEARCH.match(n):
+    if (m := _SEARCH.match(n)) and not is_private(n):  # a private one goes to the local model, not SearXNG
         return Action("read.web", target=m[1], summary=f"search the web for {m[1]}")
     if _WEATHER.search(n) and len(n.split()) <= 12:
         return Action("read.weather", summary="check the weather")
@@ -379,7 +387,14 @@ class Skills:
         os.replace(tmp, path)
 
     def _lines(self, path: Path) -> list[str]:
-        return path.read_text().splitlines() if path.exists() else []
+        try:
+            return path.read_text().splitlines()
+        except FileNotFoundError:
+            return []
+        except OSError:
+            raise Failed(
+                f"I couldn't open {'your to-do list' if path.name == 'todo.md' else 'your notes'}."
+            ) from None
 
     async def add_note(self, a: Action) -> str:
         text = a.details["text"]
@@ -388,11 +403,12 @@ class Skills:
         else:
             stamp = datetime.now().astimezone().strftime("%Y-%m-%d %H:%M")
             path, line, said = self._file("notes.md"), f"- {stamp}: {text}", "Okay, noted."
+        lines = self._lines(path)
         try:
-            self._write(path, [*self._lines(path), line])
+            self._write(path, [*lines, line])
         except OSError:
             raise Failed("I couldn't write to your notes folder, so I haven't saved that.") from None
-        undo = {"file": path.name, "old": line, "new": None}
+        undo = {"file": path.name, "old": line, "new": None, "line": len(lines)}
         journal(
             self.conn, Action("organise.notes", target="replace", details=undo, summary="take that back out")
         )
@@ -418,14 +434,14 @@ class Skills:
             if i is None:
                 return f"I couldn't find {d['what']} on your to-do list."
             old, lines[i] = lines[i], "- [x] " + lines[i][6:]
-            undo = {"file": path.name, "old": lines[i], "new": old}
+            undo = {"file": path.name, "old": lines[i], "new": old, "line": i}
             said = f"Okay, ticked off {lines[i][6:]}."
         else:  # "replace": undoing an add or a tick
             path = self._file(d["file"])
             lines = self._lines(path)
-            if d["old"] not in lines:
+            i = d.get("line", -1)  # that exact line: an identical one elsewhere is a different entry
+            if not (0 <= i < len(lines) and lines[i] == d["old"]):
                 return "That's already changed in the file, so I've left it."
-            i = len(lines) - 1 - lines[::-1].index(d["old"])  # the newest copy
             lines[i : i + 1] = [] if d["new"] is None else [d["new"]]
             undo, said = None, "Okay, taken back."
         try:

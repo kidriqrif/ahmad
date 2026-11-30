@@ -58,6 +58,18 @@ def test_notes_keep_what_was_said():
     assert a.details["text"] == "Sam's flat is 12-04B"
 
 
+@pytest.mark.parametrize(
+    ("said", "text"),
+    [
+        ("Note that use C++.", "use C++"),
+        ("Add #42 to my to-do list.", "#42"),
+        ("note that it's done!", "it's done"),
+    ],
+)
+def test_notes_keep_punctuation_at_the_edges(said, text):
+    assert skills.match(normalise(said), raw=said).details["text"] == text
+
+
 async def test_a_note_lands_in_notes_md(ahmad, settings):
     assert await say(ahmad, "Note that the WiFi code is 4471-B.") == "Okay, noted."
     [line] = lines(settings, "notes.md")
@@ -102,6 +114,26 @@ async def test_undo_leaves_a_line_the_owner_already_changed(ahmad, settings):
     (settings.ahmad_work / "notes" / "todo.md").write_text("- [ ] buy oat milk\n")
     assert await say(ahmad, "undo that") == "That's already changed in the file, so I've left it."
     assert lines(settings, "todo.md") == ["- [ ] buy oat milk"]
+
+
+async def test_undo_never_takes_out_an_identical_line_elsewhere(ahmad, settings):
+    await say(ahmad, "add buy milk to my to-do list")
+    await say(ahmad, "add buy milk to my to-do list")
+    (settings.ahmad_work / "notes" / "todo.md").write_text("- [ ] buy milk\n- [ ] buy oat milk\n")
+    assert await say(ahmad, "undo that") == "That's already changed in the file, so I've left it."
+    assert lines(settings, "todo.md") == ["- [ ] buy milk", "- [ ] buy oat milk"]
+
+
+async def test_a_to_do_list_it_cant_read_says_so(ahmad, settings):
+    await say(ahmad, "add buy milk to my to-do list")
+    todo = settings.ahmad_work / "notes" / "todo.md"
+    todo.chmod(0o000)
+    try:
+        assert await say(ahmad, "what's on my to-do list") == "I couldn't open your to-do list."
+        assert await say(ahmad, "tick off milk") == "I couldn't open your to-do list."
+    finally:
+        todo.chmod(0o660)
+    assert lines(settings, "todo.md") == ["- [ ] buy milk"]
 
 
 async def test_an_undo_that_fails_can_be_said_again(ahmad, settings):

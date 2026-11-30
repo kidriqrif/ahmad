@@ -39,8 +39,29 @@ class FakeEars:
 
 
 class FakeMouth:
+    def __init__(self):
+        self.said = []
+
     def speak(self, text):
+        self.said.append(text)
         return np.full(240, 0.1, np.float32)
+
+
+def still_playing():
+    """A sink.done() that never finishes, and an event set once playback has reached it."""
+    reached = asyncio.Event()
+
+    async def done():
+        reached.set()
+        await asyncio.Event().wait()
+
+    return done, reached
+
+
+async def until(check, timeout=2):
+    async with asyncio.timeout(timeout):
+        while not check():
+            await asyncio.sleep(0.005)
 
 
 class FakeCore:
@@ -100,9 +121,9 @@ async def test_barge_in_cancels_the_current_turn():
 
 async def test_reminder_cut_off_by_the_hotkey_is_said_again_later():
     v = voice()
-    v.sink.done = lambda: asyncio.Event().wait()  # still playing
+    v.sink.done, playing = still_playing()
     await v.interrupt_and(v.announce("Reminder: stretch."))
-    await asyncio.sleep(0.05)
+    await asyncio.wait_for(playing.wait(), 2)
     await v.interrupt_and(asyncio.Event().wait())  # the owner presses the hotkey mid-reminder
     assert v.core.alerts.get_nowait() == "Reminder: stretch."
     v.current.cancel()
@@ -110,18 +131,18 @@ async def test_reminder_cut_off_by_the_hotkey_is_said_again_later():
 
 async def test_stop_everything_drops_a_reminder_held_back():
     v = voice(ears=FakeEars("stop everything"))
-    v.sink.done = lambda: asyncio.Event().wait()  # the reminder is still playing
+    v.sink.done, playing = still_playing()  # the reminder is still playing
     alerts = asyncio.create_task(v.alerts())
     await v.core.alerts.put("Reminder: stretch.")
-    await asyncio.sleep(0.05)
+    await asyncio.wait_for(playing.wait(), 2)
     v.sink.done = WavSink().done
     await v.interrupt_and(v.turn())  # the owner presses the key mid-reminder and says stop everything
     await asyncio.wait({v.current})
-    await asyncio.sleep(0.05)
+    await v.core.alerts.put("Reminder: drink water.")  # queued behind stretch, if stretch had come back
+    await until(lambda: "Reminder: drink water." in v.mouth.said)
     alerts.cancel()
-    assert v.core.alerts.empty() and v.current is not None and v.current.done()
-    alert = daemon.EARCONS["alert"]
-    assert sum(p is alert for p in v.sink.parts) == 1  # the reminder never came back
+    assert v.core.alerts.empty()
+    assert v.mouth.said.count("Reminder: stretch.") == 1  # the reminder never came back
     assert v.core.asked == [("stop everything", True)]
 
 

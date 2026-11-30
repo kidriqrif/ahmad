@@ -4,12 +4,14 @@ import os
 import stat
 import time
 
+import pytest
 from conftest import FakeBrain
 
-from ahmad import brains
+from ahmad import brains, skills
 from ahmad.assistant import NOT_VERIFIED, Assistant
 from ahmad.brains import Claude, footer, route
 from ahmad.core.store import is_halted, is_paused, set_state
+from ahmad.intents import normalise
 
 
 async def say(a, text, verified=False):
@@ -88,6 +90,16 @@ async def test_private_turns_stay_out_of_remote_history(settings, conn, brains):
     brains["nim"].fail = False
     await say(a, "thanks")
     assert all("4321" not in m["content"] for m in brains["nim"].seen[-1])  # ...so NIM never sees that
+
+
+@pytest.mark.parametrize(
+    "said", ["search for medical advice about my diagnosis", "search for my bank's opening hours"]
+)
+async def test_a_private_search_never_reaches_searxng(settings, conn, brains, said):
+    assert skills.match(normalise(said), raw=said) is None  # so no web search runs
+    a = Assistant(settings, conn, brains)
+    assert await say(a, said) == ["from local"]
+    assert brains["nim"].calls == 0 and brains["claude"].calls == 0
 
 
 async def test_private_search_is_summarised_locally(settings, conn, brains):

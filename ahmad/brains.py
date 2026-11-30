@@ -182,8 +182,8 @@ _COMPLEX = re.compile(
     r"\b(plan|write|draft|explain|compare|analy[sz]e|summari[sz]e|help me|how do i|how should|code|debug|"
     r"email|essay|step by step|decide|should i|research|pros and cons)\b"
 )
-_PRIVATE = re.compile(
-    r"\b(password|passwords|bank|medical|health|diary|private|secret|salary|nric|passport)\b"
+_PRIVATE = re.compile(  # the s also catches "bank's", which normalising turns into "banks"
+    r"\b(password|bank|medical|health|diary|private|secret|salary|nric|passport)s?\b"
 )
 
 CHAINS = {"claude": ["claude", "nim", "local"], "nim": ["nim", "local", "claude"], "local": ["local"]}

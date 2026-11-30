@@ -1,5 +1,6 @@
 """Approvals, learning offers, rule commands and undo: the Level 3 path and how the owner answers it."""
 
+import asyncio
 import sqlite3
 from datetime import UTC, datetime, timedelta
 
@@ -160,12 +161,47 @@ async def test_floored_kinds_are_never_offered(gate):
     assert not gate.offer_due("money.pay")
 
 
-async def test_approvals_asked_for_by_a_rule_or_a_pause_dont_count(gate, settings, conn):
+def reasons(conn):
+    return [r[0] for r in conn.execute("SELECT reason FROM approvals ORDER BY id")]
+
+
+async def test_approvals_asked_for_by_a_rule_dont_count(gate, settings, conn):
     settings.ahmad_home.mkdir(exist_ok=True)
-    (settings.ahmad_home / "autonomy.yaml").write_text("rules:\n- {said: x, kind: read.web, level: 3}\n")
+    (settings.ahmad_home / "autonomy.yaml").write_text(
+        "rules:\n- {said: x, kind: message.contact, level: 3}\n"
+    )
     for _ in range(LEARN_AFTER):
-        await gate.approve((await gate.run(Action("read.web"))).approval)
-    assert not gate.offer_due("read.web")
+        await gate.approve((await gate.run(Action("message.contact"))).approval)
+    assert reasons(conn) == ["rule"] * LEARN_AFTER
+    assert not gate.offer_due("message.contact")
+
+
+async def test_approvals_asked_for_by_a_pause_dont_count(gate, conn):
+    set_state(conn, "autonomy_paused", "1")
+    for _ in range(LEARN_AFTER):
+        await gate.approve((await gate.run(Action("message.contact"))).approval)
+    assert reasons(conn) == ["paused"] * LEARN_AFTER
+    assert not gate.offer_due("message.contact")
+
+
+async def test_a_halt_mid_run_closes_the_approval(gate, conn):
+    started = asyncio.Event()
+
+    async def hangs(a):
+        started.set()
+        await asyncio.Event().wait()
+
+    gate.handlers["message.contact"] = hangs
+    for _ in range(LEARN_AFTER):
+        task = asyncio.create_task(gate.approve((await gate.run(Action("message.contact"))).approval))
+        await asyncio.wait_for(started.wait(), 1)
+        started.clear()
+        task.cancel()  # what a halt does to the running request
+        with pytest.raises(asyncio.CancelledError):
+            await task
+    assert [r[0] for r in conn.execute("SELECT decision FROM approvals")] == ["cancelled"] * LEARN_AFTER
+    assert decisions(conn, "message.contact")[-1] == "cancelled"
+    assert not gate.offer_due("message.contact")
 
 
 # --- the owner answering ------------------------------------------------------------------------------
