@@ -56,8 +56,8 @@ is also the only thing that runs actions.
 - **Rules by voice.** Rule commands (see `SPEC-intents.md`) rewrite `autonomy.yaml` atomically, keeping its file
   mode. A malformed file is never overwritten.
 - **Undo journal.** An action that can be reversed stores its inverse action for 24 hours. "Undo that" sends the
-  newest live inverse through the gate, like any other action. Setting a reminder is the first undoable action:
-  its inverse cancels that one reminder, and says so if it has already gone off.
+  newest live inverse through the gate, like any other action. Undoable so far: setting a reminder (the inverse
+  cancels that one reminder, and says so if it has already gone off), and adding or ticking off a note or to-do.
 - **Every decision is audited**, including refusals, expiries and rule changes.
 
 ## Success criteria (implemented and tested)

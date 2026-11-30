@@ -92,7 +92,7 @@ class Assistant:
         if is_halted(self.conn):
             yield HALTED
             return
-        action = skills.match(n)
+        action = skills.match(n, raw=text)
         if action:
             epoch = self.epoch
             out = await self.gate.run(action)

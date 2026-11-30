@@ -12,7 +12,7 @@ same policy gate and audit log every later feature will use. Each module then gr
 | `policy` | Kind table, floors, raises, `autonomy.yaml` rules, the gate as the only runner of handlers, every decision audited, approval queue, learning offers, undo journal | `ahmadctl request`, a timed round-up of waiting approvals | `SPEC-policy.md` |
 | `intents` | English kill switch matched before any brain, resume, pause/resume autonomy, start fresh, status, brain overrides, rule commands, "what's waiting", undo, approval replies | "Change it to …" | `SPEC-intents.md` |
 | `brains` | Claude CLI (no tools, scrubbed env), NIM (token bucket, thinking off), Ollama; rules router with spoken overrides and a fallback footer; routes audited | Labeller model, Claude session resume, `ask_claude` advisor | this file |
-| `skills` | Time and date, Singapore weather (Open-Meteo), web search (SearXNG, summarised), reminders and timers | Everything that acts for the owner (Phases 3 to 6) | this file |
+| `skills` | Time and date, Singapore weather (Open-Meteo), web search (SearXNG, summarised), reminders and timers, Markdown notes and to-dos in the work folder | Everything that acts for the owner (Phases 3 to 6) | this file |
 | `frontend-ipc` | `ahmad run` serving JSON lines on `/run/ahmad/core.sock`, owner uid only, alert subscription | Telegram as a second frontend (Phase 2) | this file |
 | `voice` | Owner-side daemon: hotkey trigger, Silero VAD endpointing, faster-whisper with a names hint on hotkey turns, Kokoro by sentence, earcons, barge-in, follow-up window | PipeWire echo cancel, a Malay-accented English voice | this file |
 | `wake` | Nothing: the hotkey stands in for the wake word | Custom "Ahmad" wake word, voice enrollment, speaker check | later spec |
@@ -31,9 +31,13 @@ same policy gate and audit log every later feature will use. Each module then gr
 
 ## skills (skeleton)
 Each skill is a policy kind with one handler, run only by the gate: `read.time`, `read.weather`, `read.web`,
-`self.reminder`, `read.reminders`, `organise.reminders`. Search results are data, never instructions: they go to a
+`self.reminder`, `read.reminders`, `organise.reminders`, `self.note`, `read.notes`, `organise.notes`. Search results are data, never instructions: they go to a
 brain with a prompt that says so, and the answer names its source. Reminders are stored in UTC and spoken by core
 through subscribed frontends. They are held while Ahmad is halted or nothing is listening, and a late one says so.
+Notes ("note that …") and to-dos ("add … to my to-do list", "what's on my to-do list", "tick off …") are Markdown
+files in `notes/` in the work folder, mode 660 so the owner can edit them too. They keep the words as transcribed,
+with case and punctuation. Adding a note or a to-do, and ticking one off, can be undone; an undo leaves a line the
+owner has since changed by hand.
 
 ## frontend-ipc (skeleton)
 JSON lines over a unix socket in `/run/ahmad` (mode 0660, setgid group dir). Only the owner's uid may connect

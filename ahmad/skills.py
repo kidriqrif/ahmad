@@ -6,10 +6,12 @@ transcript to an Action, or None so the request goes to the brains.
 
 from __future__ import annotations
 
+import os
 import re
 import sqlite3
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from urllib.parse import urlparse
 
 import httpx
@@ -62,6 +64,13 @@ _IN = re.compile(rf"^remind me (?:in|after) {DUR} (?:to )?(.+)$")
 _IN_END = re.compile(rf"^remind me (?:to )?(.+?) (?:in|after) {DUR}$")
 _AT = re.compile(rf"^remind me (tomorrow )?(?:at )?{CLOCK} (tomorrow )?(?:to )?(.+)$")
 _AT_END = re.compile(rf"^remind me (?:to )?(.+?) (tomorrow )?at {CLOCK}( tomorrow)?$")
+_TODO = r"(?:to ?do|todo)(?: list)?"
+_NOTE = re.compile(r"^(?:make a note|take a note|note down|note)(?: that)? (.+)$")
+_TODO_ADD = re.compile(rf"^(?:add|put) (.+) (?:to|on) my {_TODO}$")
+_TODO_READ = re.compile(rf"^(?:(?:whats|what is) on my {_TODO}|read (?:me )?my {_TODO})$")
+_TODO_TICK = re.compile(
+    rf"^(?:(?:tick|cross) off (.+?)|(?:tick|cross) (.+?) off|mark (.+?) as done)(?: (?:on|from) my {_TODO})?$"
+)
 _LIST = re.compile(
     r"^(?:(?:what|which|any) (?:are )?(?:my )?(?:reminders|timers)|(?:do i have|have i got) any "
     r"(?:reminders|timers)|list (?:my )?(?:reminders|timers))(?: do i have)?$"
@@ -94,6 +103,15 @@ def _seconds(n: str | None, unit: str | None) -> int:
     if n is None:  # "half an hour"
         return 1800
     return int(n if n.isdigit() else _NUM[n]) * _UNIT[unit]
+
+
+def _original(raw: str, said: str) -> str:
+    """Find the normalised words `said` in the raw transcript, to keep its case and punctuation ("4471-B")."""
+    if not raw:
+        return said
+    word = lambda w: "['’]?".join(map(re.escape, w))  # noqa: E731  ("dont" was "don't")
+    m = re.search(r"[^a-z0-9]+".join(map(word, said.split())), raw, re.I)
+    return m[0] if m else said
 
 
 def _you(task: str) -> str:
@@ -142,8 +160,8 @@ def _spoken_dur(sec: int, adjective: bool = False) -> str:
     return f"{n} {u}{'' if n == 1 or adjective else 's'}"  # "5 minutes", but "a 5 minute timer"
 
 
-def match(n: str, base: datetime | None = None) -> Action | None:
-    """Map a normalised transcript to a skill action."""
+def match(n: str, base: datetime | None = None, raw: str = "") -> Action | None:
+    """Map a normalised transcript to a skill action. `raw` is the transcript as heard, for notes."""
     base = base or datetime.now().astimezone()
     if _TIME.match(n):
         return Action("read.time", details={"what": "time"}, summary="tell you the time")
@@ -181,6 +199,19 @@ def match(n: str, base: datetime | None = None) -> Action | None:
         return Action("read.reminders", summary="read out your reminders")
     if _CANCEL.match(n):
         return Action("organise.reminders", target="all", summary="cancel all your reminders")
+    if m := _TODO_ADD.match(n):
+        what = _original(raw, m[1])
+        return Action(
+            "self.note", target="todo", details={"text": what}, summary=f"add {what} to your to-do list"
+        )
+    if _TODO_READ.match(n):
+        return Action("read.notes", target="todo", summary="read out your to-do list")
+    if m := _TODO_TICK.match(n):
+        what = m[1] or m[2] or m[3]
+        return Action("organise.notes", target="tick", details={"what": what}, summary=f"tick off {what}")
+    if m := _NOTE.match(n):
+        what = _original(raw, m[1])
+        return Action("self.note", target="note", details={"text": what}, summary="make a note")
     if m := _SEARCH.match(n):
         return Action("read.web", target=m[1], summary=f"search the web for {m[1]}")
     if _WEATHER.search(n) and len(n.split()) <= 12:
@@ -216,6 +247,9 @@ class Skills:
         gate.register("self.reminder", self.add_reminder)
         gate.register("read.reminders", self.list_reminders)
         gate.register("organise.reminders", self.cancel_reminders)
+        gate.register("self.note", self.add_note)
+        gate.register("read.notes", self.read_todo)
+        gate.register("organise.notes", self.change_notes)
 
     async def time(self, a: Action) -> str:
         t = datetime.now().astimezone()
@@ -320,3 +354,73 @@ class Skills:
             "UPDATE reminders SET cancelled=? WHERE delivered IS NULL AND cancelled IS NULL", (now(),)
         ).rowcount
         return f"Okay, cancelled {n}." if n else "There was nothing to cancel."
+
+    # Notes and to-dos: Markdown in the work folder, where the owner can open and edit them too.
+
+    def _file(self, name: str) -> Path:
+        return self.s.ahmad_work / "notes" / name
+
+    def _write(self, path: Path, lines: list[str]) -> None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_name(path.name + ".tmp")
+        tmp.write_text("".join(f"{x}\n" for x in lines))
+        os.chmod(tmp, 0o660)  # the owner shares the folder's group, and edits these files too
+        os.replace(tmp, path)
+
+    def _lines(self, path: Path) -> list[str]:
+        return path.read_text().splitlines() if path.exists() else []
+
+    async def add_note(self, a: Action) -> str:
+        text = a.details["text"]
+        if a.target == "todo":
+            path, line, said = self._file("todo.md"), f"- [ ] {text}", "Okay, it's on your to-do list."
+        else:
+            stamp = datetime.now().astimezone().strftime("%Y-%m-%d %H:%M")
+            path, line, said = self._file("notes.md"), f"- {stamp}: {text}", "Okay, noted."
+        try:
+            self._write(path, [*self._lines(path), line])
+        except OSError:
+            return "I couldn't write to your notes folder, so I haven't saved that."
+        undo = {"file": path.name, "old": line, "new": None}
+        journal(
+            self.conn, Action("organise.notes", target="replace", details=undo, summary="take that back out")
+        )
+        return said
+
+    async def read_todo(self, a: Action) -> str:
+        open_ = [x[6:] for x in self._lines(self._file("todo.md")) if x.startswith("- [ ] ")]
+        if not open_:
+            return "Your to-do list is empty."
+        head = f"You've got {len(open_)} things on your list: " if len(open_) > 1 else "Just one thing: "
+        more = f", and {len(open_) - 5} more" if len(open_) > 5 else ""
+        return _dot(head + ", ".join(open_[:5]) + more)
+
+    async def change_notes(self, a: Action) -> str:
+        d = a.details
+        if a.target == "tick":
+            path = self._file("todo.md")
+            lines = self._lines(path)
+            want = d["what"].lower()
+            i = next((i for i, x in enumerate(lines) if x.startswith("- [ ] ") and want in x.lower()), None)
+            if i is None:
+                return f"I couldn't find {d['what']} on your to-do list."
+            old, lines[i] = lines[i], "- [x] " + lines[i][6:]
+            undo = {"file": path.name, "old": lines[i], "new": old}
+            said = f"Okay, ticked off {lines[i][6:]}."
+        else:  # "replace": undoing an add or a tick
+            path = self._file(d["file"])
+            lines = self._lines(path)
+            if d["old"] not in lines:
+                return "That's already changed in the file, so I've left it."
+            i = len(lines) - 1 - lines[::-1].index(d["old"])  # the newest copy
+            lines[i : i + 1] = [] if d["new"] is None else [d["new"]]
+            undo, said = None, "Okay, taken back."
+        try:
+            self._write(path, lines)
+        except OSError:
+            return "I couldn't write to your notes folder, so nothing's changed."
+        if undo:
+            journal(
+                self.conn, Action("organise.notes", target="replace", details=undo, summary="untick that")
+            )
+        return said
