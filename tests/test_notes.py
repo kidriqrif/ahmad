@@ -104,6 +104,18 @@ async def test_undo_leaves_a_line_the_owner_already_changed(ahmad, settings):
     assert lines(settings, "todo.md") == ["- [ ] buy oat milk"]
 
 
+async def test_an_undo_that_fails_can_be_said_again(ahmad, settings):
+    await say(ahmad, "add buy milk to my to-do list")
+    notes = settings.ahmad_work / "notes"
+    notes.chmod(0o500)
+    try:
+        assert await say(ahmad, "undo that") == "I couldn't write to your notes folder, so nothing's changed."
+    finally:
+        notes.chmod(0o700)
+    assert await say(ahmad, "undo that") == "Okay, taken back."
+    assert lines(settings, "todo.md") == []
+
+
 async def test_a_folder_it_cant_write_says_so(ahmad, settings):
     notes = settings.ahmad_work / "notes"
     notes.mkdir()

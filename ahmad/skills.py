@@ -19,7 +19,7 @@ import httpx
 from ahmad.core.config import Settings
 from ahmad.core.store import now
 from ahmad.intents import normalise
-from ahmad.policy import Action, Gate, journal
+from ahmad.policy import Action, Failed, Gate, journal
 
 _NUM = {
     "a": 1,
@@ -311,6 +311,10 @@ class Skills:
 
     async def add_reminder(self, a: Action) -> str:
         due: datetime = a.details["due"]
+        if due <= datetime.now(UTC):  # an approval that sat past the time asked for
+            raise Failed(
+                f"That was for {_spoken_clock(due.astimezone())}, which has passed, so I haven't set it."
+            )
         cur = self.conn.execute(
             "INSERT INTO reminders(due, text, created) VALUES (?,?,?)",
             (due.astimezone(UTC).isoformat(timespec="seconds"), a.details["text"], now()),
@@ -381,7 +385,7 @@ class Skills:
         try:
             self._write(path, [*self._lines(path), line])
         except OSError:
-            return "I couldn't write to your notes folder, so I haven't saved that."
+            raise Failed("I couldn't write to your notes folder, so I haven't saved that.") from None
         undo = {"file": path.name, "old": line, "new": None}
         journal(
             self.conn, Action("organise.notes", target="replace", details=undo, summary="take that back out")
@@ -420,8 +424,8 @@ class Skills:
             undo, said = None, "Okay, taken back."
         try:
             self._write(path, lines)
-        except OSError:
-            return "I couldn't write to your notes folder, so nothing's changed."
+        except OSError:  # an undo stays in the journal, so "undo that" can be said again once it's fixed
+            raise Failed("I couldn't write to your notes folder, so nothing's changed.") from None
         if undo:
             journal(
                 self.conn, Action("organise.notes", target="replace", details=undo, summary="untick that")

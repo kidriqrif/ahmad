@@ -3,6 +3,7 @@ from datetime import datetime, timedelta
 import pytest
 
 from ahmad import skills
+from ahmad.core import store
 from ahmad.intents import normalise
 from ahmad.policy import Gate
 from ahmad.server import Server
@@ -87,7 +88,11 @@ async def test_reminder_lifecycle(settings, conn):
     past = skills.match(
         "remind me in 1 minute to stretch", datetime.now().astimezone() - timedelta(minutes=5)
     )
-    await gate.run(past)
+    assert "which has passed" in (await gate.run(past)).text  # never set for a time already gone
+    conn.execute(  # one that came due while nothing was listening
+        "INSERT INTO reminders(due, text, created) VALUES (?,?,?)",
+        (store.now(-timedelta(minutes=4)), "Reminder: stretch.", store.now()),
+    )
     await gate.run(skills.match("remind me in 1 hour to eat"))
     assert "2" in (await gate.run(skills.match("what reminders do i have"))).text
 

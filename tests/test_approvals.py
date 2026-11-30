@@ -1,7 +1,7 @@
 """Approvals, learning offers, rule commands and undo: the Level 3 path and how the owner answers it."""
 
 import sqlite3
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import pytest
 import yaml
@@ -179,6 +179,18 @@ async def test_inline_ask_then_yes_needs_the_key(ahmad, settings, conn):
     assert conn.execute("SELECT count(*) FROM reminders").fetchone()[0] == 0
     assert await say(ahmad, "Ahmad, yes", verified=True) == "Okay, I'll remind you to stretch in 5 minutes."
     assert conn.execute("SELECT count(*) FROM reminders").fetchone()[0] == 1
+
+
+async def test_a_reminder_approved_after_its_time_isnt_set(ahmad, conn):
+    set_state(conn, "autonomy_paused", "1")
+    await say(ahmad, "remind me in 5 minutes to stretch", verified=True)
+    [(n, raw)] = conn.execute("SELECT id, action FROM approvals").fetchall()
+    late = _load(raw)
+    late.details["due"] -= timedelta(hours=1)  # the owner answered after the time asked for
+    conn.execute("UPDATE approvals SET action=? WHERE id=?", (_dump(late), n))
+    assert "which has passed, so I haven't set it" in await say(ahmad, "yes", verified=True)
+    assert conn.execute("SELECT count(*) FROM reminders").fetchone()[0] == 0
+    assert decisions(conn, "self.reminder")[-1] == "failed"
 
 
 async def test_yes_while_halted_doesnt_ask_again(ahmad, conn):

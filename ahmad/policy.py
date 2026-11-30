@@ -240,9 +240,13 @@ def journal(conn: sqlite3.Connection, inverse: Action) -> None:
 Handler = Callable[[Action], Awaitable[str]]
 
 
+class Failed(Exception):
+    """A handler couldn't do it. Its message is said as is, and the action doesn't count as done."""
+
+
 @dataclass
 class Outcome:
-    status: str  # ran | needs_approval | halted | unavailable | gone
+    status: str  # ran | needs_approval | halted | unavailable | gone | failed
     text: str
     level: int | None = None
     approval: int | None = None  # the queued approval's id, when status is needs_approval
@@ -277,7 +281,11 @@ class Gate:
             n = cur.lastrowid
             audit(self.conn, actor, action.kind, "needs_approval", lvl, target=action.target, approval=n)
             return Outcome("needs_approval", self.ask(n), lvl, n)
-        text = await handler(action)
+        try:
+            text = await handler(action)
+        except Failed as e:
+            audit(self.conn, actor, action.kind, "failed", lvl, target=action.target)
+            return Outcome("failed", str(e), lvl)
         audit(self.conn, actor, action.kind, "ran", lvl, target=action.target)
         return Outcome("ran", text, lvl)
 
@@ -314,7 +322,11 @@ class Gate:
             audit(self.conn, "owner", action.kind, "unavailable", 3, approval=approval)
             return Outcome("unavailable", "I can't do that any more, so I've dropped it.", 3)
         self._close(approval, "approved")  # before running, so a second yes can never run it twice
-        text = await handler(action)
+        try:
+            text = await handler(action)
+        except Failed as e:  # the approval stays closed: asking again starts a fresh one
+            audit(self.conn, "owner", action.kind, "failed", 3, target=action.target, approval=approval)
+            return Outcome("failed", str(e), 3)
         audit(self.conn, "owner", action.kind, "approved", 3, target=action.target, approval=approval)
         return Outcome("ran", text, 3)
 
