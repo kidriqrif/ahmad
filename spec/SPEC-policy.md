@@ -60,7 +60,9 @@ is also the only thing that runs actions.
   newest live inverse through the gate, like any other action. Undoable so far: setting a reminder (the inverse
   cancels that one reminder, and says so if it has already gone off), and adding or ticking off a note or to-do.
 - **A handler that fails** (the notes folder can't be written, say) says why, is audited as failed, and counts as
-  not done: an undo that fails stays in the journal, so "undo that" can be said again once the cause is fixed.
+  not done. An undo that fails when it runs straight away stays in the journal, so "undo that" can be said again
+  once the cause is fixed. (An undo queued for approval, say while autonomy is paused, leaves the journal when it
+  is queued; if it then fails, it can't be retried.)
 - **Every decision is audited**, including refusals, expiries and rule changes.
 
 ## Success criteria (implemented and tested)

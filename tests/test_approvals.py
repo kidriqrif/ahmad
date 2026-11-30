@@ -202,6 +202,7 @@ async def test_a_reminder_approved_after_its_time_isnt_set(ahmad, conn):
     assert "which has passed, so I haven't set it" in await say(ahmad, "yes", verified=True)
     assert conn.execute("SELECT count(*) FROM reminders").fetchone()[0] == 0
     assert decisions(conn, "self.reminder")[-1] == "failed"
+    assert conn.execute("SELECT decision FROM approvals WHERE id=?", (n,)).fetchone()[0] == "failed"
 
 
 async def test_yes_while_halted_doesnt_ask_again(ahmad, conn):

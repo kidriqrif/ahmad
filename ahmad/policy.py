@@ -324,7 +324,8 @@ class Gate:
         self._close(approval, "approved")  # before running, so a second yes can never run it twice
         try:
             text = await handler(action)
-        except Failed as e:  # the approval stays closed: asking again starts a fresh one
+        except Failed as e:  # closed as failed, so it never counts toward a learning offer
+            self._close(approval, "failed")
             audit(self.conn, "owner", action.kind, "failed", 3, target=action.target, approval=approval)
             return Outcome("failed", str(e), 3)
         audit(self.conn, "owner", action.kind, "approved", 3, target=action.target, approval=approval)
