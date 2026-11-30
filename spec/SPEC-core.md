@@ -24,6 +24,8 @@ one halt switch. Nothing here talks to a brain, a mic or the network.
   clears it.
 - **Reminders.** A table of due time (UTC), text, and delivered or cancelled times.
 - **Approvals and undo** (schema v2). Tables for queued Level 3 actions and for undo entries; see `SPEC-policy.md`.
+- **Recap, on demand.** "What did you do today" counts today's audit rows in code (questions, searches, reminders
+  set and said, requests turned down for an unverified speaker) and the approvals waiting. No brain sees the log.
 - **`ahmad hear "<transcript>"`.** A developer harness. It feeds one transcript through the same path the socket
   uses and prints what Ahmad would say. It is for tests and PR evidence, not a text interface for the owner.
 
@@ -42,4 +44,4 @@ one halt switch. Nothing here talks to a brain, a mic or the network.
 - Never: write secrets to the DB or the audit log; give the audit table an update path.
 
 ## Out of scope (deferred)
-- Evening recap built from the audit log: Phase 4.
+- The recap at a set evening time, unprompted: Phase 4.

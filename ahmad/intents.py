@@ -33,6 +33,7 @@ COMMANDS: dict[str, tuple[bool, list[str]]] = {
             "any approvals",
         ],
     ),
+    "recap": (False, ["what did you do today", "what have you done today", "recap", "give me a recap"]),
     # undo doesn't loosen: the inverse action goes through the gate like anything else
     "undo": (False, ["undo that", "undo", "cancel that", "take that back"]),
 }

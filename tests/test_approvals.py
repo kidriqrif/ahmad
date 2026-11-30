@@ -381,3 +381,19 @@ def test_v1_database_migrates_with_its_rows(tmp_path):
     assert c.execute("SELECT count(*) FROM approvals").fetchone()[0] == 0
     assert c.execute("SELECT count(*) FROM undo").fetchone()[0] == 0
     c.close()
+
+
+# --- recap --------------------------------------------------------------------------------------------
+
+
+async def test_recap_counts_today_from_the_audit_log(ahmad, brains):
+    assert await say(ahmad, "what did you do today") == "Nothing much today so far."
+    await say(ahmad, "what's the capital of France", verified=True)
+    await say(ahmad, "remind me in 5 minutes to stretch", verified=True)
+    await say(ahmad, "you can do things on your own again")  # unverified: turned down
+    await ahmad.gate.run(queue())
+    assert await say(ahmad, "give me a recap") == (
+        "Today I've handled one question and one reminder set. "
+        "I turned down one request because I wasn't sure it was you. One thing is waiting for your okay."
+    )
+    assert brains["nim"].calls == 1  # the recap itself never goes to a brain

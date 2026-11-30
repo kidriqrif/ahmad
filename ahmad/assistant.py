@@ -9,7 +9,7 @@ import asyncio
 import sqlite3
 from collections import deque
 from collections.abc import AsyncIterator
-from datetime import datetime
+from datetime import UTC, datetime
 
 from ahmad import intents, policy, skills
 from ahmad.brains import CHAINS, BrainError, Claude, Local, Nim, footer, is_private, route
@@ -236,6 +236,43 @@ class Assistant:
         )
         return f"{head} Money, new contacts, deleting things and system changes always need your okay."
 
+    def _recap(self) -> str:
+        """Today so far, from the audit log. Counted here, never by a brain: the log stays on the laptop."""
+        midnight = datetime.now().astimezone().replace(hour=0, minute=0, second=0, microsecond=0)
+        since = midnight.astimezone(UTC).isoformat(timespec="seconds")
+        counts = dict(
+            self.conn.execute(
+                "SELECT kind || ' ' || decision, count(*) FROM audit WHERE ts >= ? GROUP BY 1", (since,)
+            ).fetchall()
+        )
+
+        def n(*keys: str) -> int:
+            return sum(counts.get(k, 0) for k in keys)
+
+        def things(count: int, one: str, many: str) -> str:
+            return f"{'one' if count == 1 else count} {one if count == 1 else many}"
+
+        did = [
+            things(c, *words)
+            for c, words in [
+                (n("brain.route routed"), ("question", "questions")),
+                (n("read.web ran", "read.web approved"), ("search", "searches")),
+                (n("self.reminder ran", "self.reminder approved"), ("reminder set", "reminders set")),
+                (n("message.owner delivered"), ("reminder said", "reminders said")),
+            ]
+            if c
+        ]
+        parts = ["Today I've handled " + _and(did) + "." if did else "Nothing much today so far."]
+        if refused := n("command.resume refused_unverified", "command.resume_autonomy refused_unverified",
+                        "approval.reply refused_unverified", "offer.reply refused_unverified",
+                        "policy.rule refused_unverified"):  # fmt: skip
+            parts.append(
+                f"I turned down {things(refused, 'request', 'requests')} because I wasn't sure it was you."
+            )
+        if waiting := len(self.gate.waiting()):
+            parts.append(f"{things(waiting, 'thing is', 'things are')} waiting for your okay.".capitalize())
+        return " ".join(parts)
+
     async def _command(self, cmd: intents.Command, verified: bool) -> str:
         if cmd.loosens and not verified:
             audit(self.conn, "owner", f"command.{cmd.name}", "refused_unverified")
@@ -270,6 +307,8 @@ class Assistant:
                     else f"{len(waiting)} things are waiting. First one."
                 )
                 return f"{head} {self.gate.ask(waiting[0])}"
+            case "recap":
+                return self._recap()
             case "undo":
                 out = await self.gate.undo()
                 if out.status == "needs_approval":

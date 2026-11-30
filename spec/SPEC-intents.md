@@ -33,6 +33,7 @@ answers in plain English.
 | status | are you there, status, are you stopped | no |
 | read rules | what are my rules, what are your rules, read me my rules | no |
 | what's waiting | what's waiting (for me), is anything waiting (for me), any approvals | no |
+| recap | what did you do today, what have you done today, recap, give me a recap | no |
 | undo | undo that, undo, cancel that, take that back | no (the inverse goes through the gate) |
 | always ask about X | always ask me about/before X, always check with me about/before X | no |
 | just do X | (you can) just do/handle X (yourself), stop asking me about/before X, you can do/handle X yourself | yes |
