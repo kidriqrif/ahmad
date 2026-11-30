@@ -37,6 +37,7 @@ one halt switch. Nothing here talks to a brain, a mic or the network.
 4. With halt set, a running request stuck in a hanging brain is cancelled within 100 ms. The flag is still set after
    reopening the store.
 5. `ahmad doctor` has a `store` check: the DB opens, it is at the current schema version, and it is mode 600.
+   A `notes` check says whether core can write to `notes/` in the work folder.
 
 ## Boundaries
 - Always: UTC timestamps in storage; one DB helper; secrets as `SecretStr`.

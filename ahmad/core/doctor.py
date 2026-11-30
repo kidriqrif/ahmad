@@ -77,6 +77,12 @@ def _ipc() -> Check:
     return Check("ipc", ok, str(IPC_DIR), "" if ok else f"{ROOT_SETUP} user")
 
 
+def _notes() -> Check:
+    d = Settings().ahmad_work / "notes"
+    ok = d.is_dir() and os.access(d, os.W_OK | os.X_OK)  # notes are written as a temp file, then renamed in
+    return Check("notes", ok, str(d), "" if ok else f"{ROOT_SETUP} user")
+
+
 def _store() -> Check:
     from ahmad.core.store import VERSION, open_store
 
@@ -152,6 +158,7 @@ CHECKS: list[Callable[[], Check]] = [
     _local_model,
     _searxng,
     _ipc,
+    _notes,
 ]
 
 

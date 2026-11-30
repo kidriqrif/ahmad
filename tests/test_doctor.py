@@ -45,6 +45,18 @@ def test_ipc_dir_needs_write_and_search(tmp_path, monkeypatch):
         d.chmod(0o700)
 
 
+def test_notes_dir_must_be_writable(tmp_path, monkeypatch):
+    monkeypatch.setenv("AHMAD_WORK", str(tmp_path))
+    assert doctor._notes().ok is False  # missing
+    (tmp_path / "notes").mkdir(mode=0o500)
+    try:
+        assert doctor._notes().ok is False
+        (tmp_path / "notes").chmod(0o700)
+        assert doctor._notes().ok is True
+    finally:
+        (tmp_path / "notes").chmod(0o700)
+
+
 def _fake_get(status):
     def get(url, **kw):
         return httpx.Response(status, request=httpx.Request("GET", url))
