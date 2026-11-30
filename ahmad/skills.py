@@ -318,8 +318,9 @@ class Skills:
                 f"That was for {_spoken_clock(due.astimezone())}, which has passed, so I haven't set it."
             )
         said = a.details["confirm"]
-        if datetime.now(UTC) - a.details.get("made", due) > timedelta(minutes=1):  # approved a while later
-            said = f"Okay, it's set for {_spoken_clock(due.astimezone())}."  # "in 5 minutes" would be wrong now
+        # approved a while after it was asked for: "in 5 minutes" would be wrong now
+        if datetime.now(UTC) - a.details.get("made", due) > timedelta(minutes=1):
+            said = f"Okay, it's set for {_spoken_clock(due.astimezone())}."
         cur = self.conn.execute(
             "INSERT INTO reminders(due, text, created) VALUES (?,?,?)",
             (due.astimezone(UTC).isoformat(timespec="seconds"), a.details["text"], now()),
