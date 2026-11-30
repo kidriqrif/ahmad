@@ -336,8 +336,9 @@ class Gate:
 
     def offer_due(self, kind: str) -> bool:
         """True once the owner has said yes LEARN_AFTER times to a kind they could hand over.
-        Only default asks count: not ones the owner's own rule asked for, a pause, or untrusted text."""
-        if is_floored(kind):
+        Only default asks count: not ones the owner's own rule asked for, a pause, or untrusted text. And
+        only kinds that are Level 3 at base: a Level 1 kind that a model raised has no rule to lower."""
+        if is_floored(kind) or (_match(BASE, kind) or 3) < 3:
             return False
         n = self.conn.execute(
             "SELECT count(*) FROM approvals WHERE kind=? AND decision='approved' AND reason='default'"

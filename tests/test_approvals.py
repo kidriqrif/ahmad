@@ -148,6 +148,12 @@ async def test_learning_offer_after_three_default_approvals(gate):
     assert not gate.offer_due("message.contact")  # counting starts again
 
 
+async def test_a_kind_only_a_model_raised_is_never_offered(gate):
+    for _ in range(LEARN_AFTER):
+        await gate.approve((await gate.run(Action("read.web"), suggested=3)).approval)
+    assert not gate.offer_due("read.web")
+
+
 async def test_floored_kinds_are_never_offered(gate):
     for _ in range(LEARN_AFTER + 1):
         await gate.approve((await gate.run(Action("money.pay"))).approval)
