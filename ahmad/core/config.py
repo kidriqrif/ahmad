@@ -1,4 +1,5 @@
-"""Settings, read from the process environment and from ~/.ahmad/ahmad.env. The environment wins."""
+"""Settings, read from the process environment and from ahmad.env in the profile's .ahmad folder. The
+environment wins."""
 
 from __future__ import annotations
 

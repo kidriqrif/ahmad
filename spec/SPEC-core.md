@@ -8,14 +8,14 @@ Give every later module one place for config, one append-only record of what Ahm
 one halt switch. Nothing here talks to a brain, a mic or the network.
 
 ## Behaviour
-- **Paths.** `AHMAD_HOME` (default `~/.ahmad`) holds `ahmad.env`, `ahmad.db` and `autonomy.yaml`.
-  `AHMAD_WORK` (default `/srv/ahmad-work`) is the work folder. Tests point both at temp dirs.
-- **Config.** pydantic-settings reads the process environment, which systemd fills from `ahmad.env`. Commands run
-  outside the service, such as `ahmad doctor`, also read `~/.ahmad/ahmad.env` directly; the environment wins.
-  Keys are `SecretStr` and never appear in `repr`, logs or the audit log.
-- **Store.** One SQLite file in WAL mode, opened through one helper. The helper creates it as mode 600, and does the
-  same for its `-wal` and `-shm` files. The schema version lives in `PRAGMA user_version`, and migrations run in
-  order at open, inside a transaction. Stdlib `sqlite3` only.
+- **Paths.** `AHMAD_HOME` (default `%USERPROFILE%\.ahmad`) holds `ahmad.env`, `ahmad.db` and `autonomy.yaml`.
+  `AHMAD_WORK` (default `%ProgramData%\Ahmad\work`) is the work folder. Tests point both at temp dirs.
+- **Config.** pydantic-settings reads the process environment and `.ahmad\ahmad.env` in the account's profile; the
+  environment wins. The file may start with a byte order mark. Keys are `SecretStr` and never appear in `repr`,
+  logs or the audit log.
+- **Store.** One SQLite file in WAL mode, opened through one helper. The helper keeps it, and its `-wal` and `-shm`
+  files, private: only its account, SYSTEM and Administrators have access. The schema version lives in
+  `PRAGMA user_version`, and migrations run in order at open, inside a transaction. Stdlib `sqlite3` only.
 - **Audit log.** The `audit` table records time (UTC), actor (`owner`, `core`, `claude`, `nim`, `local`,
   `ahmadctl`), action kind, level, decision and JSON detail. SQLite triggers abort any `UPDATE` or `DELETE` on it.
   That guards against bugs, not against someone with the `ahmad` user's shell; Claude has no tools in Phase 1.
@@ -26,7 +26,7 @@ one halt switch. Nothing here talks to a brain, a mic or the network.
 - **Approvals and undo** (schema v2). Tables for queued Level 3 actions and for undo entries; see `SPEC-policy.md`.
 - **Recap, on demand.** "What did you do today" counts today's audit rows in code (questions, searches, reminders
   set and said, requests turned down for an unverified speaker) and the approvals waiting. No brain sees the log.
-- **`ahmad hear "<transcript>"`.** A developer harness. It feeds one transcript through the same path the socket
+- **`ahmad hear "<transcript>"`.** A developer harness. It feeds one transcript through the same path a frontend
   uses and prints what Ahmad would say. It is for tests and PR evidence, not a text interface for the owner.
 
 ## Success criteria (all tested)
@@ -36,8 +36,9 @@ one halt switch. Nothing here talks to a brain, a mic or the network.
    nothing.
 4. With halt set, a running request stuck in a hanging brain is cancelled within 100 ms. The flag is still set after
    reopening the store.
-5. `ahmad doctor` has a `store` check: the DB opens, it is at the current schema version, and it is mode 600.
-   A `notes` check says whether core can write to `notes/` in the work folder.
+5. `ahmad doctor` has a `store` check: the DB opens, it is at the current schema version, and it is private.
+   A `notes` check says whether core can write to `notes/` in the work folder, and an `owner` check whether
+   `AHMAD_OWNER` is a user on this PC.
 
 ## Boundaries
 - Always: UTC timestamps in storage; one DB helper; secrets as `SecretStr`.

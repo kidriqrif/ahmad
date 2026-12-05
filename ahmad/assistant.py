@@ -1,6 +1,6 @@
 """One transcript in, spoken lines out: kill switch, commands, skills, then the brains.
 
-Used by `ahmad run` (over the socket) and by the `ahmad hear` test harness.
+Used by `ahmad run` (over the pipe) and by the `ahmad hear` test harness.
 """
 
 from __future__ import annotations

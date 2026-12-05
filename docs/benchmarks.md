@@ -1,7 +1,8 @@
 # Benchmarks (Phase 1)
 
 Measured on 2026-11-30 on the laptop: i7-1165G7, 4 cores, 16 GB RAM, CPU only. Scripts ran from the dev venv.
-The numbers pick the defaults below. Rerun them after a model or hardware change.
+The numbers pick the defaults below. **They were taken before the move to Windows**, so use them to compare models,
+not as the speed to expect now. Rerun them after a model, system or hardware change.
 
 ## Speech to text (faster-whisper, int8, beam 1)
 32 clips: 8 typical requests spoken by 4 Kokoro voices (American, British and Indian-English male, American female),
@@ -15,7 +16,7 @@ floor, not a promise.
 | `small.en` | 1.2 s | 1.30 s | 1.40 s | 1.6% | 0.8% |
 
 `base.en` is three times faster for about the same accuracy, so it stays the default. Set `AHMAD_STT_MODEL=small.en` in
-`~/.config/ahmad/voice.env` if it mishears you in practice.
+`%LOCALAPPDATA%\Ahmad\voice.env` if it mishears you in practice.
 
 **Names hint.** With 24 more clips of names ("use Claude for this", "Ahmad, what time is it", "use NIM"), `base.en`
 with no prompt heard "use cloth", "Use NIMM" and "Amad". Passing `"Ahmad, Claude, NIM, Singapore."` as Whisper's
@@ -50,11 +51,14 @@ Malay or Singlish words. The local model only answers private questions and NIM/
 than depth here. Tool-calling reliability isn't tested yet, because nothing in Phase 1 gives the local model tools.
 
 ## End to end
-- **Typed request to the deployed core:** time 0.13 s; NIM chat 0.8 to 1.8 s; web search 1.8 to 2.9 s; weather 0.8 to
-  2.4 s; Claude 2.5 to 3.6 s, with "On it." spoken first.
-- **Spoken "what time is it", WAV in and out:** STT 0.40 s, first audio 0.99 s after the endpointer fires.
+On Windows (2026-12-06, same laptop, core run from the dev venv as the same user):
+- **Spoken "what time is it", WAV in and out:** STT 0.52 s, first audio 1.55 s after the endpointer fires.
+
+Before the move to Windows, against the deployed core:
+- **Typed request:** time 0.13 s; NIM chat 0.8 to 1.8 s; web search 1.8 to 2.9 s; weather 0.8 to 2.4 s; Claude 2.5
+  to 3.6 s, with "On it." spoken first.
 - **Endpointing** waits for 0.8 s of silence before it decides you've finished, checking every 0.2 s, so add 0.8 to
-  1.0 s to the figures above for what you actually wait after you stop talking. That wait is the biggest single
+  1.0 s to the spoken figures for what you actually wait after you stop talking. That wait is the biggest single
   delay. A shorter one cuts people off when they pause mid-sentence, and Kokoro's clean speech can't show where that
   starts, so it stays at 0.8 s until the owner has tried it with a real voice. To try a shorter one, set
-  `AHMAD_END_SILENCE=0.6` in `~/.config/ahmad/voice.env` and restart `ahmad-voice`.
+  `AHMAD_END_SILENCE=0.6` in `%LOCALAPPDATA%\Ahmad\voice.env` and run `ops\install-voice.ps1 -Start`.

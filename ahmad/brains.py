@@ -149,7 +149,7 @@ class Claude:
         return [exe]
 
     def command(self, system: str) -> list[str]:
-        # --tools "": no shell, no file reads (so nothing under ~/.ahmad). Not --bare: it logs out.
+        # --tools "": no shell, no file reads (so nothing under .ahmad). Not --bare: it logs out.
         return [
             *self.launcher(),
             "-p",

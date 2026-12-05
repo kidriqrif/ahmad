@@ -30,7 +30,7 @@ is also the only thing that runs actions.
 | `file.write_outside_work` | 2 | Backup first, always |
 | `message.contact` (anything not routine) | 3 | |
 | `call.*`, `text.*` to anyone but the owner | 3 | |
-| `contact.new`, `money.*`, `delete.irreversible`, `system.*` | 3, floored | `system.*` covers sudo, system changes and new services |
+| `contact.new`, `money.*`, `delete.irreversible`, `system.*` | 3, floored | `system.*` covers administrator actions, system changes and new services |
 | `skill.install`, `share.personal_data`, `post.public` | 3, floored | |
 | anything else | 3 | |
 
@@ -54,8 +54,8 @@ is also the only thing that runs actions.
   stop asking. Nothing changes unless the owner says yes, and counting starts again after any answer. Floored kinds,
   kinds the owner's own rule says to ask about, and approvals caused by a pause or untrusted text never count.
   Accepting sets the kind to Level 1 if its base level is 1, otherwise Level 2 (do it, then say so).
-- **Rules by voice.** Rule commands (see `SPEC-intents.md`) rewrite `autonomy.yaml` atomically, keeping its file
-  mode. A malformed file is never overwritten.
+- **Rules by voice.** Rule commands (see `SPEC-intents.md`) rewrite `autonomy.yaml` atomically. A malformed file is
+  never overwritten.
 - **Undo journal.** An action that can be reversed stores its inverse action for 24 hours. "Undo that" sends the
   newest live inverse through the gate, like any other action. Undoable so far: setting a reminder (the inverse
   cancels that one reminder, and says so if it has already gone off), and adding or ticking off a note or to-do.

@@ -5,28 +5,33 @@ and Piper have American, British and Indian-English male voices, and none sound 
 up, pick the closest from the samples below.
 
 ## Listen and pick
-Samples are on this laptop in `~/ahmad-voice-samples/` (not in the repo). Every one says the same three lines,
-and Whisper `small.en` transcribed every one word for word, so they're all clear enough. It's down to taste.
+Samples are on this laptop in `%USERPROFILE%\ahmad-voice-samples\` (not in the repo). Every one says: "It's seven
+thirty in the evening. It's twenty six degrees and drizzling in Singapore. Okay, I've stopped everything." They are
+WAV files, so double-click to play them.
 
 | Voice | Accent | Notes |
 |---|---|---|
-| `am_michael` | American | Current default. Warm, a little slow (9.3 s for the test lines) |
-| `am_adam`, `am_echo`, `am_eric`, `am_liam`, `am_onyx`, `am_puck`, `am_fenrir`, `am_santa` | American | `am_eric` is the quickest (6.8 s) |
+| `am_michael` | American | Current default (7.2 s for the test lines) |
+| `am_adam`, `am_echo`, `am_eric`, `am_liam`, `am_onyx`, `am_puck`, `am_fenrir`, `am_santa` | American | `am_fenrir` is the quickest (5.8 s), `am_onyx` the slowest (8.4 s) |
 | `bm_daniel`, `bm_fable`, `bm_george`, `bm_lewis` | British | |
 | `hm_omega`, `hm_psi` | Indian English | Closest to a Southeast Asian accent, but not Malay |
 | `hm_omega+am_michael` | blend, 50/50 | Softens the Indian accent |
-| `hm_omega:0.6+am_onyx:0.4` | blend | Deeper |
+| `hm_omega:0.6+am_onyx:0.4` | blend | Deeper. Sample file: `hm_omega06_plus_am_onyx04.wav` |
 | `hm_psi+bm_george` | blend, 50/50 | |
 
-Kokoro can blend any voices: `name:weight+name:weight` (equal weights if you leave them out).
+Kokoro can blend any voices: `name:weight+name:weight` (equal weights if you leave them out). In the sample file
+names, `+` is written `_plus_`.
 
 ## Switch
+Set the voice in `%LOCALAPPDATA%\Ahmad\voice.env`, then restart the frontend from the repository:
+```powershell
+# in voice.env:  AHMAD_VOICE=hm_omega+am_michael
+powershell -NoProfile -ExecutionPolicy RemoteSigned -File ops\install-voice.ps1 -Start
 ```
-echo 'AHMAD_VOICE=hm_omega+am_michael' >> ~/.config/ahmad/voice.env
-systemctl --user restart ahmad-voice
+To make a sample of another voice or blend without using the speaker:
+```powershell
+& "$env:LOCALAPPDATA\Ahmad\venv\Scripts\ahmad-voice.exe" say "Hello there" -o "$env:TEMP\hello.wav" --voice bm_george
 ```
-To try one without the speaker: `~/.local/share/ahmad/venv/bin/ahmad-voice say "Hello there" -o /tmp/x.wav --voice bm_george`.
-
 ## Better options later
 - A Malaysian-English voice cloned from consented recordings (XTTS or F5-TTS). These need a GPU to hit the
   latency target, so it's a Phase 2+ question.

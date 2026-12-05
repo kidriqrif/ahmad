@@ -98,7 +98,7 @@ async def test_non_owner_is_refused(settings, conn, brains):
         w.close()
 
 
-async def test_kill_switch_over_the_socket_cancels_hung_work(settings, conn):
+async def test_kill_switch_over_the_pipe_cancels_hung_work(settings, conn):
     hanging = {k: FakeBrain(hang=True) for k in ("claude", "nim", "local")}
     srv = Server(settings, conn, Assistant(settings, conn, hanging), owner_sid=ME)
     async with await srv.start():

@@ -37,7 +37,7 @@ class FakeBrain:
 @pytest.fixture
 def settings(tmp_path):
     return Settings(
-        _env_file=None,  # never read the real ~/.ahmad/ahmad.env
+        _env_file=None,  # never read the real ahmad.env
         ahmad_home=tmp_path / "home",
         ahmad_pipe=rf"\\.\pipe\ahmad-test-{uuid.uuid4().hex}",
         ahmad_work=tmp_path,

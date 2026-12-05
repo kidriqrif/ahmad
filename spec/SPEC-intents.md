@@ -12,7 +12,7 @@ answers in plain English.
   time such as 7:30), and drop a leading "Ahmad"/"Ahmed" and any greeting before it ("hey", "okay").
 - **Kill switch.** It matches whole words anywhere in the utterance, so "Ahmad, stop everything" and "can you stop
   everything you're doing" both halt, but "stop allowing that" doesn't. It runs first, with no brain, model or
-  network call, and sets core's halt state. The socket server handles it inline, so it is never queued behind a
+  network call, and sets core's halt state. Core handles it inline, so it is never queued behind a
   brain call. A false match only stops Ahmad, which is the safe direction. The owner says "carry on" to resume.
 - **Other commands** must match the whole normalised utterance, after dropping "please", "can you" and "could you".
   Anything else passes through unchanged to skills and the brains.
