@@ -2,7 +2,9 @@
 dot-source the scripts and call single functions; no setup step is ever run."""
 
 import os
+import shutil
 import subprocess
+import zipfile
 from pathlib import Path
 
 import pytest
@@ -15,8 +17,10 @@ POWERSHELL = SYSTEM32 / "WindowsPowerShell" / "v1.0" / "powershell.exe"
 
 def powershell(*args: str, env: dict | None = None) -> subprocess.CompletedProcess:
     cmd = [str(POWERSHELL), "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "RemoteSigned", *args]
+    # pytest may itself run under PowerShell 7, whose module path Windows PowerShell cannot use
+    base = {k: v for k, v in os.environ.items() if k.upper() != "PSMODULEPATH"}
     return subprocess.run(  # noqa: S603
-        cmd, capture_output=True, text=True, errors="replace", timeout=120, env={**os.environ, **(env or {})}
+        cmd, capture_output=True, text=True, errors="replace", timeout=300, env={**base, **(env or {})}
     )
 
 
@@ -117,3 +121,53 @@ def test_a_voice_file_with_the_wrong_hash_is_never_left_behind(tmp_path):
     )
     assert r.returncode != 0 and "pinned hash" in r.stderr
     assert list(tmp_path.iterdir()) == []
+
+
+def test_a_release_is_built_and_only_a_good_one_goes_live(tmp_path):
+    """The real ahmad-release.ps1, fed the way deploy feeds it, with ahmad's folders redirected to a
+    temporary directory and the execution policy a new account starts with."""
+    repo = OPS.parent
+    git, uv = shutil.which("git"), shutil.which("uv")
+    sha = subprocess.run(  # noqa: S603
+        [git, "-C", str(repo), "rev-parse", "HEAD"], capture_output=True, text=True, check=True
+    ).stdout.strip()
+    home, data, programs = tmp_path / "home", tmp_path / "data", tmp_path / "programs"
+    inbox, links = data / "Ahmad" / "work" / "inbox", programs / "WinGet" / "Links"
+    for folder in (home, inbox, links):
+        folder.mkdir(parents=True)
+    shutil.copy(uv, links / "uv.exe")
+    archive = inbox / f"{sha}.zip"
+    subprocess.run(  # noqa: S603
+        [git, "-C", str(repo), "archive", "--format=zip", "-o", str(archive), sha], check=True
+    )
+    broken = "0" * 40
+    with zipfile.ZipFile(inbox / f"{broken}.zip", "w") as z:
+        z.writestr("notes.txt", "no project here")
+
+    def deploy(commit: str) -> subprocess.CompletedProcess:
+        return with_setup(
+            f"$env:USERPROFILE='{home}'; $env:ProgramData='{data}'; "
+            "$env:AHMAD_ENV_FILE=$null; $env:UV_PROJECT_ENVIRONMENT=$null; $env:VIRTUAL_ENV=$null; "
+            f"$builder = [IO.File]::ReadAllText('{OPS / 'ahmad-release.ps1'}'); "
+            # Windows resets ProgramFiles in every new process, so the fed script has to redirect it
+            f"$script = '$env:ProgramFiles=''{programs}''' + [char]10 + "
+            f"(Get-ReleaseScript $builder '{commit}' 'o''wner'); "
+            "$env:PSExecutionPolicyPreference='Restricted'; "
+            "exit (Invoke-Fed -Program $PowerShellExe -Arguments (Get-FedShellArgument) "
+            "-InputBytes ([Text.Encoding]::UTF8.GetBytes($script)))"
+        )
+
+    def live() -> str:
+        return Path(os.readlink(home / "app")).name
+
+    for _ in range(2):  # the second run finds the release already built
+        r = deploy(sha)
+        assert r.returncode == 0, r.stdout + r.stderr
+        assert live() == sha[:12]
+    assert (home / "app" / ".venv" / "Scripts" / "python.exe").is_file()
+    assert (home / ".ahmad" / "ahmad.env").read_bytes().split() == [b"AHMAD_OWNER=o'wner"]
+    assert (data / "Ahmad" / "work" / "notes").is_dir()
+
+    r = deploy(broken)
+    assert r.returncode != 0 and "previous release is still live" in r.stderr
+    assert live() == sha[:12]

@@ -368,6 +368,12 @@ volumes:
     throw 'searxng did not come up'
 }
 
+function Get-ReleaseScript([string]$Builder, [string]$Sha, [string]$Owner) {
+    # The builder and its arguments as one script, for a shell that reads it from stdin.
+    $quoted = $Owner -replace "'", "''"
+    "& {`n$Builder`n} -Sha '$Sha' -Owner '$quoted'"
+}
+
 function Publish-Release {
     # Takes the committed HEAD, hands it to ahmad through the shared folder, and has ahmad build it.
     if (-not (Test-Path -LiteralPath $WorkDir)) { throw 'run the user step first (elevated)' }
@@ -381,8 +387,7 @@ function Publish-Release {
     $archive = Join-Path $inbox "$sha.zip"
     Invoke-Tool 'git' @('-C', $repo, 'archive', '--format=zip', '-o', $archive, $sha)
     try {
-        $owner = $env:USERNAME -replace "'", "''"
-        $script = "& {`n$builder`n} -Sha '$sha' -Owner '$owner'"
+        $script = Get-ReleaseScript $builder $sha $env:USERNAME
         $code = Invoke-Fed -Program $PowerShellExe -Arguments (Get-FedShellArgument) -InputBytes ([Text.Encoding]::UTF8.GetBytes($script)) -Password (Read-AhmadPassword)
         if ($code -ne 0) { throw 'deploy failed; the previous release is still live' }
     }
