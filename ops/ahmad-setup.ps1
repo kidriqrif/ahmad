@@ -47,7 +47,7 @@ $Administrators = 'S-1-5-32-544'
 $LocalSystem = 'S-1-5-18'
 $UsersGroup = 'S-1-5-32-545'
 
-function Write-Step([string]$Message) { [Console]::WriteLine("[ahmad] $Message") }
+function Write-Step([string]$Message) { Write-Information "[ahmad] $Message" -InformationAction Continue }
 
 function Invoke-Tool([string]$Program, [string[]]$Arguments) {
     # PowerShell carries on after a program fails unless told otherwise.

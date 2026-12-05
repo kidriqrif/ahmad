@@ -25,7 +25,7 @@ $VoiceFiles = @{
     'voices-v1.0.bin'       = 'bca610b8308e8d99f32e6fe4197e7ec01679264efed0cac9140fe9c29f1fbf7d'
 }
 
-function Write-Step([string]$Message) { [Console]::WriteLine("[ahmad-voice] $Message") }
+function Write-Step([string]$Message) { Write-Information "[ahmad-voice] $Message" -InformationAction Continue }
 
 function Invoke-Tool([string]$Program, [string[]]$Arguments) {
     & $Program @Arguments
