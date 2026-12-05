@@ -1,0 +1,122 @@
+<#
+.SYNOPSIS
+Installs or updates the voice frontend for the current user: its own venv, the Kokoro voice files, the
+speech-to-text model and a shortcut that starts it at sign-in. Runs as you, never elevated. Run it again
+after pulling to update.
+
+.PARAMETER Start
+Also start (or restart) it now.
+
+.PARAMETER NoAutostart
+Do not add the sign-in shortcut.
+
+Keep this file ASCII: Windows PowerShell reads a script without a byte order mark as ANSI.
+#>
+[CmdletBinding()]
+param([switch]$Start, [switch]$NoAutostart)
+
+Set-StrictMode -Version 2
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'  # the download progress bar makes Windows PowerShell crawl
+
+$Kokoro = 'https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0'
+$VoiceFiles = @{
+    'kokoro-v1.0.int8.onnx' = '6e742170d309016e5891a994e1ce1559c702a2ccd0075e67ef7157974f6406cb'
+    'voices-v1.0.bin'       = 'bca610b8308e8d99f32e6fe4197e7ec01679264efed0cac9140fe9c29f1fbf7d'
+}
+
+function Write-Step([string]$Message) { [Console]::WriteLine("[ahmad-voice] $Message") }
+
+function Invoke-Tool([string]$Program, [string[]]$Arguments) {
+    & $Program @Arguments
+    if ($LASTEXITCODE -ne 0) { throw "$Program failed with exit code $LASTEXITCODE" }
+}
+
+function Exit-Voice([string]$Venv) {
+    # Stops a running frontend from this venv, so its files can be replaced. True if there was one.
+    $running = @(Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($Venv, [StringComparison]::OrdinalIgnoreCase) })
+    foreach ($p in $running) { Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue }
+    if ($running.Count) { Start-Sleep -Seconds 1 }
+    return [bool]$running.Count
+}
+
+function Get-VoiceFile([string]$Folder, [string]$Name, [string]$Sha256) {
+    # A file is only ever left in place if it matches the pinned hash.
+    $path = Join-Path $Folder $Name
+    if ((Test-Path -LiteralPath $path) -and (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -eq $Sha256) { return }
+    Write-Step "downloading $Name"
+    $part = "$path.part"
+    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+    Invoke-WebRequest -UseBasicParsing -Uri "$Kokoro/$Name" -OutFile $part
+    if ((Get-FileHash -LiteralPath $part -Algorithm SHA256).Hash -ne $Sha256) {
+        Remove-Item -LiteralPath $part
+        throw "$Name does not match its pinned hash"
+    }
+    Move-Item -LiteralPath $part -Destination $path -Force
+}
+
+function Install-Shortcut([string]$Program, [string]$Folder) {
+    $link = Join-Path ([Environment]::GetFolderPath('Startup')) 'Ahmad voice.lnk'
+    $shortcut = (New-Object -ComObject WScript.Shell).CreateShortcut($link)
+    $shortcut.TargetPath = $Program
+    $shortcut.Arguments = 'run'
+    $shortcut.WorkingDirectory = $Folder
+    $shortcut.Save()
+    Write-Step "starts at sign-in: $link"
+}
+
+function Install-Voice([string]$Repo, [string]$App, [bool]$Autostart, [bool]$StartNow) {
+    $venv = Join-Path $App 'venv'
+    $voice = Join-Path $App 'voice'
+    New-Item -ItemType Directory -Force -Path $voice | Out-Null
+    $wasRunning = Exit-Voice $venv
+
+    # A separate, non-editable venv: a plain `uv sync` in the repo drops the voice extra, and the running
+    # program should not change under you while you edit. The version rarely changes, so force the rebuild.
+    Write-Step "venv: $venv"
+    $before = $env:UV_PROJECT_ENVIRONMENT
+    Push-Location -LiteralPath $Repo
+    try {
+        $env:UV_PROJECT_ENVIRONMENT = $venv
+        Invoke-Tool 'uv' @('sync', '--locked', '--python', '3.12', '--no-dev', '--no-editable', '--extra', 'voice', '--reinstall-package', 'ahmad', '--quiet')
+    }
+    finally {
+        $env:UV_PROJECT_ENVIRONMENT = $before
+        Pop-Location
+    }
+
+    foreach ($name in $VoiceFiles.Keys) { Get-VoiceFile $voice $name $VoiceFiles[$name] }
+
+    Write-Step 'speech-to-text model'
+    Invoke-Tool (Join-Path $venv 'Scripts\python.exe') @('-c', "from faster_whisper import WhisperModel as W; W('base.en', compute_type='int8')")
+
+    $settings = Join-Path $App 'voice.env'
+    if (-not (Test-Path -LiteralPath $settings)) {
+        @(
+            '# ahmad-voice settings; run ops\install-voice.ps1 -Start again after editing'
+            '#AHMAD_VOICE=am_michael'
+            '#AHMAD_STT_MODEL=base.en'
+            '#AHMAD_TTS_MODEL=kokoro-v1.0.int8.onnx'
+            '#AHMAD_HOTKEY=win+alt+a'
+            '# seconds of quiet before Ahmad decides you have finished; lower is snappier but may cut you off'
+            '#AHMAD_END_SILENCE=0.8'
+        ) | Set-Content -LiteralPath $settings -Encoding UTF8
+    }
+
+    $program = Join-Path $venv 'Scripts\ahmad-voicew.exe'
+    if ($Autostart) { Install-Shortcut $program $App }
+    if ($StartNow -or $wasRunning) {
+        Start-Process -FilePath $program -ArgumentList 'run' -WorkingDirectory $App
+        Write-Step 'started'
+    }
+    Write-Step "done. Log: $(Join-Path $App 'voice.log')"
+}
+
+# dot-sourcing (the tests do) only defines the functions
+if ($MyInvocation.InvocationName -ne '.') {
+    $me = [Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()
+    if ($me.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+        throw 'run this from a normal, not elevated, PowerShell'
+    }
+    Install-Voice (Split-Path -Parent $PSScriptRoot) (Join-Path $env:LOCALAPPDATA 'Ahmad') (-not $NoAutostart) ([bool]$Start)
+}

@@ -9,9 +9,10 @@ reviews:
   path_instructions:
     - path: "ops/**"
       instructions: >-
-        Runs as root via a scoped sudoers rule. Flag any path, argument or environment value that a
-        non-root user could control, any symlink/TOCTOU risk, any command run as root inside a
-        user-owned tree, and anything that would widen what the 'ahmad' user can read.
+        Windows PowerShell 5.1. The deps, user and svc steps run elevated from a reviewed copy. Flag any
+        path, argument or environment value that a non-administrator could control, any junction or
+        TOCTOU risk, anything elevated that runs code from or inside a user-writable folder, and anything
+        that would widen what the 'ahmad' user can read.
     - path: "ahmad/policy/**"
       instructions: >-
         Autonomy policy must be enforced in code and may only raise a level, never lower it. Money,
