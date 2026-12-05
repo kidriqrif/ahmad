@@ -1,8 +1,7 @@
 # Spec: policy — V1
 
-Status: gate, levels, approval queue, learning offers and the undo journal implemented (Phase 1).
-`ahmadctl request` is next.
-Module map: `spec/phase1-capability-map.md`. Depends on `core`.
+Status: gate, levels, approval queue, learning offers, the undo journal and `ahmadctl request` implemented
+(Phase 1). Module map: `spec/phase1-capability-map.md`. Depends on `core`.
 
 ## Objective
 Decide in code, never by a model's mood, whether Ahmad may do something on its own (Level 1), may do it and then
@@ -66,6 +65,13 @@ is also the only thing that runs actions.
   not done. An undo that fails when it runs straight away stays in the journal, so "undo that" can be said again
   once the cause is fixed. (An undo queued for approval, say while autonomy is paused, leaves the journal when it
   is queued; if it then fails, it can't be retried.)
+- **`ahmadctl request <kind> <words>`** submits an action to the gate, as Claude's shell will in later phases. Its
+  provenance is always `untrusted`. The words are read by the same parser as a spoken request and must ask for the
+  kind named, so a caller can't hand a handler fields of its own, or queue one action and describe another to the
+  owner. A private-looking search is refused. It doesn't read out or change notes or the reminder list: the caller
+  may be a remote brain, and cancelling reminders can't be undone. Exit codes: 0 ran, 1 the handler failed,
+  64 not understood, 69 no handler for the kind, 75 queued (prints the id), 77 refused. Known limit: core doesn't
+  announce what is queued this way; the owner hears it on asking "what's waiting".
 - **Every decision is audited**, including refusals, expiries and rule changes.
 
 ## Success criteria (implemented and tested)
@@ -80,12 +86,11 @@ is also the only thing that runs actions.
 7. Learning is offered after the third default approval, never for a floored kind, and changes nothing on a no.
 8. Undo cancels the reminder just set, says so when it already went off, and finds nothing after 24 hours.
 9. A v1 database with rows migrates to v2 with the rows intact.
+10. `ahmadctl request` marks what it submits as untrusted, runs and queues nothing it refuses, and exits with the
+    codes above.
 
 ## Next
 - **Spoken round-up** of waiting approvals at a quiet time (Phase 4). Until then the owner asks "what's waiting".
-- **`ahmadctl request <kind> ...`** submits an action to the gate, as Claude's shell will in later phases. Its
-  provenance is always `untrusted`. Exit codes: 0 ran, 75 queued (prints the id), 77 refused, 69 no handler,
-  64 bad usage.
 
 ## Boundaries
 - Always: the gate is the only path that runs a handler; floors and the kind table live in code.

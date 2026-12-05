@@ -10,7 +10,7 @@ same policy gate and audit log every later feature will use. Each module then gr
 | Module | In the skeleton | Deferred (next PRs) | Spec |
 |---|---|---|---|
 | `core` | Settings, SQLite store, append-only audit log, halt flag, reminders, approvals and undo tables, on-demand recap from the audit log, `ahmad hear` harness | The recap at a set time (Phase 4) | `SPEC-core.md` |
-| `policy` | Kind table, floors, raises, `autonomy.yaml` rules, the gate as the only runner of handlers, every decision audited, approval queue, learning offers, undo journal | `ahmadctl request`, a timed round-up of waiting approvals | `SPEC-policy.md` |
+| `policy` | Kind table, floors, raises, `autonomy.yaml` rules, the gate as the only runner of handlers, every decision audited, approval queue, learning offers, undo journal, `ahmadctl request` | A timed round-up of waiting approvals | `SPEC-policy.md` |
 | `intents` | English kill switch matched before any brain, resume, pause/resume autonomy, start fresh, status, brain overrides, rule commands, "what's waiting", undo, approval replies | "Change it to …" | `SPEC-intents.md` |
 | `brains` | Claude CLI (no tools, scrubbed env), NIM (token bucket, thinking off), Ollama; rules router with spoken overrides and a fallback footer; routes audited | Labeller model, Claude session resume, `ask_claude` advisor | this file |
 | `skills` | Time and date, Singapore weather (Open-Meteo), web search (SearXNG, summarised), reminders and timers, Markdown notes and to-dos in the work folder | Everything that acts for the owner (Phases 3 to 6) | this file |
