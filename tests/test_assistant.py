@@ -92,6 +92,15 @@ async def test_private_turns_stay_out_of_remote_history(settings, conn, brains):
     assert all("4321" not in m["content"] for m in brains["nim"].seen[-1])  # ...so NIM never sees that
 
 
+async def test_a_private_reply_stays_out_of_remote_history(settings, conn, brains):
+    a = Assistant(settings, conn, brains)
+    await say(a, "remind me in 10 minutes to call the bank")
+    assert "bank" in (await say(a, "what are my reminders"))[0]  # nothing private in the question itself
+    await say(a, "how are you")
+    assert brains["nim"].calls == 1
+    assert all("bank" not in m["content"] for m in brains["nim"].seen[0])
+
+
 @pytest.mark.parametrize(
     "said",
     [

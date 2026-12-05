@@ -103,7 +103,9 @@ class Assistant:
                 # kept out of history, so a stray "yes" later can't lead a brain to say it was done
                 self.open = ("approval", out.approval)
             else:
-                self._remember(epoch, text, out.text, is_private(text) or action.kind in NOTES)
+                # the reply counts too: reading back a reminder can say what the question didn't
+                private = is_private(text) or is_private(out.text) or action.kind in NOTES
+                self._remember(epoch, text, out.text, private)
             yield out.text
             return
         override, rest = intents.split_override(text)
