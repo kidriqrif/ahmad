@@ -60,7 +60,8 @@ is also the only thing that runs actions.
   newest live inverse through the gate, like any other action. Undoable so far: setting a reminder (the inverse
   cancels that one reminder, and says so if it has already gone off), and adding or ticking off a note or to-do.
   A note's inverse names its exact line; if that line has changed, Ahmad leaves the file alone, even when an
-  identical line sits elsewhere.
+  identical line sits elsewhere. Known limit: if the owner puts the same text on that same line by hand, undo
+  treats it as Ahmad's, because plain Markdown files have nowhere to keep an ID.
 - **A handler that fails** (the notes folder can't be read or written, say) says why, is audited as failed, and counts as
   not done. An undo that fails when it runs straight away stays in the journal, so "undo that" can be said again
   once the cause is fixed. (An undo queued for approval, say while autonomy is paused, leaves the journal when it

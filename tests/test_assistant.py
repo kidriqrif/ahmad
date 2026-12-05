@@ -132,6 +132,32 @@ async def test_start_fresh_beats_a_turn_in_flight(settings, conn, brains):
     assert not a.history  # the old turn didn't write into the fresh conversation
 
 
+async def test_start_fresh_beats_a_skill_in_flight(settings, conn, brains, monkeypatch):
+    a = Assistant(settings, conn, brains)
+    run, go = a.gate.run, asyncio.Event()
+
+    async def slow_run(action):
+        await go.wait()
+        return await run(action)
+
+    monkeypatch.setattr(a.gate, "run", slow_run)
+    slow = asyncio.create_task(say(a, "what time is it"))
+    await asyncio.sleep(0.01)
+    await say(a, "start fresh")
+    go.set()
+    assert (await slow)[0].startswith("It's")
+    assert not a.history
+
+
+async def test_start_fresh_while_on_it_is_still_being_sent(settings, conn, brains):
+    a = Assistant(settings, conn, brains)
+    turn = a.hear("use claude for this, how are you", verified=False)
+    assert await anext(turn) == "On it."
+    await say(a, "start fresh")
+    assert [line async for line in turn] == ["from claude"]
+    assert not a.history
+
+
 def test_router():
     assert route("tell me a joke") == (["nim", "local", "claude"], "simple")
     assert route("help me plan my week")[0][0] == "claude"

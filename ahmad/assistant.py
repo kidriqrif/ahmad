@@ -109,9 +109,9 @@ class Assistant:
         override, rest = intents.split_override(text)
         chain, reason = route(rest, override)
         audit(self.conn, "core", "brain.route", "routed", chain=chain, reason=reason)
+        epoch = self.epoch  # before the first yield: "start fresh" can arrive while "On it." is being sent
         if chain[0] == "claude":
             yield "On it."  # Claude takes a few seconds; say something first
-        epoch = self.epoch
         msgs = [*self.history, {"role": "user", "content": rest}]
         answer, used = await self.think(chain, msgs)
         reply = speakable(answer)
