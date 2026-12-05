@@ -68,7 +68,7 @@ class Assistant:
 
     def system_prompt(self) -> str:
         p = self.s.ahmad_home / "persona.md"
-        persona = p.read_text() if p.is_file() else PERSONA
+        persona = p.read_text(encoding="utf-8-sig") if p.is_file() else PERSONA
         t = datetime.now().astimezone()
         return f"{persona}\n\nIt is now {t:%A %d %B %Y, %I:%M %p} in {self.s.ahmad_place}."
 

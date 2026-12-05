@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import json
-import os
 import sqlite3
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+
+from ahmad.core import win32
 
 # Each entry migrates from version i to i+1. Append only; never edit a shipped entry.
 MIGRATIONS = [
@@ -64,19 +65,17 @@ def now(after: timedelta = timedelta(0)) -> str:
 
 
 def open_store(path: Path) -> sqlite3.Connection:
-    """Open (and create or migrate) the DB. The file and its -wal/-shm are mode 600."""
-    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    old = os.umask(0o077)  # covers the -wal and -shm files SQLite creates later too
-    try:
-        conn = sqlite3.connect(path, isolation_level=None)  # autocommit; BEGIN where needed
-        conn.execute("PRAGMA journal_mode=WAL")
-    finally:
-        os.umask(old)
-    for p in (path, Path(f"{path}-wal"), Path(f"{path}-shm")):
-        if p.exists():
-            p.chmod(0o600)
+    """Open (and create or migrate) the DB. The file and its -wal/-shm are private to this account."""
+    if not path.parent.exists():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        win32.make_private(path.parent)  # a folder Ahmad made: whatever is created in it stays private
+    conn = sqlite3.connect(path, isolation_level=None)  # autocommit; BEGIN where needed
+    conn.execute("PRAGMA journal_mode=WAL")
     conn.row_factory = sqlite3.Row
     _migrate(conn)
+    for p in (path, Path(f"{path}-wal"), Path(f"{path}-shm")):  # after migrating: the WAL files exist now
+        if p.exists():
+            win32.make_private(p)
     return conn
 
 

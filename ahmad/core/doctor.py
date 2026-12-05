@@ -2,21 +2,21 @@
 
 from __future__ import annotations
 
-import os
-import shutil
-import stat
 import sys
+import tempfile
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
 import httpx
 
+from ahmad import brains
+from ahmad.core import win32
 from ahmad.core.config import Settings
+from ahmad.core.importenv import env_path
 
-ENV_FILE = Path(os.environ.get("AHMAD_ENV_FILE", Path.home() / ".ahmad" / "ahmad.env"))
-IPC_DIR = Path(os.environ.get("AHMAD_IPC_DIR", "/run/ahmad"))
-ROOT_SETUP = "sudo /usr/local/sbin/ahmad-root-setup.sh"
+ENV_FILE = env_path()
+SETUP = "ops\\ahmad-setup.ps1"
 
 
 @dataclass
@@ -42,45 +42,57 @@ def _http(name: str, url: str, path: str, fix: str) -> Check:
 
 
 def _ollama() -> Check:
-    return _http("ollama", Settings().ahmad_ollama_url, "/api/version", f"{ROOT_SETUP} ollama")
+    return _http("ollama", Settings().ahmad_ollama_url, "/api/version", f"{SETUP} ollama")
 
 
 def _searxng() -> Check:
-    return _http("searxng", Settings().ahmad_searxng_url, "/healthz", f"{ROOT_SETUP} docker")
+    return _http("searxng", Settings().ahmad_searxng_url, "/healthz", f"{SETUP} search")
 
 
 def _claude() -> Check:
-    path = shutil.which("claude")
+    path = brains.find_claude()
     return Check(
         "claude-cli",
         path is not None,
-        path or "not on PATH",
-        "" if path else "install Claude Code for this user, then run `claude` once to sign in",
+        path or "claude.exe not on PATH",
+        "" if path else "install the native Claude Code for this account, then run `claude` once to sign in",
     )
+
+
+def _private_fix(path: Path) -> str:
+    return f'icacls "{path}" /inheritance:r /grant:r "$env:USERNAME`:F" "*{win32.SYSTEM}:F"'
 
 
 def _env_file() -> Check:
     if not ENV_FILE.exists():
-        fix = f"put keys in ~/.config/ahmad-staging/ahmad.env, then: {ROOT_SETUP} import-env"
+        fix = f"put keys in ~\\.ahmad-staging\\ahmad.env, then: {SETUP} import-env"
         return Check("secrets", False, f"{ENV_FILE} missing", fix)
-    if not (ENV_FILE.is_file() and os.access(ENV_FILE, os.R_OK)):
-        fix = f"make it a regular file, then chmod 600 {ENV_FILE}"
+    try:
+        with ENV_FILE.open("rb") as f:
+            f.read(1)
+    except OSError:
+        fix = "make it a file this account can read"
         return Check("secrets", False, f"{ENV_FILE} is not a readable file", fix)
-    mode = stat.S_IMODE(ENV_FILE.stat().st_mode)
-    ok = mode & 0o077 == 0
-    return Check("secrets", ok, f"{ENV_FILE} mode {oct(mode)}", "" if ok else f"chmod 600 {ENV_FILE}")
+    others = win32.others_with_access(ENV_FILE)
+    detail = f"{ENV_FILE} " + (f"also open to {', '.join(others)}" if others else "is private")
+    return Check("secrets", not others, detail, _private_fix(ENV_FILE) if others else "")
 
 
-def _ipc() -> Check:
-    # making a socket in it needs both write and search (x) permission
-    ok = IPC_DIR.is_dir() and os.access(IPC_DIR, os.W_OK | os.X_OK)
-    return Check("ipc", ok, str(IPC_DIR), "" if ok else f"{ROOT_SETUP} user")
+def _owner() -> Check:
+    owner = Settings().ahmad_owner
+    ok = win32.account_sid(owner) is not None
+    detail = f"only {owner} may talk to core" if ok else f"AHMAD_OWNER {owner!r} is not a user here"
+    return Check("owner", ok, detail, "" if ok else f"{SETUP} deploy")
 
 
 def _notes() -> Check:
     d = Settings().ahmad_work / "notes"
-    ok = d.is_dir() and os.access(d, os.W_OK | os.X_OK)  # notes are written as a temp file, then renamed in
-    return Check("notes", ok, str(d), "" if ok else f"{ROOT_SETUP} user")
+    try:
+        with tempfile.TemporaryFile(dir=d):  # notes are written as a temp file, then renamed in
+            pass
+    except OSError:
+        return Check("notes", False, str(d), f"{SETUP} deploy")
+    return Check("notes", True, str(d))
 
 
 def _store() -> Check:
@@ -92,11 +104,10 @@ def _store() -> Check:
         v = conn.execute("PRAGMA user_version").fetchone()[0]
     finally:
         conn.close()
-    mode = stat.S_IMODE(path.stat().st_mode)
-    ok = v == VERSION and mode == 0o600
-    return Check(
-        "store", ok, f"{path} schema v{v}/{VERSION} mode {oct(mode)}", "" if ok else f"chmod 600 {path}"
-    )
+    others = win32.others_with_access(path)
+    ok = v == VERSION and not others
+    privacy = f"also open to {', '.join(others)}" if others else "private"
+    return Check("store", ok, f"{path} schema v{v}/{VERSION}, {privacy}", "" if ok else _private_fix(path))
 
 
 def _rules() -> Check:
@@ -118,7 +129,7 @@ def _nim() -> Check:
 
     s = Settings()
     if s.nvidia_api_key is None:
-        return Check("nim", False, "NVIDIA_API_KEY not set", f"add it, then: {ROOT_SETUP} import-env")
+        return Check("nim", False, "NVIDIA_API_KEY not set", f"add it, then: {SETUP} import-env")
     try:
         r = httpx.get(
             f"{s.ahmad_nim_url}/models",
@@ -140,7 +151,7 @@ def _local_model() -> Check:
         tags = httpx.get(s.ahmad_ollama_url + "/api/tags", timeout=3).json()
         names = [m["name"] for m in tags.get("models", [])]
     except (httpx.HTTPError, ValueError, KeyError) as e:
-        return Check("local-model", False, f"ollama unreachable ({type(e).__name__})", f"{ROOT_SETUP} ollama")
+        return Check("local-model", False, f"ollama unreachable ({type(e).__name__})", f"{SETUP} ollama")
     ok = model in names
     return Check(
         "local-model", ok, model + (" pulled" if ok else " not pulled"), "" if ok else f"ollama pull {model}"
@@ -157,7 +168,7 @@ CHECKS: list[Callable[[], Check]] = [
     _ollama,
     _local_model,
     _searxng,
-    _ipc,
+    _owner,
     _notes,
 ]
 

@@ -6,7 +6,7 @@ import asyncio
 import json
 import os
 import re
-import shutil
+import subprocess
 import time
 from pathlib import Path
 
@@ -114,9 +114,26 @@ class Local:
         return content
 
 
+# what a Windows program needs to find itself, its profile and a temp folder. Nothing that holds a key.
+CHILD_ENV = (
+    "PATH", "PATHEXT", "SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "COMSPEC", "USERPROFILE", "HOMEDRIVE",
+    "HOMEPATH", "USERNAME", "APPDATA", "LOCALAPPDATA", "PROGRAMDATA", "PROGRAMFILES", "TEMP", "TMP",
+)  # fmt: skip
+
+
 def scrubbed_env() -> dict[str, str]:
     """Claude never sees the secrets: core's env holds every key, the child gets only these."""
-    return {k: os.environ[k] for k in ("HOME", "PATH", "LANG", "LC_ALL", "LANGUAGE") if k in os.environ}
+    return {k: os.environ[k] for k in CHILD_ENV if k in os.environ}
+
+
+def find_claude() -> str | None:
+    """claude.exe from PATH. Never the npm `claude.cmd` shim, which would hand our arguments to cmd.exe to
+    re-parse; never from the current folder, which Windows would otherwise search first."""
+    for d in os.environ.get("PATH", "").split(os.pathsep):
+        exe = Path(d.strip('"')) / "claude.exe"
+        if exe.is_absolute() and exe.is_file():
+            return str(exe)
+    return None
 
 
 class Claude:
@@ -126,11 +143,15 @@ class Claude:
     def __init__(self, s: Settings):
         self.s = s
 
+    def launcher(self) -> list[str]:
+        if (exe := find_claude()) is None:
+            raise BrainError("claude.exe is not on PATH")
+        return [exe]
+
     def command(self, system: str) -> list[str]:
-        exe = shutil.which("claude") or "claude"
         # --tools "": no shell, no file reads (so nothing under ~/.ahmad). Not --bare: it logs out.
         return [
-            exe,
+            *self.launcher(),
             "-p",
             "--output-format",
             "json",
@@ -157,6 +178,7 @@ class Claude:
                 stderr=asyncio.subprocess.PIPE,
                 env=scrubbed_env(),
                 cwd=cwd,
+                creationflags=subprocess.CREATE_NO_WINDOW,  # core has no console; don't flash one up
             )
         except OSError as e:
             raise BrainError(f"claude CLI missing ({e})") from e

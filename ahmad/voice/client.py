@@ -1,4 +1,5 @@
-"""Talks to ahmad core over its socket. Stdlib only, so `ahmad-voice send` works without the voice extra."""
+"""Talks to ahmad core over its named pipe. Stdlib only, so `ahmad-voice send` works without the voice
+extra."""
 
 from __future__ import annotations
 
@@ -6,30 +7,16 @@ import asyncio
 import itertools
 import json
 import os
-import socket
 from collections.abc import AsyncIterator
-from pathlib import Path
 
-SOCKET = Path(os.environ.get("AHMAD_IPC_DIR", "/run/ahmad")) / "core.sock"
-TRIGGER = Path(os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}") / "ahmad-voice.sock"
+from ahmad.core import pipes
 
-
-def trigger(path: Path = TRIGGER, cmd: bytes = b"trigger") -> bool:
-    """Poke a running `ahmad-voice run` (cmd b"ping" only checks it's there). Stdlib only, so the
-    hotkey stays fast."""
-    try:
-        with socket.socket(socket.AF_UNIX) as s:
-            s.settimeout(3)
-            s.connect(str(path))
-            s.sendall(cmd + b"\n")
-            return s.recv(8).startswith(b"ok")
-    except OSError:
-        return False
+PIPE = os.environ.get("AHMAD_PIPE") or pipes.CORE_PIPE
 
 
 class CoreClient:
-    def __init__(self, path: Path = SOCKET):
-        self.path = path
+    def __init__(self, pipe: str = PIPE, trusted: set[str] | None = None):
+        self.pipe, self.trusted = pipe, trusted  # trusted: SIDs that may be on the other end
         self.ids = itertools.count(1)
         self.replies: dict[int, asyncio.Queue] = {}
         self.alerts: asyncio.Queue[str] = asyncio.Queue()  # reminders and other unprompted speech
@@ -38,7 +25,7 @@ class CoreClient:
 
     async def connect(self, alerts: bool = False) -> None:
         """alerts=True subscribes to reminders; only a frontend that will speak them should."""
-        reader, self.writer = await asyncio.open_unix_connection(self.path, limit=64 * 1024)
+        reader, self.writer = await pipes.connect(self.pipe, limit=64 * 1024, trusted=self.trusted)
         self.reader_task = asyncio.create_task(self._read(reader))
         if alerts:
             await self._send({"type": "hello", "alerts": True})
@@ -53,7 +40,7 @@ class CoreClient:
 
     async def _read(self, reader: asyncio.StreamReader) -> None:
         try:
-            while line := await reader.readline():
+            while line := await reader.readline():  # ends, or raises OSError, when core goes away
                 try:
                     msg = json.loads(line)
                 except ValueError:

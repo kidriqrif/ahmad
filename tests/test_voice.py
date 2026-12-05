@@ -1,19 +1,19 @@
 """Voice frontend tests. Need the `voice` extra (skipped in CI's core-only sync); the round trip also
-needs the Kokoro files in ~/.local/share/ahmad/voice. Nothing here touches a real mic or speaker."""
+needs the Kokoro files in %LOCALAPPDATA%\\Ahmad\\voice. Nothing here touches a real mic or speaker."""
 
 import asyncio
-from pathlib import Path
 
 import pytest
 
 np = pytest.importorskip("numpy")
 pytest.importorskip("faster_whisper")
 
-from ahmad.voice import daemon  # noqa: E402
+from ahmad.voice import audio, daemon  # noqa: E402
+from ahmad.voice import cli as voice_cli  # noqa: E402
 from ahmad.voice.audio import MIC_RATE, WavSink, read_wav, resample, write_wav  # noqa: E402
 from ahmad.voice.speech import Ears  # noqa: E402
 
-VOICE_DIR = Path.home() / ".local/share/ahmad/voice"
+VOICE_DIR = voice_cli.VOICE_DIR
 
 
 async def chunks(audio, size=512):
@@ -165,24 +165,74 @@ async def test_reminder_never_cuts_off_a_turn_the_hotkey_just_started():
     await asyncio.gather(alerts, v.current, return_exceptions=True)
 
 
-async def test_barge_in_kills_audio_still_draining(monkeypatch):
-    from ahmad.voice import audio
+class StuckPlayer:
+    """A playback device that takes the audio and keeps "playing" it."""
 
-    real = asyncio.create_subprocess_exec
+    made: list = []
 
-    def fake_pw_play(*args, **kw):  # stands in for pw-play: takes the audio, then keeps "playing"
-        return real("sh", "-c", "cat >/dev/null; exec sleep 30", **kw)
+    def __init__(self, rate):
+        self.closed = False
+        StuckPlayer.made.append(self)
 
-    monkeypatch.setattr(audio.asyncio, "create_subprocess_exec", fake_pw_play)
-    sp = audio.Speaker()
+    def write(self, pcm):
+        pass
+
+    def pending(self):
+        return 1
+
+    def close(self):
+        self.closed = True
+
+
+async def test_barge_in_stops_audio_still_playing():
+    StuckPlayer.made.clear()
+    sp = audio.Speaker(StuckPlayer)
     await sp.play(np.zeros(240, np.float32))
-    p = sp.p
     waiting = asyncio.create_task(sp.done())
-    await asyncio.sleep(0.1)
+    await asyncio.sleep(0.05)
+    assert not waiting.done()
     waiting.cancel()  # the hotkey's barge-in cancels the turn while done() waits...
     await asyncio.gather(waiting, return_exceptions=True)
     sp.stop()  # ...and then stops the speaker
-    assert await asyncio.wait_for(p.wait(), 2) != 0
+    assert [p.closed for p in StuckPlayer.made] == [True]
+
+
+async def test_the_mic_is_closed_when_the_turn_is_done(monkeypatch):
+    opened = []
+
+    class Mic:
+        def __init__(self, rate, samples, buffers):
+            self.closed = False
+            opened.append(self)
+
+        def read(self):
+            return bytes(audio.CHUNK * 2)
+
+        def close(self):
+            self.closed = True
+
+    monkeypatch.setattr(audio.winmm, "Recorder", Mic)
+    source = audio.mic_source()
+    assert len(await anext(source)) == audio.CHUNK and not opened[0].closed
+    await source.aclose()
+    assert opened[0].closed
+
+
+async def test_a_mic_that_goes_quiet_is_an_error(monkeypatch):
+    class Dead:
+        def __init__(self, *a):
+            pass
+
+        def read(self):
+            return None
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(audio.winmm, "Recorder", Dead)
+    monkeypatch.setattr(audio, "MIC_STALL", 0.05)
+    with pytest.raises(OSError, match="microphone"):
+        await anext(audio.mic_source())
 
 
 @pytest.mark.skipif(not (VOICE_DIR / "voices-v1.0.bin").exists(), reason="Kokoro files not downloaded")
@@ -209,14 +259,12 @@ def test_voice_blend():
     assert Mouth(VOICE_DIR, "bm_george").lang == "en-gb"
 
 
-async def test_ping_answers_without_starting_a_turn(tmp_path):
-    from ahmad.voice.client import trigger
-
+async def test_pressing_the_hotkey_starts_a_turn():
     v = voice()
-    path = tmp_path / "t.sock"
-    async with await asyncio.start_unix_server(v.on_trigger_conn, path):
-        assert await asyncio.to_thread(trigger, path, b"ping")
-    assert v.current is None  # a second daemon checking for this one never opens its mic
+    v.pressed()
+    await until(lambda: v.current is not None)
+    await v.current
+    assert v.core.asked  # the turn ran and reached core
 
 
 async def test_hotkey_mashing_leaves_one_conversation():

@@ -1,8 +1,7 @@
 """`ahmad-voice run`: press the hotkey, talk, hear Ahmad.
 
-A GNOME keybinding runs `ahmad-voice trigger`, which pokes this daemon through a socket in
-$XDG_RUNTIME_DIR (Wayland gives apps no global key-release events, so it is press-to-start and Silero
-VAD decides when you've finished). The mic is open only inside a turn. After Ahmad answers, the mic
+The daemon holds a system-wide Windows hotkey. It is press-to-start, and Silero VAD decides when you've
+finished. The mic is open only inside a turn. After Ahmad answers, the mic
 stays open for a short follow-up window; those turns are sent as unverified, so they can never loosen
 anything. Pressing the hotkey while Ahmad is talking cuts him off and listens again.
 """
@@ -10,19 +9,17 @@ anything. Pressing the hotkey while Ahmad is talking cuts him off and listens ag
 from __future__ import annotations
 
 import asyncio
-import contextlib
-import os
 import sys
 import time
 from collections.abc import AsyncIterator, Callable
-from pathlib import Path
 
 import numpy as np
 
 from ahmad.intents import is_kill
 from ahmad.speakable import sentences
 from ahmad.voice.audio import EARCONS, mic_source
-from ahmad.voice.client import TRIGGER, CoreClient, trigger
+from ahmad.voice.client import CoreClient
+from ahmad.voice.hotkey import TALK_KEY, Hotkey, HotkeyTaken
 from ahmad.voice.speech import Ears, Mouth
 
 FIRST_WORDS = 6.0  # after a key press, how long to wait for you to start talking
@@ -50,6 +47,7 @@ class Voice:
         self.switching = asyncio.Lock()  # one conversation at a time, even if the hotkey is mashed
         self.marks: dict[str, float] = {}
         self.halts = 0  # bumped by "stop everything", so a reminder held back here is dropped, not said
+        self.presses: set[asyncio.Task] = set()  # hotkey presses still being acted on
         self.on_heard: Callable[[str], None] = lambda text: None
         self.on_said: Callable[[str], None] = lambda text: None
 
@@ -183,25 +181,17 @@ class Voice:
                     continue
             await asyncio.sleep(1)
 
-    async def on_trigger_conn(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
-        with contextlib.suppress(asyncio.TimeoutError, ConnectionError):
-            cmd = (await asyncio.wait_for(reader.readline(), 2)).strip()
-            if cmd in (b"trigger", b"ping"):
-                if cmd == b"trigger":
-                    await self.interrupt_and(self.conversation())
-                writer.write(b"ok\n")
-                await writer.drain()
-        writer.close()
+    def pressed(self) -> None:
+        """The hotkey: cut off whatever is going on and listen."""
+        t = asyncio.create_task(self.interrupt_and(self.conversation()))
+        self.presses.add(t)
+        t.add_done_callback(self.presses.discard)
 
-    async def serve(self, path: Path = TRIGGER) -> None:
-        if trigger(path, b"ping"):  # ping, not trigger: never start a turn in the other daemon
-            raise SystemExit("ahmad-voice is already running")
-        path.unlink(missing_ok=True)
-        old = os.umask(0o177)  # socket mode 600: only the owner can poke it
+    async def serve(self, key: str = TALK_KEY) -> None:
+        loop = asyncio.get_running_loop()
         try:
-            srv = await asyncio.start_unix_server(self.on_trigger_conn, path)
-        finally:
-            os.umask(old)
-        log(f"ready: hotkey runs `ahmad-voice trigger` ({path})")
-        async with srv:
-            await asyncio.gather(srv.serve_forever(), self.keep_core(), self.alerts())
+            with Hotkey(key, lambda: loop.call_soon_threadsafe(self.pressed)):
+                log(f"ready: press {key} to talk")
+                await asyncio.gather(self.keep_core(), self.alerts())
+        except HotkeyTaken as e:
+            raise SystemExit(f"{e}. Is ahmad-voice already running? Set AHMAD_HOTKEY to use another.") from e

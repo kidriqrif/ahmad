@@ -1,11 +1,21 @@
 import asyncio
 import getpass
+import uuid
 
 import pytest
 
+from ahmad import brains as brains_module
 from ahmad.brains import BrainError
 from ahmad.core.config import Settings
 from ahmad.core.store import open_store
+
+FIND_CLAUDE = brains_module.find_claude
+
+
+@pytest.fixture(autouse=True)
+def no_real_claude(monkeypatch):
+    """No test may start the real claude.exe. Tests that run a stand-in replace Claude.launcher."""
+    monkeypatch.setattr(brains_module, "find_claude", lambda: None)
 
 
 class FakeBrain:
@@ -26,11 +36,10 @@ class FakeBrain:
 
 @pytest.fixture
 def settings(tmp_path):
-    (tmp_path / "ipc").mkdir()
     return Settings(
         _env_file=None,  # never read the real ~/.ahmad/ahmad.env
         ahmad_home=tmp_path / "home",
-        ahmad_ipc_dir=tmp_path / "ipc",
+        ahmad_pipe=rf"\\.\pipe\ahmad-test-{uuid.uuid4().hex}",
         ahmad_work=tmp_path,
         ahmad_owner=getpass.getuser(),
         nvidia_api_key="nvapi-SECRET-test-value",

@@ -82,7 +82,7 @@ ALIASES: dict[str, list[str]] = {
     "file.write_outside_work": ["files outside your folder"],
     "money.*": ["money", "payments", "paying", "buying things"],
     "delete.irreversible": ["deleting things", "deleting"],
-    "system.*": ["system changes", "sudo"],
+    "system.*": ["system changes", "admin changes"],
     "contact.new": ["new contacts"],
     "skill.install": ["new skills", "installing skills"],
     "share.personal_data": ["sharing my data", "my personal data"],
@@ -189,7 +189,7 @@ class _StrictLoader(yaml.SafeLoader):
 
 
 def _read(path: Path):
-    return yaml.load(path.read_text(), _StrictLoader)  # noqa: S506 (a SafeLoader)
+    return yaml.load(path.read_text(encoding="utf-8-sig"), _StrictLoader)  # noqa: S506 (a SafeLoader)
 
 
 def load_rules(path: Path) -> dict[str, int] | None:
@@ -224,9 +224,7 @@ def save_rule(path: Path, kind: str, lvl: int, said: str) -> bool:
     data["rules"] = [*rules, {"said": said, "kind": kind, "level": lvl}]
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(yaml.safe_dump(data, sort_keys=False))
-    if path.exists():
-        os.chmod(tmp, path.stat().st_mode & 0o777)  # keep whatever mode the owner gave it
+    tmp.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
     os.replace(tmp, path)  # atomic: a crash leaves the old file or the new one, never half of one
     return True
 

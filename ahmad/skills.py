@@ -388,16 +388,15 @@ class Skills:
     def _write(self, path: Path, lines: list[str]) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
         tmp = path.with_name(path.name + ".tmp")
-        tmp.write_text("".join(f"{x}\n" for x in lines))
-        os.chmod(tmp, 0o660)  # the owner shares the folder's group, and edits these files too
-        os.replace(tmp, path)
+        tmp.write_text("".join(f"{x}\n" for x in lines), encoding="utf-8")
+        os.replace(tmp, path)  # the new file takes the folder's permissions, so the owner can still edit it
 
     def _lines(self, path: Path) -> list[str]:
         try:
-            return path.read_text().splitlines()
+            return path.read_text(encoding="utf-8-sig").splitlines()
         except FileNotFoundError:
             return []
-        except OSError:
+        except (OSError, UnicodeError):  # locked by another program, or saved as something other than UTF-8
             raise Failed(
                 f"I couldn't open {'your to-do list' if path.name == 'todo.md' else 'your notes'}."
             ) from None

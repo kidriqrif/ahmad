@@ -1,9 +1,9 @@
 import sqlite3
-import stat
+import subprocess
 
 import pytest
 
-from ahmad.core import store
+from ahmad.core import store, win32
 from ahmad.core.store import audit, is_halted, open_store, set_state
 
 
@@ -27,11 +27,22 @@ def test_migrates_v0_once(tmp_path):
     assert c.execute("SELECT count(*) FROM audit").fetchone()[0] == 1
 
 
-def test_db_files_are_owner_only(settings, conn):
-    audit(conn, "core", "x", "ran")  # makes the WAL files exist
-    for suffix in ("", "-wal", "-shm"):
-        p = settings.db_path.with_name(settings.db_path.name + suffix)
-        assert stat.S_IMODE(p.stat().st_mode) == 0o600, p
+def test_db_files_are_private_even_in_a_shared_folder(tmp_path):
+    shared = tmp_path / "shared"
+    shared.mkdir()
+    everyone = ["icacls", str(shared), "/grant", "*S-1-1-0:(OI)(CI)R"]
+    subprocess.run(everyone, check=True, capture_output=True)  # noqa: S603
+    c = open_store(shared / "ahmad.db")
+    try:
+        audit(c, "core", "x", "ran")
+        for name in ("ahmad.db", "ahmad.db-wal", "ahmad.db-shm"):
+            assert win32.others_with_access(shared / name) == [], name
+    finally:
+        c.close()
+
+
+def test_a_new_home_folder_is_private(settings, conn):
+    assert win32.others_with_access(settings.ahmad_home) == []
 
 
 def test_halt_survives_reopen(settings, conn):

@@ -1,19 +1,26 @@
-"""`ahmad-voice`: the owner's voice frontend for Ahmad. Speech models load lazily, so `trigger` and
-`send` start fast and work without the voice extra."""
+"""`ahmad-voice`: the owner's voice frontend for Ahmad. Speech models load lazily, so `send` starts fast and
+works without the voice extra. `ahmad-voicew` is the same program without a console, for logon."""
 
 from __future__ import annotations
 
 import asyncio
+import os
+import sys
 import time
 from pathlib import Path
 
 import typer
 
+from ahmad.core.importenv import parse
+from ahmad.core.logfile import log_to
 from ahmad.voice.client import CoreClient
+from ahmad.voice.hotkey import TALK_KEY
 
 app = typer.Typer(add_completion=False, no_args_is_help=True)
 
-VOICE_DIR = Path.home() / ".local/share/ahmad/voice"
+APP_DIR = Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local") / "Ahmad"
+VOICE_DIR = APP_DIR / "voice"
+SETTINGS = APP_DIR / "voice.env"  # AHMAD_VOICE, AHMAD_HOTKEY and the like
 Stt = typer.Option("base.en", envvar="AHMAD_STT_MODEL", help="faster-whisper model")
 Voice_ = typer.Option("am_michael", envvar="AHMAD_VOICE", help="Kokoro voice")
 TtsModel = typer.Option("kokoro-v1.0.int8.onnx", envvar="AHMAD_TTS_MODEL", help="file in --voice-dir")
@@ -21,7 +28,22 @@ VoiceDir = typer.Option(VOICE_DIR, envvar="AHMAD_VOICE_DIR")
 EndSilence = typer.Option(
     0.8, min=0.3, max=3.0, envvar="AHMAD_END_SILENCE", help="seconds of quiet that end a turn"
 )
+Key = typer.Option(TALK_KEY, envvar="AHMAD_HOTKEY", help="the talk key")
 Out = typer.Option(..., "-o", "--out", help="WAV file to write")
+
+
+def load_settings(path: Path) -> None:
+    """KEY=value lines from voice.env become environment variables; ones already set win."""
+    if path.exists():
+        for key, value in parse(path.read_bytes(), str(path)).items():
+            os.environ.setdefault(key, value)
+
+
+@app.callback()
+def main() -> None:
+    if sys.stderr is None:  # started by ahmad-voicew: there is no console to write to
+        log_to(APP_DIR / "voice.log")
+    load_settings(SETTINGS)  # before the command reads its options
 
 
 def _models(stt: str, voice: str, tts_model: str, voice_dir: Path):
@@ -37,25 +59,17 @@ def run(
     tts_model: str = TtsModel,
     voice_dir: Path = VoiceDir,
     end_silence: float = EndSilence,
+    hotkey: str = Key,
 ) -> None:
     """The daemon: hotkey, mic, speech to text, core, text to speech, speaker."""
+    os.environ.setdefault("HF_HUB_OFFLINE", "1")  # models are fetched at install time, never at startup
     from ahmad.voice.audio import Speaker
     from ahmad.voice.daemon import Voice, log
 
     t = time.monotonic()
     ears, mouth = _models(stt, voice, tts_model, voice_dir)
     log(f"models loaded in {time.monotonic() - t:.1f}s (stt {stt}, voice {voice})")
-    asyncio.run(Voice(ears, mouth, Speaker(), CoreClient(), end_silence=end_silence).serve())
-
-
-@app.command()
-def trigger() -> None:
-    """Start a turn (what the hotkey runs). Barges in if Ahmad is talking."""
-    from ahmad.voice.client import trigger as poke
-
-    if not poke():
-        typer.echo("ahmad-voice isn't running: systemctl --user start ahmad-voice", err=True)
-        raise typer.Exit(1)
+    asyncio.run(Voice(ears, mouth, Speaker(), CoreClient(), end_silence=end_silence).serve(hotkey))
 
 
 @app.command()
@@ -126,3 +140,7 @@ def send(text: str) -> None:
         await c.close()
 
     asyncio.run(go())
+
+
+if __name__ == "__main__":
+    app()

@@ -1,28 +1,23 @@
-"""Audio in and out. The mic is PipeWire's pw-record, open only during a turn; the speaker is pw-play.
-WAV files stand in for both, so the whole pipeline can be tested without touching real devices."""
+"""Audio in and out, on the default Windows devices. The mic is open only during a turn. WAV files stand in
+for both, so the whole pipeline can be tested without touching real devices."""
 
 from __future__ import annotations
 
 import asyncio
-import contextlib
-import os
+import time
 import wave
 from collections.abc import AsyncIterator
 from pathlib import Path
 
 import numpy as np
 
+from ahmad.voice import winmm
+
 MIC_RATE = 16000  # what Whisper and Silero want
 OUT_RATE = 24000  # what Kokoro makes
 CHUNK = 512  # one Silero window at 16 kHz
-
-
-def _target(var: str, monitor: bool = False) -> list[str]:
-    """Default devices unless AHMAD_MIC_TARGET / AHMAD_SPEAKER_TARGET name a sink (tests use null sinks).
-    The mic then records that sink's monitor; without stream.capture.sink PipeWire doesn't."""
-    if not os.environ.get(var):
-        return []
-    return ["--target", os.environ[var]] + (["-P", "stream.capture.sink=true"] if monitor else [])
+MIC_BUFFERS = 64  # about 2 s of slack, so nothing is lost while speech detection runs
+MIC_STALL = 3.0  # seconds without a single buffer means the device has gone
 
 
 def to_pcm(samples: np.ndarray) -> bytes:
@@ -92,24 +87,20 @@ async def wav_source(path: Path) -> AsyncIterator[np.ndarray]:
 
 
 async def mic_source() -> AsyncIterator[np.ndarray]:
-    """The default PipeWire source, open only while this generator runs."""
-    p = await asyncio.create_subprocess_exec(
-        "pw-record", "--raw", "--rate", str(MIC_RATE), "--channels", "1", "--format", "s16",
-        *_target("AHMAD_MIC_TARGET", monitor=True), "-",
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.DEVNULL,
-    )  # fmt: skip
+    """The default recording device, open only while this generator runs."""
+    mic = winmm.Recorder(MIC_RATE, CHUNK, MIC_BUFFERS)
     try:
+        heard = time.monotonic()
         while True:
-            try:
-                data = await p.stdout.readexactly(CHUNK * 2)
-            except asyncio.IncompleteReadError:
-                return
+            if (data := mic.read()) is None:
+                if time.monotonic() - heard > MIC_STALL:
+                    raise OSError("the microphone stopped delivering audio")
+                await asyncio.sleep(0.01)
+                continue
+            heard = time.monotonic()
             yield from_pcm(data)
     finally:
-        with contextlib.suppress(ProcessLookupError):
-            p.kill()
-        await p.wait()
+        mic.close()
 
 
 class WavSink:
@@ -132,36 +123,28 @@ class WavSink:
 
 
 class Speaker:
-    """pw-play on the default sink. One process per reply, so stop() is an instant barge-in."""
+    """The default playback device. One device handle per reply, so stop() is an instant barge-in."""
 
-    def __init__(self):
-        self.p: asyncio.subprocess.Process | None = None
+    def __init__(self, player=winmm.Player):
+        self.player = player
+        self.p: winmm.Player | None = None
 
     async def play(self, samples: np.ndarray) -> None:
-        if self.p is None or self.p.returncode is not None:
-            self.p = await asyncio.create_subprocess_exec(
-                "pw-play", "--raw", "--rate", str(OUT_RATE), "--channels", "1", "--format", "s16",
-                *_target("AHMAD_SPEAKER_TARGET"), "-",
-                stdin=asyncio.subprocess.PIPE,
-                stdout=asyncio.subprocess.DEVNULL,
-                stderr=asyncio.subprocess.DEVNULL,
-            )  # fmt: skip
-        try:
-            self.p.stdin.write(to_pcm(samples))
-            await self.p.stdin.drain()
-        except (BrokenPipeError, ConnectionResetError):
-            self.p = None
+        if not len(samples):
+            return
+        if self.p is None:
+            self.p = self.player(OUT_RATE)
+        self.p.write(to_pcm(samples))
 
     async def done(self) -> None:
         """Wait until everything written so far has been heard."""
         p = self.p
-        if p and p.returncode is None:
-            p.stdin.close()
-            await p.wait()  # self.p stays set meanwhile, so a barge-in's stop() can still kill it
+        while p is not None and self.p is p and p.pending():  # a barge-in's stop() ends the wait too
+            await asyncio.sleep(0.01)
         if self.p is p:
-            self.p = None
+            self.stop()
 
     def stop(self) -> None:
         p, self.p = self.p, None
-        if p and p.returncode is None:
-            p.kill()
+        if p is not None:
+            p.close()

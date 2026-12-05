@@ -96,7 +96,7 @@ async def test_reminder_lifecycle(settings, conn):
     await gate.run(skills.match("remind me in 1 hour to eat"))
     assert "2" in (await gate.run(skills.match("what reminders do i have"))).text
 
-    srv = Server(settings, conn, assistant=object(), owner_uid=0)
+    srv = Server(settings, conn, assistant=object(), owner_sid="S-1-0-0")
     assert await srv.deliver_due() == 0  # no frontend connected: held
 
     class Closed:

@@ -1,11 +1,11 @@
 import asyncio
 import json
 import os
-import stat
+import sys
 import time
 
 import pytest
-from conftest import FakeBrain
+from conftest import FIND_CLAUDE, FakeBrain
 
 from ahmad import brains, skills
 from ahmad.assistant import NOT_VERIFIED, Assistant
@@ -166,44 +166,64 @@ def test_router():
     assert footer(["claude", "nim", "local"], "claude") == ""
 
 
+def stand_in(monkeypatch, tmp_path, code: str) -> None:
+    """Run a Python script where claude.exe would go; the real command builder still adds the arguments."""
+    script = tmp_path / "claude.py"
+    script.write_text(code, encoding="utf-8")
+    monkeypatch.setattr(brains.Claude, "launcher", lambda self: [sys._base_executable, str(script)])
+
+
 async def test_claude_child_gets_no_secrets(settings, monkeypatch, tmp_path):
-    """Run the real command builder against a fake `claude` that records its env."""
     monkeypatch.setenv("NVIDIA_API_KEY", "nvapi-must-not-leak")
     monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "tg-must-not-leak")
-    bin_dir = tmp_path / "bin"
-    bin_dir.mkdir()
-    fake = bin_dir / "claude"
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-must-not-leak")
     dump = tmp_path / "env.json"
-    fake.write_text(
-        "#!/usr/bin/env python3\nimport json, os, sys\n"
+    stand_in(
+        monkeypatch,
+        tmp_path,
+        "import json, os, sys\n"
         "state = {'env': dict(os.environ), 'argv': sys.argv, 'stdin': sys.stdin.read()}\n"
         f"json.dump(state, open({str(dump)!r}, 'w'))\n"
-        "print(json.dumps({'type': 'result', 'subtype': 'success', 'is_error': False, 'result': 'hi'}))\n"
+        "print(json.dumps({'type': 'result', 'subtype': 'success', 'is_error': False, 'result': 'hi'}))\n",
     )
-    fake.chmod(fake.stat().st_mode | stat.S_IEXEC)
-    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
     out = await Claude(settings).ask("sys", [{"role": "user", "content": "hello"}])
     seen = json.loads(dump.read_text())
     assert out == "hi"
     assert "must-not-leak" not in json.dumps(seen["env"])
-    assert set(seen["env"]) <= {"HOME", "PATH", "LANG", "LC_ALL", "LANGUAGE"}
+    assert {k.upper() for k in seen["env"]} <= set(brains.CHILD_ENV)
     assert seen["argv"][seen["argv"].index("--tools") + 1] == ""  # no tools at all
     assert "Owner: hello" in seen["stdin"]  # the prompt goes on stdin, not argv
 
 
 async def test_claude_error_raises_for_fallback(settings, monkeypatch, tmp_path):
-    fake = tmp_path / "claude"
-    fake.write_text(
-        '#!/bin/sh\necho \'{"type":"result","subtype":"success","is_error":true,'
-        '"result":"Claude usage limit reached"}\'\n'
+    stand_in(
+        monkeypatch,
+        tmp_path,
+        "print('{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":true,'\n"
+        "      '\"result\":\"Claude usage limit reached\"}')\n"
+        "raise SystemExit(1)\n",
     )
-    fake.chmod(0o755)
-    monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}{os.environ['PATH']}")
-    try:
+    with pytest.raises(brains.BrainError, match="usage limit"):
         await Claude(settings).ask("sys", [{"role": "user", "content": "x"}])
-        raise AssertionError("should raise")
-    except brains.BrainError as e:
-        assert "usage limit" in str(e)
+
+
+async def test_no_claude_exe_raises_for_fallback(settings):
+    with pytest.raises(brains.BrainError, match="claude.exe"):  # conftest hides any real one
+        await Claude(settings).ask("sys", [{"role": "user", "content": "x"}])
+
+
+def test_only_claude_exe_from_path_is_run(monkeypatch, tmp_path):
+    shim, real, here = tmp_path / "npm", tmp_path / "native", tmp_path / "cwd"
+    for d in (shim, real, here):
+        d.mkdir()
+    (shim / "claude.cmd").write_text("@echo off\n")
+    (here / "claude.exe").write_bytes(b"")  # planted in the current folder
+    monkeypatch.chdir(here)
+    monkeypatch.setenv("PATH", os.pathsep.join([str(shim), ".", ""]))
+    assert FIND_CLAUDE() is None
+    (real / "claude.exe").write_bytes(b"")
+    monkeypatch.setenv("PATH", os.pathsep.join([str(shim), f'"{real}"']))
+    assert FIND_CLAUDE() == str(real / "claude.exe")
 
 
 def test_nim_bucket():

@@ -1,39 +1,32 @@
-"""`ahmad run`: the core service. JSON lines over a unix socket in /run/ahmad.
+r"""`ahmad run`: the core service. JSON lines over the named pipe \\.\pipe\ahmad-core.
 
 Frontend -> core:  {"type": "hear", "id": 1, "text": "what time is it"}
 Core -> frontend:  {"type": "say", "id": 1, "text": "It's 9 p.m."} ... then {"type": "done", "id": 1}
 Frontend -> core:  {"type": "hello", "alerts": true}   (subscribe to unprompted speech: reminders)
 Core -> frontend:  {"type": "say", "id": null, "text": "Reminder: ...", "alert": true}   (subscribers only)
 
-Only the owner's uid may connect (SO_PEERCRED). A hotkey press is physical presence, so a turn from the
-owner counts as a verified speaker unless the frontend says otherwise: it sends "verified": false for
-turns heard without a key press (the follow-up window), which can never loosen anything.
+Only the owner's account may talk: the pipe's permissions keep others out, and core asks Windows who is on
+the other end, which also turns away the core account itself. A hotkey press is physical presence, so a
+turn from the owner counts as a verified speaker unless the frontend says otherwise: it sends
+"verified": false for turns heard without a key press (the follow-up window), which can never loosen
+anything.
 """
 
 from __future__ import annotations
 
 import asyncio
 import json
-import os
-import pwd
-import socket
 import sqlite3
-import struct
 from datetime import UTC, datetime, timedelta
 
 from ahmad import intents
 from ahmad.assistant import Assistant
+from ahmad.core import pipes, win32
 from ahmad.core.config import Settings
 from ahmad.core.store import audit, is_halted, now, open_store
 
 MAX_LINE = 64 * 1024
 LATE = timedelta(minutes=2)
-
-
-def peer_uid(writer: asyncio.StreamWriter) -> int:
-    sock: socket.socket = writer.get_extra_info("socket")
-    _pid, uid, _gid = struct.unpack("3i", sock.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
-    return uid
 
 
 class Server:
@@ -42,30 +35,33 @@ class Server:
         s: Settings,
         conn: sqlite3.Connection,
         assistant: Assistant | None = None,
-        owner_uid: int | None = None,
+        owner_sid: str | None = None,
     ):
         self.s, self.conn = s, conn
         self.a = assistant or Assistant(s, conn)
-        self.owner_uid = pwd.getpwnam(s.ahmad_owner).pw_uid if owner_uid is None else owner_uid
+        self.owner_sid = owner_sid or win32.account_sid(s.ahmad_owner)
+        if self.owner_sid is None:
+            raise ValueError(f"AHMAD_OWNER {s.ahmad_owner!r} is not a user on this computer")
         self.clients: set[asyncio.StreamWriter] = set()  # subscribed to alerts
         self.pending: set[asyncio.Task] = set()  # done messages still being sent
 
-    async def start(self) -> asyncio.Server:
-        path = self.s.socket_path
-        path.unlink(missing_ok=True)  # stale socket from a crash
-        srv = await asyncio.start_unix_server(self.on_client, path, limit=MAX_LINE)
-        # the owner reaches it through the setgid dir's group; connecting needs write permission
-        os.chmod(path, 0o660)
-        return srv
+    async def start(self) -> pipes.Listener:
+        return await pipes.serve(self.s.ahmad_pipe, self.on_client, allow=self.owner_sid, limit=MAX_LINE)
+
+    def is_owner(self, writer: asyncio.StreamWriter) -> bool:
+        sid = pipes.peer_sid(writer)
+        if sid != self.owner_sid:
+            audit(self.conn, "core", "ipc.connect", "refused", sid=sid)
+        return sid == self.owner_sid
 
     async def on_client(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
-        uid = peer_uid(writer)
-        if uid != self.owner_uid:
-            audit(self.conn, "core", "ipc.connect", "refused", uid=uid)
-            writer.close()
-            return
+        checked = False
         try:
             while line := await reader.readline():
+                if not checked:  # Windows can only name a client once something has been read from it
+                    if not self.is_owner(writer):
+                        break
+                    checked = True
                 try:
                     msg = json.loads(line)
                     if msg.get("type") == "hello" and msg.get("alerts") is True:
@@ -86,7 +82,7 @@ class Server:
                 # done comes only from here, once, whether the request finished, failed or was cancelled
                 task.add_done_callback(lambda t, mid=mid: self._send_done(writer, mid))
                 self.a.track(task)
-        except (ConnectionError, asyncio.LimitOverrunError, ValueError):
+        except (OSError, asyncio.LimitOverrunError, ValueError):
             pass
         finally:
             self.clients.discard(writer)

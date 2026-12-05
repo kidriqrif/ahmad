@@ -1,12 +1,47 @@
 """Notes and to-dos: Markdown files in the work folder's notes/ directory."""
 
-import stat
+import ctypes
+import subprocess
+from contextlib import contextmanager
+from ctypes import wintypes as wt
 
 import pytest
 
 from ahmad import skills
 from ahmad.assistant import Assistant
+from ahmad.core import win32
 from ahmad.intents import normalise
+
+USERS = "S-1-5-32-545"
+
+
+def icacls(*args):
+    subprocess.run(["icacls", *map(str, args)], check=True, capture_output=True)  # noqa: S603, S607
+
+
+@contextmanager
+def locked(path):
+    """Another program holding the file without sharing it, as some editors and scanners do."""
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.CreateFileW.restype = wt.HANDLE
+    kernel.CreateFileW.argtypes = [wt.LPCWSTR, wt.DWORD, wt.DWORD, wt.LPVOID, wt.DWORD, wt.DWORD, wt.HANDLE]
+    kernel.CloseHandle.argtypes = [wt.HANDLE]
+    handle = kernel.CreateFileW(str(path), 0x80000000, 0, None, 3, 0, None)
+    assert handle != wt.HANDLE(-1).value, ctypes.get_last_error()
+    try:
+        yield
+    finally:
+        kernel.CloseHandle(handle)
+
+
+@contextmanager
+def unwritable(folder):
+    me = f"*{win32.current_sid()}"
+    icacls(folder, "/deny", f"{me}:(WD,AD)")
+    try:
+        yield
+    finally:
+        icacls(folder, "/remove:d", me)
 
 
 @pytest.fixture
@@ -76,11 +111,21 @@ def test_notes_keep_punctuation_at_the_edges(said, text):
 
 
 async def test_a_note_lands_in_notes_md(ahmad, settings):
+    icacls(settings.ahmad_work, "/grant", f"*{USERS}:(OI)(CI)M")  # as setup grants the owner the folder
     assert await say(ahmad, "Note that the WiFi code is 4471-B.") == "Okay, noted."
     [line] = lines(settings, "notes.md")
     assert line.startswith("- 20") and line.endswith(": the WiFi code is 4471-B")
-    mode = stat.S_IMODE((settings.ahmad_work / "notes" / "notes.md").stat().st_mode)
-    assert mode == 0o660  # the owner can open and edit it too
+    # it takes the folder's permissions, so the owner can open and edit it too
+    assert USERS in win32.file_sids(settings.ahmad_work / "notes" / "notes.md")
+
+
+async def test_a_list_saved_by_a_windows_editor(ahmad, settings):
+    notes = settings.ahmad_work / "notes"
+    notes.mkdir()
+    (notes / "todo.md").write_bytes(b"\xef\xbb\xbf- [ ] caf\xc3\xa9 run\r\n")  # byte order mark and CRLF
+    assert await say(ahmad, "what's on my to-do list") == "Just one thing: caf\u00e9 run."
+    (notes / "todo.md").write_bytes("- [ ] milk\r\n".encode("utf-16"))
+    assert await say(ahmad, "what's on my to-do list") == "I couldn't open your to-do list."
 
 
 async def test_todo_add_read_tick_and_undo(ahmad, settings):
@@ -131,24 +176,16 @@ async def test_undo_never_takes_out_an_identical_line_elsewhere(ahmad, settings)
 
 async def test_a_to_do_list_it_cant_read_says_so(ahmad, settings):
     await say(ahmad, "add buy milk to my to-do list")
-    todo = settings.ahmad_work / "notes" / "todo.md"
-    todo.chmod(0o000)
-    try:
+    with locked(settings.ahmad_work / "notes" / "todo.md"):
         assert await say(ahmad, "what's on my to-do list") == "I couldn't open your to-do list."
         assert await say(ahmad, "tick off milk") == "I couldn't open your to-do list."
-    finally:
-        todo.chmod(0o660)
     assert lines(settings, "todo.md") == ["- [ ] buy milk"]
 
 
 async def test_an_undo_that_fails_can_be_said_again(ahmad, settings):
     await say(ahmad, "add buy milk to my to-do list")
-    notes = settings.ahmad_work / "notes"
-    notes.chmod(0o500)
-    try:
+    with unwritable(settings.ahmad_work / "notes"):
         assert await say(ahmad, "undo that") == "I couldn't write to your notes folder, so nothing's changed."
-    finally:
-        notes.chmod(0o700)
     assert await say(ahmad, "undo that") == "Okay, taken back."
     assert lines(settings, "todo.md") == []
 
@@ -156,12 +193,9 @@ async def test_an_undo_that_fails_can_be_said_again(ahmad, settings):
 async def test_a_folder_it_cant_write_says_so(ahmad, settings):
     notes = settings.ahmad_work / "notes"
     notes.mkdir()
-    notes.chmod(0o500)
-    try:
+    with unwritable(notes):
         assert (
             await say(ahmad, "note that x")
             == "I couldn't write to your notes folder, so I haven't saved that."
         )
         assert await say(ahmad, "undo that") == "There's nothing I can undo."
-    finally:
-        notes.chmod(0o700)

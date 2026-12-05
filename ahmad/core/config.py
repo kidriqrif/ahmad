@@ -1,23 +1,28 @@
-"""Settings, read from the process environment (systemd fills it from `ahmad.env`) and, for commands run
-outside the service such as `ahmad doctor`, from ~/.ahmad/ahmad.env directly. The environment wins."""
+"""Settings, read from the process environment and from ~/.ahmad/ahmad.env. The environment wins."""
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 from pydantic import SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from ahmad.core.pipes import CORE_PIPE
+
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(extra="ignore", env_file=Path.home() / ".ahmad" / "ahmad.env")
+    model_config = SettingsConfigDict(
+        extra="ignore", env_file=Path.home() / ".ahmad" / "ahmad.env", env_file_encoding="utf-8-sig"
+    )
 
     # AHMAD_* paths; tests point them at temp dirs
     ahmad_home: Path = Path.home() / ".ahmad"
-    ahmad_work: Path = Path("/srv/ahmad-work")
-    ahmad_ipc_dir: Path = Path("/run/ahmad")
-    # the only account allowed on the core socket; matches OWNER in ops/ahmad-root-setup.sh
-    ahmad_owner: str = "kidriqrif"
+    ahmad_work: Path = Path(os.environ.get("PROGRAMDATA", r"C:\ProgramData")) / "Ahmad" / "work"
+    ahmad_pipe: str = CORE_PIPE
+    # the only account allowed to talk to core. No default: `ops\ahmad-setup.ps1 deploy` writes it into
+    # ahmad.env, and `ahmad run` refuses to start without it.
+    ahmad_owner: str = ""
 
     ahmad_ollama_url: str = "http://127.0.0.1:11434"
     ahmad_searxng_url: str = "http://127.0.0.1:8888"
@@ -38,7 +43,3 @@ class Settings(BaseSettings):
     @property
     def db_path(self) -> Path:
         return self.ahmad_home / "ahmad.db"
-
-    @property
-    def socket_path(self) -> Path:
-        return self.ahmad_ipc_dir / "core.sock"
