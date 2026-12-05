@@ -1,0 +1,164 @@
+r"""`ahmad run`: the core service. JSON lines over the named pipe \\.\pipe\ahmad-core.
+
+Frontend -> core:  {"type": "hear", "id": 1, "text": "what time is it"}
+Core -> frontend:  {"type": "say", "id": 1, "text": "It's 9 p.m."} ... then {"type": "done", "id": 1}
+Frontend -> core:  {"type": "hello", "alerts": true}   (subscribe to unprompted speech: reminders)
+Core -> frontend:  {"type": "say", "id": null, "text": "Reminder: ...", "alert": true}   (subscribers only)
+
+Only the owner's account may talk: the pipe's permissions keep others out, and core asks Windows who is on
+the other end, which also turns away the core account itself. A hotkey press is physical presence, so a
+turn from the owner counts as a verified speaker unless the frontend says otherwise: it sends
+"verified": false for turns heard without a key press (the follow-up window), which can never loosen
+anything.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import sqlite3
+from datetime import UTC, datetime, timedelta
+
+from ahmad import intents
+from ahmad.assistant import Assistant
+from ahmad.core import pipes, win32
+from ahmad.core.config import Settings
+from ahmad.core.store import audit, is_halted, now, open_store
+
+MAX_LINE = 64 * 1024
+LATE = timedelta(minutes=2)
+
+
+class Server:
+    def __init__(
+        self,
+        s: Settings,
+        conn: sqlite3.Connection,
+        assistant: Assistant | None = None,
+        owner_sid: str | None = None,
+    ):
+        self.s, self.conn = s, conn
+        self.a = assistant or Assistant(s, conn)
+        self.owner_sid = owner_sid or win32.account_sid(s.ahmad_owner)
+        if self.owner_sid is None:
+            raise ValueError(f"AHMAD_OWNER {s.ahmad_owner!r} is not a user on this computer")
+        self.clients: set[asyncio.StreamWriter] = set()  # subscribed to alerts
+        self.pending: set[asyncio.Task] = set()  # done messages still being sent
+
+    async def start(self) -> pipes.Listener:
+        return await pipes.serve(self.s.ahmad_pipe, self.on_client, allow=self.owner_sid, limit=MAX_LINE)
+
+    def is_owner(self, writer: asyncio.StreamWriter) -> bool:
+        sid = pipes.peer_sid(writer)
+        if sid != self.owner_sid:
+            audit(self.conn, "core", "ipc.connect", "refused", sid=sid)
+        return sid == self.owner_sid
+
+    async def on_client(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        checked = False
+        try:
+            while line := await reader.readline():
+                if not checked:  # Windows can only name a client once something has been read from it
+                    if not self.is_owner(writer):
+                        break
+                    checked = True
+                try:
+                    msg = json.loads(line)
+                    if msg.get("type") == "hello" and msg.get("alerts") is True:
+                        self.clients.add(writer)
+                        continue
+                    text, mid = str(msg["text"])[:2000], msg.get("id")
+                except (ValueError, KeyError, TypeError, AttributeError):
+                    continue
+                if msg.get("type") != "hear":
+                    continue
+                if intents.is_kill(text):
+                    # handled inline, never queued behind a brain call
+                    await self.send(writer, {"type": "say", "id": mid, "text": self.a.halt()})
+                    await self.send(writer, {"type": "done", "id": mid})
+                    continue
+                verified = msg.get("verified") is not False  # the frontend can only lower it
+                task = asyncio.create_task(self.respond(writer, mid, text, verified))
+                # done comes only from here, once, whether the request finished, failed or was cancelled
+                task.add_done_callback(lambda t, mid=mid: self._send_done(writer, mid))
+                self.a.track(task)
+        except (OSError, asyncio.LimitOverrunError, ValueError):
+            pass
+        finally:
+            self.clients.discard(writer)
+            writer.close()
+
+    async def respond(self, writer: asyncio.StreamWriter, mid, text: str, verified: bool = True) -> None:
+        try:
+            async for line in self.a.hear(text, verified=verified):
+                if line:
+                    await self.send(writer, {"type": "say", "id": mid, "text": line})
+        except Exception as e:  # one bad request must not take the service down
+            audit(self.conn, "core", "core.error", "failed", error=repr(e)[:300])
+            await self.send(
+                writer, {"type": "say", "id": mid, "text": "Sorry, something went wrong on my side."}
+            )
+
+    def _send_done(self, writer: asyncio.StreamWriter, mid) -> None:
+        t = asyncio.ensure_future(self.send(writer, {"type": "done", "id": mid}))
+        self.pending.add(t)
+        t.add_done_callback(self.pending.discard)
+
+    async def send(self, writer: asyncio.StreamWriter, msg: dict) -> bool:
+        """True if the frontend took it."""
+        if writer.is_closing():
+            return False
+        try:
+            writer.write(json.dumps(msg).encode() + b"\n")
+            await writer.drain()
+            return True
+        except ConnectionError:
+            self.clients.discard(writer)
+            return False
+
+    async def deliver_due(self) -> int:
+        """Speak due reminders. Held while halted or while no frontend has subscribed to alerts."""
+        if not self.clients or is_halted(self.conn):
+            return 0
+        rows = self.conn.execute(
+            "SELECT * FROM reminders WHERE delivered IS NULL AND cancelled IS NULL AND due <= ? ORDER BY due",
+            (now(),),
+        ).fetchall()
+        sent = 0
+        for r in rows:
+            # sending can wait on a slow frontend, so check again before each one
+            still_due = self.conn.execute(
+                "SELECT 1 FROM reminders WHERE id=? AND delivered IS NULL AND cancelled IS NULL", (r["id"],)
+            ).fetchone()
+            if not still_due:
+                continue
+            text = r["text"]
+            if datetime.now(UTC) - datetime.fromisoformat(r["due"]) > LATE:
+                text = f"I missed this one earlier. {text}"
+            took = False
+            for w in list(self.clients):
+                if is_halted(self.conn):
+                    return sent  # whatever is left stays due for after the resume
+                took |= await self.send(w, {"type": "say", "id": None, "text": text, "alert": True})
+            if took:  # if no frontend took it, it stays due for the next one that subscribes
+                self.conn.execute("UPDATE reminders SET delivered=? WHERE id=?", (now(), r["id"]))
+                audit(self.conn, "core", "message.owner", "delivered", 1, reminder=r["id"])
+                sent += 1
+        return sent
+
+    async def reminder_loop(self) -> None:
+        while True:
+            await asyncio.sleep(1)
+            try:
+                await self.deliver_due()
+            except sqlite3.Error as e:
+                audit(self.conn, "core", "core.error", "failed", error=repr(e)[:300])
+
+
+async def serve(s: Settings) -> None:
+    conn = open_store(s.db_path)
+    server = Server(s, conn)
+    srv = await server.start()
+    audit(conn, "core", "core.start", "started")
+    async with srv:
+        await asyncio.gather(srv.serve_forever(), server.reminder_loop())

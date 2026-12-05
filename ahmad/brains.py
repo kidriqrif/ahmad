@@ -1,0 +1,234 @@
+"""The three brains (Claude CLI, NVIDIA NIM, local Ollama) and the router that picks between them."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import re
+import subprocess
+import time
+from pathlib import Path
+
+import httpx
+
+from ahmad.core.config import Settings
+
+Messages = list[dict[str, str]]
+NAMES = {"claude": "Claude", "nim": "NIM", "local": "my local model"}
+
+
+class BrainError(Exception):
+    pass
+
+
+class TokenBucket:
+    """NIM's free key allows about 40 requests a minute."""
+
+    def __init__(self, per_minute: int = 40):
+        self.rate = per_minute / 60
+        self.capacity = float(per_minute)
+        self.tokens = float(per_minute)
+        self.updated = time.monotonic()
+
+    def try_take(self) -> float:
+        """Take a token and return 0, or return the seconds until one is free."""
+        t = time.monotonic()
+        self.tokens = min(self.capacity, self.tokens + (t - self.updated) * self.rate)
+        self.updated = t
+        if self.tokens >= 1:
+            self.tokens -= 1
+            return 0.0
+        return (1 - self.tokens) / self.rate
+
+
+class Nim:
+    name = "nim"
+    timeout = 6.0  # free tier is fast but not guaranteed; past this, fall back
+
+    def __init__(self, s: Settings):
+        self.s = s
+        self.bucket = TokenBucket()
+
+    async def ask(self, system: str, messages: Messages) -> str:
+        if self.s.nvidia_api_key is None:
+            raise BrainError("no NVIDIA key")
+        if (wait := self.bucket.try_take()) > 0:
+            raise BrainError(f"rate limit, next slot in {wait:.0f}s")
+        body = {
+            "model": self.s.ahmad_nim_model,
+            "messages": [{"role": "system", "content": system}, *messages],
+            "max_tokens": 400,
+            "temperature": 0.5,
+            # the 3.5 models think by default and return no content with a small max_tokens
+            "chat_template_kwargs": {"enable_thinking": False},
+        }
+        headers = {"Authorization": f"Bearer {self.s.nvidia_api_key.get_secret_value()}"}
+        try:
+            async with asyncio.timeout(self.timeout), httpx.AsyncClient() as c:
+                for attempt in range(2):
+                    r = await c.post(
+                        f"{self.s.ahmad_nim_url}/chat/completions",
+                        json=body,
+                        headers=headers,
+                        timeout=self.timeout,
+                    )
+                    if r.status_code in (429, 500, 502, 503, 504) and attempt == 0:
+                        await asyncio.sleep(0.5)
+                        continue
+                    r.raise_for_status()
+                    content = r.json()["choices"][0]["message"].get("content")
+                    if not content:
+                        raise BrainError("empty reply")
+                    return content
+        except (httpx.HTTPError, TimeoutError, KeyError, ValueError) as e:
+            raise BrainError(f"{type(e).__name__}") from e
+        raise BrainError("no reply")
+
+
+class Local:
+    name = "local"
+    timeout = 45.0
+
+    def __init__(self, s: Settings):
+        self.s = s
+
+    async def ask(self, system: str, messages: Messages) -> str:
+        body = {
+            "model": self.s.ahmad_local_model,
+            "messages": [{"role": "system", "content": system}, *messages],
+            "stream": False,
+            "think": False,
+            "keep_alive": "30m",
+            "options": {"num_predict": 250},
+        }
+        try:
+            async with httpx.AsyncClient() as c:
+                r = await c.post(f"{self.s.ahmad_ollama_url}/api/chat", json=body, timeout=self.timeout)
+                r.raise_for_status()
+                content = r.json()["message"]["content"]
+        except (httpx.HTTPError, KeyError, ValueError) as e:
+            raise BrainError(type(e).__name__) from e
+        if not content.strip():
+            raise BrainError("empty reply")
+        return content
+
+
+# what a Windows program needs to find itself, its profile and a temp folder. Nothing that holds a key.
+CHILD_ENV = (
+    "PATH", "PATHEXT", "SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "COMSPEC", "USERPROFILE", "HOMEDRIVE",
+    "HOMEPATH", "USERNAME", "APPDATA", "LOCALAPPDATA", "PROGRAMDATA", "PROGRAMFILES", "TEMP", "TMP",
+)  # fmt: skip
+
+
+def scrubbed_env() -> dict[str, str]:
+    """Claude never sees the secrets: core's env holds every key, the child gets only these."""
+    return {k: os.environ[k] for k in CHILD_ENV if k in os.environ}
+
+
+def find_claude() -> str | None:
+    """claude.exe from PATH. Never the npm `claude.cmd` shim, which would hand our arguments to cmd.exe to
+    re-parse; never from the current folder, which Windows would otherwise search first."""
+    for d in os.environ.get("PATH", "").split(os.pathsep):
+        exe = Path(d.strip('"')) / "claude.exe"
+        if exe.is_absolute() and exe.is_file():
+            return str(exe)
+    return None
+
+
+class Claude:
+    name = "claude"
+    timeout = 120.0
+
+    def __init__(self, s: Settings):
+        self.s = s
+
+    def launcher(self) -> list[str]:
+        if (exe := find_claude()) is None:
+            raise BrainError("claude.exe is not on PATH")
+        return [exe]
+
+    def command(self, system: str) -> list[str]:
+        # --tools "": no shell, no file reads (so nothing under .ahmad). Not --bare: it logs out.
+        return [
+            *self.launcher(),
+            "-p",
+            "--output-format",
+            "json",
+            "--tools",
+            "",
+            "--strict-mcp-config",
+            "--no-session-persistence",
+            "--model",
+            self.s.ahmad_claude_model,
+            "--system-prompt",
+            system,
+        ]
+
+    async def ask(self, system: str, messages: Messages) -> str:
+        # shortcut: the recent turns go in the prompt instead of --resume, so a reply stays in context
+        # when the previous turn was answered by NIM or local; switch to --resume if prompts get long
+        prompt = "\n".join(f"{'Owner' if m['role'] == 'user' else 'Ahmad'}: {m['content']}" for m in messages)
+        cwd = self.s.ahmad_work if self.s.ahmad_work.is_dir() else Path.home()
+        try:
+            proc = await asyncio.create_subprocess_exec(
+                *self.command(system),
+                stdin=asyncio.subprocess.PIPE,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+                env=scrubbed_env(),
+                cwd=cwd,
+                creationflags=subprocess.CREATE_NO_WINDOW,  # core has no console; don't flash one up
+            )
+        except OSError as e:
+            raise BrainError(f"claude CLI missing ({e})") from e
+        try:
+            async with asyncio.timeout(self.timeout):
+                out, err = await proc.communicate(prompt.encode())
+        except TimeoutError as e:
+            raise BrainError("timed out") from e
+        finally:
+            if proc.returncode is None:  # timed out or cancelled by a halt
+                proc.kill()
+        try:
+            res = json.loads(out)
+        except ValueError as e:
+            raise BrainError(f"exit {proc.returncode}: {err.decode(errors='replace')[:200]}") from e
+        if res.get("is_error") or res.get("subtype") != "success" or not res.get("result"):
+            # usage limits land here too; the router falls back and the footer says so
+            raise BrainError(str(res.get("result") or res.get("subtype"))[:200])
+        return res["result"]
+
+
+_COMPLEX = re.compile(
+    r"\b(plan|write|draft|explain|compare|analy[sz]e|summari[sz]e|help me|how do i|how should|code|debug|"
+    r"email|essay|step by step|decide|should i|research|pros and cons)\b"
+)
+_PRIVATE = re.compile(  # the s also catches "bank's", which normalising turns into "banks"
+    r"\b(password|bank|medical|health|diary|private|secret|salary|nric|passport)s?\b"
+)
+
+CHAINS = {"claude": ["claude", "nim", "local"], "nim": ["nim", "local", "claude"], "local": ["local"]}
+
+
+def is_private(text: str) -> bool:
+    """Anything that sounds private stays on the laptop: the local model only."""
+    return bool(_PRIVATE.search(text.lower()))
+
+
+def route(text: str, override: str | None = None) -> tuple[list[str], str]:
+    """Pick a fallback chain. Private requests never leave the laptop, even on fallback."""
+    if override:
+        return CHAINS[override], f"owner asked for {override}"
+    low = text.lower()
+    if is_private(low):
+        return CHAINS["local"], "private"
+    if _COMPLEX.search(low) or len(low.split()) > 25:
+        return CHAINS["claude"], "complex"
+    return CHAINS["nim"], "simple"
+
+
+def footer(chain: list[str], used: str) -> str:
+    if used == chain[0]:
+        return ""
+    return f"{NAMES[chain[0]]} didn't answer, so {NAMES[used]} did."

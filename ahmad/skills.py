@@ -1,0 +1,460 @@
+"""Built-in skills: time and date, weather, web search, reminders and timers.
+
+Each skill is a policy kind with one handler; the gate runs it. `match()` maps a normalised
+transcript to an Action, or None so the request goes to the brains.
+"""
+
+from __future__ import annotations
+
+import os
+import re
+import sqlite3
+from collections.abc import Awaitable, Callable
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from urllib.parse import urlparse
+
+import httpx
+
+from ahmad.brains import is_private
+from ahmad.core.config import Settings
+from ahmad.core.store import now
+from ahmad.intents import normalise
+from ahmad.policy import Action, Failed, Gate, journal
+
+_NUM = {
+    "a": 1,
+    "an": 1,
+    "one": 1,
+    "two": 2,
+    "three": 3,
+    "four": 4,
+    "five": 5,
+    "six": 6,
+    "seven": 7,
+    "eight": 8,
+    "nine": 9,
+    "ten": 10,
+    "eleven": 11,
+    "twelve": 12,
+    "fifteen": 15,
+    "twenty": 20,
+    "thirty": 30,
+    "forty": 40,
+    "forty five": 45,
+    "fifty": 50,
+    "sixty": 60,
+    "ninety": 90,
+}
+_UNIT = {"second": 1, "sec": 1, "minute": 60, "min": 60, "hour": 3600, "hr": 3600}
+_N = r"(\d+|forty five|" + "|".join(k for k in _NUM if k != "forty five") + r")"
+DUR = rf"(?:{_N}\s*(second|sec|minute|min|hour|hr)s?|half an hour)"
+CLOCK = r"(\d{1,2})(?::|\s)?(\d{2})?\s*(am|pm|a m|p m)?"
+
+_TIME = re.compile(
+    r"^(?:what(?:s| is) the time(?: now)?|what time is it(?: now)?|time now|what time now|"
+    r"tell me the time)$"
+)
+_DATE = re.compile(
+    r"^(?:what(?:s| is) (?:the date|todays date|the day)(?: today)?|what day is (?:it|today)|"
+    r"whats today)$"
+)
+_WEATHER = re.compile(r"\b(weather|going to rain|will it rain|is it raining|how hot|temperature)\b")
+_SEARCH = re.compile(r"^(?:search (?:the web |online )?for|search|look up|google) (.+)$")
+_TIMER = re.compile(rf"^(?:set |start )?(?:a |an )?(?:timer (?:for )?{DUR}|{DUR} timer)$")
+_IN = re.compile(rf"^remind me (?:in|after) {DUR} (?:to )?(.+)$")
+_IN_END = re.compile(rf"^remind me (?:to )?(.+?) (?:in|after) {DUR}$")
+_AT = re.compile(rf"^remind me (tomorrow )?(?:at )?{CLOCK} (tomorrow )?(?:to )?(.+)$")
+_AT_END = re.compile(rf"^remind me (?:to )?(.+?) (tomorrow )?at {CLOCK}( tomorrow)?$")
+_TODO = r"(?:to ?do|todo)(?: list)?"
+_NOTE = re.compile(r"^(?:make a note|take a note|note down|note)(?: that)? (.+)$")
+_TODO_ADD = re.compile(rf"^(?:add|put) (.+) (?:to|on) my {_TODO}$")
+_TODO_READ = re.compile(rf"^(?:(?:whats|what is) on my {_TODO}|read (?:me )?my {_TODO})$")
+_TODO_TICK = re.compile(
+    rf"^(?:(?:tick|cross) off (.+?)|(?:tick|cross) (.+?) off|mark (.+?) as done)(?: (?:on|from) my {_TODO})?$"
+)
+_LIST = re.compile(
+    r"^(?:(?:what|which|any) (?:are )?(?:my )?(?:reminders|timers)|(?:do i have|have i got) any "
+    r"(?:reminders|timers)|list (?:my )?(?:reminders|timers))(?: do i have)?$"
+)
+_CANCEL = re.compile(r"^(?:cancel|delete|clear|remove) (?:all )?(?:of )?(?:my |the )?(?:reminders?|timers?)$")
+
+_WMO = {
+    0: "clear",
+    1: "mostly clear",
+    2: "partly cloudy",
+    3: "cloudy",
+    45: "hazy",
+    48: "foggy",
+    51: "drizzling",
+    53: "drizzling",
+    55: "drizzling",
+    61: "raining lightly",
+    63: "raining",
+    65: "pouring",
+    80: "showery",
+    81: "showery",
+    82: "pouring",
+    95: "thundery",
+    96: "thundery",
+    99: "thundery",
+}
+
+
+def _seconds(n: str | None, unit: str | None) -> int:
+    if n is None:  # "half an hour"
+        return 1800
+    return int(n if n.isdigit() else _NUM[n]) * _UNIT[unit]
+
+
+def _original(raw: str, said: str, tail: str) -> str:
+    """Find the normalised words `said` in the raw transcript, to keep its case and punctuation ("4471-B").
+    `tail` is what the command has after them, so "Note that #note." finds the payload, not the "Note"
+    that starts the command."""
+    if not raw:
+        return said
+    word = lambda w: "['’]?".join(map(re.escape, w))  # noqa: E731  ("dont" was "don't")
+    words = r"[^a-z0-9]+".join(map(word, said.split()))
+    for m in reversed(list(re.finditer(rf"(?<![a-z0-9]){words}(?![a-z0-9])", raw, re.I))):
+        start, end = m.span()  # widen to whole words, so "C++" keeps its "++"
+        while start and not raw[start - 1].isspace():
+            start -= 1
+        while end < len(raw) and not raw[end].isspace():
+            end += 1
+        if normalise(raw[end:]).split() == tail.split():
+            s = raw[start:end]  # strip only the utterance's own end: "Add C! to my list" keeps its "!"
+            return s if raw[end:].strip() else s.rstrip(".!?,")
+    return said
+
+
+def _you(task: str) -> str:
+    """'call my mum' -> 'call your mum', so the reminder reads back naturally."""
+    swap = {"my": "your", "me": "you", "i": "you", "im": "youre", "mine": "yours", "myself": "yourself"}
+    return " ".join(swap.get(w, w) for w in task.split())
+
+
+def _at(hour: str, minute: str | None, ampm: str | None, tomorrow: bool, base: datetime) -> datetime | None:
+    h, m = int(hour), int(minute or 0)
+    if h > 23 or m > 59:
+        return None
+    ap = (ampm or "").replace(" ", "")
+    if ap == "pm" and h < 12:
+        h += 12
+    if ap == "am" and h == 12:
+        h = 0
+    t = base.replace(hour=h, minute=m, second=0, microsecond=0)
+    if tomorrow:
+        return t + timedelta(days=1)
+    if t <= base and not ap and h < 12:
+        t += timedelta(hours=12)  # "7" at 3 pm means 7 pm
+    while t <= base:
+        t += timedelta(days=1)
+    return t
+
+
+def _spoken_clock(t: datetime) -> str:
+    if t.minute == 0 and t.hour in (0, 12):
+        return "midnight" if t.hour == 0 else "noon"
+    s = t.strftime("%I:%M %p").lstrip("0").replace(":00", "").lower()
+    return s.replace("am", "a.m.").replace("pm", "p.m.")
+
+
+def _dot(s: str) -> str:
+    return s if s.endswith(".") else s + "."
+
+
+def _spoken_dur(sec: int, adjective: bool = False) -> str:
+    if sec % 3600 == 0:
+        n, u = sec // 3600, "hour"
+    elif sec % 60 == 0:
+        n, u = sec // 60, "minute"
+    else:
+        n, u = sec, "second"
+    return f"{n} {u}{'' if n == 1 or adjective else 's'}"  # "5 minutes", but "a 5 minute timer"
+
+
+def match(n: str, base: datetime | None = None, raw: str = "") -> Action | None:
+    """Map a normalised transcript to a skill action. `raw` is the transcript as heard, for notes."""
+    base = base or datetime.now().astimezone()
+    if _TIME.match(n):
+        return Action("read.time", details={"what": "time"}, summary="tell you the time")
+    if _DATE.match(n):
+        return Action("read.time", details={"what": "date"}, summary="tell you the date")
+    if m := _TIMER.match(n):
+        sec = _seconds(m[1], m[2]) if m[1] else _seconds(m[3], m[4]) if m[3] else 1800  # else half an hour
+        return Action(
+            "self.reminder",
+            target="timer",
+            details={
+                "due": base + timedelta(seconds=sec),
+                "made": base,
+                "text": f"Your {_spoken_dur(sec, True)} timer is done.",
+                "confirm": f"Okay, {_spoken_dur(sec, True)} timer, starting now.",
+            },
+            summary=f"start a {_spoken_dur(sec, True)} timer",
+        )
+    if (m := _IN.match(n)) or (m := _IN_END.match(n)):
+        if m.re is _IN:
+            sec, task = _seconds(m[1], m[2]), m[3]
+        else:
+            sec, task = _seconds(m[2], m[3]), m[1]
+        return _reminder(base + timedelta(seconds=sec), task, f"in {_spoken_dur(sec)}", base)
+    if (m := _AT.match(n)) or (m := _AT_END.match(n)):
+        if m.re is _AT:
+            tmr, (h, mi, ap), task = bool(m[1] or m[5]), (m[2], m[3], m[4]), m[6]
+        else:
+            task, tmr, (h, mi, ap) = m[1], bool(m[2] or m[6]), (m[3], m[4], m[5])
+        due = _at(h, mi, ap, tmr, base)
+        if due is None:
+            return None
+        when = ("tomorrow at " if due.date() > base.date() else "at ") + _spoken_clock(due)
+        return _reminder(due, task, when, base)
+    if _LIST.match(n):
+        return Action("read.reminders", summary="read out your reminders")
+    if _CANCEL.match(n):
+        return Action("organise.reminders", target="all", summary="cancel all your reminders")
+    if m := _TODO_ADD.match(n):
+        what = _original(raw, m[1], n[m.end(1) :])
+        return Action(
+            "self.note", target="todo", details={"text": what}, summary=f"add {what} to your to-do list"
+        )
+    if _TODO_READ.match(n):
+        return Action("read.notes", target="todo", summary="read out your to-do list")
+    if m := _TODO_TICK.match(n):
+        what = m[1] or m[2] or m[3]
+        return Action("organise.notes", target="tick", details={"what": what}, summary=f"tick off {what}")
+    if m := _NOTE.match(n):
+        what = _original(raw, m[1], n[m.end(1) :])
+        return Action("self.note", target="note", details={"text": what}, summary="make a note")
+    if m := _SEARCH.match(n):
+        if is_private(n):  # to the local model, never SearXNG, and never another skill either
+            return None
+        return Action("read.web", target=m[1], summary=f"search the web for {m[1]}")
+    if _WEATHER.search(n) and len(n.split()) <= 12:
+        return Action("read.weather", summary="check the weather")
+    return None
+
+
+def _reminder(due: datetime, task: str, when: str, made: datetime) -> Action:
+    task = _you(task.strip())
+    return Action(
+        "self.reminder",
+        target="reminder",
+        details={
+            "due": due,
+            "made": made,
+            "text": _dot(f"Reminder: {task}"),
+            "confirm": _dot(f"Okay, I'll remind you to {task} {when}"),
+        },
+        summary=f"remind you to {task} {when}",
+    )
+
+
+Think = Callable[[str, str], Awaitable[str | None]]
+
+
+class Skills:
+    def __init__(self, s: Settings, conn: sqlite3.Connection, summarise: Think):
+        self.s, self.conn, self.summarise = s, conn, summarise
+
+    def register(self, gate: Gate) -> None:
+        gate.register("read.time", self.time)
+        gate.register("read.weather", self.weather)
+        gate.register("read.web", self.search)
+        gate.register("self.reminder", self.add_reminder)
+        gate.register("read.reminders", self.list_reminders)
+        gate.register("organise.reminders", self.cancel_reminders)
+        gate.register("self.note", self.add_note)
+        gate.register("read.notes", self.read_todo)
+        gate.register("organise.notes", self.change_notes)
+
+    async def time(self, a: Action) -> str:
+        t = datetime.now().astimezone()
+        if a.details.get("what") == "date":
+            return f"It's {t:%A}, {t.day} {t:%B}."
+        return _dot(f"It's {_spoken_clock(t)}")
+
+    async def weather(self, a: Action) -> str:
+        params = {
+            "latitude": self.s.ahmad_lat,
+            "longitude": self.s.ahmad_lon,
+            "timezone": "auto",
+            "forecast_days": 1,
+            "current": "temperature_2m,weather_code",
+            "daily": "temperature_2m_max,temperature_2m_min,precipitation_probability_max",
+        }
+        try:
+            async with httpx.AsyncClient() as c:
+                r = await c.get("https://api.open-meteo.com/v1/forecast", params=params, timeout=5)
+                r.raise_for_status()
+                d = r.json()
+            cur, day = d["current"], d["daily"]
+            desc = _WMO.get(int(cur["weather_code"]), "a bit mixed")
+            rain = day["precipitation_probability_max"][0]
+            return (
+                f"It's {round(cur['temperature_2m'])} degrees and {desc} in {self.s.ahmad_place}. "
+                f"Today's high is {round(day['temperature_2m_max'][0])}, with a {rain} percent chance "
+                f"of rain."
+            )
+        except (httpx.HTTPError, KeyError, IndexError, TypeError, ValueError):
+            return "I couldn't get the weather just now."
+
+    async def search(self, a: Action) -> str:
+        try:
+            async with httpx.AsyncClient() as c:
+                r = await c.get(
+                    f"{self.s.ahmad_searxng_url}/search", params={"q": a.target, "format": "json"}, timeout=8
+                )
+                r.raise_for_status()
+                results = r.json().get("results", [])[:5]
+        except (httpx.HTTPError, ValueError):
+            return "My search isn't working right now."
+        if not results:
+            return f"I couldn't find anything for {a.target}."
+        sources = "\n".join(
+            f"[{urlparse(x.get('url', '')).netloc.removeprefix('www.')}] {x.get('title', '')}: "
+            f"{x.get('content', '')[:300]}"
+            for x in results
+        )
+        answer = await self.summarise(a.target, sources)
+        if answer:
+            return answer
+        top = results[0]
+        return (
+            f"The top result is {top.get('title', 'untitled')}, from "
+            f"{urlparse(top.get('url', '')).netloc.removeprefix('www.')}."
+        )
+
+    async def add_reminder(self, a: Action) -> str:
+        due: datetime = a.details["due"]
+        if due <= datetime.now(UTC):  # an approval that sat past the time asked for
+            raise Failed(
+                f"That was for {_spoken_clock(due.astimezone())}, which has passed, so I haven't set it."
+            )
+        said = a.details["confirm"]
+        # approved a while after it was asked for: "in 5 minutes" would be wrong now
+        if datetime.now(UTC) - a.details.get("made", due) > timedelta(minutes=1):
+            said = f"Okay, it's set for {_spoken_clock(due.astimezone())}."
+        cur = self.conn.execute(
+            "INSERT INTO reminders(due, text, created) VALUES (?,?,?)",
+            (due.astimezone(UTC).isoformat(timespec="seconds"), a.details["text"], now()),
+        )
+        undo = Action(
+            "organise.reminders", target="one", details={"id": cur.lastrowid}, summary="cancel that reminder"
+        )
+        journal(self.conn, undo)
+        return said
+
+    def pending(self) -> list[sqlite3.Row]:
+        return self.conn.execute(
+            "SELECT * FROM reminders WHERE delivered IS NULL AND cancelled IS NULL ORDER BY due"
+        ).fetchall()
+
+    async def list_reminders(self, a: Action) -> str:
+        rows = self.pending()
+        if not rows:
+            return "You've got nothing coming up."
+        items = []
+        for r in rows[:5]:
+            due = datetime.fromisoformat(r["due"]).astimezone()
+            what = r["text"].removeprefix("Reminder: ").rstrip(".")
+            if what.startswith("Your "):
+                what = "a timer"
+            items.append(f"{what} at {_spoken_clock(due)}")
+        head = f"You've got {len(rows)}: " if len(rows) > 1 else "You've got one: "
+        return _dot(head + ", then ".join(items))
+
+    async def cancel_reminders(self, a: Action) -> str:
+        if a.target == "one":  # from "undo that"
+            n = self.conn.execute(
+                "UPDATE reminders SET cancelled=? WHERE id=? AND delivered IS NULL AND cancelled IS NULL",
+                (now(), a.details["id"]),
+            ).rowcount
+            return (
+                "Okay, I've cancelled that reminder."
+                if n
+                else "That one's already gone off, so I can't undo it."
+            )
+        n = self.conn.execute(
+            "UPDATE reminders SET cancelled=? WHERE delivered IS NULL AND cancelled IS NULL", (now(),)
+        ).rowcount
+        return f"Okay, cancelled {n}." if n else "There was nothing to cancel."
+
+    # Notes and to-dos: Markdown in the work folder, where the owner can open and edit them too.
+
+    def _file(self, name: str) -> Path:
+        return self.s.ahmad_work / "notes" / name
+
+    def _write(self, path: Path, lines: list[str]) -> None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_name(path.name + ".tmp")
+        tmp.write_text("".join(f"{x}\n" for x in lines), encoding="utf-8")
+        os.replace(tmp, path)  # the new file takes the folder's permissions, so the owner can still edit it
+
+    def _lines(self, path: Path) -> list[str]:
+        try:
+            return path.read_text(encoding="utf-8-sig").splitlines()
+        except FileNotFoundError:
+            return []
+        except (OSError, UnicodeError):  # locked by another program, or saved as something other than UTF-8
+            raise Failed(
+                f"I couldn't open {'your to-do list' if path.name == 'todo.md' else 'your notes'}."
+            ) from None
+
+    async def add_note(self, a: Action) -> str:
+        text = a.details["text"]
+        if a.target == "todo":
+            path, line, said = self._file("todo.md"), f"- [ ] {text}", "Okay, it's on your to-do list."
+        else:
+            stamp = datetime.now().astimezone().strftime("%Y-%m-%d %H:%M")
+            path, line, said = self._file("notes.md"), f"- {stamp}: {text}", "Okay, noted."
+        lines = self._lines(path)
+        try:
+            self._write(path, [*lines, line])
+        except OSError:
+            raise Failed("I couldn't write to your notes folder, so I haven't saved that.") from None
+        undo = {"file": path.name, "old": line, "new": None, "line": len(lines)}
+        journal(
+            self.conn, Action("organise.notes", target="replace", details=undo, summary="take that back out")
+        )
+        return said
+
+    async def read_todo(self, a: Action) -> str:
+        open_ = [x[6:] for x in self._lines(self._file("todo.md")) if x.startswith("- [ ] ")]
+        if not open_:
+            return "Your to-do list is empty."
+        head = f"You've got {len(open_)} things on your list: " if len(open_) > 1 else "Just one thing: "
+        more = f", and {len(open_) - 5} more" if len(open_) > 5 else ""
+        return _dot(head + ", ".join(open_[:5]) + more)
+
+    async def change_notes(self, a: Action) -> str:
+        d = a.details
+        if a.target == "tick":
+            path = self._file("todo.md")
+            lines = self._lines(path)
+            want = d["what"]  # normalised, so compare with the lines normalised too ("sams" vs "Sam's")
+            i = next(
+                (i for i, x in enumerate(lines) if x.startswith("- [ ] ") and want in normalise(x[6:])), None
+            )
+            if i is None:
+                return f"I couldn't find {d['what']} on your to-do list."
+            old, lines[i] = lines[i], "- [x] " + lines[i][6:]
+            undo = {"file": path.name, "old": lines[i], "new": old, "line": i}
+            said = f"Okay, ticked off {lines[i][6:]}."
+        else:  # "replace": undoing an add or a tick
+            path = self._file(d["file"])
+            lines = self._lines(path)
+            i = d.get("line", -1)  # that exact line: an identical one elsewhere is a different entry
+            if not (0 <= i < len(lines) and lines[i] == d["old"]):
+                return "That's already changed in the file, so I've left it."
+            lines[i : i + 1] = [] if d["new"] is None else [d["new"]]
+            undo, said = None, "Okay, taken back."
+        try:
+            self._write(path, lines)
+        except OSError:  # an undo stays in the journal, so "undo that" can be said again once it's fixed
+            raise Failed("I couldn't write to your notes folder, so nothing's changed.") from None
+        if undo:
+            journal(
+                self.conn, Action("organise.notes", target="replace", details=undo, summary="untick that")
+            )
+        return said

@@ -1,0 +1,163 @@
+"""Spoken commands, matched locally on the transcript before any brain sees it.
+
+All phrasings live in the tables below: adding one is a one-line change plus its test.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+
+# Halts everything. Matched as whole words ANYWHERE, so it fires mid-sentence. A false match only
+# stops Ahmad, which is the safe direction.
+KILL = ["stop everything", "stop all", "halt everything", "emergency stop"]
+
+# Whole-utterance commands. `loosens` ones make Ahmad do more, so they need a verified speaker.
+COMMANDS: dict[str, tuple[bool, list[str]]] = {
+    "resume": (True, ["carry on", "resume", "start again", "you can carry on"]),
+    "pause_autonomy": (
+        False,
+        ["pause autonomy", "dont do anything on your own", "stop doing things on your own"],
+    ),
+    "resume_autonomy": (
+        True,
+        ["resume autonomy", "you can do things on your own again", "you can do things on your own"],
+    ),
+    "start_fresh": (False, ["start fresh", "start over", "new conversation", "forget this conversation"]),
+    "status": (False, ["are you there", "status", "are you stopped"]),
+    "read_rules": (False, ["what are my rules", "what are your rules", "read me my rules"]),
+    "whats_waiting": (
+        False,
+        [
+            "whats waiting",
+            "whats waiting for me",
+            "is anything waiting",
+            "is anything waiting for me",
+            "any approvals",
+        ],
+    ),
+    "recap": (False, ["what did you do today", "what have you done today", "recap", "give me a recap"]),
+    # undo doesn't loosen: the inverse action goes through the gate like anything else
+    "undo": (False, ["undo that", "undo", "cancel that", "take that back"]),
+}
+
+# Answers to the question Ahmad just asked (an approval or a learning offer). Elsewhere they pass through.
+# "yes" loosens, so it needs a verified speaker; "no" always works.
+REPLIES: dict[str, list[str]] = {
+    "yes": [
+        "yes",
+        "yeah",
+        "yep",
+        "yup",
+        "okay",
+        "ok",
+        "sure",
+        "yes do it",
+        "yeah do it",
+        "okay do it",
+        "do it",
+        "just do it",
+        "go ahead",
+        "confirm",
+    ],
+    "no": [
+        "no",
+        "nope",
+        "no thanks",
+        "dont",
+        "dont do it",
+        "no dont",
+        "leave it",
+        "not now",
+        "cancel that",
+        "cancel it",
+    ],
+}
+
+# Rule commands. X is looked up in policy.ALIASES. "allow" and "just" loosen, so they need a verified speaker.
+# "just" is "allow" for a known X; with an unknown X it's an ordinary request ("just do the maths").
+RULES: dict[str, list[str]] = {
+    "ask": [r"always ask me (?:about|before) (.+)", r"always check with me (?:about|before) (.+)"],
+    "allow": [
+        r"stop asking me (?:about|before) (.+)",
+        r"you can (?:do|handle) (.+?) (?:yourself|on your own)",
+    ],
+    "just": [r"(?:you can )?just (?:do|handle) (.+?)(?: yourself| on your own)?"],
+}
+_PRONOUN = {"it", "that", "this", "them", "those"}  # "just do it" is a reply, not a rule
+
+# Brain overrides: removed from the utterance; the rest goes to the router.
+OVERRIDES = {
+    "claude": ["use claude for this", "ask claude", "use claude"],
+    "nim": ["use nim for this", "use nim", "use nvidia"],
+    "local": ["do it locally", "use local for this", "use the local model", "keep it local", "locally"],
+}
+
+_LEAD = re.compile(r"^(?:(?:hey|ok|okay|eh|oi|yo)\s+)?(?:ahmad|ahmed)\b\s*")
+_FILLER = re.compile(r"\b(?:please|can you|could you)\b")
+
+
+def normalise(text: str) -> str:
+    t = text.lower().replace("'", "").replace("’", "")
+    t = re.sub(r"[^a-z0-9: ]+", " ", t)
+    t = re.sub(r"(?<!\d):|:(?!\d)", " ", t)  # keep the colon only in clock times like 7:30
+    t = " ".join(t.split())
+    t = _LEAD.sub("", t)
+    return " ".join(t.split())
+
+
+def _phrase_re(p: str) -> re.Pattern:
+    return re.compile(r"\b" + r"\s+".join(map(re.escape, p.split())) + r"\b")
+
+
+_KILL_RE = [_phrase_re(p) for p in KILL]
+
+
+def is_kill(text: str) -> bool:
+    n = normalise(text)
+    return any(r.search(n) for r in _KILL_RE)
+
+
+@dataclass
+class Command:
+    name: str
+    loosens: bool
+
+
+def _plain(text: str) -> str:
+    return " ".join(_FILLER.sub(" ", normalise(text)).split())
+
+
+def match_command(text: str) -> Command | None:
+    n = _plain(text)
+    for name, (loosens, phrases) in COMMANDS.items():
+        if n in phrases:
+            return Command(name, loosens)
+    return None
+
+
+def match_reply(text: str) -> str | None:
+    n = _plain(text)
+    return next((said for said, phrases in REPLIES.items() if n in phrases), None)
+
+
+def match_rule(text: str) -> tuple[str, str] | None:
+    """('ask' | 'allow' | 'just', what the owner called X), or None."""
+    n = _plain(text)
+    for verb, patterns in RULES.items():
+        for p in patterns:
+            if (m := re.fullmatch(p, n)) and m[1] not in _PRONOUN:
+                return verb, m[1]
+    return None
+
+
+def split_override(text: str) -> tuple[str | None, str]:
+    """('claude', 'rest of the request') if the owner forced a brain, else (None, text)."""
+    low = text.lower()
+    for brain, phrases in OVERRIDES.items():
+        for p in phrases:
+            m = _phrase_re(p).search(low)
+            if m:
+                rest = (text[: m.start()] + text[m.end() :]).strip(" ,.;:-")
+                return brain, " ".join(rest.split())
+    return None, text

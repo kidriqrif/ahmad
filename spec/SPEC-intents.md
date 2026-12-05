@@ -1,0 +1,76 @@
+# Spec: intents — V1
+
+Status: implemented, including rule commands, approval replies and undo (Phase 1). Module map:
+`spec/phase1-capability-map.md`. Depends on `policy`.
+
+## Objective
+Turn the owner's spoken commands into actions locally, before any brain sees the words. Ahmad listens in English and
+answers in plain English.
+
+## Behaviour
+- **Normalising.** Lowercase the transcript, drop apostrophes and punctuation (a colon survives only inside a clock
+  time such as 7:30), and drop a leading "Ahmad"/"Ahmed" and any greeting before it ("hey", "okay").
+- **Kill switch.** It matches whole words anywhere in the utterance, so "Ahmad, stop everything" and "can you stop
+  everything you're doing" both halt, but "stop allowing that" doesn't. It runs first, with no brain, model or
+  network call, and sets core's halt state. Core handles it inline, so it is never queued behind a
+  brain call. A false match only stops Ahmad, which is the safe direction. The owner says "carry on" to resume.
+- **Other commands** must match the whole normalised utterance, after dropping "please", "can you" and "could you".
+  Anything else passes through unchanged to skills and the brains.
+- **Tightening vs loosening.**
+  - Commands that make Ahmad do less always work: halt, pause autonomy, start fresh.
+  - Commands that make Ahmad do more need a verified speaker: resume after a halt, resume autonomy. Without it,
+    Ahmad refuses and says why, so a TV or another person can't loosen anything.
+  - Until the wake-word speaker check exists, a turn started with the hotkey is verified (someone is physically at
+    the laptop). A turn heard in the follow-up window is not. The `ahmad hear` harness takes `--verified`.
+
+| Command | Phrasings | Loosens |
+|---|---|---|
+| halt | stop everything, stop all, halt everything, emergency stop | no |
+| resume after halt | carry on, resume, start again, you can carry on | yes |
+| pause autonomy | pause autonomy, don't do anything on your own, stop doing things on your own | no |
+| resume autonomy | resume autonomy, you can do things on your own (again) | yes |
+| start fresh | start fresh, start over, new conversation, forget this conversation | no |
+| status | are you there, status, are you stopped | no |
+| read rules | what are my rules, what are your rules, read me my rules | no |
+| what's waiting | what's waiting (for me), is anything waiting (for me), any approvals | no |
+| recap | what did you do today, what have you done today, recap, give me a recap | no |
+| undo | undo that, undo, cancel that, take that back | no (the inverse goes through the gate) |
+| always ask about X | always ask me about/before X, always check with me about/before X | no |
+| just do X | (you can) just do/handle X (yourself), stop asking me about/before X, you can do/handle X yourself | yes |
+| approval reply: yes | yes, yeah, yep, yup, okay, ok, sure, yes/yeah/okay do it, (just) do it, go ahead, confirm | yes |
+| approval reply: no | no, nope, no thanks, don't, don't do it, no don't, leave it, not now, cancel that, cancel it | no |
+| force a brain | use Claude (for this), ask Claude, use NIM, do it locally, keep it local (anywhere in the request) | no |
+
+- **Brain override** is removed from the utterance and passed to the router with the rest.
+- **Approval replies** count only while Ahmad has just asked something: an approval (inline, or from "what's
+  waiting") or a learning offer. Any other turn closes the question. Elsewhere "yes" and "no" pass through to
+  the brains. A "yes" heard without a verified speaker is refused with "press the key and say yes", and the question
+  stays open; "no" works from any turn. "What's waiting" goes through items one at a time, oldest first.
+- **Rule commands.** X is matched against an alias list per policy kind, such as "newsletters" →
+  `organise.newsletter`. An unknown X gets "I don't know what that covers yet", and no rule is saved. "Always ask"
+  works from any turn. "Just do X" needs a verified speaker, and for a floored kind it is refused with the reason.
+  "It", "that" and "this" are never X, so "just do it" stays an approval reply. "Just do/handle X" with an unknown
+  X is an ordinary request ("just do the maths for me"), so it passes through to skills and the brains.
+- **Replies** are short plain-English sentences, such as "Okay, I've stopped everything."
+
+## Success criteria (implemented and tested)
+1. Every phrasing in the table has its own test.
+2. The kill switch halts within 100 ms while every brain is mocked as hanging or failing, and no brain is called.
+3. The kill switch fires mid-sentence. No other command does: "can you resume the download" passes through.
+4. Every loosening command is refused without a verified speaker, and nothing changes. Every tightening command
+   still works.
+5. A follow-up turn sent as unverified can't resume after a halt, approve anything, accept a learning offer, or
+   loosen a rule.
+6. "Cancel that" answers an open question before it undoes anything.
+
+## Next
+- "Change it to …" as an approval reply, once an action has something to change.
+
+## Boundaries
+- Always: all phrasings live in one table in code, so adding one is a one-line change plus its test.
+- Ask first: removing a kill-switch phrasing.
+- Never: call a brain or the network from this module.
+
+## Out of scope (deferred)
+- Voice settings ("speak faster"), wake sensitivity.
+- Learning new phrasings automatically.

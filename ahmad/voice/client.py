@@ -1,0 +1,78 @@
+"""Talks to ahmad core over its named pipe. Stdlib only, so `ahmad-voice send` works without the voice
+extra."""
+
+from __future__ import annotations
+
+import asyncio
+import itertools
+import json
+import os
+from collections.abc import AsyncIterator
+
+from ahmad.core import pipes
+
+PIPE = os.environ.get("AHMAD_PIPE") or pipes.CORE_PIPE
+
+
+class CoreClient:
+    def __init__(self, pipe: str = PIPE, trusted: set[str] | None = None):
+        self.pipe, self.trusted = pipe, trusted  # trusted: SIDs that may be on the other end
+        self.ids = itertools.count(1)
+        self.replies: dict[int, asyncio.Queue] = {}
+        self.alerts: asyncio.Queue[str] = asyncio.Queue()  # reminders and other unprompted speech
+        self.writer: asyncio.StreamWriter | None = None
+        self.reader_task: asyncio.Task | None = None
+
+    async def connect(self, alerts: bool = False) -> None:
+        """alerts=True subscribes to reminders; only a frontend that will speak them should."""
+        reader, self.writer = await pipes.connect(self.pipe, limit=64 * 1024, trusted=self.trusted)
+        self.reader_task = asyncio.create_task(self._read(reader))
+        if alerts:
+            await self._send({"type": "hello", "alerts": True})
+
+    async def _send(self, msg: dict) -> None:
+        self.writer.write(json.dumps(msg).encode() + b"\n")
+        await self.writer.drain()
+
+    @property
+    def connected(self) -> bool:
+        return self.writer is not None and not self.writer.is_closing() and not self.reader_task.done()
+
+    async def _read(self, reader: asyncio.StreamReader) -> None:
+        try:
+            while line := await reader.readline():  # ends, or raises OSError, when core goes away
+                try:
+                    msg = json.loads(line)
+                except ValueError:
+                    continue
+                if msg.get("alert") is True and msg.get("text"):
+                    await self.alerts.put(msg["text"])
+                elif (q := self.replies.get(msg.get("id"))) is not None:
+                    await q.put(msg)
+                # anything else answers a request we've given up on (a barge-in): drop it
+        finally:
+            for q in self.replies.values():  # wake anyone waiting on a reply
+                await q.put({"type": "done"})
+
+    async def ask(self, text: str, verified: bool = True) -> AsyncIterator[str]:
+        """Send one transcript and yield each line Ahmad says back. verified=False for speech heard
+        without a key press, so it can never loosen anything."""
+        mid = next(self.ids)
+        q: asyncio.Queue = asyncio.Queue()
+        self.replies[mid] = q
+        try:
+            msg = {"type": "hear", "id": mid, "text": text}
+            if not verified:
+                msg["verified"] = False
+            await self._send(msg)
+            while (msg := await q.get())["type"] != "done":
+                if msg.get("text"):
+                    yield msg["text"]
+        finally:
+            self.replies.pop(mid, None)
+
+    async def close(self) -> None:
+        if self.writer:
+            self.writer.close()
+        if self.reader_task:
+            self.reader_task.cancel()

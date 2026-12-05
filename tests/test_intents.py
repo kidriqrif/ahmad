@@ -1,0 +1,62 @@
+import pytest
+
+from ahmad.intents import COMMANDS, is_kill, match_command, normalise, split_override
+
+
+@pytest.mark.parametrize(
+    "said",
+    [
+        "stop everything",
+        "Ahmad, stop everything!",
+        "okay ahmad stop all",
+        "please just STOP EVERYTHING now",
+        "halt everything",
+        "emergency stop",
+        "can you stop everything you're doing",
+    ],
+)
+def test_kill_switch_fires_anywhere(said):
+    assert is_kill(said)
+
+
+@pytest.mark.parametrize(
+    "said", ["stop allowing that", "don't stop", "everything is fine", "stop at all costs"]
+)
+def test_kill_switch_needs_whole_words(said):
+    # "stop at all costs" is a known false negative we accept; the phrase must be adjacent
+    assert not is_kill(said)
+
+
+def test_normalise():
+    assert normalise("Hey Ahmad, what's the TIME?") == "whats the time"
+    assert normalise("Ahmed: start fresh.") == "start fresh"
+
+
+@pytest.mark.parametrize(("name", "phrase"), [(n, p) for n, (_, ps) in COMMANDS.items() for p in ps])
+def test_every_command_phrasing(name, phrase):
+    cmd = match_command(f"Ahmad, {phrase}, please.")
+    assert cmd is not None and cmd.name == name
+
+
+def test_commands_need_the_whole_utterance():
+    assert match_command("can you resume the download") is None
+    assert match_command("start fresh with the essay") is None
+
+
+def test_loosening_commands_are_marked():
+    loosening = {n for n, (loose, _) in COMMANDS.items() if loose}
+    assert loosening == {"resume", "resume_autonomy"}
+
+
+@pytest.mark.parametrize(
+    ("said", "brain", "rest"),
+    [
+        ("Use Claude for this, plan my week", "claude", "plan my week"),
+        ("plan my week, use claude", "claude", "plan my week"),
+        ("tell me a joke, do it locally", "local", "tell me a joke"),
+        ("use NIM: what's a haiku", "nim", "what's a haiku"),
+        ("what's a haiku", None, "what's a haiku"),
+    ],
+)
+def test_brain_override(said, brain, rest):
+    assert split_override(said) == (brain, rest)

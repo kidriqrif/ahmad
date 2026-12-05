@@ -1,46 +1,115 @@
 # Ahmad
 
-Always-on, voice-first personal assistant that runs on this laptop. Work happens on `agent-staging`.
-The owner reviews and merges into `main`.
+Always-on, voice-first personal assistant that runs on this laptop, on Windows 11. Work happens on
+`agent-staging`. The owner reviews and merges into `main`.
 
-Status: **Phase 0 (setup)**. See [spec/SPEC-phase0.md](spec/SPEC-phase0.md) and [docs/models.md](docs/models.md).
+Status: **Phase 1 walking skeleton.** Press a hotkey, ask in English, and Ahmad answers out loud: time, date,
+Singapore weather, web search, reminders and timers, or a chat with Claude, NVIDIA NIM or a local model. Every
+action passes one policy gate and lands in an append-only audit log. See
+[spec/phase1-capability-map.md](spec/phase1-capability-map.md), [docs/models.md](docs/models.md) and
+[docs/voices.md](docs/voices.md).
 
-## Root setup (owner only)
-`ops/ahmad-root-setup.sh` is the only thing that runs as root. Review the root-owned copy, never the
-working tree: anything running as you can change `~/ahmad` between your review and the install.
+## Use it
+- **Talk:** press <kbd>Win</kbd>+<kbd>Alt</kbd>+<kbd>A</kbd>, wait for the two-note chime, and speak. Ahmad
+  answers, then listens for 8 more seconds for a follow-up. Press the hotkey while he's talking to cut him off.
+- **Stop:** say "stop everything". He only hears you during a turn, so if he isn't listening, press the hotkey
+  first (that also cuts him off mid-sentence). He stays stopped, even across restarts, until you press the hotkey
+  and say "carry on".
+- **Type instead (developer tool):** `& "$env:LOCALAPPDATA\Ahmad\venv\Scripts\ahmad-voice.exe" send "what time is it"`.
+- **Pick a brain:** add "use Claude for this", "use NIM" or "do it locally". Anything that sounds private
+  (passwords, bank, medical) stays on the local model, unless you name a remote brain: then that one turn's words
+  go to it (never your earlier private turns).
 
-**First install.** Until the sudoers rule exists, the installed copy still needs your password to run.
+## Where things run
+| Piece | Runs as | Started by | Log |
+|---|---|---|---|
+| Core: policy, brains, skills, reminders | `ahmad`, a standard user | the scheduled task `Ahmad core`, with Windows | `ops\ahmad-setup.ps1 logs` |
+| Voice: hotkey, mic, speech, speaker | you | the `Ahmad voice` shortcut in your Startup folder | `%LOCALAPPDATA%\Ahmad\voice.log` |
+
+They talk only through the named pipe `\\.\pipe\ahmad-core`. Core answers only your account, and the voice
+frontend checks that core's account made the pipe before it sends anything. The mic is open only while you're in a
+turn. Notes and to-dos live in `%ProgramData%\Ahmad\work`, which you and `ahmad` share. Ollama and Docker Desktop
+run in your session, so the local model and web search work once you've signed in.
+
+## Setup
+Every step is safe to run again. The commands are for Windows PowerShell. Web search needs Docker Desktop.
+
+**1. Review the script that needs administrator rights.** Anything running as you can change your copy of the
+repository, so the `deps`, `user` and `svc` steps run only from a copy that only administrators can change.
+Replace `<you>` with your user folder, in an elevated PowerShell:
+```powershell
+$ahmad = "$env:ProgramFiles\Ahmad"
+New-Item -ItemType Directory -Force $ahmad | Out-Null
+Copy-Item C:\Users\<you>\ahmad\ops\ahmad-setup.ps1 $ahmad
+notepad "$ahmad\ahmad-setup.ps1"      # review this copy
 ```
-sudo install -o root -g root -m 755 ~/ahmad/ops/ahmad-root-setup.sh /usr/local/sbin/ahmad-root-setup.sh
-less /usr/local/sbin/ahmad-root-setup.sh      # review this copy
-echo 'kidriqrif ALL=(root) NOPASSWD: /usr/local/sbin/ahmad-root-setup.sh' | sudo tee /etc/sudoers.d/ahmad-setup
-sudo chmod 440 /etc/sudoers.d/ahmad-setup && sudo visudo -c
+
+**2. Tools and the account**, in the same elevated window:
+```powershell
+powershell -NoProfile -ExecutionPolicy RemoteSigned -File "$ahmad\ahmad-setup.ps1" deps
+powershell -NoProfile -ExecutionPolicy RemoteSigned -File "$ahmad\ahmad-setup.ps1" user
 ```
+`deps` installs git and uv for every account. `user` asks you to choose a password for the new `ahmad` account,
+creates the shared work folder, and denies `ahmad` any access to your profile folder.
 
-**Update.** Stage a root-owned copy, review it, then swap it in. The rule covers only the exact path,
-so the staged `.new` file can't run without your password.
+**3. Local model, search and the first release**, in a normal PowerShell, in the repository:
+```powershell
+powershell -NoProfile -ExecutionPolicy RemoteSigned -File ops\ahmad-setup.ps1 ollama
+ollama pull llama3.2:3b                # in a new window if `ollama` isn't found yet
+powershell -NoProfile -ExecutionPolicy RemoteSigned -File ops\ahmad-setup.ps1 search
+powershell -NoProfile -ExecutionPolicy RemoteSigned -File ops\ahmad-setup.ps1 deploy
 ```
-sudo install -o root -g root -m 755 ~/ahmad/ops/ahmad-root-setup.sh /usr/local/sbin/ahmad-root-setup.sh.new
-diff /usr/local/sbin/ahmad-root-setup.sh /usr/local/sbin/ahmad-root-setup.sh.new
-sudo mv /usr/local/sbin/ahmad-root-setup.sh.new /usr/local/sbin/ahmad-root-setup.sh
+`deploy` builds the committed `HEAD` as `ahmad`, so it asks for that account's password.
+
+**4. Keys.** Put `KEY=value` lines in `%USERPROFILE%\.ahmad-staging\ahmad.env`, using the keys in
+`ops/ahmad.env.example`, then run the `import-env` step the same way. It merges them into `ahmad`'s own
+`ahmad.env` and deletes the staging file. A line it can't parse stops the import, and both files stay as they were.
+
+**5. Claude.** Open a window as that account with `runas /user:ahmad powershell`, install the native Claude Code
+there so `claude.exe` is on its `PATH`, run `claude` once to sign in, and close the window.
+
+**6. Start core**, elevated:
+```powershell
+powershell -NoProfile -ExecutionPolicy RemoteSigned -File "$env:ProgramFiles\Ahmad\ahmad-setup.ps1" svc install
+powershell -NoProfile -ExecutionPolicy RemoteSigned -File "$env:ProgramFiles\Ahmad\ahmad-setup.ps1" svc start
 ```
+If the task won't start, give `ahmad` the "Log on as a batch job" right (`secpol.msc`, Local Policies, User Rights
+Assignment).
 
-**Revoke:** `sudo rm /etc/sudoers.d/ahmad-setup`.
+**7. Voice**, in a normal PowerShell, in the repository:
+```powershell
+powershell -NoProfile -ExecutionPolicy RemoteSigned -File ops\install-voice.ps1 -Start
+```
+It builds its own venv under `%LOCALAPPDATA%\Ahmad`, checks the Kokoro files against pinned hashes and adds the
+Startup shortcut. Windows must allow desktop apps to use the microphone (Settings, Privacy & security,
+Microphone). If another program owns the hotkey, set `AHMAD_HOTKEY` in `%LOCALAPPDATA%\Ahmad\voice.env`.
 
-Steps, each safe to re-run: `apt`, `ollama`, `docker`, `user`, `linger`, `import-env`, `deploy`, `svc <action>`, `doctor`.
+**8. Check:** run the `doctor` step from the repository, as in step 3. It says what is broken and how to fix it.
 
-## Manual steps
-1. **Secrets:** put `KEY=value` lines in `~/.config/ahmad-staging/ahmad.env` (chmod 600). Use the keys
-   from `ops/ahmad.env.example`. Then run `sudo /usr/local/sbin/ahmad-root-setup.sh import-env`. It moves
-   them into `~ahmad/.ahmad/ahmad.env` and shreds the staging file. A line it can't parse stops the import,
-   and both files stay as they were.
-2. **Claude sign-in for the `ahmad` account:** `sudo -iu ahmad`, install Claude Code, run `claude` once to
-   sign in, then `exit`.
+## Updating
+- **Core:** commit, run `deploy`, then `svc restart` from the elevated copy.
+- **Voice:** run `ops\install-voice.ps1` again. It restarts a running frontend.
+- **The elevated copy**, when `ops/ahmad-setup.ps1` changes: copy it next to the old one, review what changed,
+  then replace the old one. Elevated:
+  ```powershell
+  $ahmad = "$env:ProgramFiles\Ahmad"
+  Copy-Item C:\Users\<you>\ahmad\ops\ahmad-setup.ps1 "$ahmad\ahmad-setup.new.ps1"
+  fc.exe /L "$ahmad\ahmad-setup.ps1" "$ahmad\ahmad-setup.new.ps1"
+  Move-Item -Force "$ahmad\ahmad-setup.new.ps1" "$ahmad\ahmad-setup.ps1"
+  ```
+
+**To stop it running:** `svc disable` and `svc stop` (elevated), and delete `Ahmad voice` from your Startup folder
+(`shell:startup`).
 
 ## Development
-```
-uv sync --python 3.12
+```powershell
+uv sync --python 3.12 --extra voice    # without --extra voice the voice tests are skipped
 uv run pytest -q
 uv run ruff check .
-uv tool run --from shellcheck-py shellcheck ops/ahmad-root-setup.sh
+$env:AHMAD_HOME = "$env:TEMP\ahmad-dev"; $env:AHMAD_WORK = "$env:AHMAD_HOME\work"
+uv run ahmad hear "what time is it"    # one turn in-process, nothing else running
+$env:AHMAD_OWNER = $env:USERNAME; uv run ahmad run    # core as yourself; in a new window, set the two paths too
+uv run ahmad-voice file in.wav -o out.wav    # one spoken turn against that core, files instead of devices
 ```
+`ahmad-voice file` and `say` need the voice files that `ops\install-voice.ps1 -NoAutostart` downloads. CI runs on
+Windows and also lints `ops/` with PSScriptAnalyzer and scans the history for secrets.

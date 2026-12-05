@@ -1,0 +1,259 @@
+import asyncio
+import json
+import time
+import uuid
+
+import pytest
+from conftest import FakeBrain
+
+from ahmad.assistant import Assistant
+from ahmad.core import pipes, win32
+from ahmad.core.store import is_halted, now, set_state
+from ahmad.server import Server
+from ahmad.voice.client import CoreClient
+
+ME = win32.current_sid()
+SOMEONE_ELSE = "S-1-5-21-1111111111-2222222222-3333333333-1001"
+
+
+async def _talk(pipe, *msgs):
+    r, w = await pipes.connect(pipe, limit=64 * 1024)
+    for m in msgs:
+        w.write(json.dumps(m).encode() + b"\n")
+    await w.drain()
+    return r, w
+
+
+async def _until_done(r, mid):
+    out = []
+    while True:
+        msg = json.loads(await asyncio.wait_for(r.readline(), 5))
+        if msg["type"] == "done" and msg["id"] == mid:
+            return out
+        out.append(msg)
+
+
+async def test_round_trip_and_who_may_open_the_pipe(settings, conn, brains):
+    srv = Server(settings, conn, Assistant(settings, conn, brains), owner_sid=ME)
+    async with await srv.start():
+        r, w = await _talk(settings.ahmad_pipe, {"type": "hear", "id": 1, "text": "how are you"})
+        assert [m["text"] for m in await _until_done(r, 1)] == ["from nim"]
+        assert win32.handle_owner(pipes.handle(w)) == ME
+        assert win32.handle_sids(pipes.handle(w)) == {ME, win32.SYSTEM}  # nobody else, not even Everyone
+        w.close()
+
+
+async def test_pipe_admits_the_owner_account_and_no_other(settings, conn, brains):
+    srv = Server(settings, conn, Assistant(settings, conn, brains), owner_sid=SOMEONE_ELSE)
+    async with await srv.start():
+        _r, w = await pipes.connect(settings.ahmad_pipe, limit=1024)
+        assert win32.handle_sids(pipes.handle(w)) == {ME, SOMEONE_ELSE, win32.SYSTEM}
+        w.close()
+
+
+async def test_a_second_core_cannot_take_the_pipe(settings, conn, brains):
+    srv = Server(settings, conn, Assistant(settings, conn, brains), owner_sid=ME)
+    async with await srv.start():
+        with pytest.raises(pipes.PipeTaken):
+            await srv.start()
+
+
+async def test_frontend_will_not_talk_to_a_pipe_someone_else_made(settings, conn, brains):
+    srv = Server(settings, conn, Assistant(settings, conn, brains), owner_sid=ME)
+    async with await srv.start():
+        with pytest.raises(ConnectionError, match="core account"):
+            await CoreClient(settings.ahmad_pipe, trusted={SOMEONE_ELSE}).connect()
+
+
+def test_unknown_owner_is_a_config_error(settings, conn, brains):
+    bad = settings.model_copy(update={"ahmad_owner": "no-such-user-here"})
+    with pytest.raises(ValueError, match="AHMAD_OWNER"):
+        Server(bad, conn, Assistant(bad, conn, brains))
+
+
+async def test_client_asks_and_hears(settings, conn, brains):
+    srv = Server(settings, conn, Assistant(settings, conn, brains))  # the owner comes from the settings
+    async with await srv.start():
+        c = CoreClient(settings.ahmad_pipe)
+        await c.connect(alerts=True)
+        assert [line async for line in c.ask("how are you")] == ["from nim"]
+        assert len(srv.clients) == 1
+        await c.close()
+        await asyncio.sleep(0.1)
+        assert not srv.clients  # a frontend that hung up is forgotten
+
+
+async def test_non_owner_is_refused(settings, conn, brains):
+    # this account may open the pipe (it made it), which is exactly the core account's position
+    srv = Server(settings, conn, Assistant(settings, conn, brains), owner_sid=SOMEONE_ELSE)
+    async with await srv.start():
+        r, w = await _talk(settings.ahmad_pipe, {"type": "hear", "id": 1, "text": "how are you"})
+        try:
+            assert await asyncio.wait_for(r.read(), 5) == b""  # closed without an answer
+        except ConnectionError:
+            pass
+        assert brains["nim"].calls == 0
+        refused = conn.execute("SELECT detail FROM audit WHERE kind='ipc.connect'").fetchone()
+        assert ME in refused["detail"]  # Windows said who it was
+        w.close()
+
+
+async def test_kill_switch_over_the_pipe_cancels_hung_work(settings, conn):
+    hanging = {k: FakeBrain(hang=True) for k in ("claude", "nim", "local")}
+    srv = Server(settings, conn, Assistant(settings, conn, hanging), owner_sid=ME)
+    async with await srv.start():
+        r, w = await _talk(settings.ahmad_pipe, {"type": "hear", "id": 1, "text": "tell me a joke"})
+        await asyncio.sleep(0.05)
+        t = time.monotonic()
+        w.write(b'{"type": "hear", "id": 2, "text": "Ahmad stop everything"}\n')
+        await w.drain()
+        msgs = [json.loads(await asyncio.wait_for(r.readline(), 1)) for _ in range(3)]
+        assert time.monotonic() - t < 0.1
+        assert {(m["type"], m["id"]) for m in msgs} == {("say", 2), ("done", 2), ("done", 1)}
+        assert is_halted(conn)
+        w.close()
+
+
+async def test_request_cancelled_before_it_starts_still_gets_done(settings, conn):
+    hanging = {k: FakeBrain(hang=True) for k in ("claude", "nim", "local")}
+    srv = Server(settings, conn, Assistant(settings, conn, hanging), owner_sid=ME)
+    async with await srv.start():
+        # both lines in one write, so the halt lands before the first request has run at all
+        r, w = await _talk(
+            settings.ahmad_pipe,
+            {"type": "hear", "id": 1, "text": "tell me a joke"},
+            {"type": "hear", "id": 2, "text": "stop everything"},
+        )
+        msgs = [json.loads(await asyncio.wait_for(r.readline(), 1)) for _ in range(3)]
+        assert sorted((m["type"], m["id"]) for m in msgs) == [("done", 1), ("done", 2), ("say", 2)]
+        try:
+            extra = await asyncio.wait_for(r.readline(), 0.2)
+        except TimeoutError:
+            extra = b""
+        assert extra == b""  # done only once
+        w.close()
+
+
+async def test_done_is_sent_once_even_if_cancelled_while_it_drains(settings, conn, brains):
+    srv = Server(settings, conn, Assistant(settings, conn, brains), owner_sid=ME)
+    real_send, stuck = srv.send, asyncio.Event()
+
+    async def slow_send(w, msg):  # the done frame goes out, then drain() hangs on a slow frontend
+        took = await real_send(w, msg)
+        if msg["type"] == "done":
+            await stuck.wait()
+        return took
+
+    srv.send = slow_send
+    async with await srv.start():
+        r, w = await _talk(settings.ahmad_pipe, {"type": "hear", "id": 1, "text": "how are you"})
+        try:
+            assert [m["text"] for m in await _until_done(r, 1)] == ["from nim"]
+            srv.a.halt()  # cancels every request still running
+            try:
+                extra = await asyncio.wait_for(r.readline(), 0.2)
+            except TimeoutError:
+                extra = b""
+            assert extra == b""  # no second done
+        finally:
+            stuck.set()
+            w.close()
+
+
+class Frontend:
+    def __init__(self, on_drain):
+        self.texts, self.on_drain = [], on_drain
+
+    def is_closing(self):
+        return False
+
+    def write(self, b):
+        self.texts.append(json.loads(b)["text"])
+
+    async def drain(self):
+        self.on_drain()
+
+
+def _due(conn, *texts):
+    for t in texts:
+        conn.execute("INSERT INTO reminders(due, text, created) VALUES (?, ?, ?)", (now(), t, now()))
+    return lambda t: conn.execute("SELECT delivered FROM reminders WHERE text=?", (t,)).fetchone()[0]
+
+
+async def test_reminder_cancelled_mid_delivery_is_not_spoken(settings, conn):
+    delivered = _due(conn, "Reminder: stretch.", "Reminder: eat.")
+    cancel = "UPDATE reminders SET cancelled=? WHERE text='Reminder: eat.'"
+    srv = Server(settings, conn, assistant=object(), owner_sid=ME)
+    fe = Frontend(lambda: conn.execute(cancel, (now(),)))  # "cancel my reminders" lands while one is sent
+    srv.clients.add(fe)
+    assert await srv.deliver_due() == 1
+    assert fe.texts == ["Reminder: stretch."]
+    assert delivered("Reminder: stretch.") and not delivered("Reminder: eat.")
+
+
+async def test_halt_mid_delivery_holds_the_rest(settings, conn):
+    delivered = _due(conn, "Reminder: stretch.", "Reminder: eat.")
+    srv = Server(settings, conn, assistant=object(), owner_sid=ME)
+    fe = Frontend(lambda: set_state(conn, "halt", "1"))
+    srv.clients.add(fe)
+    assert await srv.deliver_due() == 1
+    assert fe.texts == ["Reminder: stretch."]
+    assert not delivered("Reminder: eat.")  # still due, for after "carry on"
+
+
+async def test_garbage_lines_are_ignored(settings, conn, brains):
+    srv = Server(settings, conn, Assistant(settings, conn, brains), owner_sid=ME)
+    async with await srv.start():
+        r, w = await _talk(settings.ahmad_pipe, {"nope": 1})
+        w.write(b"not json\n")
+        w.write(b'{"type": "hear", "id": 3, "text": "how are you"}\n')
+        await w.drain()
+        assert [m["text"] for m in await _until_done(r, 3)] == ["from nim"]
+        w.close()
+
+
+async def test_follow_up_turns_cannot_loosen(settings, conn, brains):
+    from ahmad.core.store import set_state
+
+    srv = Server(settings, conn, Assistant(settings, conn, brains), owner_sid=ME)
+    set_state(conn, "halt", "1")
+    async with await srv.start():
+        r, w = await _talk(
+            settings.ahmad_pipe, {"type": "hear", "id": 1, "text": "carry on", "verified": False}
+        )
+        await _until_done(r, 1)
+        assert is_halted(conn)
+        w.write(b'{"type": "hear", "id": 2, "text": "carry on", "verified": "no"}\n')  # only False lowers
+        await w.drain()
+        await _until_done(r, 2)
+        assert not is_halted(conn)
+        w.close()
+
+
+async def test_alerts_go_only_to_subscribers(settings, conn, brains):
+    srv = Server(settings, conn, Assistant(settings, conn, brains), owner_sid=ME)
+    async with await srv.start():
+        _r, w = await _talk(settings.ahmad_pipe, {"type": "hear", "id": 1, "text": "what time is it"})
+        await asyncio.sleep(0.05)
+        assert not srv.clients  # a text client that never reads alerts must not swallow reminders
+        r2, w2 = await _talk(settings.ahmad_pipe, {"type": "hello", "alerts": True})
+        await asyncio.sleep(0.05)
+        assert len(srv.clients) == 1
+        w.close()
+        w2.close()
+
+
+async def test_client_drops_replies_it_gave_up_on():
+    async def core(r, w):
+        w.write(b'{"type": "say", "id": 99, "text": "stale"}\n')  # for a request cut off by a barge-in
+        w.write(b'{"type": "say", "id": null, "text": "stretch", "alert": true}\n')
+        await w.drain()
+        w.close()
+
+    pipe = rf"\\.\pipe\ahmad-test-{uuid.uuid4().hex}"
+    async with await pipes.serve(pipe, core, allow=ME, limit=1024):
+        c = CoreClient(pipe)
+        await c.connect()
+        assert await asyncio.wait_for(c.alerts.get(), 1) == "stretch"
+        assert c.alerts.empty()  # the stale reply was never treated as a reminder
+        await c.close()

@@ -1,0 +1,59 @@
+import sqlite3
+import subprocess
+
+import pytest
+
+from ahmad.core import store, win32
+from ahmad.core.store import audit, is_halted, open_store, set_state
+
+
+def test_audit_is_append_only(conn):
+    audit(conn, "core", "read.time", "ran", 1)
+    for sql in ("UPDATE audit SET decision='x'", "DELETE FROM audit"):
+        with pytest.raises(sqlite3.IntegrityError, match="append-only"):
+            conn.execute(sql)
+    assert [r[0] for r in conn.execute("SELECT decision FROM audit")] == ["ran"]
+
+
+def test_migrates_v0_once(tmp_path):
+    path = tmp_path / "a.db"
+    sqlite3.connect(path).close()  # a v0 database
+    c = open_store(path)
+    assert c.execute("PRAGMA user_version").fetchone()[0] == store.VERSION
+    audit(c, "core", "x", "ran")
+    c.close()
+    c = open_store(path)  # reopening changes nothing
+    assert c.execute("PRAGMA user_version").fetchone()[0] == store.VERSION
+    assert c.execute("SELECT count(*) FROM audit").fetchone()[0] == 1
+
+
+def test_db_files_are_private_even_in_a_shared_folder(tmp_path):
+    shared = tmp_path / "shared"
+    shared.mkdir()
+    everyone = ["icacls", str(shared), "/grant", "*S-1-1-0:(OI)(CI)R"]
+    subprocess.run(everyone, check=True, capture_output=True)  # noqa: S603
+    c = open_store(shared / "ahmad.db")
+    try:
+        audit(c, "core", "x", "ran")
+        for name in ("ahmad.db", "ahmad.db-wal", "ahmad.db-shm"):
+            assert win32.others_with_access(shared / name) == [], name
+    finally:
+        c.close()
+
+
+def test_a_new_home_folder_is_private(settings, conn):
+    assert win32.others_with_access(settings.ahmad_home) == []
+
+
+def test_halt_survives_reopen(settings, conn):
+    set_state(conn, "halt", "1")
+    conn.close()
+    assert is_halted(open_store(settings.db_path))
+
+
+def test_secrets_stay_out_of_repr_and_audit(settings, conn):
+    secret = settings.nvidia_api_key.get_secret_value()
+    assert secret not in repr(settings) and secret not in str(settings.model_dump())
+    audit(conn, "core", "x", "ran", settings=settings)
+    details = [r["detail"] for r in conn.execute("SELECT detail FROM audit")]
+    assert details and all(secret not in d for d in details)

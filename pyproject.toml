@@ -1,7 +1,8 @@
 [project]
 name = "ahmad"
 version = "0.0.1"
-description = "Ahmad: an always-on, voice-first personal assistant that runs locally"
+description = "Ahmad: an always-on, voice-first personal assistant that runs locally on Windows"
+classifiers = ["Operating System :: Microsoft :: Windows"]
 readme = "README.md"
 requires-python = ">=3.12,<3.13"
 license = { text = "MIT" }
@@ -17,6 +18,17 @@ dependencies = [
 [project.scripts]
 ahmad = "ahmad.cli:app"
 ahmadctl = "ahmad.ctl:app"
+ahmad-voice = "ahmad.voice.cli:app"
+
+[project.gui-scripts]
+ahmad-voicew = "ahmad.voice.cli:app"
+
+[project.optional-dependencies]
+voice = [
+    "faster-whisper>=1.2.1",
+    "kokoro-onnx>=0.6.1",
+    "numpy>=2.5.5",
+]
 
 [dependency-groups]
 dev = [
