@@ -114,3 +114,6 @@ def test_the_suggested_repair_removes_every_other_grant(tmp_path, folder):
     cmd[-1] = doctor._private_fix(target)
     subprocess.run(cmd, check=True, capture_output=True)  # noqa: S603
     (target / "new" if folder else target).write_text("still yours\n")
+    if folder:  # a folder made inside it must not get the Guests entry that only subfolders inherited
+        (target / "sub").mkdir()
+        assert win32.others_with_access(target / "sub") == []
