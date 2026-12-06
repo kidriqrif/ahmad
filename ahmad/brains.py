@@ -217,7 +217,8 @@ _PRIVATE = re.compile(  # the s also catches "bank's", which normalising turns i
     r"\b(password|bank|medical|health|diary|private|secret|salary|nric|passport)s?\b"
 )
 
-CHAINS = {"claude": ["claude", "nim", "local"], "nim": ["nim", "local", "claude"], "local": ["local"]}
+# Owner decision, 2026-12-07: simple requests never fall back to Claude, which is kept for the heavy jobs.
+CHAINS = {"claude": ["claude", "nim", "local"], "nim": ["nim", "local"], "local": ["local"]}
 
 
 def is_private(text: str) -> bool:

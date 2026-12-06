@@ -238,7 +238,7 @@ async def test_start_fresh_while_on_it_is_still_being_sent(settings, conn, brain
 
 
 def test_router():
-    assert route("tell me a joke") == (["nim", "local", "claude"], "simple")
+    assert route("tell me a joke") == (["nim", "local"], "simple")  # a simple request never reaches Claude
     assert route("help me plan my week")[0][0] == "claude"
     assert route("what is my bank pin")[0] == ["local"]
     assert route("anything", "nim")[0][0] == "nim"
