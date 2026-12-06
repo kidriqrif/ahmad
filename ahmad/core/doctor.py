@@ -60,7 +60,12 @@ def _claude() -> Check:
 
 
 def _private_fix(path: Path) -> str:
-    return f'icacls "{path}" /inheritance:r /grant:r "$env:USERNAME`:F" "*{win32.SYSTEM}:F"'
+    # /reset first: /grant:r leaves any other account's own entry where it is
+    rights = "(OI)(CI)F" if path.is_dir() else "F"
+    return (
+        f'icacls "{path}" /reset; '
+        f'icacls "{path}" /inheritance:r /grant:r "$env:USERNAME`:{rights}" "*{win32.SYSTEM}:{rights}"'
+    )
 
 
 def _env_file() -> Check:
@@ -99,6 +104,9 @@ def _store() -> Check:
     from ahmad.core.store import VERSION, open_store
 
     path = Settings().db_path
+    if path.parent.exists() and (others := win32.others_with_access(path.parent)):
+        detail = f"{path.parent} also open to {', '.join(others)}"
+        return Check("store", False, detail, _private_fix(path.parent))
     conn = open_store(path)
     try:
         v = conn.execute("PRAGMA user_version").fetchone()[0]

@@ -73,6 +73,7 @@ class _Buffer:
     def __init__(self, data: bytes | int):
         self.data = ctypes.create_string_buffer(data, data if isinstance(data, int) else len(data))
         self.header = WaveHeader(ctypes.addressof(self.data), ctypes.sizeof(self.data))
+        self.header.audio = self.data  # lpData is a bare address, and args() hands out only the header
 
     @property
     def done(self) -> bool:

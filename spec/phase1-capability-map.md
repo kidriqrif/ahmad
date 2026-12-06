@@ -48,7 +48,9 @@ owner has since changed by hand.
 JSON lines over the named pipe `\\.\pipe\ahmad-core`. Its access list names only SYSTEM, core's account and the
 owner, and remote clients are rejected. Core reads who is calling from Windows after the first line and answers only
 `AHMAD_OWNER`, not even its own account. A frontend checks that core's account made the pipe before it sends
-anything, so another program can't pose as core. The kill switch is handled inline, never queued behind a brain
+anything, so no other account's program can pose as core. It also accepts a pipe made by its own account, for a
+core run by hand during development: a program already running as you could pose as core, and could open the mic
+itself. The kill switch is handled inline, never queued behind a brain
 call. A frontend subscribes to reminders with a `hello` message. A turn counts as a verified speaker unless the
 frontend marks it unverified, and a frontend can only lower that.
 

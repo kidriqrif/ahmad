@@ -68,8 +68,9 @@ is also the only thing that runs actions.
 - **`ahmadctl request <kind> <words>`** submits an action to the gate, as Claude's shell will in later phases. Its
   provenance is always `untrusted`. The words are read by the same parser as a spoken request and must ask for the
   kind named, so a caller can't hand a handler fields of its own, or queue one action and describe another to the
-  owner. A private-looking search is refused. It doesn't read out or change notes or the reminder list: the caller
-  may be a remote brain, and cancelling reminders can't be undone. Exit codes: 0 ran, 1 the handler failed,
+  owner. A private-looking search is refused. So is every notes kind, adding a note included (only core writes the
+  notes files), and reading out or cancelling reminders (the caller may be a remote brain, and cancelling can't be
+  undone). Exit codes: 0 ran, 1 the handler failed,
   64 not understood, 69 no handler for the kind, 75 queued (prints the id), 77 refused. Known limit: core doesn't
   announce what is queued this way; the owner hears it on asking "what's waiting".
 - **Every decision is audited**, including refusals, expiries and rule changes.

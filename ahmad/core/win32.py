@@ -215,6 +215,13 @@ def make_private(path: Path) -> None:
         _check_code(_set_named(str(path), _FILE_OBJECT, _DACL | _PROTECTED_DACL, None, None, dacl, None))
 
 
+def make_private_dir(path: Path) -> None:
+    """Make a missing folder, private from the start. One that already exists is left as it is."""
+    if not path.exists():
+        path.mkdir(parents=True, exist_ok=True)
+        make_private(path)
+
+
 def _handle_info(handle: int, info: int) -> tuple[ctypes.c_void_p, ctypes.c_void_p]:
     owner, sd = _V(), _V()
     _check_code(

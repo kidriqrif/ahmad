@@ -11,7 +11,7 @@ from ahmad.core import win32
 
 
 def run(env_file: Path, stdin: str | bytes) -> subprocess.CompletedProcess:
-    env = {**os.environ, "AHMAD_ENV_FILE": str(env_file)}
+    env = {**os.environ, "USERPROFILE": str(env_file.parent.parent)}  # the profile ahmad.env lives in
     cmd = [sys.executable, "-I", "-m", "ahmad.core.importenv"]
     data = stdin.encode() if isinstance(stdin, str) else stdin
     r = subprocess.run(cmd, input=data, capture_output=True, env=env)  # noqa: S603
@@ -64,3 +64,13 @@ def test_utf16_staging_file_changes_nothing(env_file):
     r = run(env_file, "B=2\n".encode("utf-16"))  # what `>` writes in Windows PowerShell
     assert r.returncode != 0 and "UTF-8" in r.stderr
     assert env_file.read_text() == "A=1\n"
+
+
+def test_what_is_imported_is_what_core_reads(env_file, tmp_path, monkeypatch):
+    monkeypatch.setenv("AHMAD_ENV_FILE", str(tmp_path / "elsewhere.env"))  # no variable moves the secrets
+    assert run(env_file, "AHMAD_OWNER=somebody\n").returncode == 0
+    env = {k: v for k, v in os.environ.items() if k.upper() != "AHMAD_OWNER"}
+    env["USERPROFILE"] = str(tmp_path)
+    code = "from ahmad.core.config import Settings; print(Settings().ahmad_owner)"
+    r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, env=env)  # noqa: S603
+    assert r.stdout.strip() == "somebody", r.stderr

@@ -2,6 +2,8 @@
 to the real winmm.dll only asks whether a format is supported."""
 
 import ctypes
+import gc
+import weakref
 
 import pytest
 
@@ -75,3 +77,12 @@ def test_the_real_driver_accepts_our_formats():
     query = 0x1  # WAVE_FORMAT_QUERY: check only, open nothing
     for opener, rate in ((dll.waveInOpen, 16000), (dll.waveOutOpen, 24000)):
         assert opener(None, winmm.WAVE_MAPPER, ctypes.byref(winmm.mono16(rate)), 0, 0, query) == 0
+
+
+def test_a_header_keeps_its_audio_alive():
+    buffer = winmm._Buffer(b"abcd")
+    audio = weakref.ref(buffer.data)
+    args = buffer.args()  # all the driver is handed: the _Buffer itself may be gone by the time it runs
+    del buffer
+    gc.collect()
+    assert audio() is not None and args

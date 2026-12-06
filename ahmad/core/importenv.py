@@ -15,7 +15,8 @@ LINE = re.compile(r"^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*?)\s*$")
 
 
 def env_path() -> Path:
-    return Path(os.environ.get("AHMAD_ENV_FILE") or Path.home() / ".ahmad" / "ahmad.env")
+    """The one secrets file: Settings reads it, the importer writes it and doctor checks it."""
+    return Path.home() / ".ahmad" / "ahmad.env"
 
 
 def parse(data: bytes, where: str) -> dict[str, str]:
@@ -39,9 +40,7 @@ def parse(data: bytes, where: str) -> dict[str, str]:
 def merge(path: Path, new: dict[str, str]) -> dict[str, str]:
     cur = parse(path.read_bytes(), str(path)) if path.exists() else {}
     cur.update(new)
-    if not path.parent.exists():
-        path.parent.mkdir(parents=True)
-        win32.make_private(path.parent)
+    win32.make_private_dir(path.parent)
     tmp = path.with_name(path.name + ".tmp")
     tmp.write_bytes(b"")
     win32.make_private(tmp)  # locked down before the first secret goes in; the permissions move with it

@@ -26,9 +26,10 @@ EXIT = {
     "needs_approval": EX_TEMPFAIL,
     "unavailable": EX_UNAVAILABLE,
 }
-# Not through here: these replies would hand the owner's notes or reminder list to a caller that may be a
-# remote brain, and cancelling every reminder can't be undone.
-WITHHELD = {"read.notes", "organise.notes", "read.reminders", "organise.reminders"}
+# Not through here: the caller may be a remote brain, which gets neither the owner's notes nor the reminder
+# list, and cancelling every reminder can't be undone. Adding a note is out too: only core writes those
+# files, so two processes can't drop each other's lines.
+WITHHELD = {"self.note", "read.notes", "organise.notes", "read.reminders", "organise.reminders"}
 
 app = typer.Typer(add_completion=False, no_args_is_help=True)
 Kind = typer.Argument("", help="a policy kind, such as self.reminder")
@@ -48,7 +49,7 @@ async def submit(a: Assistant, kind: str, text: str) -> tuple[int, str]:
         return EX_USAGE, "usage: ahmadctl request KIND WORDS..."
     if kind in WITHHELD:
         audit(a.conn, "ahmadctl", kind, "refused_private")
-        return EX_NOPERM, "ahmadctl doesn't read out or change the owner's notes or reminder list."
+        return EX_NOPERM, "ahmadctl doesn't touch the owner's notes, or read out or cancel reminders."
     action = Action(kind)  # a kind nobody handles: the gate refuses it and records that it was asked
     if kind in a.gate.handlers:
         said = intents.normalise(text)

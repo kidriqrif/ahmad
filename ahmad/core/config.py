@@ -9,13 +9,12 @@ from pathlib import Path
 from pydantic import SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from ahmad.core.importenv import env_path
 from ahmad.core.pipes import CORE_PIPE
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(
-        extra="ignore", env_file=Path.home() / ".ahmad" / "ahmad.env", env_file_encoding="utf-8-sig"
-    )
+    model_config = SettingsConfigDict(extra="ignore", env_file=env_path(), env_file_encoding="utf-8-sig")
 
     # AHMAD_* paths; tests point them at temp dirs
     ahmad_home: Path = Path.home() / ".ahmad"

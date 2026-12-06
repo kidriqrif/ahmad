@@ -73,12 +73,12 @@ def test_staging_file_survives_a_failed_import(tmp_path):
 def test_staging_file_is_destroyed_only_after_the_real_importer_takes_it(tmp_path, lines, kept):
     import sys
 
-    staged, target = tmp_path / "staged.env", tmp_path / "home" / "ahmad.env"
+    staged, target = tmp_path / "staged.env", tmp_path / ".ahmad" / "ahmad.env"
     staged.write_bytes(lines)
     r = with_setup(
         f"Import-StagingFile -Path '{staged}' -Importer {{ param([byte[]]$d) "
         f"Invoke-Fed -Program '{sys.executable}' -Arguments '-I -m ahmad.core.importenv' -InputBytes $d }}",
-        env={"AHMAD_ENV_FILE": str(target)},
+        env={"USERPROFILE": str(tmp_path)},  # the importer writes to the profile
     )
     assert (r.returncode != 0) is kept, r.stdout + r.stderr
     assert staged.exists() is kept and target.exists() is not kept
@@ -147,7 +147,7 @@ def test_a_release_is_built_and_only_a_good_one_goes_live(tmp_path):
     def deploy(commit: str) -> subprocess.CompletedProcess:
         return with_setup(
             f"$env:USERPROFILE='{home}'; $env:ProgramData='{data}'; "
-            "$env:AHMAD_ENV_FILE=$null; $env:UV_PROJECT_ENVIRONMENT=$null; $env:VIRTUAL_ENV=$null; "
+            "$env:UV_PROJECT_ENVIRONMENT=$null; $env:VIRTUAL_ENV=$null; "
             f"$builder = [IO.File]::ReadAllText('{OPS / 'ahmad-release.ps1'}'); "
             # Windows resets ProgramFiles in every new process, so the fed script has to redirect it
             f"$script = '$env:ProgramFiles=''{programs}''' + [char]10 + "

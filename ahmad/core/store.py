@@ -66,9 +66,13 @@ def now(after: timedelta = timedelta(0)) -> str:
 
 def open_store(path: Path) -> sqlite3.Connection:
     """Open (and create or migrate) the DB. The file and its -wal/-shm are private to this account."""
-    if not path.parent.exists():
-        path.parent.mkdir(parents=True, exist_ok=True)
-        win32.make_private(path.parent)  # a folder Ahmad made: whatever is created in it stays private
+    win32.make_private_dir(path.parent)  # whatever SQLite creates in it is private from the first moment
+    if others := win32.others_with_access(path.parent):
+        # closing the files afterwards would not close a handle someone had already opened
+        raise PermissionError(
+            f"{path.parent} is also open to {', '.join(others)}, so Ahmad keeps no database there. "
+            "`ahmad doctor` shows the repair."
+        )
     conn = sqlite3.connect(path, isolation_level=None)  # autocommit; BEGIN where needed
     conn.execute("PRAGMA journal_mode=WAL")
     conn.row_factory = sqlite3.Row

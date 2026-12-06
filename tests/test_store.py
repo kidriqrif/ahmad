@@ -1,5 +1,6 @@
 import sqlite3
 import subprocess
+import sys
 
 import pytest
 
@@ -27,16 +28,22 @@ def test_migrates_v0_once(tmp_path):
     assert c.execute("SELECT count(*) FROM audit").fetchone()[0] == 1
 
 
-def test_db_files_are_private_even_in_a_shared_folder(tmp_path):
+def test_no_database_is_made_in_a_folder_open_to_others(tmp_path):
     shared = tmp_path / "shared"
     shared.mkdir()
     everyone = ["icacls", str(shared), "/grant", "*S-1-1-0:(OI)(CI)R"]
     subprocess.run(everyone, check=True, capture_output=True)  # noqa: S603
-    c = open_store(shared / "ahmad.db")
+    with pytest.raises(PermissionError, match="open to"):
+        open_store(shared / "ahmad.db")
+    assert list(shared.iterdir()) == []  # not even for a moment: a handle opened then would outlive a fix
+
+
+def test_db_files_are_private(tmp_path):
+    c = open_store(tmp_path / "home" / "ahmad.db")
     try:
         audit(c, "core", "x", "ran")
         for name in ("ahmad.db", "ahmad.db-wal", "ahmad.db-shm"):
-            assert win32.others_with_access(shared / name) == [], name
+            assert win32.others_with_access(tmp_path / "home" / name) == [], name
     finally:
         c.close()
 
@@ -57,3 +64,14 @@ def test_secrets_stay_out_of_repr_and_audit(settings, conn):
     audit(conn, "core", "x", "ran", settings=settings)
     details = [r["detail"] for r in conn.execute("SELECT detail FROM audit")]
     assert details and all(secret not in d for d in details)
+
+
+def test_a_log_folder_it_makes_is_private(tmp_path):
+    shared = tmp_path / "shared"
+    shared.mkdir()
+    everyone = ["icacls", str(shared), "/grant", "*S-1-1-0:(OI)(CI)R"]
+    subprocess.run(everyone, check=True, capture_output=True)  # noqa: S603
+    log = shared / "home" / "core.log"
+    script = "import sys, pathlib; from ahmad.core.logfile import log_to; log_to(pathlib.Path(sys.argv[1]))"
+    subprocess.run([sys.executable, "-c", script, str(log)], check=True, capture_output=True)  # noqa: S603
+    open_store(log.parent / "ahmad.db").close()  # the log usually comes first

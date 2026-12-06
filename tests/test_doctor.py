@@ -1,7 +1,10 @@
 import getpass
+import os
 import subprocess
+from pathlib import Path
 
 import httpx
+import pytest
 
 from ahmad.core import doctor, win32
 
@@ -88,3 +91,15 @@ def test_run_with_a_bad_owner_exits_78(monkeypatch):
 
     monkeypatch.setenv("AHMAD_OWNER", "no-such-user-here")
     assert CliRunner().invoke(app, ["run"]).exit_code == 78
+
+
+@pytest.mark.parametrize("folder", [False, True])
+def test_the_suggested_repair_removes_every_other_grant(tmp_path, folder):
+    target = tmp_path / "secret"
+    target.mkdir() if folder else target.write_text("X=1\n")
+    let_everyone_in(target)
+    powershell = Path(os.environ["SYSTEMROOT"]) / "System32" / "WindowsPowerShell" / "v1.0" / "powershell.exe"
+    cmd = [str(powershell), "-NoProfile", "-NonInteractive", "-Command", doctor._private_fix(target)]
+    subprocess.run(cmd, check=True, capture_output=True)  # noqa: S603
+    assert win32.others_with_access(target) == []
+    (target / "new" if folder else target).write_text("still yours\n")

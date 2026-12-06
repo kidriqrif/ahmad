@@ -29,29 +29,29 @@ async def test_a_request_runs_through_the_gate_and_is_audited(ahmad, conn):
 
 async def test_a_queued_request_prints_its_id_and_runs_only_once_approved(ahmad, conn):
     (ahmad.s.ahmad_home / "autonomy.yaml").write_text(
-        "rules:\n- {said: ask about notes, kind: self.note, level: 3}\n", encoding="utf-8"
+        "rules:\n- {said: ask about reminders, kind: self.reminder, level: 3}\n", encoding="utf-8"
     )
-    code, said = await ctl.submit(ahmad, "self.note", "note that the gate is green")
+    code, said = await ctl.submit(ahmad, "self.reminder", "remind me in 10 minutes to stretch")
     (queued,) = rows(conn, "approvals")
     assert (code, said) == (ctl.EX_TEMPFAIL, str(queued["id"]))
     assert json.loads(queued["action"])["provenance"] == "untrusted"
-    notes = ahmad.s.ahmad_work / "notes" / "notes.md"
-    assert not notes.exists()
+    assert not rows(conn, "reminders")
     assert (await ahmad.gate.approve(queued["id"])).status == "ran"
-    assert "the gate is green" in notes.read_text(encoding="utf-8")
+    assert [r["text"] for r in rows(conn, "reminders")] == ["Reminder: stretch."]
 
 
 @pytest.mark.parametrize(
     ("kind", "words", "code"),
     [
         ("money.transfer", "pay the landlord", ctl.EX_UNAVAILABLE),
-        ("self.note", "what time is it", ctl.EX_USAGE),  # the words must ask for the kind named
+        ("self.reminder", "what time is it", ctl.EX_USAGE),  # the words must ask for the kind named
         ("organise.reminders", "cancel all my reminders", ctl.EX_NOPERM),
         ("self.reminder", "", ctl.EX_USAGE),
         ("", "", ctl.EX_USAGE),
         ("read.web", "search for my bank password reset", ctl.EX_NOPERM),
         ("read.notes", "what's on my to-do list", ctl.EX_NOPERM),
         ("organise.notes", "tick off milk", ctl.EX_NOPERM),
+        ("self.note", "add eggs to my to-do list", ctl.EX_NOPERM),
         ("read.reminders", "what are my reminders", ctl.EX_NOPERM),
     ],
 )
