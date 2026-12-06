@@ -1,0 +1,77 @@
+# Spec: computer control and reaching the owner — DRAFT, V0
+
+Status: **draft for the owner to read and change. Nothing here is built, and nothing gives Claude any tool until
+the owner approves this file.** Written 2026-12-07 after the owner asked for "a Jarvis-like app on my laptop,
+running 24/7, that can call me when it needs my input and can do everything a human can do".
+Module map: `spec/phase1-capability-map.md`. Depends on `policy`, `intents` and `window`.
+
+## Objective
+Let Ahmad act on the laptop the way a person would (open and read files, use a browser, type and click), while
+the owner keeps the last word: every action goes through the policy gate, is audited, can be undone where that is
+possible, and stops at once on the kill switch. When Ahmad needs a decision it asks, on the laptop and, if the
+owner is away, somewhere the owner can answer.
+
+## What exists today
+- Claude runs as `claude.exe -p` with no tools, no MCP servers and a scrubbed environment (`brains`).
+- The gate (`policy`) is the only runner of handlers. It has a kind table, floors, autonomy rules, an approval
+  queue, an undo journal and an append-only audit log. No kind acts on the owner's behalf yet except notes and
+  reminders.
+- Core runs as the standard account `ahmad`, so the owner's shell cannot be reached from a bug in core. The
+  mouse, keyboard, screen and browser belong to the owner's session.
+
+## Proposed design (to be changed by the owner)
+1. **Tools are gate kinds, not Claude's own tools.** Claude keeps running with no tools. When it wants an action
+   it asks for a kind (for example `act.open_file`, `act.browser.read`, `act.type`, `act.click`, `act.shell`)
+   with arguments. Core passes that to the gate; only the gate runs the handler. Claude never sees a
+   credential and never runs a command itself.
+2. **Levels.** Reading is level 1 (done and audited). Changing something on the laptop is level 2 (done, audited,
+   undoable where possible). Anything that spends money, sends a message to another person, deletes data, installs
+   software, changes a setting or touches credentials is level 3: queued as an approval and done only after a
+   verified "yes". Floors stay: the owner cannot lower a floored kind with "just do it".
+3. **An executor in the owner's session.** Mouse, keyboard and screen need the owner's desktop, so a small
+   `ahmad-hands` program runs there as the owner, takes requests from core over a second named pipe, and refuses
+   anything core's gate has not signed off. Its design needs its own spec before any code: it is the one place
+   where a bug acts with the owner's rights.
+4. **Always visible.** While an action runs, the window shows what and why. A fixed list of things is never
+   automated (banking sites, password managers, the Windows security prompts), so the executor refuses them
+   even if approved.
+5. **Kill switch.** "Stop everything" halts the gate and tells the executor to drop its queue and release the
+   mouse and keyboard. Moving the real mouse also stops it.
+6. **Models.** Planning and the heavy work go to Claude; simple chat goes to NIM, then the local model; anything
+   private stays on the local model (`brains`). A request that touches private data never reaches a remote brain,
+   including when it was planning a computer action.
+
+## Reaching the owner (the open decision)
+The owner wants Ahmad to reach their phone when they are not at home. The owner dropped Telegram on 2026-12-07.
+Every way of doing this sends a short message through an outside service, and every reply from a phone is an input
+from outside the laptop, so it has to be treated as less trusted than a key press.
+
+| Option | Cost and setup | Reply path | Notes |
+|---|---|---|---|
+| Push notification service (such as ntfy or Pushover) | free to a few dollars; an app on the phone and a secret topic or key | none, or a link back | Simple, one-way. The owner answers at the laptop or by calling in. |
+| SMS or voice call (such as Twilio) | a number, a few cents per message, an account and keys | a reply text or spoken or keyed digits | Closest to "call my phone". Needs a public address for replies, or polling. |
+| Email (Gmail keys are already in the env template) | free; an app password | a reply email | Slow, but no new account. Easy to spoof, so replies need a code. |
+
+Proposed rule for any phone reply: it counts as **unverified** except for one question at a time, and then only
+if the reply carries a one-time code that Ahmad showed on the laptop or said in the same message. Without the
+code the reply can say no, stop or ask for more, and nothing else. The notification itself never contains the
+text of anything that looks private.
+
+Decision needed: which option, and whether a phone "yes" may approve a level 3 action at all.
+
+## Success criteria (when built)
+1. Claude's process still has no tools and no key in its environment, with the same test as today.
+2. Every action is a gate kind: an unknown kind is refused, and every decision is in the audit log.
+3. A level 3 action is not done until a verified "yes", and an unverified or late "yes" does nothing.
+4. The kill switch halts a running action within 100 ms with every brain hanging.
+5. A phone reply without the right one-time code changes nothing.
+
+## Boundaries
+- Always: the gate runs every action; audit before and after; the executor refuses what the gate has not signed.
+- Ask first: any new dependency, any new kind that acts on another person or on money, the executor's design.
+- Never: give Claude a shell, a browser or a key directly; automate banking, password managers or Windows security
+  prompts; send a private-looking request to a remote brain or an outside service.
+
+## Out of scope for this draft
+- The wake word and the speaker check, which would let spoken turns count as verified away from the keyboard.
+- Running on a second machine.
