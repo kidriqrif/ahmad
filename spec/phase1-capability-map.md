@@ -14,7 +14,8 @@ same policy gate and audit log every later feature will use. Each module then gr
 | `intents` | English kill switch matched before any brain, resume, pause/resume autonomy, start fresh, status, brain overrides, rule commands, "what's waiting", undo, approval replies | "Change it to …" | `SPEC-intents.md` |
 | `brains` | Claude CLI (no tools, scrubbed env), NIM (token bucket, thinking off), Ollama; rules router with spoken overrides and a fallback footer; a privacy label from the local model; routes and labels audited | Claude session resume, `ask_claude` advisor | this file |
 | `skills` | Time and date, Singapore weather (Open-Meteo), web search (SearXNG, summarised), reminders and timers, Markdown notes and to-dos in the work folder | Everything that acts for the owner (Phases 3 to 6) | this file |
-| `frontend-ipc` | `ahmad run` serving JSON lines on the named pipe `\\.\pipe\ahmad-core`, owner account only, alert subscription | Telegram as a second frontend (Phase 2) | this file |
+| `frontend-ipc` | `ahmad run` serving JSON lines on the named pipe `\\.\pipe\ahmad-core`, owner account only, alert subscription | Reaching the owner away from the laptop (owner decision needed, below) | this file |
+| `window` | A chat window for the owner: type to Ahmad, see replies, reminders raise the window | Showing waiting approvals as buttons | `SPEC-window.md` |
 | `voice` | Owner-side daemon: global hotkey, Silero VAD endpointing, faster-whisper with a names hint on hotkey turns, Kokoro by sentence, earcons, barge-in, follow-up window | Echo cancellation, a Malay-accented English voice | this file |
 | `wake` | Nothing: the hotkey stands in for the wake word | Custom "Ahmad" wake word, voice enrollment, speaker check | later spec |
 
@@ -22,8 +23,9 @@ same policy gate and audit log every later feature will use. Each module then gr
 - **Router, rules only.** A spoken override ("use Claude for this", "do it locally") wins, even over the privacy
   rule, because the owner chose the brain out loud. Without one, anything that looks private (passwords, bank,
   medical) goes to the local model only and never leaves the laptop. Planning and other
-  long jobs go to Claude first. Everything else goes to NIM first. Each chain falls back to the next brain, and a
-  short spoken footer says when that happened.
+  long jobs go to Claude first, then NIM, then the local model. Everything else goes to NIM, then the local model,
+  and never to Claude (owner decision, 2026-12-07: Claude is for the heavy work). Each chain falls back to the
+  next brain, and a short spoken footer says when that happened.
 - **Claude** runs as `claude.exe -p` with no tools, no MCP servers, no session persistence and an environment cut
   down to an allowlist: what a Windows program needs to find itself, its profile and a temp folder. Only a real
   `claude.exe` on `PATH` is used, never a `.cmd` wrapper, whose arguments would pass through a shell. The prompt
@@ -102,11 +104,15 @@ frontend marks it unverified, and a frontend can only lower that.
 
 ## Pull requests
 1. The walking skeleton: everything in the "in the skeleton" column.
-2. Then one PR per deepened module: Telegram, wake word. (Approvals, undo and rule commands joined the skeleton PR
+2. Then one PR per deepened module: the chat window (done 2026-12-07), wake word. (Approvals, undo and rule commands joined the skeleton PR
    overnight on 2026-12-01, and the labeller on 2026-12-06 at the owner's request.)
 
 Each PR goes from `agent-staging` to `main`, gets a CodeRabbit review, and the owner merges.
 
 ## Owner input needed
+- **Reaching you away from the laptop (decision needed).** "Call my phone if it needs my input" needs an outside
+  service (a phone call, an SMS or a push) and a way to take your answer back, which makes the phone a second
+  frontend with its own trust question. The owner dropped Telegram on 2026-12-07 and has not chosen a replacement,
+  so nothing is built. The choices are in `spec/SPEC-computer-control.md`, under "Reaching the owner".
 - Pick a voice from the samples in `docs/voices.md`.
 - Wake word (later PR): about 15 minutes of recordings, saying the name both ways, plus near misses.

@@ -29,6 +29,7 @@ action passes one policy gate and lands in an append-only audit log. See
 |---|---|---|---|
 | Core: policy, brains, skills, reminders | `ahmad`, a standard user | the scheduled task `Ahmad core`, with Windows | the `logs` step of `ops\ahmad-setup.ps1` |
 | Voice: hotkey, mic, speech, speaker | you | the `Ahmad voice` shortcut in your Startup folder | `%LOCALAPPDATA%\Ahmad\voice.log` |
+| Chat window: type to Ahmad, reminders pop up | you | the `Ahmad window` shortcut in your Startup folder | `%LOCALAPPDATA%\Ahmad\window.log` |
 
 They talk only through the named pipe `\\.\pipe\ahmad-core`. Core answers only your account, and the voice
 frontend checks that core's account made the pipe before it sends anything. The mic is open only while you're in a
@@ -108,8 +109,8 @@ Microphone). If another program owns the hotkey, set `AHMAD_HOTKEY` in `%LOCALAP
   Move-Item -Force "$ahmad\ahmad-setup.new.ps1" "$ahmad\ahmad-setup.ps1"
   ```
 
-**To stop it running:** `svc disable` and `svc stop` (elevated), and delete `Ahmad voice` from your Startup folder
-(`shell:startup`).
+**To stop it running:** `svc disable` and `svc stop` (elevated), and delete `Ahmad voice` and `Ahmad window` from your
+Startup folder (`shell:startup`).
 
 ## Development
 ```powershell
