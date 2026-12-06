@@ -16,8 +16,9 @@ floor, not a promise.
 | `small.en` | 1.2 s | 1.30 s | 1.40 s | 1.6% | 0.8% |
 
 `base.en` is three times faster for about the same accuracy, so it stays the default. If it mishears you in practice,
-set `AHMAD_STT_MODEL=small.en` in `%LOCALAPPDATA%\Ahmad\voice.env`, then run `ops\install-voice.ps1 -Start` again: it
-downloads that model, which the running program never does.
+set `AHMAD_STT_MODEL=small.en` in `%LOCALAPPDATA%\Ahmad\voice.env`, then, from the repository, run
+`powershell -NoProfile -ExecutionPolicy RemoteSigned -File ops\install-voice.ps1 -Start`
+again: it downloads that model, which the running program never does.
 
 **Names hint.** With 24 more clips of names ("use Claude for this", "Ahmad, what time is it", "use NIM"), `base.en`
 with no prompt heard "use cloth", "Use NIMM" and "Amad". Passing `"Ahmad, Claude, NIM, Singapore."` as Whisper's
@@ -62,4 +63,5 @@ Before the move to Windows, against the deployed core:
   1.0 s to the spoken figures for what you actually wait after you stop talking. That wait is the biggest single
   delay. A shorter one cuts people off when they pause mid-sentence, and Kokoro's clean speech can't show where that
   starts, so it stays at 0.8 s until the owner has tried it with a real voice. To try a shorter one, set
-  `AHMAD_END_SILENCE=0.6` in `%LOCALAPPDATA%\Ahmad\voice.env` and run `ops\install-voice.ps1 -Start`.
+  `AHMAD_END_SILENCE=0.6` in `%LOCALAPPDATA%\Ahmad\voice.env` and run
+  `powershell -NoProfile -ExecutionPolicy RemoteSigned -File ops\install-voice.ps1 -Start`.

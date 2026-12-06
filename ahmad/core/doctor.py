@@ -16,7 +16,8 @@ from ahmad.core.config import Settings
 from ahmad.core.importenv import env_path
 
 ENV_FILE = env_path()
-SETUP = "ops\\ahmad-setup.ps1"
+# in full: the default execution policy refuses a bare script path
+SETUP = "powershell -NoProfile -ExecutionPolicy RemoteSigned -File ops\\ahmad-setup.ps1"
 
 
 @dataclass

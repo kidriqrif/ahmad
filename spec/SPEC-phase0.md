@@ -18,7 +18,8 @@ Dev env:   uv sync --python 3.12
 Test:      uv run pytest -q
 Lint:      uv run ruff check .      # CI also runs PSScriptAnalyzer on ops/
 Secrets:   gitleaks git . --redact --no-banner
-Setup:     ops\ahmad-setup.ps1 <step>      # elevated steps only from the owner's reviewed copy
+Setup:     powershell -NoProfile -ExecutionPolicy RemoteSigned -File ops\ahmad-setup.ps1 <step>
+           # elevated steps only from the owner's reviewed copy
 ```
 
 ## Project structure

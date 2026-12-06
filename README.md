@@ -23,7 +23,7 @@ action passes one policy gate and lands in an append-only audit log. See
 ## Where things run
 | Piece | Runs as | Started by | Log |
 |---|---|---|---|
-| Core: policy, brains, skills, reminders | `ahmad`, a standard user | the scheduled task `Ahmad core`, with Windows | `ops\ahmad-setup.ps1 logs` |
+| Core: policy, brains, skills, reminders | `ahmad`, a standard user | the scheduled task `Ahmad core`, with Windows | the `logs` step of `ops\ahmad-setup.ps1` |
 | Voice: hotkey, mic, speech, speaker | you | the `Ahmad voice` shortcut in your Startup folder | `%LOCALAPPDATA%\Ahmad\voice.log` |
 
 They talk only through the named pipe `\\.\pipe\ahmad-core`. Core answers only your account, and the voice
@@ -93,7 +93,8 @@ Microphone). If another program owns the hotkey, set `AHMAD_HOTKEY` in `%LOCALAP
 
 ## Updating
 - **Core:** commit, run `deploy`, then `svc restart` from the elevated copy.
-- **Voice:** run `ops\install-voice.ps1` again. It restarts a running frontend.
+- **Voice:** run `powershell -NoProfile -ExecutionPolicy RemoteSigned -File ops\install-voice.ps1` again.
+  It restarts a running frontend.
 - **The elevated copy**, when `ops/ahmad-setup.ps1` changes: copy it next to the old one, review what changed,
   then replace the old one. Elevated:
   ```powershell
@@ -116,5 +117,6 @@ uv run ahmad hear "what time is it"    # one turn in-process, nothing else runni
 $env:AHMAD_OWNER = $env:USERNAME; uv run ahmad run    # core as yourself; in a new window, set the two paths too
 uv run ahmad-voice file in.wav -o out.wav    # one spoken turn against that core, files instead of devices
 ```
-`ahmad-voice file` and `say` need the voice files that `ops\install-voice.ps1 -NoAutostart` downloads. CI runs on
-Windows and also lints `ops/` with PSScriptAnalyzer and scans the history for secrets.
+`ahmad-voice file` and `say` need the voice files that
+`powershell -NoProfile -ExecutionPolicy RemoteSigned -File ops\install-voice.ps1 -NoAutostart`
+downloads. CI runs on Windows and also lints `ops/` with PSScriptAnalyzer and scans the history for secrets.

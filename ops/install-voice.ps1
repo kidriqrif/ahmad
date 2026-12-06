@@ -94,7 +94,8 @@ function Install-Voice([string]$Repo, [string]$App, [bool]$Autostart, [bool]$Sta
     $settings = Join-Path $App 'voice.env'
     if (-not (Test-Path -LiteralPath $settings)) {
         @(
-            '# ahmad-voice settings; run ops\install-voice.ps1 -Start again after editing'
+            '# ahmad-voice settings; after editing, run this again from the repository:'
+            '#   powershell -NoProfile -ExecutionPolicy RemoteSigned -File ops\install-voice.ps1 -Start'
             '#AHMAD_VOICE=am_michael'
             '#AHMAD_STT_MODEL=base.en'
             '#AHMAD_TTS_MODEL=kokoro-v1.0.int8.onnx'
