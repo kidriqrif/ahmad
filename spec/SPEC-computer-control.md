@@ -1,8 +1,8 @@
 # Spec: computer control and reaching the owner — DRAFT, V0
 
 Status: **draft for the owner to read and change. Nothing here is built, and nothing gives Claude any tool until
-the owner approves this file.** Written 2026-12-07 after the owner asked for "a Jarvis-like app on my laptop,
-running 24/7, that can call me when it needs my input and can do everything a human can do".
+the owner approves this file.** Written 2026-12-07 after the owner described the goal: an always-on assistant on
+the laptop that can reach the owner when it needs a decision, and can do what a person at the computer can do.
 Module map: `spec/phase1-capability-map.md`. Depends on `policy`, `intents` and `window`.
 
 ## Objective
@@ -42,15 +42,16 @@ owner is away, somewhere the owner can answer.
    including when it was planning a computer action.
 
 ## Reaching the owner (the open decision)
-The owner wants Ahmad to reach their phone when they are not at home. The owner dropped Telegram on 2026-12-07.
-Every way of doing this sends a short message through an outside service, and every reply from a phone is an input
-from outside the laptop, so it has to be treated as less trusted than a key press.
+The owner wants Ahmad to reach their phone when they are away from home. The owner dropped Telegram on
+2026-12-07. Every way of doing this sends a short message through an outside service, and every reply from a phone
+is an input from outside the laptop, so it has to be treated as less trusted than a key press. Prices and limits
+change, so check them before choosing.
 
-| Option | Cost and setup | Reply path | Notes |
+| Option | Setup | Reply path | Notes |
 |---|---|---|---|
-| Push notification service (such as ntfy or Pushover) | free to a few dollars; an app on the phone and a secret topic or key | none, or a link back | Simple, one-way. The owner answers at the laptop or by calling in. |
-| SMS or voice call (such as Twilio) | a number, a few cents per message, an account and keys | a reply text or spoken or keyed digits | Closest to "call my phone". Needs a public address for replies, or polling. |
-| Email (Gmail keys are already in the env template) | free; an app password | a reply email | Slow, but no new account. Easy to spoof, so replies need a code. |
+| Push notification service (such as ntfy or Pushover) | an app on the phone and a secret topic or key | none, or a link back | Simple, one-way. The owner answers at the laptop or by calling in. |
+| SMS or voice call (such as Twilio) | a phone number, an account and keys, usually paid | a reply text, or spoken or keyed digits | Closest to a call to the phone. Replies need a public address, or polling. |
+| Email (Gmail keys are already in the env template) | an app password | a reply email | Slow, but no new account. Easy to spoof, so replies need a code. |
 
 Proposed rule for any phone reply: it counts as **unverified** except for one question at a time, and then only
 if the reply carries a one-time code that Ahmad showed on the laptop or said in the same message. Without the
