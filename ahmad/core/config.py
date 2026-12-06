@@ -37,7 +37,6 @@ class Settings(BaseSettings):
 
     # secrets: SecretStr keeps them out of repr, logs and the audit log
     nvidia_api_key: SecretStr | None = None
-    telegram_bot_token: SecretStr | None = None
     gmail_app_password: SecretStr | None = None
 
     @property
