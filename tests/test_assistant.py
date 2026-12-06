@@ -192,6 +192,25 @@ async def test_start_fresh_beats_a_turn_in_flight(settings, conn, brains):
     assert not a.history  # the old turn didn't write into the fresh conversation
 
 
+async def test_start_fresh_beats_a_turn_waiting_on_the_label(settings, conn, brains):
+    class Slow:
+        def __init__(self):
+            self.go = asyncio.Event()
+
+        async def ask(self, system, messages):
+            await self.go.wait()
+            return "No"
+
+    brains["label"] = Slow()
+    a = Assistant(settings, conn, brains)
+    slow = asyncio.create_task(say(a, "tell me a story"))
+    await asyncio.sleep(0.01)
+    await say(a, "start fresh")
+    brains["label"].go.set()
+    assert await slow == ["from nim"]
+    assert not a.history  # the old turn didn't write into the fresh conversation
+
+
 async def test_start_fresh_beats_a_skill_in_flight(settings, conn, brains, monkeypatch):
     a = Assistant(settings, conn, brains)
     run, go = a.gate.run, asyncio.Event()

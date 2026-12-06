@@ -18,9 +18,11 @@ action passes one policy gate and lands in an append-only audit log. See
 - **Type instead (developer tool):** `& "$env:LOCALAPPDATA\Ahmad\venv\Scripts\ahmad-voice.exe" send "what time is it"`.
 - **Pick a brain:** add "use Claude for this", "use NIM" or "do it locally". Anything that sounds private
   (passwords, bank, medical) stays on the local model, unless you name a remote brain: then that one turn's words
-  go to it (never your earlier private turns). Past a short word list, the local model also reads each request and
-  keeps it on the laptop if it holds private details. That needs Ollama running (`ollama` step below); without it
-  only the word list applies.
+  go to it (never your earlier private turns). As a second check, the local model reads each request that would
+  otherwise go to NIM or Claude, and keeps it on the laptop if it holds private details. It is not a guarantee:
+  it needs Ollama running (`ollama` step below); a failed, unclear or "no" answer leaves the word list's choice;
+  reminders, notes and web searches never reach it; and the `ahmad_ollama_url` setting has to stay on this laptop
+  (the default) for anything to stay local.
 
 ## Where things run
 | Piece | Runs as | Started by | Log |

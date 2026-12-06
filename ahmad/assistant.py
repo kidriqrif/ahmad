@@ -118,11 +118,11 @@ class Assistant:
             yield out.text
             return
         override, rest = intents.split_override(text)
+        epoch = self.epoch  # before the label and the first yield: "start fresh" can arrive during either
         chain, reason = route(rest, override)
         if not override and chain != CHAINS["local"] and await self._looks_private(rest):
             chain, reason = CHAINS["local"], "private (local model)"
         audit(self.conn, "core", "brain.route", "routed", chain=chain, reason=reason)
-        epoch = self.epoch  # before the first yield: "start fresh" can arrive while "On it." is being sent
         if chain[0] == "claude":
             yield "On it."  # Claude takes a few seconds; say something first
         msgs = [*self.history, {"role": "user", "content": rest}]

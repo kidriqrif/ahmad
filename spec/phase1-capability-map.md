@@ -40,14 +40,16 @@ with a three-token answer and a 3 second wait. A "yes" sends it down the local-o
 - **It can only add privacy.** A "no", an unclear answer, a failure and a timeout all leave what the word list said.
   A request the word list already calls private, and a request where the owner named a brain, are never put to it.
   Text that tries to talk the model into saying no gains nothing for the same reason.
-- **The text never leaves the laptop.** This is why the labeller is the local model and not the tiny NIM model the
-  brief names: a remote labeller would receive every request, private ones included, before the router could keep
+- **The text stays on the laptop, as long as `ahmad_ollama_url` does.** It is not checked: a remote address there
+  sends every request, private ones included, off the device, and the local-only chain uses the same address. This
+  is why the labeller is the local model and not the tiny NIM model the brief names: a remote labeller would receive every request, private ones included, before the router could keep
   them home. The audit log records only "private", "clear" or "failed", never the words.
 - **After a failure it stays quiet for 60 seconds**, because Windows takes about 2 seconds to refuse a connection
   when Ollama isn't running, and every turn would pay that.
 - **Known limits.** The first turn after the model has been idle for 30 minutes usually times out while the model
-  loads, so it gets no label. A web search that the word list passes still reaches SearXNG, and the reminder
-  history is still marked private by the word list alone. A 3B model will sometimes say "yes" to something harmless;
+  loads, so it gets no label. Skills run before routing, so the label never sees them: a web search that the
+  word list passes still reaches SearXNG, and a reminder or note is marked private in the history by the word list
+  alone, so a later turn to a remote brain can carry it. A 3B model will sometimes say "yes" to something harmless;
   that request then gets a local answer, with no footer. Speed and accuracy have not been measured: Ollama is not
   installed on the development machine.
 
