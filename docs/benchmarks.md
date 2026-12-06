@@ -15,8 +15,9 @@ floor, not a promise.
 | `distil-small.en` | 0.9 s | 1.32 s | 1.39 s | 2.1% | 2.7% |
 | `small.en` | 1.2 s | 1.30 s | 1.40 s | 1.6% | 0.8% |
 
-`base.en` is three times faster for about the same accuracy, so it stays the default. Set `AHMAD_STT_MODEL=small.en` in
-`%LOCALAPPDATA%\Ahmad\voice.env` if it mishears you in practice.
+`base.en` is three times faster for about the same accuracy, so it stays the default. If it mishears you in practice,
+set `AHMAD_STT_MODEL=small.en` in `%LOCALAPPDATA%\Ahmad\voice.env`, then run `ops\install-voice.ps1 -Start` again: it
+downloads that model, which the running program never does.
 
 **Names hint.** With 24 more clips of names ("use Claude for this", "Ahmad, what time is it", "use NIM"), `base.en`
 with no prompt heard "use cloth", "Use NIMM" and "Amad". Passing `"Ahmad, Claude, NIM, Singapore."` as Whisper's

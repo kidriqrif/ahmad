@@ -2,6 +2,9 @@
 
 import os
 import sys
+import types
+
+from typer.testing import CliRunner
 
 from ahmad.voice import cli
 
@@ -28,3 +31,16 @@ def test_without_a_console_output_goes_to_the_log(tmp_path, monkeypatch):
     monkeypatch.undo()
     log.close()
     assert (tmp_path / "Ahmad" / "voice.log").read_text(encoding="utf-8") == "ready\n"
+
+
+def test_fetch_downloads_the_model_voice_env_names(tmp_path, monkeypatch):
+    asked = []
+    whisper = types.SimpleNamespace(WhisperModel=lambda name, **_: asked.append(name))
+    monkeypatch.setitem(sys.modules, "faster_whisper", whisper)
+    monkeypatch.setenv("AHMAD_STT_MODEL", "")  # so that whatever voice.env sets is taken back afterwards
+    monkeypatch.delenv("AHMAD_STT_MODEL")
+    settings = tmp_path / "voice.env"
+    settings.write_text("AHMAD_STT_MODEL=small.en\n", encoding="utf-8")
+    monkeypatch.setattr(cli, "SETTINGS", settings)
+    r = CliRunner().invoke(cli.app, ["fetch"])
+    assert r.exit_code == 0 and asked == ["small.en"], r.output

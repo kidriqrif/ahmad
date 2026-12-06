@@ -30,15 +30,24 @@ if (-not (Test-Path -LiteralPath $marker)) {
     New-Item -ItemType File -Path $marker | Out-Null
 }
 
-$app = Join-Path $env:USERPROFILE 'app'
-if (Test-Path -LiteralPath $app) { [IO.Directory]::Delete($app) }  # removes the junction, not the release
-New-Item -ItemType Junction -Path $app -Target $release | Out-Null
-
+# Everything that can fail comes before the switch.
 foreach ($name in 'notes', 'files', 'backups') {
     New-Item -ItemType Directory -Force -Path (Join-Path $work $name) | Out-Null
 }
 
 # core has no built-in owner: record who deployed it
 $OutputEncoding = New-Object Text.UTF8Encoding($false)
-"AHMAD_OWNER=$Owner" | & (Join-Path $app '.venv\Scripts\python.exe') -I -m ahmad.core.importenv
-if ($LASTEXITCODE -ne 0) { throw 'could not record the owner in ahmad.env' }
+"AHMAD_OWNER=$Owner" | & (Join-Path $release '.venv\Scripts\python.exe') -I -m ahmad.core.importenv
+if ($LASTEXITCODE -ne 0) { throw 'could not record the owner in ahmad.env; the previous release is still live' }
+
+$app = Join-Path $env:USERPROFILE 'app'
+$previous = $null
+if (Test-Path -LiteralPath $app) {
+    $previous = @((Get-Item -LiteralPath $app -Force).Target)[0]
+    [IO.Directory]::Delete($app)  # removes the junction, not the release
+}
+try { New-Item -ItemType Junction -Path $app -Target $release | Out-Null }
+catch {
+    if ($previous) { New-Item -ItemType Junction -Path $app -Target $previous | Out-Null }
+    throw "could not switch to the new release; the previous release is still live: $_"
+}

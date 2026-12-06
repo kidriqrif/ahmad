@@ -73,6 +73,14 @@ def run(
 
 
 @app.command()
+def fetch(stt: str = Stt) -> None:
+    """Download the speech-to-text model now: the daemon never downloads at startup."""
+    from faster_whisper import WhisperModel
+
+    WhisperModel(stt, compute_type="int8")
+
+
+@app.command()
 def file(
     audio_in: Path,
     out: Path = Out,

@@ -50,7 +50,8 @@ powershell -NoProfile -ExecutionPolicy RemoteSigned -File "$ahmad\ahmad-setup.ps
 powershell -NoProfile -ExecutionPolicy RemoteSigned -File "$ahmad\ahmad-setup.ps1" user
 ```
 `deps` installs git and uv for every account. `user` asks you to choose a password for the new `ahmad` account,
-creates the shared work folder, and denies `ahmad` any access to your profile folder.
+creates the shared work folder, and adds an entry on your profile folder that denies `ahmad` access to it and to
+everything in it that inherits its permissions.
 
 **3. Local model, search and the first release**, in a normal PowerShell, in the repository:
 ```powershell
@@ -62,8 +63,10 @@ powershell -NoProfile -ExecutionPolicy RemoteSigned -File ops\ahmad-setup.ps1 de
 `deploy` builds the committed `HEAD` as `ahmad`, so it asks for that account's password.
 
 **4. Keys.** Put `KEY=value` lines in `%USERPROFILE%\.ahmad-staging\ahmad.env`, using the keys in
-`ops/ahmad.env.example`, then run the `import-env` step the same way. It merges them into `ahmad`'s own
-`ahmad.env` and deletes the staging file. A line it can't parse stops the import, and both files stay as they were.
+`ops/ahmad.env.example`, and save the file as UTF-8 (Notepad does; `>` in Windows PowerShell writes UTF-16, which is
+refused). Then run the `import-env` step the same way. It merges them into `ahmad`'s own `ahmad.env` and deletes the
+staging file. A line it can't parse stops the import, and both files stay as they were. Core reads the keys when it
+starts, so if it is already running, run `svc restart` from the elevated copy.
 
 **5. Claude.** Open a window as that account with `runas /user:ahmad powershell`, install the native Claude Code
 there so `claude.exe` is on its `PATH`, run `claude` once to sign in, and close the window.

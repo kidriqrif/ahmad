@@ -43,12 +43,13 @@ spec/  docs/      this spec, model research
    is loopback.
 3. The SearXNG health wait is bounded: each request has a timeout and the loop has a deadline.
 4. The `user` step refuses an existing `ahmad` account that is in any group beyond `Users`.
-5. Elevation never trusts a folder it did not make: it refuses a `%ProgramData%\Ahmad` that is a link or is not
-   owned by Administrators or SYSTEM. The work folder's grants are set once, when it is created, and `ahmad`
+5. Elevation never trusts a folder it did not make: it refuses a `%ProgramData%\Ahmad` that is a link, or that
+   anyone but Windows and the administrators owns or may change, and holds the reviewed copy of the script to the
+   same rule. The work folder's grants are set once, when it is created (a later run only checks them), and `ahmad`
    creates its subfolders.
 6. The owner's profile gets an explicit, inherited deny entry for `ahmad`. Merely not granting it is not enough.
 7. `deploy` builds each release in its own folder and switches `ahmad`'s `app` junction only after `uv sync`
-   succeeds. The previous release stays in place.
+   succeeds and the owner is recorded. A failed deploy or switch leaves the previous release live.
 8. `svc` actions propagate failures.
 9. A configuration error makes `ahmad run` exit 78, and the task restarts at most three times, a minute apart, so
    it cannot restart-loop.

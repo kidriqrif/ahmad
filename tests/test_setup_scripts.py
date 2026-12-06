@@ -45,12 +45,78 @@ def test_help_lists_the_steps():
     assert "import-env" in r.stdout and "deploy" in r.stdout
 
 
-def test_elevated_steps_run_only_from_the_reviewed_copy():
+def icacls(*args: object) -> None:
+    subprocess.run([str(SYSTEM32 / "icacls.exe"), *map(str, args)], check=True, capture_output=True)  # noqa: S603
+
+
+GUESTS, POWER_USERS = "S-1-5-32-546", "S-1-5-32-547"  # groups these tests are not run by
+
+
+def test_elevated_steps_run_only_from_a_copy_only_administrators_can_change():
     r = with_setup(
-        f"Test-ReviewedCopy '{OPS}'; "
-        "Test-ReviewedCopy (Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'Ahmad')"
+        f"[bool](Get-ReviewProblem '{SETUP}'); "
+        "[bool](Get-ReviewProblem (Join-Path $ProgramFilesDir 'Windows NT')); "
+        "[bool](Get-ReviewProblem $PowerShellExe)"  # trustworthy, but not under Program Files
     )
-    assert r.stdout.split() == ["False", "True"], r.stderr
+    assert r.stdout.split() == ["True", "False", "True"], r.stdout + r.stderr
+
+
+def test_a_folder_others_can_change_is_noticed(tmp_path):
+    icacls(tmp_path, "/grant", f"*{GUESTS}:(OI)(CI)M")
+    r = with_setup(f"(Get-OtherWriter '{tmp_path}') -contains '{GUESTS}'")
+    assert r.stdout.split() == ["True"], r.stdout + r.stderr
+
+
+@pytest.mark.parametrize(("through", "refused"), [("real", "False"), ("link", "True")])
+def test_a_link_on_the_way_to_the_reviewed_copy_is_refused(tmp_path, through, refused):
+    real = tmp_path / "pf" / "real"
+    real.mkdir(parents=True)
+    (real / "s.ps1").write_text("")
+    mklink = [str(SYSTEM32 / "cmd.exe"), "/c", "mklink", "/J", str(tmp_path / "pf" / "link"), str(real)]
+    subprocess.run(mklink, check=True, capture_output=True)  # noqa: S603
+    r = with_setup(
+        "function Get-OtherWriter { }; "  # a temporary folder is yours: this test is about the link only
+        f"$ProgramFilesDir = '{tmp_path / 'pf'}'; "
+        f"[bool](Get-ReviewProblem '{tmp_path / 'pf' / through / 's.ps1'}')"
+    )
+    assert r.stdout.split() == [refused], r.stdout + r.stderr
+
+
+def test_elevated_steps_leave_the_folder_they_were_started_in(tmp_path):
+    r = with_setup(
+        f"Set-Location -LiteralPath '{tmp_path}'; Protect-Environment; "
+        "(Get-Location).Path; [Environment]::CurrentDirectory"
+    )
+    assert [line.lower() for line in r.stdout.splitlines()] == [str(SYSTEM32).lower()] * 2, r.stderr
+
+
+def test_a_half_made_work_folder_is_reported(tmp_path):
+    icacls(tmp_path, "/grant", f"*{GUESTS}:(OI)(CI)M")
+    r = with_setup(f"Assert-SharedFolder '{tmp_path}' @('{GUESTS}')")
+    assert r.returncode == 0, r.stderr
+    r = with_setup(f"Assert-SharedFolder '{tmp_path}' @('{GUESTS}', '{POWER_USERS}')")
+    assert r.returncode != 0 and "half made" in r.stderr
+
+
+@pytest.mark.parametrize(("rights", "blocked"), [("(D)", "False"), ("(OI)(CI)F", "True")])
+def test_only_a_full_deny_counts_as_blocking_a_folder(tmp_path, rights, blocked):
+    icacls(tmp_path, "/deny", f"*{GUESTS}:{rights}")
+    r = with_setup(f"Test-FullDeny '{tmp_path}' '{GUESTS}'")
+    assert r.stdout.split() == [blocked], r.stdout + r.stderr
+
+
+def test_only_the_frontend_from_this_venv_is_stopped():
+    r = powershell(
+        "-Command",
+        f". '{OPS / 'install-voice.ps1'}'; "
+        "function Get-CimInstance { "
+        r"[pscustomobject]@{ ExecutablePath = 'C:\a\venv\Scripts\python.exe'; ProcessId = 11 }; "
+        r"[pscustomobject]@{ ExecutablePath = 'C:\a\venv-old\Scripts\python.exe'; ProcessId = 22 } }; "
+        # no real process has these ids
+        'function Stop-Process { param($Id, [switch]$Force) "stopped $Id" }; function Start-Sleep { }; '
+        r"Exit-Voice 'C:\a\venv'",
+    )
+    assert r.stdout.split() == ["stopped", "11", "True"], r.stdout + r.stderr
 
 
 def test_only_loopback_listeners_pass():
@@ -144,13 +210,13 @@ def test_a_release_is_built_and_only_a_good_one_goes_live(tmp_path):
     with zipfile.ZipFile(inbox / f"{broken}.zip", "w") as z:
         z.writestr("notes.txt", "no project here")
 
-    def deploy(commit: str) -> subprocess.CompletedProcess:
+    def deploy(commit: str, first: str = "") -> subprocess.CompletedProcess:
         return with_setup(
             f"$env:USERPROFILE='{home}'; $env:ProgramData='{data}'; "
             "$env:UV_PROJECT_ENVIRONMENT=$null; $env:VIRTUAL_ENV=$null; "
             f"$builder = [IO.File]::ReadAllText('{OPS / 'ahmad-release.ps1'}'); "
             # Windows resets ProgramFiles in every new process, so the fed script has to redirect it
-            f"$script = '$env:ProgramFiles=''{programs}''' + [char]10 + "
+            f"$script = '$env:ProgramFiles=''{programs}''' + [char]10 + '{first}' + [char]10 + "
             f"(Get-ReleaseScript $builder '{commit}' 'o''wner'); "
             "$env:PSExecutionPolicyPreference='Restricted'; "
             "exit (Invoke-Fed -Program $PowerShellExe -Arguments (Get-FedShellArgument) "
@@ -159,6 +225,13 @@ def test_a_release_is_built_and_only_a_good_one_goes_live(tmp_path):
 
     def live() -> str:
         return Path(os.readlink(home / "app")).name
+
+    secrets = home / ".ahmad" / "ahmad.env"
+    secrets.mkdir(parents=True)  # the owner can't be recorded
+    r = deploy(sha)
+    assert r.returncode != 0 and "previous release is still live" in r.stderr, r.stdout + r.stderr
+    assert not (home / "app").exists()  # so nothing was switched
+    secrets.rmdir()
 
     for _ in range(2):  # the second run finds the release already built
         r = deploy(sha)
@@ -170,4 +243,20 @@ def test_a_release_is_built_and_only_a_good_one_goes_live(tmp_path):
 
     r = deploy(broken)
     assert r.returncode != 0 and "previous release is still live" in r.stderr
+    assert live() == sha[:12]
+
+    # a switch that fails half way puts the old junction back
+    other = "1" * 40
+    built = home / "releases" / other[:12]
+    built.mkdir()
+    (built / ".deployed").write_text("")
+    venv = home / "releases" / sha[:12] / ".venv"
+    mklink = [str(SYSTEM32 / "cmd.exe"), "/c", "mklink", "/J", str(built / ".venv"), str(venv)]
+    subprocess.run(mklink, check=True, capture_output=True)  # noqa: S603
+    no_junction = (  # sits inside single quotes in the command that builds the fed script
+        f"function New-Item {{ if (($args -join '' '') -like ''*Junction*{other[:12]}*'') "
+        "{ throw ''no'' }; Microsoft.PowerShell.Management\\New-Item @args }"
+    )
+    r = deploy(other, first=no_junction)
+    assert r.returncode != 0 and "could not switch" in r.stderr.replace("\n", ""), r.stdout + r.stderr
     assert live() == sha[:12]

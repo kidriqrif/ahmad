@@ -34,7 +34,8 @@ function Invoke-Tool([string]$Program, [string[]]$Arguments) {
 
 function Exit-Voice([string]$Venv) {
     # Stops a running frontend from this venv, so its files can be replaced. True if there was one.
-    $running = @(Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($Venv, [StringComparison]::OrdinalIgnoreCase) })
+    $inside = $Venv.TrimEnd('\') + '\'  # not a neighbour whose name merely starts the same way
+    $running = @(Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($inside, [StringComparison]::OrdinalIgnoreCase) })
     foreach ($p in $running) { Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue }
     if ($running.Count) { Start-Sleep -Seconds 1 }
     return [bool]$running.Count
@@ -88,7 +89,7 @@ function Install-Voice([string]$Repo, [string]$App, [bool]$Autostart, [bool]$Sta
     foreach ($name in $VoiceFiles.Keys) { Get-VoiceFile $voice $name $VoiceFiles[$name] }
 
     Write-Step 'speech-to-text model'
-    Invoke-Tool (Join-Path $venv 'Scripts\python.exe') @('-c', "from faster_whisper import WhisperModel as W; W('base.en', compute_type='int8')")
+    Invoke-Tool (Join-Path $venv 'Scripts\ahmad-voice.exe') @('fetch')  # the one voice.env names
 
     $settings = Join-Path $App 'voice.env'
     if (-not (Test-Path -LiteralPath $settings)) {
