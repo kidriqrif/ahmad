@@ -28,6 +28,12 @@ owner is away, somewhere the owner can answer.
    undoable where possible). Anything that spends money, sends a message to another person, deletes data, installs
    software, changes a setting or touches credentials is level 3: queued as an approval and done only after a
    verified "yes". Floors stay: the owner cannot lower a floored kind with "just do it".
+   **The level comes from the effect, not the kind.** A generic input such as `act.click` or `act.type` can press
+   a Send or Buy button, so the executor first reports what the target is (the window, the control and its label),
+   and the gate classifies that. A target that sends, buys, deletes, installs, changes a setting or cannot be
+   identified is level 3, whatever the kind. An approval is bound to one exact action (kind, target and
+   arguments, as a digest), is used once, and expires. The executor refuses to perform anything that does not
+   match the digest it was given, so an approved click cannot become a different click.
 3. **An executor in the owner's session.** Mouse, keyboard and screen need the owner's desktop, so a small
    `ahmad-hands` program runs there as the owner, takes requests from core over a second named pipe, and refuses
    anything core's gate has not signed off. Its design needs its own spec before any code: it is the one place
@@ -38,8 +44,15 @@ owner is away, somewhere the owner can answer.
 5. **Kill switch.** "Stop everything" halts the gate and tells the executor to drop its queue and release the
    mouse and keyboard. Moving the real mouse also stops it.
 6. **Models.** Planning and the heavy work go to Claude; simple chat goes to NIM, then the local model; anything
-   private stays on the local model (`brains`). A request that touches private data never reaches a remote brain,
-   including when it was planning a computer action.
+   private stays on the local model (`brains`). `brains` does not give the guarantee that computer actions need
+   today, so these changes come first, each with its own test:
+   - The private check wins over a spoken override. Today "use Claude for this" skips it, which is fine for chat
+     the owner chose to send but not for planning an action.
+   - The local model's address must be loopback. Core refuses to start with `AHMAD_OLLAMA_URL` pointing anywhere
+     else, because "local" is only true if the address is.
+   - The check covers the whole exchange, not only the request text: the target of each action, and the content
+     it returns, are checked in the gate before any remote brain is chosen or sent them. A request that names a
+     private file without a private word in it is caught by the file's path and contents, not by the words.
 
 ## Reaching the owner (the open decision)
 The owner wants Ahmad to reach their phone when they are away from home. The owner dropped Telegram on
@@ -53,10 +66,14 @@ change, so check them before choosing.
 | SMS or voice call (such as Twilio) | a phone number, an account and keys, usually paid | a reply text, or spoken or keyed digits | Closest to a call to the phone. Replies need a public address, or polling. |
 | Email (Gmail keys are already in the env template) | an app password | a reply email | Slow, but no new account. Easy to spoof, so replies need a code. |
 
-Proposed rule for any phone reply: it counts as **unverified** except for one question at a time, and then only
-if the reply carries a one-time code that Ahmad showed on the laptop or said in the same message. Without the
-code the reply can say no, stop or ask for more, and nothing else. The notification itself never contains the
-text of anything that looks private.
+Proposed rule for any phone reply: it counts as **unverified**, so it can only tighten: say no, stop, or ask for
+more. It cannot approve or loosen anything, and it is acted on even without a code, because doing less is the safe
+direction (the same rule as in `SPEC-intents.md`). A code that arrives inside the notification proves nothing,
+since anyone who can read the notification can quote the code back. If the owner chooses to let a phone "yes"
+approve a level 3 action, it must come through a channel that authenticates the sender independently of the
+notification (the service's own verified sender or a signed reply), and carry a one-time code that reached the
+owner by a different route, such as the laptop screen. The notification never contains the text of anything that
+looks private.
 
 Decision needed: which option, and whether a phone "yes" may approve a level 3 action at all.
 
@@ -65,7 +82,8 @@ Decision needed: which option, and whether a phone "yes" may approve a level 3 a
 2. Every action is a gate kind: an unknown kind is refused, and every decision is in the audit log.
 3. A level 3 action is not done until a verified "yes", and an unverified or late "yes" does nothing.
 4. The kill switch halts a running action within 100 ms with every brain hanging.
-5. A phone reply without the right one-time code changes nothing.
+5. A phone reply can only tighten: "no", "stop" and "tell me more" work, and nothing in a phone reply approves or
+   loosens anything, with or without a code, unless the owner has chosen the authenticated-channel option above.
 
 ## Boundaries
 - Always: the gate runs every action; audit before and after; the executor refuses what the gate has not signed.
