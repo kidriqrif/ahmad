@@ -1,0 +1,201 @@
+"""Notes and to-dos: Markdown files in the work folder's notes/ directory."""
+
+import ctypes
+import subprocess
+from contextlib import contextmanager
+from ctypes import wintypes as wt
+
+import pytest
+
+from ahmad import skills
+from ahmad.assistant import Assistant
+from ahmad.core import win32
+from ahmad.intents import normalise
+
+USERS = "S-1-5-32-545"
+
+
+def icacls(*args):
+    subprocess.run(["icacls", *map(str, args)], check=True, capture_output=True)  # noqa: S603, S607
+
+
+@contextmanager
+def locked(path):
+    """Another program holding the file without sharing it, as some editors and scanners do."""
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.CreateFileW.restype = wt.HANDLE
+    kernel.CreateFileW.argtypes = [wt.LPCWSTR, wt.DWORD, wt.DWORD, wt.LPVOID, wt.DWORD, wt.DWORD, wt.HANDLE]
+    kernel.CloseHandle.argtypes = [wt.HANDLE]
+    handle = kernel.CreateFileW(str(path), 0x80000000, 0, None, 3, 0, None)
+    assert handle != wt.HANDLE(-1).value, ctypes.get_last_error()
+    try:
+        yield
+    finally:
+        kernel.CloseHandle(handle)
+
+
+@contextmanager
+def unwritable(folder):
+    me = f"*{win32.current_sid()}"
+    icacls(folder, "/deny", f"{me}:(WD,AD)")
+    try:
+        yield
+    finally:
+        icacls(folder, "/remove:d", me)
+
+
+@pytest.fixture
+def ahmad(settings, conn, brains):
+    return Assistant(settings, conn, brains)
+
+
+async def say(a, text, verified=True):
+    return " ".join([line async for line in a.hear(text, verified)])
+
+
+def lines(settings, name):
+    return (settings.ahmad_work / "notes" / name).read_text().splitlines()
+
+
+@pytest.mark.parametrize(
+    ("said", "kind", "target"),
+    [
+        ("note that the gate code is 4471", "self.note", "note"),
+        ("make a note that I parked on level 3", "self.note", "note"),
+        ("take a note: call the bank", "self.note", "note"),
+        ("note down the plumber's number", "self.note", "note"),
+        ("add buy milk to my to-do list", "self.note", "todo"),
+        ("put call Sam on my todo list", "self.note", "todo"),
+        ("add eggs to my to do", "self.note", "todo"),
+        ("what's on my to-do list?", "read.notes", "todo"),
+        ("read me my todo list", "read.notes", "todo"),
+        ("tick off milk", "organise.notes", "tick"),
+        ("cross the eggs off", "organise.notes", "tick"),
+        ("mark call Sam as done", "organise.notes", "tick"),
+        ("tick off milk from my to-do list", "organise.notes", "tick"),
+    ],
+)
+def test_every_notes_phrasing(said, kind, target):
+    a = skills.match(normalise(said), raw=said)
+    assert a is not None and (a.kind, a.target) == (kind, target)
+
+
+@pytest.mark.parametrize("said", ["mark my words", "notebook prices in Singapore", "note"])
+def test_not_notes(said):
+    a = skills.match(normalise(said), raw=said)
+    assert a is None or a.kind not in ("self.note", "organise.notes")
+
+
+def test_notes_keep_what_was_said():
+    a = skills.match(
+        normalise("Ahmad, note that Sam's flat is 12-04B."), raw="Ahmad, note that Sam's flat is 12-04B."
+    )
+    assert a.details["text"] == "Sam's flat is 12-04B"
+
+
+@pytest.mark.parametrize(
+    ("said", "text"),
+    [
+        ("Note that use C++.", "use C++"),
+        ("Add #42 to my to-do list.", "#42"),
+        ("note that it's done!", "it's done"),
+        ("Note that #a.", "#a"),
+        ("Add C! to my to-do list.", "C!"),
+        ("Note that #note.", "#note"),
+        ("Add add to my to-do list.", "add"),
+        ("Add list to my to-do list.", "list"),
+    ],
+)
+def test_notes_keep_punctuation_at_the_edges(said, text):
+    assert skills.match(normalise(said), raw=said).details["text"] == text
+
+
+async def test_a_note_lands_in_notes_md(ahmad, settings):
+    icacls(settings.ahmad_work, "/grant", f"*{USERS}:(OI)(CI)M")  # as setup grants the owner the folder
+    assert await say(ahmad, "Note that the WiFi code is 4471-B.") == "Okay, noted."
+    [line] = lines(settings, "notes.md")
+    assert line.startswith("- 20") and line.endswith(": the WiFi code is 4471-B")
+    # it takes the folder's permissions, so the owner can open and edit it too
+    assert USERS in win32.file_sids(settings.ahmad_work / "notes" / "notes.md")
+
+
+async def test_a_list_saved_by_a_windows_editor(ahmad, settings):
+    notes = settings.ahmad_work / "notes"
+    notes.mkdir()
+    (notes / "todo.md").write_bytes(b"\xef\xbb\xbf- [ ] caf\xc3\xa9 run\r\n")  # byte order mark and CRLF
+    assert await say(ahmad, "what's on my to-do list") == "Just one thing: caf\u00e9 run."
+    (notes / "todo.md").write_bytes("- [ ] milk\r\n".encode("utf-16"))
+    assert await say(ahmad, "what's on my to-do list") == "I couldn't open your to-do list."
+
+
+async def test_todo_add_read_tick_and_undo(ahmad, settings):
+    assert await say(ahmad, "Add buy milk to my to-do list.") == "Okay, it's on your to-do list."
+    await say(ahmad, "put call Sam on my todo list")
+    assert (
+        await say(ahmad, "what's on my to-do list") == "You've got 2 things on your list: buy milk, call Sam."
+    )
+    assert await say(ahmad, "tick off milk") == "Okay, ticked off buy milk."
+    assert lines(settings, "todo.md") == ["- [x] buy milk", "- [ ] call Sam"]
+    assert await say(ahmad, "what's on my to-do list") == "Just one thing: call Sam."
+    assert await say(ahmad, "undo that") == "Okay, taken back."  # the tick
+    assert lines(settings, "todo.md") == ["- [ ] buy milk", "- [ ] call Sam"]
+    await say(ahmad, "undo that")  # then the newest add
+    assert lines(settings, "todo.md") == ["- [ ] buy milk"]
+
+
+async def test_tick_off_matches_despite_punctuation(ahmad, settings):
+    await say(ahmad, "Add call Sam's mum to my to-do list.")
+    assert await say(ahmad, "tick off Sam's mum") == "Okay, ticked off call Sam's mum."
+
+
+async def test_notes_never_reach_a_remote_brain(ahmad, brains):
+    await say(ahmad, "Note that the gate code is 4471.")
+    await say(ahmad, "what's on my to-do list")
+    await say(ahmad, "what's a good name for a cat")
+    assert brains["nim"].calls == 1 and "4471" not in str(brains["nim"].seen)
+
+
+async def test_tick_off_something_not_there(ahmad):
+    assert await say(ahmad, "tick off the eggs") == "I couldn't find the eggs on your to-do list."
+
+
+async def test_undo_leaves_a_line_the_owner_already_changed(ahmad, settings):
+    await say(ahmad, "add buy milk to my to-do list")
+    (settings.ahmad_work / "notes" / "todo.md").write_text("- [ ] buy oat milk\n")
+    assert await say(ahmad, "undo that") == "That's already changed in the file, so I've left it."
+    assert lines(settings, "todo.md") == ["- [ ] buy oat milk"]
+
+
+async def test_undo_never_takes_out_an_identical_line_elsewhere(ahmad, settings):
+    await say(ahmad, "add buy milk to my to-do list")
+    await say(ahmad, "add buy milk to my to-do list")
+    (settings.ahmad_work / "notes" / "todo.md").write_text("- [ ] buy milk\n- [ ] buy oat milk\n")
+    assert await say(ahmad, "undo that") == "That's already changed in the file, so I've left it."
+    assert lines(settings, "todo.md") == ["- [ ] buy milk", "- [ ] buy oat milk"]
+
+
+async def test_a_to_do_list_it_cant_read_says_so(ahmad, settings):
+    await say(ahmad, "add buy milk to my to-do list")
+    with locked(settings.ahmad_work / "notes" / "todo.md"):
+        assert await say(ahmad, "what's on my to-do list") == "I couldn't open your to-do list."
+        assert await say(ahmad, "tick off milk") == "I couldn't open your to-do list."
+    assert lines(settings, "todo.md") == ["- [ ] buy milk"]
+
+
+async def test_an_undo_that_fails_can_be_said_again(ahmad, settings):
+    await say(ahmad, "add buy milk to my to-do list")
+    with unwritable(settings.ahmad_work / "notes"):
+        assert await say(ahmad, "undo that") == "I couldn't write to your notes folder, so nothing's changed."
+    assert await say(ahmad, "undo that") == "Okay, taken back."
+    assert lines(settings, "todo.md") == []
+
+
+async def test_a_folder_it_cant_write_says_so(ahmad, settings):
+    notes = settings.ahmad_work / "notes"
+    notes.mkdir()
+    with unwritable(notes):
+        assert (
+            await say(ahmad, "note that x")
+            == "I couldn't write to your notes folder, so I haven't saved that."
+        )
+        assert await say(ahmad, "undo that") == "There's nothing I can undo."

@@ -1,0 +1,280 @@
+"""Voice frontend tests. Need the `voice` extra (skipped in CI's core-only sync); the round trip also
+needs the Kokoro files in %LOCALAPPDATA%\\Ahmad\\voice. Nothing here touches a real mic or speaker."""
+
+import asyncio
+
+import pytest
+
+np = pytest.importorskip("numpy")
+pytest.importorskip("faster_whisper")
+
+from ahmad.voice import audio, daemon  # noqa: E402
+from ahmad.voice import cli as voice_cli  # noqa: E402
+from ahmad.voice.audio import MIC_RATE, WavSink, read_wav, resample, write_wav  # noqa: E402
+from ahmad.voice.speech import Ears  # noqa: E402
+
+VOICE_DIR = voice_cli.VOICE_DIR
+
+
+async def chunks(audio, size=512):
+    for i in range(0, len(audio) - size + 1, size):
+        yield audio[i : i + size]
+
+
+class FakeEars:
+    """Hears each phrase in turn, then silence."""
+
+    def __init__(self, *heard):
+        self.heard = list(heard or ["what time is it"])
+        self.timeouts, self.hints = [], []
+
+    async def capture(self, source, start_timeout, end_silence):
+        self.timeouts.append(start_timeout)
+        await source.aclose()
+        return np.zeros(1600, np.float32) if self.heard else None
+
+    def transcribe(self, audio, hint=True):
+        self.hints.append(hint)
+        return self.heard.pop(0)
+
+
+class FakeMouth:
+    def __init__(self):
+        self.said = []
+
+    def speak(self, text):
+        self.said.append(text)
+        return np.full(240, 0.1, np.float32)
+
+
+def still_playing():
+    """A sink.done() that never finishes, and an event set once playback has reached it."""
+    reached = asyncio.Event()
+
+    async def done():
+        reached.set()
+        await asyncio.Event().wait()
+
+    return done, reached
+
+
+async def until(check, timeout=2):
+    async with asyncio.timeout(timeout):
+        while not check():
+            await asyncio.sleep(0.005)
+
+
+class FakeCore:
+    def __init__(self, connected=True, hang=False):
+        self.connected, self.hang, self.asked = connected, hang, []
+        self.alerts = asyncio.Queue()
+
+    async def ask(self, text, verified=True):
+        self.asked.append((text, verified))
+        if self.hang:
+            await asyncio.Event().wait()
+        yield "It's noon. Nice and sunny."
+
+
+def voice(ears=None, core=None):
+    return daemon.Voice(
+        ears or FakeEars(), FakeMouth(), WavSink(), core or FakeCore(), source=lambda: chunks([])
+    )
+
+
+async def test_silence_is_not_an_utterance():
+    assert await Ears.capture(chunks(np.zeros(MIC_RATE * 3, np.float32)), start_timeout=1) is None
+
+
+async def test_turn_then_unverified_follow_up():
+    core = FakeCore()
+    v = voice(ears=FakeEars("what time is it", "and the date"), core=core)
+    await v.conversation()
+    # heard without a key press, so the follow-up goes as unverified
+    assert core.asked == [("what time is it", True), ("and the date", False)]
+    assert v.ears.timeouts == [daemon.FIRST_WORDS, daemon.FOLLOW_UP, daemon.FOLLOW_UP]
+    assert v.ears.hints == [True, False]  # the names hint makes Whisper hear words in a TV's babble
+
+
+async def test_nothing_heard_plays_the_nothing_cue():
+    v = voice(ears=FakeEars())
+    v.ears.heard = []
+    assert not await v.turn()
+    assert len(v.sink.parts) == 2
+
+
+async def test_core_down_says_so():
+    v = voice(core=FakeCore(connected=False))
+    await v.turn()
+    assert len(v.sink.parts) == 3  # listen, heard, the can't-reach line
+
+
+async def test_barge_in_cancels_the_current_turn():
+    v = voice(core=FakeCore(hang=True))
+    await v.interrupt_and(v.conversation())
+    await asyncio.sleep(0.05)
+    first = v.current
+    await v.interrupt_and(v.announce("Reminder: stretch."))
+    assert first.cancelled()
+    await v.current
+
+
+async def test_reminder_cut_off_by_the_hotkey_is_said_again_later():
+    v = voice()
+    v.sink.done, playing = still_playing()
+    await v.interrupt_and(v.announce("Reminder: stretch."))
+    await asyncio.wait_for(playing.wait(), 2)
+    await v.interrupt_and(asyncio.Event().wait())  # the owner presses the hotkey mid-reminder
+    assert v.core.alerts.get_nowait() == "Reminder: stretch."
+    v.current.cancel()
+
+
+async def test_stop_everything_drops_a_reminder_held_back():
+    v = voice(ears=FakeEars("stop everything"))
+    v.sink.done, playing = still_playing()  # the reminder is still playing
+    alerts = asyncio.create_task(v.alerts())
+    await v.core.alerts.put("Reminder: stretch.")
+    await asyncio.wait_for(playing.wait(), 2)
+    v.sink.done = WavSink().done
+    await v.interrupt_and(v.turn())  # the owner presses the key mid-reminder and says stop everything
+    await asyncio.wait({v.current})
+    await v.core.alerts.put("Reminder: drink water.")  # queued behind stretch, if stretch had come back
+    await until(lambda: "Reminder: drink water." in v.mouth.said)
+    alerts.cancel()
+    assert v.core.alerts.empty()
+    assert v.mouth.said.count("Reminder: stretch.") == 1  # the reminder never came back
+    assert v.core.asked == [("stop everything", True)]
+
+
+async def test_reminder_never_cuts_off_a_turn_the_hotkey_just_started():
+    v = voice()
+    over = asyncio.create_task(asyncio.sleep(0))
+    await over
+    alerts = asyncio.create_task(v.alerts())
+    async with v.switching:  # mid hotkey press: the old conversation is over, the new one not in yet
+        v.current = over
+        await v.core.alerts.put("Reminder: stretch.")
+        await asyncio.sleep(0.3)
+        new = v.current = asyncio.create_task(asyncio.Event().wait())
+    await asyncio.sleep(0.3)
+    assert not new.done() and not v.sink.parts  # the reminder waits for the conversation
+    new.cancel()
+    await asyncio.sleep(0.3)
+    assert v.sink.parts  # then it plays
+    alerts.cancel()
+    await asyncio.gather(alerts, v.current, return_exceptions=True)
+
+
+class StuckPlayer:
+    """A playback device that takes the audio and keeps "playing" it."""
+
+    made: list = []
+
+    def __init__(self, rate):
+        self.closed = False
+        StuckPlayer.made.append(self)
+
+    def write(self, pcm):
+        pass
+
+    def pending(self):
+        return 1
+
+    def close(self):
+        self.closed = True
+
+
+async def test_barge_in_stops_audio_still_playing():
+    StuckPlayer.made.clear()
+    sp = audio.Speaker(StuckPlayer)
+    await sp.play(np.zeros(240, np.float32))
+    waiting = asyncio.create_task(sp.done())
+    await asyncio.sleep(0.05)
+    assert not waiting.done()
+    waiting.cancel()  # the hotkey's barge-in cancels the turn while done() waits...
+    await asyncio.gather(waiting, return_exceptions=True)
+    sp.stop()  # ...and then stops the speaker
+    assert [p.closed for p in StuckPlayer.made] == [True]
+
+
+async def test_the_mic_is_closed_when_the_turn_is_done(monkeypatch):
+    opened = []
+
+    class Mic:
+        def __init__(self, rate, samples, buffers):
+            self.closed = False
+            opened.append(self)
+
+        def read(self):
+            return bytes(audio.CHUNK * 2)
+
+        def close(self):
+            self.closed = True
+
+    monkeypatch.setattr(audio.winmm, "Recorder", Mic)
+    source = audio.mic_source()
+    assert len(await anext(source)) == audio.CHUNK and not opened[0].closed
+    await source.aclose()
+    assert opened[0].closed
+
+
+async def test_a_mic_that_goes_quiet_is_an_error(monkeypatch):
+    class Dead:
+        def __init__(self, *a):
+            pass
+
+        def read(self):
+            return None
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(audio.winmm, "Recorder", Dead)
+    monkeypatch.setattr(audio, "MIC_STALL", 0.05)
+    with pytest.raises(OSError, match="microphone"):
+        await anext(audio.mic_source())
+
+
+@pytest.mark.skipif(not (VOICE_DIR / "voices-v1.0.bin").exists(), reason="Kokoro files not downloaded")
+def test_speech_round_trip(tmp_path):
+    from ahmad.voice.speech import Mouth
+
+    said = Mouth(VOICE_DIR).speak("Remind me in ten minutes to check the rice.")
+    pad = np.zeros(24000, np.float32)
+    write_wav(tmp_path / "q.wav", np.concatenate([pad, said, pad]))
+    audio, rate = read_wav(tmp_path / "q.wav")
+    heard = asyncio.run(Ears.capture(chunks(resample(audio, rate, MIC_RATE))))
+    text = Ears("base.en").transcribe(heard).lower()
+    assert "ten minutes" in text or "10 minutes" in text, text
+
+
+@pytest.mark.skipif(not (VOICE_DIR / "voices-v1.0.bin").exists(), reason="Kokoro files not downloaded")
+def test_voice_blend():
+    from ahmad.voice.speech import Mouth
+
+    m = Mouth(VOICE_DIR, "hm_omega:3+am_onyx:1")
+    k = m.kokoro
+    want = (k.get_voice_style("hm_omega") * 3 + k.get_voice_style("am_onyx")) / 4
+    assert np.allclose(m.voice, want) and m.lang == "en-us"
+    assert Mouth(VOICE_DIR, "bm_george").lang == "en-gb"
+
+
+async def test_pressing_the_hotkey_starts_a_turn():
+    v = voice()
+    v.pressed()
+    await until(lambda: v.current is not None)
+    await v.current
+    assert v.core.asked  # the turn ran and reached core
+
+
+async def test_hotkey_mashing_leaves_one_conversation():
+    v = voice()
+
+    def forever():
+        return asyncio.Event().wait()
+
+    await asyncio.gather(*(v.interrupt_and(forever()) for _ in range(3)))
+    await asyncio.sleep(0)
+    live = [t for t in asyncio.all_tasks() if t is not asyncio.current_task() and not t.done()]
+    assert live == [v.current]
+    v.current.cancel()

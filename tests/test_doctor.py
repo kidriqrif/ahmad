@@ -1,6 +1,18 @@
-import httpx
+import getpass
+import os
+import subprocess
+from pathlib import Path
 
-from ahmad.core import doctor
+import httpx
+import pytest
+
+from ahmad.core import doctor, win32
+
+EVERYONE = "S-1-1-0"
+
+
+def let_everyone_in(path):
+    subprocess.run(["icacls", str(path), "/grant", f"*{EVERYONE}:R"], check=True, capture_output=True)  # noqa: S603, S607
 
 
 def test_broken_check_does_not_hide_others(monkeypatch):
@@ -14,35 +26,47 @@ def test_broken_check_does_not_hide_others(monkeypatch):
     assert results[1].name == "python"
 
 
-def test_env_file_permissions(tmp_path, monkeypatch):
+def test_env_file_must_be_private(tmp_path, monkeypatch):
     f = tmp_path / "ahmad.env"
     f.write_text("X=1\n")
     monkeypatch.setattr(doctor, "ENV_FILE", f)
-    f.chmod(0o644)
-    assert doctor._env_file().ok is False
-    f.chmod(0o600)
+    let_everyone_in(f)
+    c = doctor._env_file()
+    assert c.ok is False and EVERYONE in c.detail and "icacls" in c.fix
+    win32.make_private(f)
     assert doctor._env_file().ok is True
-    f.chmod(0o000)  # passes the mode test, but the service can't read it
-    assert doctor._env_file().ok is False
 
 
 def test_env_file_must_be_a_regular_file(tmp_path, monkeypatch):
     d = tmp_path / "ahmad.env"
-    d.mkdir(mode=0o700)
+    d.mkdir()
     monkeypatch.setattr(doctor, "ENV_FILE", d)
     assert doctor._env_file().ok is False
 
 
-def test_ipc_dir_needs_write_and_search(tmp_path, monkeypatch):
-    d = tmp_path / "ipc"
-    d.mkdir(mode=0o700)
-    monkeypatch.setattr(doctor, "IPC_DIR", d)
-    assert doctor._ipc().ok is True
-    d.chmod(0o600)  # writable but not searchable: no socket can be made inside
-    try:
-        assert doctor._ipc().ok is False
-    finally:
-        d.chmod(0o700)
+def test_owner_must_be_a_user_here(monkeypatch):
+    monkeypatch.setenv("AHMAD_OWNER", "no-such-user-here")
+    assert doctor._owner().ok is False
+    monkeypatch.setenv("AHMAD_OWNER", "")
+    assert doctor._owner().ok is False
+    monkeypatch.setenv("AHMAD_OWNER", getpass.getuser())
+    assert doctor._owner().ok is True
+
+
+def test_notes_dir_must_be_writable(tmp_path, monkeypatch):
+    monkeypatch.setenv("AHMAD_WORK", str(tmp_path))
+    assert doctor._notes().ok is False  # missing
+    (tmp_path / "notes").write_text("a file where the folder should be")
+    assert doctor._notes().ok is False
+    (tmp_path / "notes").unlink()
+    (tmp_path / "notes").mkdir()
+    assert doctor._notes().ok is True
+    assert list((tmp_path / "notes").iterdir()) == []  # the probe leaves nothing behind
+
+
+def test_store_must_be_private(tmp_path, monkeypatch):
+    monkeypatch.setenv("AHMAD_HOME", str(tmp_path / "home"))
+    assert doctor._store().ok is True
 
 
 def _fake_get(status):
@@ -60,9 +84,36 @@ def test_http_check_requires_success_status(monkeypatch):
         assert bool(c.fix) is not ok, status  # repair hint only when broken
 
 
-def test_run_stub_exits_78_so_systemd_does_not_restart_loop():
+def test_run_with_a_bad_owner_exits_78(monkeypatch):
     from typer.testing import CliRunner
 
     from ahmad.cli import app
 
+    monkeypatch.setenv("AHMAD_OWNER", "no-such-user-here")
     assert CliRunner().invoke(app, ["run"]).exit_code == 78
+
+
+@pytest.mark.parametrize("folder", [False, True])
+def test_the_suggested_repair_removes_every_other_grant(tmp_path, folder):
+    target = tmp_path / "secret"
+    target.mkdir() if folder else target.write_text("X=1\n")
+    let_everyone_in(target)
+    if folder:  # Guests: no entry for the folder itself, only for the folders made inside it
+        grant = ["icacls", str(target), "/grant", "*S-1-5-32-546:(CI)(IO)R"]
+        subprocess.run(grant, check=True, capture_output=True)  # noqa: S603
+        assert "S-1-5-32-546" in win32.others_with_access(target)
+    powershell = Path(os.environ["SYSTEMROOT"]) / "System32" / "WindowsPowerShell" / "v1.0" / "powershell.exe"
+    fix = doctor._private_fix(target)
+    # one command that only takes away: /reset would first hand out whatever the folder above allows
+    assert fix.count("icacls") == 1 and "/reset" not in fix
+    cmd = [str(powershell), "-NoProfile", "-NonInteractive", "-Command", fix]
+    subprocess.run(cmd, check=True, capture_output=True)  # noqa: S603
+    assert win32.others_with_access(target) == []
+    assert win32.ADMINISTRATORS in win32.file_sids(target)
+    # a file can need the repair for another reason while nobody else is on it
+    cmd[-1] = doctor._private_fix(target)
+    subprocess.run(cmd, check=True, capture_output=True)  # noqa: S603
+    (target / "new" if folder else target).write_text("still yours\n")
+    if folder:  # a folder made inside it must not get the Guests entry that only subfolders inherited
+        (target / "sub").mkdir()
+        assert win32.others_with_access(target / "sub") == []

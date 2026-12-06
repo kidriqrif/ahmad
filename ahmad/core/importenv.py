@@ -1,0 +1,59 @@
+"""Merge KEY=value lines from stdin into ahmad.env. `ops\\ahmad-setup.ps1` runs this AS the core account,
+so the file is written by its owner. Any line it can't parse aborts before anything is written. It never
+prints values."""
+
+from __future__ import annotations
+
+import os
+import re
+import sys
+from pathlib import Path
+
+from ahmad.core import win32
+
+LINE = re.compile(r"^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*?)\s*$")
+
+
+def env_path() -> Path:
+    """The one secrets file: Settings reads it, the importer writes it and doctor checks it."""
+    return Path.home() / ".ahmad" / "ahmad.env"
+
+
+def parse(data: bytes, where: str) -> dict[str, str]:
+    """Keys with an empty value are left out. Exits, naming the line but never its text."""
+    try:
+        text = data.decode("utf-8-sig")  # Windows editors like to start a file with a BOM
+    except UnicodeDecodeError:
+        sys.exit(f"import-env: {where} is not UTF-8 text; nothing changed")
+    out = {}
+    for n, line in enumerate(text.splitlines(), 1):
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        m = LINE.match(line)
+        if not m or "\0" in line:
+            sys.exit(f"import-env: {where} line {n} is not KEY=value; nothing changed")
+        if m.group(2):
+            out[m.group(1)] = m.group(2)
+    return out
+
+
+def merge(path: Path, new: dict[str, str]) -> dict[str, str]:
+    cur = parse(path.read_bytes(), str(path)) if path.exists() else {}
+    cur.update(new)
+    win32.make_private_dir(path.parent)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_bytes(b"")
+    win32.make_private(tmp)  # locked down before the first secret goes in; the permissions move with it
+    tmp.write_text("".join(f"{k}={v}\n" for k, v in sorted(cur.items())), encoding="utf-8")
+    os.replace(tmp, path)
+    return cur
+
+
+def main() -> None:
+    new = parse(sys.stdin.buffer.read(), "staging file")
+    cur = merge(env_path(), new)
+    print(f"imported {len(new)} key(s); ahmad.env now has {len(cur)}: " + ", ".join(sorted(cur)))
+
+
+if __name__ == "__main__":
+    main()

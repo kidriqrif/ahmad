@@ -1,0 +1,91 @@
+import sqlite3
+import subprocess
+import sys
+
+import pytest
+
+from ahmad.core import store, win32
+from ahmad.core.store import audit, is_halted, open_store, set_state
+
+
+def test_audit_is_append_only(conn):
+    audit(conn, "core", "read.time", "ran", 1)
+    for sql in ("UPDATE audit SET decision='x'", "DELETE FROM audit"):
+        with pytest.raises(sqlite3.IntegrityError, match="append-only"):
+            conn.execute(sql)
+    assert [r[0] for r in conn.execute("SELECT decision FROM audit")] == ["ran"]
+
+
+def test_migrates_v0_once(tmp_path):
+    path = tmp_path / "a.db"
+    sqlite3.connect(path).close()  # a v0 database
+    c = open_store(path)
+    assert c.execute("PRAGMA user_version").fetchone()[0] == store.VERSION
+    audit(c, "core", "x", "ran")
+    c.close()
+    c = open_store(path)  # reopening changes nothing
+    assert c.execute("PRAGMA user_version").fetchone()[0] == store.VERSION
+    assert c.execute("SELECT count(*) FROM audit").fetchone()[0] == 1
+
+
+def test_no_database_is_made_in_a_folder_open_to_others(tmp_path):
+    shared = tmp_path / "shared"
+    shared.mkdir()
+    everyone = ["icacls", str(shared), "/grant", "*S-1-1-0:(OI)(CI)R"]
+    subprocess.run(everyone, check=True, capture_output=True)  # noqa: S603
+    with pytest.raises(PermissionError, match="open to"):
+        open_store(shared / "ahmad.db")
+    assert list(shared.iterdir()) == []  # not even for a moment: a handle opened then would outlive a fix
+
+
+def test_a_folder_that_hands_new_files_to_others_gets_no_database(tmp_path):
+    home = tmp_path / "home"
+    win32.make_private_dir(home)
+    # not for the folder itself, only for what is created in it; CREATOR OWNER is whoever creates it
+    grant = ["icacls", str(home), "/grant", "*S-1-3-0:(OI)(IO)F"]
+    subprocess.run(grant, check=True, capture_output=True)  # noqa: S603
+    assert win32.others_with_access(home) == []
+    grant[-1] = "*S-1-1-0:(OI)(IO)R"
+    subprocess.run(grant, check=True, capture_output=True)  # noqa: S603
+    with pytest.raises(PermissionError, match="open to"):
+        open_store(home / "ahmad.db")
+    assert list(home.iterdir()) == []
+
+
+def test_db_files_are_private(tmp_path):
+    c = open_store(tmp_path / "home" / "ahmad.db")
+    try:
+        audit(c, "core", "x", "ran")
+        for name in ("ahmad.db", "ahmad.db-wal", "ahmad.db-shm"):
+            assert win32.others_with_access(tmp_path / "home" / name) == [], name
+    finally:
+        c.close()
+
+
+def test_a_new_home_folder_is_private(settings, conn):
+    assert win32.others_with_access(settings.ahmad_home) == []
+
+
+def test_halt_survives_reopen(settings, conn):
+    set_state(conn, "halt", "1")
+    conn.close()
+    assert is_halted(open_store(settings.db_path))
+
+
+def test_secrets_stay_out_of_repr_and_audit(settings, conn):
+    secret = settings.nvidia_api_key.get_secret_value()
+    assert secret not in repr(settings) and secret not in str(settings.model_dump())
+    audit(conn, "core", "x", "ran", settings=settings)
+    details = [r["detail"] for r in conn.execute("SELECT detail FROM audit")]
+    assert details and all(secret not in d for d in details)
+
+
+def test_a_log_folder_it_makes_is_private(tmp_path):
+    shared = tmp_path / "shared"
+    shared.mkdir()
+    everyone = ["icacls", str(shared), "/grant", "*S-1-1-0:(OI)(CI)R"]
+    subprocess.run(everyone, check=True, capture_output=True)  # noqa: S603
+    log = shared / "home" / "core.log"
+    script = "import sys, pathlib; from ahmad.core.logfile import log_to; log_to(pathlib.Path(sys.argv[1]))"
+    subprocess.run([sys.executable, "-c", script, str(log)], check=True, capture_output=True)  # noqa: S603
+    open_store(log.parent / "ahmad.db").close()  # the log usually comes first
