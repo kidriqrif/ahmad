@@ -469,10 +469,10 @@ as yourself, from the repository:
 function Invoke-Step([string]$Name, [string]$Verb) {
     if ($Name -eq 'help') { Show-Usage; return }
     if ($Name -in 'deps', 'user', 'svc') {
+        Protect-Environment  # first: the checks below can load modules too
         $problem = Get-ReviewProblem $PSCommandPath
         if ($problem) { throw "run '$Name' from the reviewed copy in Program Files, not the working tree (README: Setup): $problem" }
         if (-not (Test-Elevated)) { throw "'$Name' needs an elevated PowerShell" }
-        Protect-Environment
     }
     elseif (Test-Elevated) { throw "'$Name' runs code from the repository: use a normal, not elevated, PowerShell" }
 
