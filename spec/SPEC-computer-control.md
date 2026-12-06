@@ -34,6 +34,10 @@ owner is away, somewhere the owner can answer.
    identified is level 3, whatever the kind. An approval is bound to one exact action (kind, target and
    arguments, as a digest), is used once, and expires. The executor refuses to perform anything that does not
    match the digest it was given, so an approved click cannot become a different click.
+   The digest is not enough for an action whose result depends on what is on the screen, such as Send. The
+   approval shows the owner the recipient and the exact message text the click will send, and the digest covers
+   both. The executor reads those values again just before it clicks and refuses if either has changed. If it
+   cannot read them, it refuses the click.
 3. **An executor in the owner's session.** Mouse, keyboard and screen need the owner's desktop, so a small
    `ahmad-hands` program runs there as the owner, takes requests from core over a second named pipe, and refuses
    anything core's gate has not signed off. Its design needs its own spec before any code: it is the one place
@@ -74,8 +78,11 @@ approve a level 3 action, it must come through a channel that authenticates the 
 notification (the service's own verified sender or a signed reply), and carry a one-time code that reached the
 owner by a different route, such as the laptop screen. Ahmad asks one question at a time. Each question has its
 own code, valid for that question only, used once, and expiring after a few minutes; a reply is matched to the one
-open question and does nothing if it names another, repeats a used code, or arrives after the question closed. The
-notification never contains the text of anything that looks private.
+open question and does nothing if it names another, repeats a used code, or arrives after the question closed.
+The one exception is "stop": a stop from the phone halts Ahmad at once, with or without a code and whether or not
+a question is open, including while an approved action is running. A false stop only stops Ahmad, which is the
+safe direction (as in `SPEC-intents.md`), and only the owner resumes, at the laptop. The notification never
+contains the text of anything that looks private.
 
 Decision needed: which option, and whether a phone "yes" may approve a level 3 action at all.
 
@@ -87,7 +94,9 @@ Decision needed: which option, and whether a phone "yes" may approve a level 3 a
 5. A phone reply can only tighten: "no", "stop" and "tell me more" work, and nothing in a phone reply approves or
    loosens anything, with or without a code, unless the owner has chosen the authenticated-channel option above.
    With that option, a reply approves only the one open question: a wrong, reused, late or other-question code
-   changes nothing.
+   changes nothing. "Stop" is the exception: it halts Ahmad and any running action even with no code and no open
+   question, and resuming needs the owner at the laptop.
+6. A Send whose recipient or text changed after approval, or that the executor cannot read, is refused.
 
 ## Boundaries
 - Always: the gate runs every action; audit before and after; the executor refuses what the gate has not signed.
