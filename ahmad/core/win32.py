@@ -174,7 +174,7 @@ def _dacl_text(sd) -> str:
 
 
 def _allowed(sddl: str, passed_on: bool = False) -> set[str]:
-    """Every account an SDDL DACL lets into the object itself; with passed_on, also into new files in it."""
+    """Every account an SDDL DACL lets into the object; with passed_on, also into what is made in it."""
     if "NO_ACCESS_CONTROL" in sddl:
         return {canonical_sid("WD")}  # no DACL at all: everyone
     out = set()
@@ -185,8 +185,8 @@ def _allowed(sddl: str, passed_on: bool = False) -> set[str]:
             continue
         kind, trustee = fields[0], fields[5]
         flags = {fields[1][i : i + 2] for i in range(0, len(fields[1]), 2)}
-        # IO: not for the object itself. With OI, files created inside still get it.
-        if kind in ("A", "OA", "XA", "ZA") and ("IO" not in flags or (passed_on and "OI" in flags)):
+        # IO: not for the object itself, only for the files or folders made inside it.
+        if kind in ("A", "OA", "XA", "ZA") and (passed_on or "IO" not in flags):
             out.add(canonical_sid(trustee))
     return out
 
@@ -203,7 +203,7 @@ def file_sids(path: Path) -> set[str]:
 
 
 def others_with_access(path: Path) -> list[str]:
-    """Accounts that can open it, or new files in it, beyond this one, SYSTEM and Administrators."""
+    """Accounts that can open it, or what is made in it, beyond this one, SYSTEM and Administrators."""
     return sorted(file_sids(path) - {current_sid(), SYSTEM, ADMINISTRATORS, _OWNER_RIGHTS, _CREATOR_OWNER})
 
 

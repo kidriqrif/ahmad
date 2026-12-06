@@ -98,6 +98,10 @@ def test_the_suggested_repair_removes_every_other_grant(tmp_path, folder):
     target = tmp_path / "secret"
     target.mkdir() if folder else target.write_text("X=1\n")
     let_everyone_in(target)
+    if folder:  # Guests: no entry for the folder itself, only for the folders made inside it
+        grant = ["icacls", str(target), "/grant", "*S-1-5-32-546:(CI)(IO)R"]
+        subprocess.run(grant, check=True, capture_output=True)  # noqa: S603
+        assert "S-1-5-32-546" in win32.others_with_access(target)
     powershell = Path(os.environ["SYSTEMROOT"]) / "System32" / "WindowsPowerShell" / "v1.0" / "powershell.exe"
     fix = doctor._private_fix(target)
     # one command that only takes away: /reset would first hand out whatever the folder above allows
