@@ -72,8 +72,10 @@ direction (the same rule as in `SPEC-intents.md`). A code that arrives inside th
 since anyone who can read the notification can quote the code back. If the owner chooses to let a phone "yes"
 approve a level 3 action, it must come through a channel that authenticates the sender independently of the
 notification (the service's own verified sender or a signed reply), and carry a one-time code that reached the
-owner by a different route, such as the laptop screen. The notification never contains the text of anything that
-looks private.
+owner by a different route, such as the laptop screen. Ahmad asks one question at a time. Each question has its
+own code, valid for that question only, used once, and expiring after a few minutes; a reply is matched to the one
+open question and does nothing if it names another, repeats a used code, or arrives after the question closed. The
+notification never contains the text of anything that looks private.
 
 Decision needed: which option, and whether a phone "yes" may approve a level 3 action at all.
 
@@ -84,6 +86,8 @@ Decision needed: which option, and whether a phone "yes" may approve a level 3 a
 4. The kill switch halts a running action within 100 ms with every brain hanging.
 5. A phone reply can only tighten: "no", "stop" and "tell me more" work, and nothing in a phone reply approves or
    loosens anything, with or without a code, unless the owner has chosen the authenticated-channel option above.
+   With that option, a reply approves only the one open question: a wrong, reused, late or other-question code
+   changes nothing.
 
 ## Boundaries
 - Always: the gate runs every action; audit before and after; the executor refuses what the gate has not signed.
