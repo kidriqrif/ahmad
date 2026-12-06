@@ -15,8 +15,10 @@ frontend that was planned for Phase 2 (owner decision, 2026-12-07: a program on 
   speech models. Log: `%LOCALAPPDATA%\Ahmad\window.log`.
 - **How it talks.** Only through the named pipe, with `CoreClient`, so it gets the same checks as the voice
   frontend: it refuses a pipe that core's account did not make, and core answers only the owner's account.
-  No new dependency: Tk ships with Python.
-- **Typing.** One entry line and a read-only transcript. Enter sends the line. Everything Ahmad says for that line
+  No new dependency: Tk ships with Python. The pipe name is the default, or `AHMAD_PIPE` from the owner's own
+  environment (see the README); the window cannot read `ahmad`'s `ahmad.env`.
+- **Typing.** One entry line and a read-only transcript. Enter sends the line. A line over 2000 characters, which
+  core would cut off, is not sent: the window says so and keeps the text in the entry to be shortened. Everything Ahmad says for that line
   appears as `ahmad: ...`, in order. "Stop everything" typed here halts, exactly as on the pipe: core handles it
   inline, with no brain.
 - **Verified speaker.** A typed message counts as verified, like a hotkey press (owner decision, 2026-12-07). It
@@ -25,7 +27,7 @@ frontend that was planned for Phase 2 (owner decision, 2026-12-07: a program on 
 - **Reminders.** The window subscribes to alerts when it connects. A due reminder appears in the transcript, and
   the window comes to the front: raised above other windows for 2 seconds, with the system sound. The voice
   daemon, if running, also speaks it. Core marks it delivered when any subscriber took it.
-- **Reconnecting.** If core is not up, or restarts, the window says so and tries again every 5 seconds. A line
+- **Reconnecting.** If core is not up, or restarts, the window says so once and tries again every 5 seconds. A line
   typed while there is no connection is not sent; the window says it could not reach core.
 - **Closing it** closes the program. The shortcut starts it again at the next sign-in.
 

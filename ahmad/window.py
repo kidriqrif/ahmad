@@ -15,6 +15,7 @@ from ahmad.core.logfile import log_to
 from ahmad.voice.client import CoreClient
 
 RETRY = 5  # seconds between tries to reach core, which may start after the window does
+MAX_TEXT = 2000  # core cuts a line off here (server.py), so a longer one is refused instead of half-sent
 TITLE = "Ahmad"
 
 
@@ -44,6 +45,9 @@ class Chat:
 
     def on_enter(self, _event=None) -> None:
         text = self.entry.get().strip()
+        if len(text) > MAX_TEXT:
+            self.show("note", f"That is {len(text)} characters; the limit is {MAX_TEXT}. Shorten it.")
+            return  # the draft stays in the entry
         if text:
             self.entry.delete(0, "end")
             self.show("you", text)
@@ -86,9 +90,11 @@ class Chat:
 
     async def watch(self) -> None:
         """Stay subscribed to reminders for as long as the window lives, reconnecting if core restarts."""
+        said = False  # one "not running" note per outage, not one every RETRY seconds
         while True:
             try:
                 await self.core.connect(alerts=True)
+                said = False
                 self.inbox.put(("note", "Connected to Ahmad."))
                 while self.core.connected:
                     try:
@@ -96,8 +102,11 @@ class Chat:
                     except TimeoutError:
                         pass
                 self.inbox.put(("note", "Lost the connection to Ahmad's core."))
-            except OSError:
-                pass  # core is not up yet, or the pipe was not made by its account
+                said = True
+            except OSError:  # core is not up yet, or the pipe was not made by its account
+                if not said:
+                    self.inbox.put(("note", "Ahmad's core is not reachable yet. I will keep trying."))
+                    said = True
             await asyncio.sleep(RETRY)
 
 

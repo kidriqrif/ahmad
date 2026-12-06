@@ -6,7 +6,7 @@ import pytest
 
 from ahmad import window
 from ahmad.assistant import Assistant
-from ahmad.core import win32
+from ahmad.core import pipes, win32
 from ahmad.core.store import now
 from ahmad.server import Server
 from ahmad.voice.client import CoreClient
@@ -87,3 +87,30 @@ async def test_the_window_reconnects_when_core_comes_up_later(root, settings, co
     async with await srv.start():
         await until(root, lambda: "Connected" in transcript(chat), "connected after core started")
         chat.close()
+
+
+async def test_the_first_failure_to_reach_core_is_reported_once(root, settings, monkeypatch):
+    monkeypatch.setattr(window, "RETRY", 0.05)
+    chat = Chat(root, CoreClient(settings.ahmad_pipe))  # nothing is serving this pipe
+    await until(root, lambda: "not reachable yet" in transcript(chat), "the first note")
+    await asyncio.sleep(0.3)  # several more tries
+    assert transcript(chat).count("not reachable yet") == 1
+    chat.close()
+
+
+async def test_a_line_longer_than_core_accepts_is_kept_in_the_entry(root, settings, monkeypatch):
+    monkeypatch.setattr(window, "RETRY", 60)
+    chat = Chat(root, CoreClient(settings.ahmad_pipe))
+    chat.entry.insert(0, "x" * (window.MAX_TEXT + 1))
+    chat.on_enter()
+    assert len(chat.entry.get()) == window.MAX_TEXT + 1
+    assert "you:" not in transcript(chat) and "limit is 2000" in transcript(chat)
+    chat.close()
+
+
+def test_the_default_client_uses_the_owners_own_pipe_setting(monkeypatch):
+    elsewhere = r"\\.\pipe\ahmad-test-elsewhere"
+    monkeypatch.setenv("AHMAD_PIPE", elsewhere)
+    assert CoreClient().pipe == elsewhere
+    monkeypatch.delenv("AHMAD_PIPE")
+    assert CoreClient().pipe == pipes.CORE_PIPE

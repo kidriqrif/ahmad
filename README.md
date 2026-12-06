@@ -75,6 +75,10 @@ refused). Then run the `import-env` step the same way. It merges them into `ahma
 staging file. A line it can't parse stops the import, and both files stay as they were. Core reads the keys when it
 starts, so if it is already running, run `svc restart` from the elevated copy.
 
+The pipe name has a default, and you should leave it. If you ever change it, set `AHMAD_PIPE` twice: in `ahmad`'s
+`ahmad.env` for core, and in your own user environment (`setx AHMAD_PIPE <name>`, then sign in again) for the voice
+daemon and the chat window. They run as you and cannot read `ahmad`'s file. Core and the frontends must agree.
+
 **5. Claude.** Open a window as that account with `runas /user:ahmad powershell`, install the native Claude Code
 there so `claude.exe` is on its `PATH`, run `claude` once to sign in, and close the window.
 
