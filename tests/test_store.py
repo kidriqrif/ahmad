@@ -38,6 +38,20 @@ def test_no_database_is_made_in_a_folder_open_to_others(tmp_path):
     assert list(shared.iterdir()) == []  # not even for a moment: a handle opened then would outlive a fix
 
 
+def test_a_folder_that_hands_new_files_to_others_gets_no_database(tmp_path):
+    home = tmp_path / "home"
+    win32.make_private_dir(home)
+    # not for the folder itself, only for what is created in it; CREATOR OWNER is whoever creates it
+    grant = ["icacls", str(home), "/grant", "*S-1-3-0:(OI)(IO)F"]
+    subprocess.run(grant, check=True, capture_output=True)  # noqa: S603
+    assert win32.others_with_access(home) == []
+    grant[-1] = "*S-1-1-0:(OI)(IO)R"
+    subprocess.run(grant, check=True, capture_output=True)  # noqa: S603
+    with pytest.raises(PermissionError, match="open to"):
+        open_store(home / "ahmad.db")
+    assert list(home.iterdir()) == []
+
+
 def test_db_files_are_private(tmp_path):
     c = open_store(tmp_path / "home" / "ahmad.db")
     try:

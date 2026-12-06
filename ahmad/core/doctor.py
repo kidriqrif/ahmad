@@ -60,12 +60,13 @@ def _claude() -> Check:
 
 
 def _private_fix(path: Path) -> str:
-    # /reset first: /grant:r leaves any other account's own entry where it is
+    # one run that only takes access away: /reset would first hand out whatever the folder above allows
     rights = "(OI)(CI)F" if path.is_dir() else "F"
-    return (
-        f'icacls "{path}" /reset; '
-        f'icacls "{path}" /inheritance:r /grant:r "$env:USERNAME`:{rights}" "*{win32.SYSTEM}:{rights}"'
-    )
+    keep = (win32.current_sid(), win32.SYSTEM, win32.ADMINISTRATORS)
+    command = f'icacls "{path}" /inheritance:r /grant:r ' + " ".join(f'"*{sid}:{rights}"' for sid in keep)
+    if others := win32.others_with_access(path):  # /grant:r leaves another account's own entry in place
+        command += " /remove:g " + " ".join(f'"*{sid}"' for sid in others)
+    return command
 
 
 def _env_file() -> Check:

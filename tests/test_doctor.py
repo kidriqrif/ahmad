@@ -99,7 +99,14 @@ def test_the_suggested_repair_removes_every_other_grant(tmp_path, folder):
     target.mkdir() if folder else target.write_text("X=1\n")
     let_everyone_in(target)
     powershell = Path(os.environ["SYSTEMROOT"]) / "System32" / "WindowsPowerShell" / "v1.0" / "powershell.exe"
-    cmd = [str(powershell), "-NoProfile", "-NonInteractive", "-Command", doctor._private_fix(target)]
+    fix = doctor._private_fix(target)
+    # one command that only takes away: /reset would first hand out whatever the folder above allows
+    assert fix.count("icacls") == 1 and "/reset" not in fix
+    cmd = [str(powershell), "-NoProfile", "-NonInteractive", "-Command", fix]
     subprocess.run(cmd, check=True, capture_output=True)  # noqa: S603
     assert win32.others_with_access(target) == []
+    assert win32.ADMINISTRATORS in win32.file_sids(target)
+    # a file can need the repair for another reason while nobody else is on it
+    cmd[-1] = doctor._private_fix(target)
+    subprocess.run(cmd, check=True, capture_output=True)  # noqa: S603
     (target / "new" if folder else target).write_text("still yours\n")

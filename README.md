@@ -51,7 +51,9 @@ powershell -NoProfile -ExecutionPolicy RemoteSigned -File "$ahmad\ahmad-setup.ps
 ```
 `deps` installs git and uv for every account. `user` asks you to choose a password for the new `ahmad` account,
 creates the shared work folder, and adds an entry on your profile folder that denies `ahmad` access to it and to
-everything in it that inherits its permissions.
+what inherits its permissions. The entry does not beat a permission that something inside grants by itself (to
+`Users`, for example), and it does not reach items with inheritance switched off, so check your sensitive folders
+before you rely on it.
 
 **3. Local model, search and the first release**, in a normal PowerShell, in the repository:
 ```powershell

@@ -9,6 +9,8 @@ from pathlib import Path
 
 import pytest
 
+from ahmad.core import win32
+
 OPS = Path(__file__).parent.parent / "ops"
 SETUP = OPS / "ahmad-setup.ps1"
 SYSTEM32 = Path(os.environ["SYSTEMROOT"]) / "System32"
@@ -90,12 +92,37 @@ def test_elevated_steps_leave_the_folder_they_were_started_in(tmp_path):
     assert [line.lower() for line in r.stdout.splitlines()] == [str(SYSTEM32).lower()] * 2, r.stderr
 
 
-def test_a_half_made_work_folder_is_reported(tmp_path):
-    icacls(tmp_path, "/grant", f"*{GUESTS}:(OI)(CI)M")
-    r = with_setup(f"Assert-SharedFolder '{tmp_path}' @('{GUESTS}')")
+def test_the_program_files_folder_itself_is_checked(tmp_path):
+    (tmp_path / "s.ps1").write_text("")
+    r = with_setup(
+        f"function Get-OtherWriter([string]$Path) {{ if ($Path -eq '{tmp_path}') {{ '{GUESTS}' }} }}; "
+        f"$ProgramFilesDir = '{tmp_path}'; Get-ReviewProblem '{tmp_path / 's.ps1'}'"
+    )
+    assert GUESTS in r.stdout.replace("\n", ""), r.stdout + r.stderr
+
+
+def test_a_grant_that_only_new_items_get_counts_where_things_are_made(tmp_path):
+    icacls(tmp_path, "/grant", f"*{GUESTS}:(OI)(CI)(IO)M", "*S-1-3-0:(OI)(CI)(IO)F")
+    r = with_setup(
+        f"(Get-OtherWriter '{tmp_path}') -contains '{GUESTS}'; "
+        f"(Get-OtherWriter '{tmp_path}' -AndInside) -contains '{GUESTS}'; "
+        f"(Get-OtherWriter '{tmp_path}' -AndInside) -contains 'S-1-3-0'; "  # CREATOR OWNER: whoever makes it
+        f"Assert-AdminFolder '{tmp_path}'"
+    )
+    assert r.stdout.split() == ["False", "True", "False"], r.stdout + r.stderr
+    assert r.returncode != 0 and GUESTS in r.stderr.replace("\n", "")
+
+
+def test_a_work_folder_is_accepted_only_whole_and_with_no_other_writer(tmp_path):
+    me = win32.current_sid()
+    icacls(tmp_path, "/grant", f"*{GUESTS}:(OI)(CI)M", f"*{me}:(OI)(CI)F")
+    r = with_setup(f"Assert-SharedFolder '{tmp_path}' @('{GUESTS}', '{me}')")
     assert r.returncode == 0, r.stderr
-    r = with_setup(f"Assert-SharedFolder '{tmp_path}' @('{GUESTS}', '{POWER_USERS}')")
+    r = with_setup(f"Assert-SharedFolder '{tmp_path}' @('{GUESTS}', '{me}', '{POWER_USERS}')")
     assert r.returncode != 0 and "half made" in r.stderr
+    icacls(tmp_path, "/grant", f"*{POWER_USERS}:(OI)(CI)(IO)M")
+    r = with_setup(f"Assert-SharedFolder '{tmp_path}' @('{GUESTS}', '{me}')")
+    assert r.returncode != 0 and "can also change" in r.stderr.replace("\n", " ")
 
 
 @pytest.mark.parametrize(("rights", "blocked"), [("(D)", "False"), ("(OI)(CI)F", "True")])

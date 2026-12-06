@@ -47,6 +47,7 @@ $Administrators = 'S-1-5-32-544'
 $LocalSystem = 'S-1-5-18'
 $UsersGroup = 'S-1-5-32-545'
 $TrustedInstaller = 'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464'
+$Placeholders = 'S-1-3-0', 'S-1-3-4'  # CREATOR OWNER, OWNER RIGHTS: whoever makes or owns the item
 $WriteRights = 0x500D0046  # write, append, delete, change permissions or owner, and the generic forms
 
 function Write-Step([string]$Message) { Write-Information "[ahmad] $Message" -InformationAction Continue }
@@ -62,14 +63,16 @@ function Test-Elevated {
     $me.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 }
 
-function Get-OtherWriter([string]$Path) {
+function Get-OtherWriter([string]$Path, [switch]$AndInside) {
     # Accounts besides Windows and the administrators that own this item or may change it.
-    $trusted = $Administrators, $LocalSystem, $TrustedInstaller
+    # -AndInside: also by an entry that only what is created inside it gets.
+    $trusted = @($Administrators, $LocalSystem, $TrustedInstaller) + $Placeholders
     $acl = Get-Acl -LiteralPath $Path
     $owner = $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value
     if ($owner -notin $trusted) { $owner }
     foreach ($rule in $acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])) {
-        if ($rule.AccessControlType -ne 'Allow' -or ($rule.PropagationFlags -band [Security.AccessControl.PropagationFlags]::InheritOnly)) { continue }
+        if ($rule.AccessControlType -ne 'Allow') { continue }
+        if (-not $AndInside -and ($rule.PropagationFlags -band [Security.AccessControl.PropagationFlags]::InheritOnly)) { continue }
         if (([int]$rule.FileSystemRights -band $WriteRights) -and $rule.IdentityReference.Value -notin $trusted) { $rule.IdentityReference.Value }
     }
 }
@@ -78,7 +81,7 @@ function Get-ReviewProblem([string]$Path) {
     # Why the elevated steps may not run from this script file; nothing if they may.
     $root = $ProgramFilesDir.TrimEnd('\')
     if (-not $Path.StartsWith("$root\", [StringComparison]::OrdinalIgnoreCase)) { return "$Path is not under $root" }
-    while ($Path.Length -gt $root.Length) {
+    while ($Path.Length -ge $root.Length) {  # Program Files itself too
         if ((Get-Item -LiteralPath $Path -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { return "$Path is a link" }
         $others = @(Get-OtherWriter $Path)
         if ($others.Count) { return "$Path can be changed by $($others -join ', ')" }
@@ -210,7 +213,7 @@ function Install-Account {
 function Assert-AdminFolder([string]$Path) {
     # Anyone may create a folder in ProgramData, so one that is already there could be a trap.
     $item = Get-Item -LiteralPath $Path -Force
-    $others = @(Get-OtherWriter $Path)
+    $others = @(Get-OtherWriter $Path -AndInside)
     $isLink = [bool]($item.Attributes -band [IO.FileAttributes]::ReparsePoint)
     if (-not $item.PSIsContainer -or $isLink -or $others.Count) {
         throw "refusing: $Path was not made by this script, or others can change it ($($others -join ', ')). Look at it, remove it, run again."
@@ -229,6 +232,8 @@ function Test-FolderRule([string]$Path, [string]$Sid, [string]$Type, [Security.A
 }
 
 function Assert-SharedFolder([string]$Path, [string[]]$Sids) {
+    $others = @(Get-OtherWriter $Path -AndInside | Where-Object { $_ -notin $Sids })
+    if ($others.Count) { throw "refusing: $($others -join ', ') can also change $Path. Look at it, remove it, run again." }
     # An earlier run may have stopped between making the folder and granting it.
     foreach ($sid in $Sids) {
         if (-not (Test-FolderRule $Path $sid 'Allow' Modify)) {
@@ -253,14 +258,15 @@ function Install-WorkFolder([string]$OwnerSid, [string]$AhmadSid) {
     else {
         Write-Step "work folder $WorkDir, shared by you and $AhmadUser"
         New-Item -ItemType Directory -Path $WorkDir | Out-Null
+        Invoke-Tool $icacls @($WorkDir, '/setowner', "*$Administrators")  # whichever administrator ran this
         Invoke-Tool $icacls @($WorkDir, '/grant:r', "*${OwnerSid}:(OI)(CI)M", "*${AhmadSid}:(OI)(CI)M")
     }
 }
 
 function Block-OwnerProfile([string]$ProfileDir, [string]$AhmadSid) {
     # An explicit deny, so a later grant to Users or Everyone on your profile cannot let ahmad in.
-    # shortcut: something below that has inheritance switched off keeps its own list; walk the profile for
-    # such items if the owner decides it is worth rewriting their permissions.
+    # shortcut: something below with its own allow entry, or with inheritance switched off, keeps that
+    # access; walk the profile for such items if the owner decides it is worth rewriting their permissions.
     if (Test-FullDeny $ProfileDir $AhmadSid) { return }
     Write-Step "denying $AhmadUser any access to $ProfileDir (this can take a few minutes)"
     Invoke-Tool (Join-Path $SystemDir 'icacls.exe') @($ProfileDir, '/deny', "*${AhmadSid}:(OI)(CI)F")

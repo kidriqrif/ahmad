@@ -18,6 +18,7 @@ _kernel = ctypes.WinDLL("kernel32", use_last_error=True)
 SYSTEM = "S-1-5-18"
 ADMINISTRATORS = "S-1-5-32-544"
 _OWNER_RIGHTS = "S-1-3-4"
+_CREATOR_OWNER = "S-1-3-0"  # a placeholder: whoever creates the item
 _FILE_OBJECT, _KERNEL_OBJECT = 1, 6  # SE_OBJECT_TYPE
 _OWNER, _DACL, _PROTECTED_DACL = 0x1, 0x4, 0x80000000  # SECURITY_INFORMATION
 _TOKEN_QUERY, _TOKEN_USER = 0x8, 1
@@ -172,8 +173,8 @@ def _dacl_text(sd) -> str:
     return _take(text)
 
 
-def _allowed(sddl: str) -> set[str]:
-    """Every account an SDDL DACL lets into the object itself."""
+def _allowed(sddl: str, passed_on: bool = False) -> set[str]:
+    """Every account an SDDL DACL lets into the object itself; with passed_on, also into new files in it."""
     if "NO_ACCESS_CONTROL" in sddl:
         return {canonical_sid("WD")}  # no DACL at all: everyone
     out = set()
@@ -182,8 +183,10 @@ def _allowed(sddl: str) -> set[str]:
         if len(fields) < 6:
             out.add(ace)  # an entry we can't read counts against the object
             continue
-        kind, flags, trustee = fields[0], fields[1], fields[5]
-        if kind in ("A", "OA", "XA", "ZA") and "IO" not in flags:  # IO: only passed on to children
+        kind, trustee = fields[0], fields[5]
+        flags = {fields[1][i : i + 2] for i in range(0, len(fields[1]), 2)}
+        # IO: not for the object itself. With OI, files created inside still get it.
+        if kind in ("A", "OA", "XA", "ZA") and ("IO" not in flags or (passed_on and "OI" in flags)):
             out.add(canonical_sid(trustee))
     return out
 
@@ -194,14 +197,14 @@ def file_sids(path: Path) -> set[str]:
         _get_named(str(path), _FILE_OBJECT, _DACL, None, None, ctypes.byref(dacl), None, ctypes.byref(sd))
     )
     try:
-        return _allowed(_dacl_text(sd))
+        return _allowed(_dacl_text(sd), passed_on=True)
     finally:
         _free(sd)
 
 
 def others_with_access(path: Path) -> list[str]:
-    """Accounts that can open the file, beyond this one, SYSTEM and Administrators."""
-    return sorted(file_sids(path) - {current_sid(), SYSTEM, ADMINISTRATORS, _OWNER_RIGHTS})
+    """Accounts that can open it, or new files in it, beyond this one, SYSTEM and Administrators."""
+    return sorted(file_sids(path) - {current_sid(), SYSTEM, ADMINISTRATORS, _OWNER_RIGHTS, _CREATOR_OWNER})
 
 
 def make_private(path: Path) -> None:
