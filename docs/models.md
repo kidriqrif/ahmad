@@ -6,7 +6,7 @@
 |-------|------------------------------------------|-------|
 | heavy | `nvidia/nemotron-3.5-super-vl-120b-a12b` | Newer than the brief's `nemotron-3-super-120b-a12b`, which this key no longer lists. Also accepts images, so it is the free vision path for photos you send. |
 | fast  | `nvidia/nemotron-3.5-lightning-30b-a3b`  | Same as the brief. |
-| tiny  | `nvidia/nemotron-3.5-bolt-e4b`           | Same as the brief. Used by the router to label requests. |
+| tiny  | `nvidia/nemotron-3.5-bolt-e4b`           | Same as the brief. Not used to label requests: that would send each request, private ones included, to NIM before the router could keep them home. The local model does the labelling. |
 | alt heavy | `nvidia/nemotron-3-ultra-550b-a55b`  | Answered in 1.6 s on a trivial prompt. Kept as a fallback for hard tasks. |
 
 **Reasoning must be switched off per request.** The 3.5 super and lightning models think by default. With a small

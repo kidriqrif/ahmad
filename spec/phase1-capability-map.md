@@ -12,7 +12,7 @@ same policy gate and audit log every later feature will use. Each module then gr
 | `core` | Settings, SQLite store, append-only audit log, halt flag, reminders, approvals and undo tables, on-demand recap from the audit log, `ahmad hear` harness | The recap at a set time (Phase 4) | `SPEC-core.md` |
 | `policy` | Kind table, floors, raises, `autonomy.yaml` rules, the gate as the only runner of handlers, every decision audited, approval queue, learning offers, undo journal, `ahmadctl request` | A timed round-up of waiting approvals | `SPEC-policy.md` |
 | `intents` | English kill switch matched before any brain, resume, pause/resume autonomy, start fresh, status, brain overrides, rule commands, "what's waiting", undo, approval replies | "Change it to …" | `SPEC-intents.md` |
-| `brains` | Claude CLI (no tools, scrubbed env), NIM (token bucket, thinking off), Ollama; rules router with spoken overrides and a fallback footer; routes audited | Labeller model, Claude session resume, `ask_claude` advisor | this file |
+| `brains` | Claude CLI (no tools, scrubbed env), NIM (token bucket, thinking off), Ollama; rules router with spoken overrides and a fallback footer; a privacy label from the local model; routes and labels audited | Claude session resume, `ask_claude` advisor | this file |
 | `skills` | Time and date, Singapore weather (Open-Meteo), web search (SearXNG, summarised), reminders and timers, Markdown notes and to-dos in the work folder | Everything that acts for the owner (Phases 3 to 6) | this file |
 | `frontend-ipc` | `ahmad run` serving JSON lines on the named pipe `\\.\pipe\ahmad-core`, owner account only, alert subscription | Telegram as a second frontend (Phase 2) | this file |
 | `voice` | Owner-side daemon: global hotkey, Silero VAD endpointing, faster-whisper with a names hint on hotkey turns, Kokoro by sentence, earcons, barge-in, follow-up window | Echo cancellation, a Malay-accented English voice | this file |
@@ -31,6 +31,25 @@ same policy gate and audit log every later feature will use. Each module then gr
 - **NIM** has a 40-per-minute token bucket, one retry and thinking turned off. **Ollama** runs `llama3.2:3b` by
   default, because the `qwen3:4b` tag is a thinking model that ignores `think: false` and takes about 20 seconds
   per answer here.
+
+## brains: the privacy label
+The word list in the router misses private details that use no listed word ("my therapist said to stop"). So a
+request that no override named and the word list passed is first put to the **local model** as one yes/no question,
+with a three-token answer and a 3 second wait. A "yes" sends it down the local-only chain, exactly like a word-list hit.
+
+- **It can only add privacy.** A "no", an unclear answer, a failure and a timeout all leave what the word list said.
+  A request the word list already calls private, and a request where the owner named a brain, are never put to it.
+  Text that tries to talk the model into saying no gains nothing for the same reason.
+- **The text never leaves the laptop.** This is why the labeller is the local model and not the tiny NIM model the
+  brief names: a remote labeller would receive every request, private ones included, before the router could keep
+  them home. The audit log records only "private", "clear" or "failed", never the words.
+- **After a failure it stays quiet for 60 seconds**, because Windows takes about 2 seconds to refuse a connection
+  when Ollama isn't running, and every turn would pay that.
+- **Known limits.** The first turn after the model has been idle for 30 minutes usually times out while the model
+  loads, so it gets no label. A web search that the word list passes still reaches SearXNG, and the reminder
+  history is still marked private by the word list alone. A 3B model will sometimes say "yes" to something harmless;
+  that request then gets a local answer, with no footer. Speed and accuracy have not been measured: Ollama is not
+  installed on the development machine.
 
 ## skills (skeleton)
 Each skill is a policy kind with one handler, run only by the gate: `read.time`, `read.weather`, `read.web`,
@@ -81,8 +100,8 @@ frontend marks it unverified, and a frontend can only lower that.
 
 ## Pull requests
 1. The walking skeleton: everything in the "in the skeleton" column.
-2. Then one PR per deepened module: the labeller, Telegram, wake word. (Approvals, undo and rule commands joined
-   the skeleton PR overnight on 2026-12-01.)
+2. Then one PR per deepened module: Telegram, wake word. (Approvals, undo and rule commands joined the skeleton PR
+   overnight on 2026-12-01, and the labeller on 2026-12-06 at the owner's request.)
 
 Each PR goes from `agent-staging` to `main`, gets a CodeRabbit review, and the owner merges.
 

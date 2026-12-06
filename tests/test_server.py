@@ -99,7 +99,7 @@ async def test_non_owner_is_refused(settings, conn, brains):
 
 
 async def test_kill_switch_over_the_pipe_cancels_hung_work(settings, conn):
-    hanging = {k: FakeBrain(hang=True) for k in ("claude", "nim", "local")}
+    hanging = {k: FakeBrain(hang=True) for k in ("claude", "nim", "local", "label")}
     srv = Server(settings, conn, Assistant(settings, conn, hanging), owner_sid=ME)
     async with await srv.start():
         r, w = await _talk(settings.ahmad_pipe, {"type": "hear", "id": 1, "text": "tell me a joke"})
@@ -115,7 +115,7 @@ async def test_kill_switch_over_the_pipe_cancels_hung_work(settings, conn):
 
 
 async def test_request_cancelled_before_it_starts_still_gets_done(settings, conn):
-    hanging = {k: FakeBrain(hang=True) for k in ("claude", "nim", "local")}
+    hanging = {k: FakeBrain(hang=True) for k in ("claude", "nim", "local", "label")}
     srv = Server(settings, conn, Assistant(settings, conn, hanging), owner_sid=ME)
     async with await srv.start():
         # both lines in one write, so the halt lands before the first request has run at all

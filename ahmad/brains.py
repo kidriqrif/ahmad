@@ -89,6 +89,7 @@ class Nim:
 class Local:
     name = "local"
     timeout = 45.0
+    num_predict = 250
 
     def __init__(self, s: Settings):
         self.s = s
@@ -100,7 +101,7 @@ class Local:
             "stream": False,
             "think": False,
             "keep_alive": "30m",
-            "options": {"num_predict": 250},
+            "options": {"num_predict": self.num_predict},
         }
         try:
             async with httpx.AsyncClient() as c:
@@ -112,6 +113,14 @@ class Local:
         if not content.strip():
             raise BrainError("empty reply")
         return content
+
+
+class Labeller(Local):
+    """The same local model, asked one yes/no question: a short answer and a short wait."""
+
+    name = "label"
+    timeout = 3.0  # Windows takes about 2 s to refuse a connection when Ollama isn't running
+    num_predict = 3
 
 
 # what a Windows program needs to find itself, its profile and a temp folder. Nothing that holds a key.

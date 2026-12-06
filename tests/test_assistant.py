@@ -9,7 +9,7 @@ from conftest import FIND_CLAUDE, FakeBrain
 
 from ahmad import brains, skills
 from ahmad.assistant import NOT_VERIFIED, Assistant
-from ahmad.brains import Claude, footer, route
+from ahmad.brains import Claude, Labeller, footer, is_private, route
 from ahmad.core.store import is_halted, is_paused, set_state
 from ahmad.intents import normalise
 
@@ -18,8 +18,9 @@ async def say(a, text, verified=False):
     return [line async for line in a.hear(text, verified)]
 
 
-async def test_kill_switch_never_waits_on_a_brain(settings, conn):
-    hanging = {k: FakeBrain(hang=True) for k in ("claude", "nim", "local")}
+@pytest.mark.parametrize("names", [("claude", "nim", "local"), ("claude", "nim", "local", "label")])
+async def test_kill_switch_never_waits_on_a_brain(settings, conn, names):
+    hanging = {k: FakeBrain(hang=True) for k in names}
     a = Assistant(settings, conn, hanging)
     busy = asyncio.create_task(say(a, "tell me a joke"))
     a.track(busy)
@@ -74,6 +75,56 @@ async def test_private_never_leaves_the_laptop(settings, conn, brains):
     out = await say(a, "what's my bank password")
     assert "haven't sent it anywhere else" in out[0]
     assert brains["claude"].calls == 0 and brains["nim"].calls == 0
+
+
+async def test_the_local_model_can_make_a_request_private(settings, conn, brains):
+    brains["label"] = FakeBrain("Yes.")
+    a = Assistant(settings, conn, brains)
+    assert is_private("my therapist said to stop taking them") is False  # the word list misses it
+    assert await say(a, "my therapist said to stop taking them") == ["from local"]
+    assert brains["nim"].calls == 0 and brains["claude"].calls == 0
+    assert brains["label"].seen[0] == [{"role": "user", "content": "my therapist said to stop taking them"}]
+    brains["label"].reply = "No"
+    await say(a, "how are you")
+    assert brains["nim"].calls == 1 and "therapist" not in str(brains["nim"].seen)
+
+
+@pytest.mark.parametrize("reply", ["No", "no.", "I'm not sure", "Not really", "Sure"])
+async def test_anything_but_yes_from_the_local_model_changes_nothing(settings, conn, brains, reply):
+    brains["label"] = FakeBrain(reply)
+    a = Assistant(settings, conn, brains)
+    assert await say(a, "tell me a joke") == ["from nim"]
+    assert brains["label"].calls == 1
+
+
+async def test_the_local_model_never_lowers_what_the_word_list_found(settings, conn, brains):
+    brains["label"] = FakeBrain("no")
+    a = Assistant(settings, conn, brains)
+    assert await say(a, "what's my bank password") == ["from local"]
+    assert brains["nim"].calls == 0 and brains["label"].calls == 0  # no second opinion needed or wanted
+
+
+async def test_the_owner_naming_a_brain_skips_the_local_model(settings, conn, brains):
+    brains["label"] = FakeBrain("yes")
+    a = Assistant(settings, conn, brains)
+    assert await say(a, "use claude for this, how are you") == ["On it.", "from claude"]
+    assert brains["label"].calls == 0
+
+
+@pytest.mark.parametrize("trouble", ["fail", "hang"])
+async def test_a_failing_or_hanging_local_model_changes_nothing(settings, conn, brains, monkeypatch, trouble):
+    monkeypatch.setattr(Labeller, "timeout", 0.05)
+    brains["label"] = FakeBrain(fail=trouble == "fail", hang=trouble == "hang")
+    a = Assistant(settings, conn, brains)
+    assert await say(a, "tell me a joke") == ["from nim"]
+    assert await say(a, "tell me another") == ["from nim"]
+    assert brains["label"].calls == 1  # paused, so a missing Ollama costs one wait and not one per turn
+    assert [r[0] for r in conn.execute("SELECT decision FROM audit WHERE kind = 'brain.label'")] == ["failed"]
+
+
+def test_the_real_assistant_has_the_labeller_with_a_short_wait(settings, conn):
+    label = Assistant(settings, conn).brains["label"]
+    assert isinstance(label, Labeller) and label.timeout < 5 and label.num_predict < 10
 
 
 async def test_private_turns_stay_out_of_remote_history(settings, conn, brains):
