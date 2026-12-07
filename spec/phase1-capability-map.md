@@ -54,7 +54,7 @@ with a three-token answer and a 3 second wait. A "yes" sends it down the local-o
   alone, so a later turn to a remote brain can carry it. A 3B model will sometimes say "yes" to something harmless;
   that request then gets a local answer, with no footer. **Measured on 2026-12-07** (24 made-up
   requests, `llama3.2:3b` on this CPU-only laptop, see `docs/benchmarks.md`): a warm answer takes 0.4 to 1.2 s,
-  but it caught only 4 of 12 private requests, so today the word list does nearly all the work. Do not rely on
+  but it caught only 4 of 12 private requests, and the word list caught none of those 12. Do not rely on
   the label to keep a private request at home.
 
 ## skills (skeleton)
@@ -114,8 +114,8 @@ Each PR goes from `agent-staging` to `main`, gets a CodeRabbit review, and the o
 ## Owner input needed
 - **Reaching you away from the laptop (decided 2026-12-07, not built).** "Call my phone if it needs my input" needs
   an outside service and a way to take your answer back, which makes the phone a second frontend with its own
-  trust question. The owner dropped Telegram and asked Claude to choose: an emergency push first, a real call
-  later if still wanted, and a phone "yes" never approves a risky action. To build it, the owner installs the phone
+  trust question. The owner dropped Telegram, asked Claude to choose, and said every service must be free: a push
+  from a free service first, a real call only if a free way exists, and a phone "yes" never approves a risky action. To build it, the owner installs the phone
   app and gives Ahmad its keys. Details: `spec/SPEC-computer-control.md`, under "Reaching the owner".
 - Voice: chosen on 2026-12-07 (`hm_omega+am_michael`, see `docs/voices.md`). The owner can change it any time.
 - Wake word (later PR): about 15 minutes of recordings, saying the name both ways, plus near misses.

@@ -35,9 +35,18 @@ owner is away, somewhere the owner can answer.
    arguments, as a digest), is used once, and expires. The executor refuses to perform anything that does not
    match the digest it was given, so an approved click cannot become a different click.
    The digest is not enough for an action whose result depends on what is on the screen, such as Send. The
-   approval shows the owner the recipient and the exact message text the click will send, and the digest covers
-   both. The executor reads those values again just before it clicks and refuses if either has changed. If it
-   cannot read them, it refuses the click.
+   approval shows the owner the recipient, the exact message text and every attachment (its file name and a hash
+   of its contents), and the digest covers all three. The executor reads them again immediately before the send
+   and refuses if any has changed or cannot be read, including an attachment it cannot open and hash.
+   The read and the send must not be separable. A Send is allowed only where the executor can hold the message
+   still from the final read until it is sent: it blocks the owner's input and its own other actions for that
+   interval, and makes the final read and the send in one uninterrupted step with no wait between them. A key
+   press such as Enter that sends counts as a Send, whichever kind carries it (`act.type` as much as
+   `act.click`), and gets the same check. If the app can change the recipient, text or attachments by itself in
+   that interval (autocomplete, autocorrect, a shared document, a script), or the executor cannot tell, it
+   refuses the Send. After the send it reads the sent message and compares it with the approval; a mismatch cannot
+   be undone, so Ahmad halts and tells the owner at once. How the executor does this is part of its own spec,
+   and that spec must meet this paragraph before any code is written.
 3. **An executor in the owner's session.** Mouse, keyboard and screen need the owner's desktop, so a small
    `ahmad-hands` program runs there as the owner, takes requests from core over a second named pipe, and refuses
    anything core's gate has not signed off. Its design needs its own spec before any code: it is the one place
@@ -85,12 +94,13 @@ safe direction (as in `SPEC-intents.md`), and only the owner resumes, at the lap
 contains the text of anything that looks private.
 
 **Decided on 2026-12-07.** The owner told Claude to choose, so this is a default the owner can change:
-- **Step one is an emergency push** (Pushover, or a similar service that repeats the alert until it is
-  acknowledged and lets the sender check that it was). Ahmad only makes outbound requests, so no public address
-  or tunnel is opened on the laptop. The owner's acknowledgement is read by polling, and the owner then answers at
-  the laptop.
-- **A real call (SMS or voice) is a later step**, and only if the owner still wants it, because it needs a public
-  address for the replies, which this design avoids until it is clearly worth it.
+- **Every service must be free** (the owner's rule, same day). **Step one is a push notification from a free
+  service**, such as ntfy, whose hosted tier is free; check its limits before building. Ahmad sends the alert
+  again until the owner acknowledges it, so the service does not need a repeat feature of its own. Ahmad only makes
+  outbound requests, so no public address or tunnel is opened on the laptop. The owner's acknowledgement is read
+  by polling a secret topic, and the owner then answers at the laptop.
+- **A real call (SMS or voice) is dropped unless a free way exists**, because such services usually cost money
+  and need a public address for the replies. Ahmad asks the owner before anything that could cost money.
 - **A phone "yes" never approves a level 3 action.** Phone replies stay tighten-only, as proposed above, so the
   authenticated-channel option is not built.
 - Nothing is built. The owner has to install the phone app and give Ahmad its keys (never in the repo) before any
@@ -106,7 +116,9 @@ contains the text of anything that looks private.
    With that option, a reply approves only the one open question: a wrong, reused, late or other-question code
    changes nothing. "Stop" is the exception: it halts Ahmad and any running action even with no code and no open
    question, and resuming needs the owner at the laptop.
-6. A Send whose recipient or text changed after approval, or that the executor cannot read, is refused.
+6. A Send whose recipient, text or attachments changed after approval, or that the executor cannot read, is
+   refused. So is a Send by key press that skips the check, and any Send in an app that could change the message
+   between the last read and the send.
 
 ## Boundaries
 - Always: the gate runs every action; audit before and after; the executor refuses what the gate has not signed.

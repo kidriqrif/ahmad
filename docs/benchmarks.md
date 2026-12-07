@@ -60,15 +60,19 @@ warm answers.
 | Prompt | Private caught | Harmless wrongly flagged | Median | Slowest |
 |---|---|---|---|---|
 | Current (`LABEL_PROMPT`) | 4 of 12 | 1 of 12 | 0.8 s | 1.2 s |
-| Rewritten around "the speaker's own life" | 3 of 12 | 1 of 12 | 0.8 s | 4.1 s |
-| Same, plus six examples | 5 of 12 | 0 of 12 | 0.8 s | 2.5 s |
+| Rewritten around "the speaker's own life" (not shipped) | 3 of 12 | 1 of 12 | 0.8 s | 4.1 s |
+| Same, plus six examples (not shipped) | 5 of 12 | 0 of 12 | 0.8 s | 2.5 s |
 
-The word list catches none of the 12 private requests either, so on these requests the router sends most of them to
+The word list catches none of the 12 private requests either, so with the current prompt 8 of the 12 would go on to
 NIM or Claude. A 3B model does not follow the question well enough, and rewording the prompt did not fix that. Two
 ways forward, neither built: a bigger local model (this laptop has about 6.7 GB free, so it would be slow), or a
-wider word list (a false hit only keeps a request at home, which is the safe direction). The slowest answer, 4.1 s,
-is also over the 3 s wait, so an unlucky turn is skipped. The 24 requests are few, and a different phrasing could
-score differently.
+wider word list (a false hit only keeps a request at home, which is the safe direction).
+
+The shipped prompt's slowest answer was 1.2 s, inside the 3 s wait. The 4.1 s answer came from the first rewrite,
+which is not shipped; if it were, that answer would have timed out. A timeout does not skip the turn. The request
+carries on down its normal chain, which can reach NIM or Claude, and labelling then pauses for 60 seconds, so the
+requests in that minute go unlabelled as well. The 24 requests are few, and a different phrasing could score
+differently.
 
 ## End to end
 On Windows (2026-12-06, same laptop, core run from the dev venv as the same user):
