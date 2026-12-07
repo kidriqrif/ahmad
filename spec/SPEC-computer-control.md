@@ -115,10 +115,10 @@ contains the text of anything that looks private.
   the phone arrives with no question open too. It holds one streaming connection open and reconnects when it
   drops. Every message has an id: core stores the id of the last message it handled, resumes from that cursor after
   a reconnect or a poll, and never handles the same id twice, so a replayed old "stop" cannot halt Ahmad again
-  after the owner resumes it. The service keeps messages for 12 hours only. Core records when the stream was last
-  known to be connected, not how old the last message is, so a quiet topic is not a gap. If the stream was down
-  for longer than 12 hours, a "stop" may have expired unread, so core halts as if it had heard "stop" and says
-  so on the laptop screen. Only the owner at the laptop can resume it, and it then asks again any question
+  after the owner resumes it. The service keeps messages for 12 hours only. Core records when it last read the topic
+  successfully, by stream or by poll, not how old the last message is, so a quiet topic is not a gap. If more
+  than 12 hours pass without a successful read (time when Ahmad itself was switched off counts), a "stop" may
+  have expired unread, so core halts as if it had heard "stop" and says so on the laptop screen. Only the owner at the laptop can resume it, and it then asks again any question
   still open. If the stream cannot be kept up, it falls back to polling at a rate chosen against the free
   limits, with the same cursor, and the owner is told the delay. Replies stay tighten-only (see the rule above), so the owner still answers
   any approval at the laptop. Anyone who learns the topic name could send "stop", which only halts Ahmad; the
