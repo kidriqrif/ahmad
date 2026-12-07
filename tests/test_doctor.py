@@ -145,3 +145,10 @@ def test_the_suggested_repair_removes_every_other_grant(tmp_path, folder):
     if folder:  # a folder made inside it must not get the Guests entry that only subfolders inherited
         (target / "sub").mkdir()
         assert win32.others_with_access(target / "sub") == []
+
+
+def test_doctor_notices_an_ollama_that_is_not_on_this_laptop(monkeypatch):
+    monkeypatch.setenv("AHMAD_OLLAMA_URL", "http://192.168.1.5:11434")
+    monkeypatch.setattr(doctor.httpx, "get", lambda *a, **k: pytest.fail("asked another machine"))
+    check = doctor._ollama()
+    assert not check.ok and "not on this laptop" in check.detail

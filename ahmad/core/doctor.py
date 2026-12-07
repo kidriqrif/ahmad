@@ -7,6 +7,7 @@ import tempfile
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
+from urllib.parse import urlparse
 
 import httpx
 
@@ -43,7 +44,11 @@ def _http(name: str, url: str, path: str, fix: str) -> Check:
 
 
 def _ollama() -> Check:
-    return _http("ollama", Settings().ahmad_ollama_url, "/api/version", f"{SETUP} ollama")
+    url = Settings().ahmad_ollama_url
+    if urlparse(url).hostname not in ("127.0.0.1", "localhost", "::1"):  # private requests are sent here
+        fix = "set AHMAD_OLLAMA_URL back to http://127.0.0.1:11434"
+        return Check("ollama", False, f"{url} is not on this laptop, so private requests would leave it", fix)
+    return _http("ollama", url, "/api/version", f"{SETUP} ollama")
 
 
 def _searxng() -> Check:
