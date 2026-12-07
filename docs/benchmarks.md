@@ -108,7 +108,11 @@ candidate for the word list, which is cheap to extend, and it was not extended h
 - **Chat stays on the 3B model.** Warm chat replies took a median 3.5 s (up to 8.5 s) on `llama3.2:3b` and 8.2 s (up to
   11 s) on `llama3.1:8b`, so using the 8B for chat as well would more than double the wait for every local answer.
 - **RAM.** Both models stay loaded: about 2.6 GB for chat and 5.6 GB for the label, 8.2 GB of this laptop's 15.6 GB.
-  The label model is kept loaded for 24 hours, because a cold start takes about 19 s and the first turn after a
+  This was checked directly (label, then chat, then label again): Ollama kept both resident, nothing was evicted, and
+  the label answered in 0.7 to 0.9 s after a chat call. It is tight, though: **only 0.7 GB of RAM was free** with both
+  loaded and this development session running, and speech to text and Kokoro have not been added yet. Check free RAM on
+  the real laptop before relying on it; if Ollama starts evicting, every local reply makes the next label cold and
+  fail open. The label model is kept loaded for 24 hours, because a cold start takes about 19 s and the first turn after a
   quiet spell would otherwise go unlabelled. Ollama's own idle setting (`OLLAMA_KEEP_ALIVE`, 30 minutes in the setup
   script) is overridden per request. After Ollama itself restarts, the first labelled turn still waits on a cold
   load and fails open.

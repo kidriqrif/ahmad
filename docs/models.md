@@ -34,7 +34,9 @@ it has the whole budget. If 429s show up in Ahmad's audit log, lower the bucket 
 **Privacy label model: `llama3.1:8b`** (`ahmad_label_model`, 4.9 GB download, about 5.6 GB in RAM). It was the only one
 of five that passed the bar on 40 fresh requests: 18 of 20 private requests caught, 0 of 20 harmless ones flagged,
 about 1.8 s per answer. The 3B chat model caught 5 of 20. It is not used for chat: its replies are about 2.3 times
-slower (median 8.2 s against 3.5 s). Both models stay loaded, 8.2 GB of this laptop's 15.6 GB. `gemma3:4b`,
+slower (median 8.2 s against 3.5 s). Both models stay loaded, 8.2 GB of this laptop's 15.6 GB, which left only
+0.7 GB free in the test, before speech to text and Kokoro are added. The `doctor` step now checks that the label
+model is pulled, because a missing one fails open on every turn. `gemma3:4b`,
 `qwen2.5:7b-instruct` and `qwen3:8b` failed and were removed. Details in [benchmarks.md](benchmarks.md). Avoid the plain `qwen3:4b` tag: it is a thinking model that ignores `think: false`, takes about 20 s
 and answers with its reasoning. Numbers are in [benchmarks.md](benchmarks.md). Tool-call reliability gets tested when
 a phase first gives the local model tools.

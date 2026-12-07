@@ -62,8 +62,9 @@ request was kept on the laptop.
   caught 18 of 20 private requests (it missed a card PIN and a note to a landlord about not paying), flagged 0 of 20
   harmless ones, and answered in 1.8 s warm, 2.5 s at worst. The 3B model it replaced caught 5 of 20. Twenty
   requests are few, so the true catch rate could be anywhere from about 70% to 97%. Every request bound for NIM or
-  Claude now waits about 1.8 s for the label, and the models take 8.2 GB of RAM together. It is a second check, not a
-  guarantee.
+  Claude now waits about 1.8 s for the label, and the models take 8.2 GB of RAM together (both stayed loaded in a
+  test, with 0.7 GB free; speech and voice are not counted). If the label model is not pulled, every label fails and
+  the check never runs; `doctor` reports it. It is a second check, not a guarantee.
 
 ## skills (skeleton)
 Each skill is a policy kind with one handler, run only by the gate: `read.time`, `read.weather`, `read.web`,

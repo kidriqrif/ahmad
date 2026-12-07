@@ -26,6 +26,26 @@ def test_broken_check_does_not_hide_others(monkeypatch):
     assert results[1].name == "python"
 
 
+def pulled(monkeypatch, *names):
+    class Tags:
+        def json(self):
+            return {"models": [{"name": n} for n in names]}
+
+    monkeypatch.setattr(doctor.httpx, "get", lambda *a, **k: Tags())
+
+
+def test_doctor_notices_a_label_model_that_was_never_pulled(monkeypatch):
+    monkeypatch.setenv("AHMAD_LOCAL_MODEL", "chat:3b")
+    monkeypatch.setenv("AHMAD_LABEL_MODEL", "big:8b")
+    pulled(monkeypatch, "chat:3b")  # an install that followed the old README
+    chat, label = doctor._local_model(), doctor._label_model()
+    assert chat.ok and not label.ok and label.fix == "ollama pull big:8b"
+    pulled(monkeypatch, "chat:3b", "big:8b")
+    assert doctor._label_model().ok
+    monkeypatch.setenv("AHMAD_LABEL_MODEL", "")  # empty: the chat model does the label
+    assert doctor._label_model().ok
+
+
 def test_env_file_must_be_private(tmp_path, monkeypatch):
     f = tmp_path / "ahmad.env"
     f.write_text("X=1\n")

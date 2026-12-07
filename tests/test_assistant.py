@@ -121,6 +121,17 @@ async def test_naming_a_remote_brain_does_not_send_a_private_word_out(settings, 
     assert await say(a, "do it locally, what's my bank password") == ["from local"]  # nothing was refused
 
 
+@pytest.mark.parametrize("flagged_by", ["word list", "local label"])
+async def test_a_refused_override_leaves_nothing_for_a_later_remote_turn(settings, conn, brains, flagged_by):
+    brains["label"] = FakeBrain("yes")
+    a = Assistant(settings, conn, brains)
+    secret = "my bank pin is 4321" if flagged_by == "word list" else "my therapist said 4321 is my number"
+    assert await say(a, f"use claude for this, {secret}, remember it") == [f"from local {KEPT_HOME}"]
+    brains["label"].reply = "no"
+    assert await say(a, "how are you") == ["from nim"]
+    assert "4321" not in str(brains["nim"].seen) and brains["claude"].calls == 0
+
+
 @pytest.mark.parametrize("trouble", ["fail", "hang"])
 async def test_a_failing_or_hanging_local_model_changes_nothing(settings, conn, brains, monkeypatch, trouble):
     monkeypatch.setattr(Labeller, "timeout", 0.05)
