@@ -4,6 +4,7 @@ dot-source the scripts and call single functions; no setup step is ever run."""
 import os
 import shutil
 import subprocess
+import tempfile
 import zipfile
 from pathlib import Path
 
@@ -21,8 +22,15 @@ def powershell(*args: str, env: dict | None = None) -> subprocess.CompletedProce
     cmd = [str(POWERSHELL), "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "RemoteSigned", *args]
     # pytest may itself run under PowerShell 7, whose module path Windows PowerShell cannot use
     base = {k: v for k, v in os.environ.items() if k.upper() != "PSMODULEPATH"}
+    # cwd: a PowerShell with no LOCALAPPDATA writes its module cache to .\Microsoft\ in the current folder
     return subprocess.run(  # noqa: S603
-        cmd, capture_output=True, text=True, errors="replace", timeout=300, env={**base, **(env or {})}
+        cmd,
+        capture_output=True,
+        text=True,
+        errors="replace",
+        timeout=300,
+        env={**base, **(env or {})},
+        cwd=tempfile.gettempdir(),
     )
 
 
