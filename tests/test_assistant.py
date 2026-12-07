@@ -312,8 +312,8 @@ async def test_claude_error_raises_for_fallback(settings, monkeypatch, tmp_path)
     stand_in(
         monkeypatch,
         tmp_path,
-        "print('{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":true,'\n"
-        "      '\"result\":\"Claude usage limit reached\"}')\n"
+        'print(\'{"type":"result","subtype":"success","is_error":true,\'\n'
+        '      \'"result":"Claude usage limit reached"}\')\n'
         "raise SystemExit(1)\n",
     )
     with pytest.raises(brains.BrainError, match="usage limit"):
