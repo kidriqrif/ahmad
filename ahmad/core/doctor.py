@@ -159,7 +159,9 @@ def _model_pulled(name: str, model: str) -> Check:
         names = [m["name"] for m in tags.get("models", [])]
     except (httpx.HTTPError, ValueError, KeyError) as e:
         return Check(name, False, f"ollama unreachable ({type(e).__name__})", f"{SETUP} ollama")
-    ok = model in names
+    # Ollama lists a bare name such as "llama3.1" as "llama3.1:latest"
+    tagged = model if ":" in model.rsplit("/", 1)[-1] else model + ":latest"
+    ok = tagged in names
     return Check(name, ok, model + (" pulled" if ok else " not pulled"), "" if ok else f"ollama pull {model}")
 
 

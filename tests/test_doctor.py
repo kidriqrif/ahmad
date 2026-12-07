@@ -46,6 +46,14 @@ def test_doctor_notices_a_label_model_that_was_never_pulled(monkeypatch):
     assert doctor._label_model().ok
 
 
+def test_doctor_finds_a_model_named_without_its_tag(monkeypatch):
+    monkeypatch.setenv("AHMAD_LABEL_MODEL", "llama3.1")  # Ollama means llama3.1:latest
+    pulled(monkeypatch, "llama3.1:latest")
+    assert doctor._label_model().ok
+    pulled(monkeypatch, "llama3.1:8b")  # a different tag is a different model
+    assert not doctor._label_model().ok
+
+
 def test_env_file_must_be_private(tmp_path, monkeypatch):
     f = tmp_path / "ahmad.env"
     f.write_text("X=1\n")
