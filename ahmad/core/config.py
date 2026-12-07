@@ -41,7 +41,6 @@ class Settings(BaseSettings):
 
     # secrets: SecretStr keeps them out of repr, logs and the audit log
     nvidia_api_key: SecretStr | None = None
-    gmail_app_password: SecretStr | None = None
 
     @property
     def db_path(self) -> Path:
