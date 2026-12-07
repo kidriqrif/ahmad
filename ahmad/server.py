@@ -151,7 +151,7 @@ class Server:
             await asyncio.sleep(1)
             try:
                 await self.deliver_due()
-            except sqlite3.Error as e:
+            except Exception as e:  # like respond(): one bad reminder must not take the service down
                 audit(self.conn, "core", "core.error", "failed", error=repr(e)[:300])
 
 

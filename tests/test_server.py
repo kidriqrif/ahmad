@@ -257,3 +257,24 @@ async def test_client_drops_replies_it_gave_up_on():
         assert await asyncio.wait_for(c.alerts.get(), 1) == "stretch"
         assert c.alerts.empty()  # the stale reply was never treated as a reminder
         await c.close()
+
+
+async def test_one_failed_delivery_does_not_stop_the_reminder_loop(settings, conn, monkeypatch):
+    srv = Server(settings, conn, assistant=object(), owner_sid=ME)
+    calls = []
+
+    async def deliver_due():
+        calls.append(1)
+        if len(calls) == 1:
+            raise ValueError("not a time")  # not a database error
+        return 0
+
+    srv.deliver_due = deliver_due
+    real_sleep = asyncio.sleep
+    monkeypatch.setattr(asyncio, "sleep", lambda s: real_sleep(0))
+    task = asyncio.create_task(srv.reminder_loop())
+    while len(calls) < 2 and not task.done():
+        await real_sleep(0)
+    task.cancel()
+    assert len(calls) >= 2, "the loop ended after the first failure"
+    assert conn.execute("SELECT count(*) FROM audit WHERE kind='core.error'").fetchone()[0] == 1
