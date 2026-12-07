@@ -336,6 +336,19 @@ function Invoke-Service([string]$Verb) {
 
 # --- verbs that run as you ------------------------------------------------------------------------------
 
+function Install-OllamaStartup([string]$Folder, [string]$Program) {
+    # Nothing else starts Ollama after a restart: the Ollama installer's own Startup entry was missing on
+    # the dedicated laptop, and without Ollama the local model and the privacy check are down. The link
+    # is the same kind that install-voice.ps1 makes for the voice frontend.
+    $link = Join-Path $Folder 'Ollama.lnk'
+    $shortcut = (New-Object -ComObject WScript.Shell).CreateShortcut($link)
+    $shortcut.TargetPath = $Program
+    $shortcut.WorkingDirectory = Split-Path -Parent $Program
+    $shortcut.WindowStyle = 7  # minimised: it is a tray program
+    $shortcut.Save()
+    Write-Step "ollama starts at sign-in: $link"
+}
+
 function Install-Ollama {
     $exe = Join-Path $env:LOCALAPPDATA 'Programs\Ollama\ollama.exe'
     if (-not (Test-Path -LiteralPath $exe) -or ((& $exe --version) -notmatch [regex]::Escape($OllamaVersion))) {
@@ -362,6 +375,7 @@ function Install-Ollama {
     if (-not $listen.Count) { throw "ollama: nothing listening on $OllamaPort after 90s" }
     if (-not (Test-LoopbackOnly $listen)) { throw "ollama: listening beyond this PC: $($listen -join ' ')" }
     Write-Step "ollama: running, this PC only ($($listen -join ' '))"
+    Install-OllamaStartup ([Environment]::GetFolderPath('Startup')) (Join-Path (Split-Path -Parent $exe) 'ollama app.exe')
 }
 
 function Install-Search {

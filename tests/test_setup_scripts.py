@@ -162,6 +162,15 @@ def test_only_loopback_listeners_pass():
     assert r.stdout.split() == ["True", "False", "False", "False"], r.stderr
 
 
+def test_ollama_gets_a_startup_link_that_points_at_its_app(tmp_path):
+    app = tmp_path / "Ollama" / "ollama app.exe"
+    r = with_setup(
+        f"Install-OllamaStartup '{tmp_path}' '{app}'; "
+        f"(New-Object -ComObject WScript.Shell).CreateShortcut('{tmp_path / 'Ollama.lnk'}').TargetPath"
+    )
+    assert str(app) in r.stdout, r.stdout + r.stderr
+
+
 def test_staging_file_survives_a_failed_import(tmp_path):
     staged = tmp_path / "ahmad.env"
     staged.write_bytes(b"A=1\n")

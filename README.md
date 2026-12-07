@@ -71,7 +71,8 @@ ollama pull llama3.1:8b                # privacy check, 4.9 GB; both stay loaded
 powershell -NoProfile -ExecutionPolicy RemoteSigned -File ops\ahmad-setup.ps1 search
 powershell -NoProfile -ExecutionPolicy RemoteSigned -File ops\ahmad-setup.ps1 deploy
 ```
-`deploy` builds the committed `HEAD` as `ahmad`, so it asks for that account's password.
+The `ollama` step also puts an `Ollama` shortcut in your Startup folder, so the local model comes back after a
+restart once you have signed in. `deploy` builds the committed `HEAD` as `ahmad`, so it asks for that account's password.
 
 **4. Keys.** Put `KEY=value` lines in `%USERPROFILE%\.ahmad-staging\ahmad.env`, using the keys in
 `ops/ahmad.env.example`, and save the file as UTF-8 (Notepad does; `>` in Windows PowerShell writes UTF-16, which is
@@ -120,7 +121,7 @@ Microphone). If another program owns the hotkey, set `AHMAD_HOTKEY` in `%LOCALAP
   ```
 
 **To stop it running:** `svc disable` and `svc stop` (elevated), and delete `Ahmad voice` and `Ahmad window` from your
-Startup folder (`shell:startup`). Also close the Ahmad chat window if it is open: deleting the shortcut does not
+Startup folder (`shell:startup`; `Ollama` is there too, if you want the local model off as well). Also close the Ahmad chat window if it is open: deleting the shortcut does not
 close it, and it keeps retrying core every 5 seconds until you do.
 
 ## Development
