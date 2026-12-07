@@ -58,6 +58,7 @@ def test_loosening_commands_are_marked():
         ("use Claude for this, plan my week, do it locally", "local", "use Claude for this, plan my week"),
         ("do it locally, use nim for this", "local", "use nim for this"),
         ("what's a haiku", None, "what's a haiku"),
+        ("is there a good cafe locally", "local", "is there a good cafe locally"),  # part of the question
     ],
 )
 def test_brain_override(said, brain, rest):

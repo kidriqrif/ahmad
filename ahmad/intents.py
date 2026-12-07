@@ -159,6 +159,8 @@ def split_override(text: str) -> tuple[str | None, str]:
         for p in phrases:
             m = _phrase_re(p).search(low)
             if m:
+                if p == "locally":  # may be part of the question ("a cafe locally"): keep the words
+                    return brain, text
                 rest = (text[: m.start()] + text[m.end() :]).strip(" ,.;:-")
                 return brain, " ".join(rest.split())
     return None, text
