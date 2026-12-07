@@ -1,4 +1,5 @@
 import asyncio
+import contextlib
 import json
 import time
 import uuid
@@ -282,6 +283,8 @@ async def test_one_failed_delivery_does_not_stop_the_reminder_loop(settings, con
     while len(calls) < 2 and not task.done():
         await real_sleep(0)
     task.cancel()
+    with contextlib.suppress(asyncio.CancelledError):
+        await task
     assert len(calls) >= 2, "the loop ended after the first failure"
     assert conn.execute("SELECT count(*) FROM audit WHERE kind='core.error'").fetchone()[0] == 1
     assert 60 in waits, "a failing loop must back off, or a lasting fault fills the audit log"
