@@ -235,7 +235,7 @@ _COMPLEX = re.compile(
     r"email|essay|step by step|decide|should i|research|pros and cons)\b"
 )
 _PRIVATE = re.compile(  # the s also catches "bank's", which normalising turns into "banks"
-    r"\b(password|bank|medical|health|diary|private|secret|salary|nric|passport)s?\b"
+    r"\b(password|pin|bank|medical|health|diary|private|secret|salary|nric|passport)s?\b"
 )
 
 # Owner decision, 2026-12-07: simple requests never fall back to Claude, which is kept for the heavy jobs.

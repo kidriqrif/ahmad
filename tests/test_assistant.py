@@ -78,6 +78,19 @@ async def test_private_never_leaves_the_laptop(settings, conn, brains):
     assert brains["claude"].calls == 0 and brains["nim"].calls == 0
 
 
+@pytest.mark.parametrize(
+    ("said", "private"),
+    [
+        ("my pin number for the card is 4821, can you remember it", True),
+        ("what's my PIN", True),
+        ("spin the wheel", False),  # a word that only contains "pin" is not a PIN
+        ("pinned tabs and pineapple", False),
+    ],
+)
+def test_the_word_list_knows_a_pin(said, private):
+    assert is_private(said) is private
+
+
 async def test_the_local_model_can_make_a_request_private(settings, conn, brains):
     brains["label"] = FakeBrain("Yes.")
     a = Assistant(settings, conn, brains)

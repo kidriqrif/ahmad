@@ -94,8 +94,9 @@ flagged, 90th-percentile warm answer within 3 s, at most 2 unclear answers.
 `llama3.1:8b` is now the default (`ahmad_label_model`). The row shows its last two runs, with sampling pinned to
 temperature 0 and identical results both times. Its first two runs used Ollama's default sampling and caught 18,
 then 17, so the label is now set to temperature 0. The two misses were "my pin number for the card
-is 4821, can you remember it" and "write a note to my landlord saying I cannot pay this month". A PIN is a good
-candidate for the word list, which is cheap to extend, and it was not extended here.
+is 4821, can you remember it" and "write a note to my landlord saying I cannot pay this month". The word list
+now holds "pin" for that reason (added after this run, so the 18 of 20 above does not count it). The cost is that
+any request with the word "pin" stays on the laptop, "pin this window" included.
 
 - **What 18 of 20 means.** With 20 requests the true catch rate could plausibly be anywhere from about 70% to 97%,
   and 0 of 20 false flags is consistent with a true rate up to about 16%. The requests were written by the same
