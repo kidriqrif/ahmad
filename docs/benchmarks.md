@@ -70,7 +70,7 @@ built. A false hit keeps a request at home, which is the safe direction, but it 
 request on the word list never reaches web search (`skills.py`), so "search for bank loan rates" would be answered
 by the 3B model with no search. Only search is held back this way: reminders and notes still run.
 
-The shipped prompt's slowest answer was 1.2 s, inside the 3 s wait. The 4.1 s answer came from the first rewrite,
+The shipped prompt's slowest answer was 1.2 s, inside the wait of 3 s at that time (it is 4 s now). The 4.1 s answer came from the first rewrite,
 which is not shipped; if it were, that answer would have timed out. A timeout does not skip the turn. The request
 carries on down its normal chain, which can reach NIM or Claude, and labelling then pauses for 60 seconds, so the
 requests in that minute go unlabelled as well. The 24 requests are few, and a different phrasing could score

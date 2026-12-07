@@ -132,12 +132,12 @@ class Labeller(Local):
     """A local model (`ahmad_label_model`, else the chat model) asked one yes/no question: a short answer."""
 
     name = "label"
-    # measured with llama3.1:8b on this CPU: warm answers 1.5 s median, 2.1 s at worst (docs/benchmarks.md).
+    # measured with llama3.1:8b on this CPU: warm answers 1.8 s median, 2.5 s at worst (docs/benchmarks.md).
     # Past this it fails open: the request carries on and labelling pauses for a minute.
     timeout = 4.0
     num_predict = 3
     options = {"temperature": 0}  # the same request should get the same label every time
-    keep_alive = "24h"  # a cold 8B load takes about 17 s, so a turn after a quiet spell would go unlabelled
+    keep_alive = "24h"  # a cold 8B load takes about 19 s, so a turn after a quiet spell would go unlabelled
 
     @property
     def model(self) -> str:
