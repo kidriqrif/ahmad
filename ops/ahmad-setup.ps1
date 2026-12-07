@@ -353,12 +353,13 @@ function Install-Ollama {
     # restart: a running Ollama keeps the listener it already has
     Get-Process -Name 'ollama app', 'ollama' -ErrorAction SilentlyContinue | Stop-Process -Force
     Start-Process -FilePath (Join-Path (Split-Path -Parent $exe) 'ollama app.exe') -WindowStyle Hidden
-    $deadline = (Get-Date).AddSeconds(20)
+    # the first start takes about 50 s (GPU discovery), so 20 s reported a failure while the server was fine
+    $deadline = (Get-Date).AddSeconds(90)
     do {
         Start-Sleep -Seconds 1
         $listen = @(Get-NetTCPConnection -State Listen -LocalPort $OllamaPort -ErrorAction SilentlyContinue | ForEach-Object { $_.LocalAddress })
     } while (-not $listen.Count -and (Get-Date) -lt $deadline)
-    if (-not $listen.Count) { throw "ollama: nothing listening on $OllamaPort after 20s" }
+    if (-not $listen.Count) { throw "ollama: nothing listening on $OllamaPort after 90s" }
     if (-not (Test-LoopbackOnly $listen)) { throw "ollama: listening beyond this PC: $($listen -join ' ')" }
     Write-Step "ollama: running, this PC only ($($listen -join ' '))"
 }
