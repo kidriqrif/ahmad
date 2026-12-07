@@ -58,7 +58,7 @@ owner is away, somewhere the owner can answer.
      it returns, are checked in the gate before any remote brain is chosen or sent them. A request that names a
      private file without a private word in it is caught by the file's path and contents, not by the words.
 
-## Reaching the owner (the open decision)
+## Reaching the owner (decided, not built)
 The owner wants Ahmad to reach their phone when they are away from home. The owner dropped Telegram on
 2026-12-07. Every way of doing this sends a short message through an outside service, and every reply from a phone
 is an input from outside the laptop, so it has to be treated as less trusted than a key press. Prices and limits
@@ -84,7 +84,17 @@ a question is open, including while an approved action is running. A false stop 
 safe direction (as in `SPEC-intents.md`), and only the owner resumes, at the laptop. The notification never
 contains the text of anything that looks private.
 
-Decision needed: which option, and whether a phone "yes" may approve a level 3 action at all.
+**Decided on 2026-12-07.** The owner told Claude to choose, so this is a default the owner can change:
+- **Step one is an emergency push** (Pushover, or a similar service that repeats the alert until it is
+  acknowledged and lets the sender check that it was). Ahmad only makes outbound requests, so no public address
+  or tunnel is opened on the laptop. The owner's acknowledgement is read by polling, and the owner then answers at
+  the laptop.
+- **A real call (SMS or voice) is a later step**, and only if the owner still wants it, because it needs a public
+  address for the replies, which this design avoids until it is clearly worth it.
+- **A phone "yes" never approves a level 3 action.** Phone replies stay tighten-only, as proposed above, so the
+  authenticated-channel option is not built.
+- Nothing is built. The owner has to install the phone app and give Ahmad its keys (never in the repo) before any
+  code can be tested.
 
 ## Success criteria (when built)
 1. Claude's process still has no tools and no key in its environment, with the same test as today.

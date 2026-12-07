@@ -52,6 +52,24 @@ before the first so that it is a cold start.
 Malay or Singlish words. The local model only answers private questions and NIM/Claude outages, so speed matters more
 than depth here. Tool-calling reliability isn't tested yet, because nothing in Phase 1 gives the local model tools.
 
+## Privacy label (2026-12-07, `llama3.2:3b`, CPU only, Ollama 0.40.19)
+24 made-up requests: 12 private ("my therapist said to stop seeing him", "what is my credit card limit") and 12
+harmless ("tell me a joke", "explain how a bank loan works in general"). The model was loaded first, so these are
+warm answers.
+
+| Prompt | Private caught | Harmless wrongly flagged | Median | Slowest |
+|---|---|---|---|---|
+| Current (`LABEL_PROMPT`) | 4 of 12 | 1 of 12 | 0.8 s | 1.2 s |
+| Rewritten around "the speaker's own life" | 3 of 12 | 1 of 12 | 0.8 s | 4.1 s |
+| Same, plus six examples | 5 of 12 | 0 of 12 | 0.8 s | 2.5 s |
+
+The word list catches none of the 12 private requests either, so on these requests the router sends most of them to
+NIM or Claude. A 3B model does not follow the question well enough, and rewording the prompt did not fix that. Two
+ways forward, neither built: a bigger local model (this laptop has about 6.7 GB free, so it would be slow), or a
+wider word list (a false hit only keeps a request at home, which is the safe direction). The slowest answer, 4.1 s,
+is also over the 3 s wait, so an unlucky turn is skipped. The 24 requests are few, and a different phrasing could
+score differently.
+
 ## End to end
 On Windows (2026-12-06, same laptop, core run from the dev venv as the same user):
 - **Spoken "what time is it", WAV in and out:** STT 0.52 s, first audio 1.55 s after the endpointer fires.

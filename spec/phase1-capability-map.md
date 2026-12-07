@@ -14,7 +14,7 @@ same policy gate and audit log every later feature will use. Each module then gr
 | `intents` | English kill switch matched before any brain, resume, pause/resume autonomy, start fresh, status, brain overrides, rule commands, "what's waiting", undo, approval replies | "Change it to …" | `SPEC-intents.md` |
 | `brains` | Claude CLI (no tools, scrubbed env), NIM (token bucket, thinking off), Ollama; rules router with spoken overrides and a fallback footer; a privacy label from the local model; routes and labels audited | Claude session resume, `ask_claude` advisor | this file |
 | `skills` | Time and date, Singapore weather (Open-Meteo), web search (SearXNG, summarised), reminders and timers, Markdown notes and to-dos in the work folder | Everything that acts for the owner (Phases 3 to 6) | this file |
-| `frontend-ipc` | `ahmad run` serving JSON lines on the named pipe `\\.\pipe\ahmad-core`, owner account only, alert subscription | Reaching the owner away from the laptop (owner decision needed, below) | this file |
+| `frontend-ipc` | `ahmad run` serving JSON lines on the named pipe `\\.\pipe\ahmad-core`, owner account only, alert subscription | Reaching the owner away from the laptop (decided, not built: see below) | this file |
 | `window` | A chat window for the owner: type to Ahmad, see replies, reminders raise the window | Showing waiting approvals as buttons | `SPEC-window.md` |
 | `voice` | Owner-side daemon: global hotkey, Silero VAD endpointing, faster-whisper with a names hint on hotkey turns, Kokoro by sentence, earcons, barge-in, follow-up window | Echo cancellation, a Malay-accented English voice | this file |
 | `wake` | Nothing: the hotkey stands in for the wake word | Custom "Ahmad" wake word, voice enrollment, speaker check | later spec |
@@ -52,8 +52,10 @@ with a three-token answer and a 3 second wait. A "yes" sends it down the local-o
   loads, so it gets no label. Skills run before routing, so the label never sees them: a web search that the
   word list passes still reaches SearXNG, and a reminder or note is marked private in the history by the word list
   alone, so a later turn to a remote brain can carry it. A 3B model will sometimes say "yes" to something harmless;
-  that request then gets a local answer, with no footer. Speed and accuracy have not been measured: Ollama is not
-  installed on the development machine.
+  that request then gets a local answer, with no footer. **Measured on 2026-12-07** (24 made-up
+  requests, `llama3.2:3b` on this CPU-only laptop, see `docs/benchmarks.md`): a warm answer takes 0.4 to 1.2 s,
+  but it caught only 4 of 12 private requests, so today the word list does nearly all the work. Do not rely on
+  the label to keep a private request at home.
 
 ## skills (skeleton)
 Each skill is a policy kind with one handler, run only by the gate: `read.time`, `read.weather`, `read.web`,
@@ -110,9 +112,10 @@ frontend marks it unverified, and a frontend can only lower that.
 Each PR goes from `agent-staging` to `main`, gets a CodeRabbit review, and the owner merges.
 
 ## Owner input needed
-- **Reaching you away from the laptop (decision needed).** "Call my phone if it needs my input" needs an outside
-  service (a phone call, an SMS or a push) and a way to take your answer back, which makes the phone a second
-  frontend with its own trust question. The owner dropped Telegram on 2026-12-07 and has not chosen a replacement,
-  so nothing is built. The choices are in `spec/SPEC-computer-control.md`, under "Reaching the owner".
-- Pick a voice from the samples in `docs/voices.md`.
+- **Reaching you away from the laptop (decided 2026-12-07, not built).** "Call my phone if it needs my input" needs
+  an outside service and a way to take your answer back, which makes the phone a second frontend with its own
+  trust question. The owner dropped Telegram and asked Claude to choose: an emergency push first, a real call
+  later if still wanted, and a phone "yes" never approves a risky action. To build it, the owner installs the phone
+  app and gives Ahmad its keys. Details: `spec/SPEC-computer-control.md`, under "Reaching the owner".
+- Voice: chosen on 2026-12-07 (`hm_omega+am_michael`, see `docs/voices.md`). The owner can change it any time.
 - Wake word (later PR): about 15 minutes of recordings, saying the name both ways, plus near misses.

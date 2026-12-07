@@ -23,6 +23,9 @@ Kokoro can blend any voices: `name:weight+name:weight` (equal weights if you lea
 names, `+` is written `_plus_`.
 
 ## Switch
+Chosen on 2026-12-07 (the owner asked Claude to pick): `hm_omega+am_michael`, set in `voice.env`. Its sample is
+`hm_omega_plus_am_michael.wav`. Change it any time with the steps below.
+
 Set the voice in `%LOCALAPPDATA%\Ahmad\voice.env`, then restart the frontend from the repository:
 ```powershell
 # in voice.env:  AHMAD_VOICE=hm_omega+am_michael
