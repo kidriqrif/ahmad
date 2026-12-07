@@ -97,8 +97,13 @@ contains the text of anything that looks private.
 - **Every service must be free** (the owner's rule, same day). **Step one is a push notification from a free
   service**, such as ntfy, whose hosted tier is free; check its limits before building. Ahmad sends the alert
   again until the owner acknowledges it, so the service does not need a repeat feature of its own. Ahmad only makes
-  outbound requests, so no public address or tunnel is opened on the laptop. The owner's acknowledgement is read
-  by polling a secret topic, and the owner then answers at the laptop.
+  outbound requests, so no public address or tunnel is opened on the laptop. The owner's acknowledgement and any
+  reply are read by polling a second secret topic that the phone posts to, with tap buttons for "no", "stop" and
+  "tell me more". The poll runs the whole time Ahmad is up, not only while a question is open, so a "stop" from
+  the phone arrives with no question open too; how often it polls is chosen against the service's free limits,
+  and the owner is told the delay. Replies stay tighten-only (see the rule above), so the owner still answers
+  any approval at the laptop. Anyone who learns the topic name could send "stop", which only halts Ahmad; the
+  names are secrets kept in `ahmad.env`, never in the repo.
 - **A real call (SMS or voice) is dropped unless a free way exists**, because such services usually cost money
   and need a public address for the replies. Ahmad asks the owner before anything that could cost money.
 - **A phone "yes" never approves a level 3 action.** Phone replies stay tighten-only, as proposed above, so the

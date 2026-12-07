@@ -66,7 +66,9 @@ warm answers.
 The word list catches none of the 12 private requests either, so with the current prompt 8 of the 12 would go on to
 NIM or Claude. A 3B model does not follow the question well enough, and rewording the prompt did not fix that. Two
 ways forward, neither built: a bigger local model (this laptop has about 6.7 GB free, so it would be slow), or a
-wider word list (a false hit only keeps a request at home, which is the safe direction).
+wider word list. A false hit keeps a request at home, which is the safe direction, but it also costs something: a
+request on the word list never reaches web search or any other skill (`skills.py`), so "search for bank loan rates"
+would be answered by the 3B model with no search.
 
 The shipped prompt's slowest answer was 1.2 s, inside the 3 s wait. The 4.1 s answer came from the first rewrite,
 which is not shipped; if it were, that answer would have timed out. A timeout does not skip the turn. The request
