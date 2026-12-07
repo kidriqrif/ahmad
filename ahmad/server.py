@@ -153,6 +153,7 @@ class Server:
                 await self.deliver_due()
             except Exception as e:  # like respond(): one bad reminder must not take the service down
                 audit(self.conn, "core", "core.error", "failed", error=repr(e)[:300])
+                await asyncio.sleep(60)  # a fault that stays must not add a row to the audit log every second
 
 
 async def serve(s: Settings) -> None:

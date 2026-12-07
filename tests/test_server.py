@@ -271,10 +271,17 @@ async def test_one_failed_delivery_does_not_stop_the_reminder_loop(settings, con
 
     srv.deliver_due = deliver_due
     real_sleep = asyncio.sleep
-    monkeypatch.setattr(asyncio, "sleep", lambda s: real_sleep(0))
+    waits = []
+
+    async def quick(seconds):
+        waits.append(seconds)
+        await real_sleep(0)
+
+    monkeypatch.setattr(asyncio, "sleep", quick)
     task = asyncio.create_task(srv.reminder_loop())
     while len(calls) < 2 and not task.done():
         await real_sleep(0)
     task.cancel()
     assert len(calls) >= 2, "the loop ended after the first failure"
     assert conn.execute("SELECT count(*) FROM audit WHERE kind='core.error'").fetchone()[0] == 1
+    assert 60 in waits, "a failing loop must back off, or a lasting fault fills the audit log"
