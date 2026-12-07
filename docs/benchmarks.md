@@ -67,8 +67,8 @@ The word list catches none of the 12 private requests either, so with the curren
 NIM or Claude. A 3B model does not follow the question well enough, and rewording the prompt did not fix that. The
 fix was a bigger model (next section, now the default). A wider word list is the other way forward, and it is not
 built. A false hit keeps a request at home, which is the safe direction, but it also costs something: a
-request on the word list never reaches web search or any other skill (`skills.py`), so "search for bank loan rates"
-would be answered by the 3B model with no search.
+request on the word list never reaches web search (`skills.py`), so "search for bank loan rates" would be answered
+by the 3B model with no search. Only search is held back this way: reminders and notes still run.
 
 The shipped prompt's slowest answer was 1.2 s, inside the 3 s wait. The 4.1 s answer came from the first rewrite,
 which is not shipped; if it were, that answer would have timed out. A timeout does not skip the turn. The request

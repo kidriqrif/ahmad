@@ -4,6 +4,7 @@ import os
 import sys
 import time
 
+import httpx
 import pytest
 from conftest import FIND_CLAUDE, FakeBrain
 
@@ -342,3 +343,11 @@ def test_nim_bucket():
     b = brains.TokenBucket(per_minute=2)
     assert b.try_take() == 0 and b.try_take() == 0
     assert b.try_take() > 0
+
+
+async def test_a_nim_429_reaches_the_audit_log_as_a_429(settings, monkeypatch):
+    real = httpx.AsyncClient
+    always_429 = httpx.MockTransport(lambda request: httpx.Response(429))
+    monkeypatch.setattr(brains.httpx, "AsyncClient", lambda: real(transport=always_429))
+    with pytest.raises(brains.BrainError, match="HTTPStatusError 429"):
+        await brains.Nim(settings).ask("be brief", [{"role": "user", "content": "hi"}])

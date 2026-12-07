@@ -59,8 +59,12 @@ owner is away, somewhere the owner can answer.
 6. **Models.** Planning and the heavy work go to Claude; simple chat goes to NIM, then the local model; anything
    private stays on the local model (`brains`). `brains` does not give the guarantee that computer actions need
    today, so these changes come first, each with its own test:
-   - The private check wins over a spoken override. **Done (2026-12-07):** "use Claude for this" no longer skips
-     the word list or the local label; Ahmad answers locally and says so. "Do it locally" is always honoured.
+   - The private check wins over a spoken override. **Done for chat (2026-12-07), still open for computer
+     actions:** "use Claude for this" no longer skips the word list or the local label; Ahmad answers locally and
+     says so. A request that holds both a remote phrase and "do it locally" stays local. Still open: the local
+     label **fails open**. If it times out, is paused for 60 seconds after a failure, or Ollama is down, a request
+     the word list misses can reach Claude, named or not. Before any step of a computer action may go to a remote
+     brain, decide what happens then: for example refuse the remote step and ask the owner, or run it locally.
    - The local model's address must be loopback. Core refuses to start with `AHMAD_OLLAMA_URL` pointing anywhere
      else, because "local" is only true if the address is.
    - The check covers the whole exchange, not only the request text: the target of each action, and the content
@@ -109,8 +113,12 @@ contains the text of anything that looks private.
   reply are read from a second secret topic that the phone posts to, with tap buttons for "no", "stop" and
   "tell me more". Ahmad listens to it the whole time it is up, not only while a question is open, so a "stop" from
   the phone arrives with no question open too. It holds one streaming connection open and reconnects when it
-  drops; if the stream cannot be kept up, it falls back to polling at a rate chosen against the free limits, and
-  the owner is told the delay. Replies stay tighten-only (see the rule above), so the owner still answers
+  drops. Every message has an id: core stores the id of the last message it handled, resumes from that cursor after
+  a reconnect or a poll, and never handles the same id twice, so a replayed old "stop" cannot halt Ahmad again
+  after the owner resumes it. The service keeps messages for 12 hours only; if the cursor is older than that, core
+  cannot know what it missed, so it says so on the laptop screen, keeps its current state and asks again any
+  question still open. If the stream cannot be kept up, it falls back to polling at a rate chosen against the free
+  limits, with the same cursor, and the owner is told the delay. Replies stay tighten-only (see the rule above), so the owner still answers
   any approval at the laptop. Anyone who learns the topic name could send "stop", which only halts Ahmad; the
   names are secrets kept in `ahmad.env`, never in the repo.
 - **A real call (SMS or voice) is dropped unless a free way exists**, because such services usually cost money

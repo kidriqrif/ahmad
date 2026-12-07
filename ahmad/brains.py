@@ -22,6 +22,13 @@ class BrainError(Exception):
     pass
 
 
+def _why(e: Exception) -> str:
+    """Error name plus HTTP status: what the audit log keeps of a failed request, so a 429 shows as one."""
+    if isinstance(e, httpx.HTTPStatusError):
+        return f"{type(e).__name__} {e.response.status_code}"
+    return type(e).__name__
+
+
 class TokenBucket:
     """NIM's free key allows about 40 requests a minute."""
 
@@ -82,7 +89,7 @@ class Nim:
                         raise BrainError("empty reply")
                     return content
         except (httpx.HTTPError, TimeoutError, KeyError, ValueError) as e:
-            raise BrainError(f"{type(e).__name__}") from e
+            raise BrainError(_why(e)) from e
         raise BrainError("no reply")
 
 
@@ -115,7 +122,7 @@ class Local:
                 r.raise_for_status()
                 content = r.json()["message"]["content"]
         except (httpx.HTTPError, KeyError, ValueError) as e:
-            raise BrainError(type(e).__name__) from e
+            raise BrainError(_why(e)) from e
         if not content.strip():
             raise BrainError("empty reply")
         return content

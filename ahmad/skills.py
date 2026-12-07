@@ -227,7 +227,7 @@ def match(n: str, base: datetime | None = None, raw: str = "") -> Action | None:
         what = _original(raw, m[1], n[m.end(1) :])
         return Action("self.note", target="note", details={"text": what}, summary="make a note")
     if m := _SEARCH.match(n):
-        if is_private(n):  # to the local model, never SearXNG, and never another skill either
+        if is_private(n):  # a private-looking search goes to the local model, never to SearXNG
             return None
         return Action("read.web", target=m[1], summary=f"search the web for {m[1]}")
     if _WEATHER.search(n) and len(n.split()) <= 12:

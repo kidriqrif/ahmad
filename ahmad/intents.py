@@ -87,10 +87,11 @@ RULES: dict[str, list[str]] = {
 _PRONOUN = {"it", "that", "this", "them", "those"}  # "just do it" is a reply, not a rule
 
 # Brain overrides: removed from the utterance; the rest goes to the router.
+# "local" is first: a request that names a remote brain and also asks to stay local stays local.
 OVERRIDES = {
+    "local": ["do it locally", "use local for this", "use the local model", "keep it local", "locally"],
     "claude": ["use claude for this", "ask claude", "use claude"],
     "nim": ["use nim for this", "use nim", "use nvidia"],
-    "local": ["do it locally", "use local for this", "use the local model", "keep it local", "locally"],
 }
 
 _LEAD = re.compile(r"^(?:(?:hey|ok|okay|eh|oi|yo)\s+)?(?:ahmad|ahmed)\b\s*")

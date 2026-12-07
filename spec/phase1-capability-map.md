@@ -21,8 +21,8 @@ same policy gate and audit log every later feature will use. Each module then gr
 
 ## brains (skeleton)
 - **Router, rules only.** Anything that looks private (passwords, bank, medical) goes to the local model only and
-  never leaves the laptop, **even when the owner names a remote brain** ("use Claude for this"); the reply then
-  says the request was kept on the laptop. "Do it locally" always works. (Owner delegated the choice and Claude
+  never leaves the laptop (provided `ahmad_ollama_url` still points at it), **even when the owner names a remote
+  brain** ("use Claude for this"); the reply then says the request was kept on the laptop. "Do it locally" always works. (Owner delegated the choice and Claude
   decided on 2026-12-07: a spoken request is unverified, and an override that skipped the check was the one way to
   send private words out. Until then a spoken override won.) Planning and other
   long jobs go to Claude first, then NIM, then the local model. Everything else goes to NIM, then the local model,
@@ -57,7 +57,8 @@ request was kept on the laptop.
   on a cold load (about 19 s) and gets no label. Skills run before routing, so the label never sees them: a web
   search that the word list passes still reaches SearXNG, and a reminder or note is marked private in the history
   by the word list alone, so a later turn to a remote brain can carry it. The model sometimes says "yes" to
-  something harmless; that request then gets a local answer, with no footer.
+  something harmless; that request then gets a local answer. There is no footer unless the owner named a remote
+  brain, in which case the reply says it was kept on the laptop.
 - **Measured on 2026-12-07** (40 fresh made-up requests, CPU-only laptop, `docs/benchmarks.md`): `llama3.1:8b`
   caught 18 of 20 private requests (it missed a card PIN and a note to a landlord about not paying), flagged 0 of 20
   harmless ones, and answered in 1.8 s warm, 2.5 s at worst. The 3B model it replaced caught 5 of 20. Twenty

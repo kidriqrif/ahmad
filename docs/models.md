@@ -25,7 +25,9 @@ posts, not from NVIDIA: no official table was found, so treat it as an estimate.
 uses it, and a 429 reply gets one retry after 0.5 s, then falls back to the local model. The limit is per key, and
 the same key now also feeds claude-mem's note-taking (provider `openai-compatible`, preset `nvidia-nim`). Its
 busiest minute so far was 11 requests (log of 2026-12-07, no 429 seen), so both fit, but Ahmad's bucket assumes
-it has the whole budget. If 429s show up in Ahmad's audit log, lower the bucket or give claude-mem its own key.
+it has the whole budget. A 429 that survives the retry is audited as `brain.answer` `failed` with the error
+`HTTPStatusError 429`, so it can be told from other HTTP failures. If those show up, lower the bucket or give
+claude-mem its own key.
 
 ## Local (Ollama)
 `llama3.2:3b` is the default chat model: 1.5 s for a warm short reply, 5.8 s from cold. `phi4-mini` and
