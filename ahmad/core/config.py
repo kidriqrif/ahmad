@@ -27,6 +27,10 @@ class Settings(BaseSettings):
     ahmad_ollama_url: str = "http://127.0.0.1:11434"
     ahmad_searxng_url: str = "http://127.0.0.1:8888"
     ahmad_local_model: str = "llama3.2:3b"
+    # the model that reads each request for private details, on the same Ollama server so it stays on the
+    # laptop. Bigger than the chat model on purpose: the 3B one caught 5 of 20 private requests, this one 18
+    # (docs/benchmarks.md). Empty means use the chat model above.
+    ahmad_label_model: str = "llama3.1:8b"
     ahmad_nim_url: str = "https://integrate.api.nvidia.com/v1"
     ahmad_nim_model: str = "nvidia/nemotron-3.5-super-vl-120b-a12b"
     ahmad_claude_model: str = "sonnet"

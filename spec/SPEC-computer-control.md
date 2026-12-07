@@ -59,8 +59,8 @@ owner is away, somewhere the owner can answer.
 6. **Models.** Planning and the heavy work go to Claude; simple chat goes to NIM, then the local model; anything
    private stays on the local model (`brains`). `brains` does not give the guarantee that computer actions need
    today, so these changes come first, each with its own test:
-   - The private check wins over a spoken override. Today "use Claude for this" skips it, which is fine for chat
-     the owner chose to send but not for planning an action.
+   - The private check wins over a spoken override. **Done (2026-12-07):** "use Claude for this" no longer skips
+     the word list or the local label; Ahmad answers locally and says so. "Do it locally" is always honoured.
    - The local model's address must be loopback. Core refuses to start with `AHMAD_OLLAMA_URL` pointing anywhere
      else, because "local" is only true if the address is.
    - The check covers the whole exchange, not only the request text: the target of each action, and the content
@@ -95,13 +95,22 @@ contains the text of anything that looks private.
 
 **Decided on 2026-12-07.** The owner told Claude to choose, so this is a default the owner can change:
 - **Every service must be free** (the owner's rule, same day). **Step one is a push notification from a free
-  service**, such as ntfy, whose hosted tier is free; check its limits before building. Ahmad sends the alert
-  again until the owner acknowledges it, so the service does not need a repeat feature of its own. Ahmad only makes
+  service**, such as ntfy, whose hosted tier is free. Limits of the anonymous ntfy.sh tier, read from
+  `https://ntfy.sh/v1/account` on 2026-12-07 (they can change; check again before building): 250 messages a day per
+  IP address, messages kept 12 hours, no phone calls, 5 emails a day, 20 MB of attachments in total and 2 MB per
+  file, and a burst limit of about 60 messages within a few seconds (it answers 429 above that). Ahmad sends the
+  alert again until the owner acknowledges it, so the service does not need a repeat feature of its own, but the
+  repeats are capped well under the daily limit: for example one repeat every 10 minutes for at most 2 hours per
+  question, then it stops and says so on the laptop screen. ntfy also limits plain requests (its documented
+  default is a burst of 60, then one more request every 5 seconds; ntfy.sh's own values are not published), so
+  replies are read from one long-lived streaming subscription to the topic, not from frequent polling. If the
+  daily limit is ever reached, Ahmad logs it and shows it on the laptop rather than retrying. Ahmad only makes
   outbound requests, so no public address or tunnel is opened on the laptop. The owner's acknowledgement and any
-  reply are read by polling a second secret topic that the phone posts to, with tap buttons for "no", "stop" and
-  "tell me more". The poll runs the whole time Ahmad is up, not only while a question is open, so a "stop" from
-  the phone arrives with no question open too; how often it polls is chosen against the service's free limits,
-  and the owner is told the delay. Replies stay tighten-only (see the rule above), so the owner still answers
+  reply are read from a second secret topic that the phone posts to, with tap buttons for "no", "stop" and
+  "tell me more". Ahmad listens to it the whole time it is up, not only while a question is open, so a "stop" from
+  the phone arrives with no question open too. It holds one streaming connection open and reconnects when it
+  drops; if the stream cannot be kept up, it falls back to polling at a rate chosen against the free limits, and
+  the owner is told the delay. Replies stay tighten-only (see the rule above), so the owner still answers
   any approval at the laptop. Anyone who learns the topic name could send "stop", which only halts Ahmad; the
   names are secrets kept in `ahmad.env`, never in the repo.
 - **A real call (SMS or voice) is dropped unless a free way exists**, because such services usually cost money

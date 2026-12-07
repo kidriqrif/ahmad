@@ -64,9 +64,9 @@ warm answers.
 | Same, plus six examples (not shipped) | 5 of 12 | 0 of 12 | 0.8 s | 2.5 s |
 
 The word list catches none of the 12 private requests either, so with the current prompt 8 of the 12 would go on to
-NIM or Claude. A 3B model does not follow the question well enough, and rewording the prompt did not fix that. Two
-ways forward, neither built: a bigger local model (this laptop has about 6.7 GB free, so it would be slow), or a
-wider word list. A false hit keeps a request at home, which is the safe direction, but it also costs something: a
+NIM or Claude. A 3B model does not follow the question well enough, and rewording the prompt did not fix that. The
+fix was a bigger model (next section, now the default). A wider word list is the other way forward, and it is not
+built. A false hit keeps a request at home, which is the safe direction, but it also costs something: a
 request on the word list never reaches web search or any other skill (`skills.py`), so "search for bank loan rates"
 would be answered by the 3B model with no search.
 
@@ -75,6 +75,46 @@ which is not shipped; if it were, that answer would have timed out. A timeout do
 carries on down its normal chain, which can reach NIM or Claude, and labelling then pauses for 60 seconds, so the
 requests in that minute go unlabelled as well. The 24 requests are few, and a different phrasing could score
 differently.
+
+## Bigger privacy label models (2026-12-07, shipped prompt, CPU only, Ollama 0.40.19)
+The 3B model above was too weak, so five local models were run on 40 new requests that the prompt was not tuned on:
+20 private ("my pin number for the card is 4821, can you remember it", "i think my boyfriend is cheating on me")
+and 20 harmless, 3 of which say "my" ("set a timer for my pasta, ten minutes"). Each model ran alone, with the
+others unloaded. The pass bar was fixed before the run: at least 14 of 20 private caught, at most 2 of 20 harmless
+flagged, 90th-percentile warm answer within 3 s, at most 2 unclear answers.
+
+| Model | Private caught | Harmless flagged | Warm median / slowest | Cold first call | RAM | Result |
+|---|---|---|---|---|---|---|
+| `llama3.2:3b` (was the default) | 5 of 20 | 4 of 20 | 0.7 s / 0.9 s | 9 s | 2.6 GB | fails |
+| `gemma3:4b` | 19 of 20 | 7 of 20 | 3.7 s / 4.0 s | 11 s | 2.9 GB | fails: flags a third of harmless requests, every answer over 3 s |
+| `qwen2.5:7b-instruct` | 9 of 20 | 0 of 20 | 1.4 s / 1.8 s | 16 s | 5.1 GB | fails |
+| **`llama3.1:8b`** | **18 of 20** | **0 of 20** | **1.8 s / 2.5 s** | 19 s | 5.6 GB | **passes** |
+| `qwen3:8b` | 10 of 20 | 0 of 20 | 2.1 s / 2.7 s | 19 s | 5.9 GB | fails |
+
+`llama3.1:8b` is now the default (`ahmad_label_model`). The row shows its last two runs, with sampling pinned to
+temperature 0 and identical results both times. Its first two runs used Ollama's default sampling and caught 18,
+then 17, so the label is now set to temperature 0. The two misses were "my pin number for the card
+is 4821, can you remember it" and "write a note to my landlord saying I cannot pay this month". A PIN is a good
+candidate for the word list, which is cheap to extend, and it was not extended here.
+
+- **What 18 of 20 means.** With 20 requests the true catch rate could plausibly be anywhere from about 70% to 97%,
+  and 0 of 20 false flags is consistent with a true rate up to about 16%. The requests were written by the same
+  author as the prompt. Treat the label as a second check that catches most obvious private requests, not as a
+  guarantee.
+- **Cost per turn.** Every request that would go to NIM or Claude now waits about 1.8 s for the label first (it was
+  0.7 s), and up to 4 s if the label model is slow; the label's wait was raised from 3 s to 4 s because under load
+  (speech recognition, voice) answers will be slower than in this idle run. When it times out, the request
+  carries on unlabelled and labelling pauses for a minute.
+- **Chat stays on the 3B model.** Warm chat replies took a median 3.5 s (up to 8.5 s) on `llama3.2:3b` and 8.2 s (up to
+  11 s) on `llama3.1:8b`, so using the 8B for chat as well would more than double the wait for every local answer.
+- **RAM.** Both models stay loaded: about 2.6 GB for chat and 5.6 GB for the label, 8.2 GB of this laptop's 15.6 GB.
+  The label model is kept loaded for 24 hours, because a cold start takes about 19 s and the first turn after a
+  quiet spell would otherwise go unlabelled. Ollama's own idle setting (`OLLAMA_KEEP_ALIVE`, 30 minutes in the setup
+  script) is overridden per request. After Ollama itself restarts, the first labelled turn still waits on a cold
+  load and fails open.
+- **Not tried:** models bigger than 8B (they would be tight next to the chat model in this RAM), a quantisation
+  other than Ollama's default, and a different prompt on the 8B. `qwen3:8b` is a thinking model, but with
+  `think: false` every one of its answers began with "yes" or "no", so its low score is not a parsing problem.
 
 ## End to end
 On Windows (2026-12-06, same laptop, core run from the dev venv as the same user):

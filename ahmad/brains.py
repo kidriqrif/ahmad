@@ -90,18 +90,24 @@ class Local:
     name = "local"
     timeout = 45.0
     num_predict = 250
+    keep_alive = "30m"
+    options: dict[str, float] = {}  # sampling settings sent to Ollama on top of num_predict
 
     def __init__(self, s: Settings):
         self.s = s
 
+    @property
+    def model(self) -> str:
+        return self.s.ahmad_local_model
+
     async def ask(self, system: str, messages: Messages) -> str:
         body = {
-            "model": self.s.ahmad_local_model,
+            "model": self.model,
             "messages": [{"role": "system", "content": system}, *messages],
             "stream": False,
             "think": False,
-            "keep_alive": "30m",
-            "options": {"num_predict": self.num_predict},
+            "keep_alive": self.keep_alive,
+            "options": {"num_predict": self.num_predict, **self.options},
         }
         try:
             async with httpx.AsyncClient() as c:
@@ -116,11 +122,19 @@ class Local:
 
 
 class Labeller(Local):
-    """The same local model, asked one yes/no question: a short answer and a short wait."""
+    """A local model (`ahmad_label_model`, else the chat model) asked one yes/no question: a short answer."""
 
     name = "label"
-    timeout = 3.0  # Windows takes about 2 s to refuse a connection when Ollama isn't running
+    # measured with llama3.1:8b on this CPU: warm answers 1.5 s median, 2.1 s at worst (docs/benchmarks.md).
+    # Past this it fails open: the request carries on and labelling pauses for a minute.
+    timeout = 4.0
     num_predict = 3
+    options = {"temperature": 0}  # the same request should get the same label every time
+    keep_alive = "24h"  # a cold 8B load takes about 17 s, so a turn after a quiet spell would go unlabelled
+
+    @property
+    def model(self) -> str:
+        return self.s.ahmad_label_model or self.s.ahmad_local_model
 
 
 # what a Windows program needs to find itself, its profile and a temp folder. Nothing that holds a key.
@@ -227,12 +241,14 @@ def is_private(text: str) -> bool:
 
 
 def route(text: str, override: str | None = None) -> tuple[list[str], str]:
-    """Pick a fallback chain. Private requests never leave the laptop, even on fallback."""
-    if override:
-        return CHAINS[override], f"owner asked for {override}"
+    """Pick a fallback chain. Private requests never leave the laptop, even on fallback and even when the
+    owner named a remote brain: a spoken "use Claude" is not verified, and it would be the one way to send a
+    private request out. "Do it locally" always works, because it can only keep a request at home."""
     low = text.lower()
     if is_private(low):
-        return CHAINS["local"], "private"
+        return CHAINS["local"], f"private (owner asked for {override})" if override else "private"
+    if override:
+        return CHAINS[override], f"owner asked for {override}"
     if _COMPLEX.search(low) or len(low.split()) > 25:
         return CHAINS["claude"], "complex"
     return CHAINS["nim"], "simple"

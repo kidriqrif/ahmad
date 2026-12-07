@@ -17,9 +17,11 @@ action passes one policy gate and lands in an append-only audit log. See
   and say "carry on".
 - **Type instead (developer tool):** `& "$env:LOCALAPPDATA\Ahmad\venv\Scripts\ahmad-voice.exe" send "what time is it"`.
 - **Pick a brain:** add "use Claude for this", "use NIM" or "do it locally". Anything that sounds private
-  (passwords, bank, medical) stays on the local model, unless you name a remote brain: then that one turn's words
-  go to it (never your earlier private turns). As a second check, the local model reads each request that would
-  otherwise go to NIM or Claude, and keeps it on the laptop if it holds private details. It is not a guarantee:
+  (passwords, bank, medical) stays on the local model, even when you name a remote brain: Ahmad answers locally
+  and says it kept the request at home (decided 2026-12-07, because a spoken request is not verified and it
+  would otherwise be the one way to send private words out). As a second check, the local model reads each
+  request that would otherwise go to NIM or Claude, named or not, and keeps it on the laptop if it holds private
+  details. It is not a guarantee:
   it needs Ollama running (`ollama` step below); a failed, unclear or "no" answer leaves the word list's choice;
   reminders, notes and web searches never reach it; and the `ahmad_ollama_url` setting has to stay on this laptop
   (the default) for anything to stay local.
@@ -63,7 +65,8 @@ before you rely on it.
 **3. Local model, search and the first release**, in a normal PowerShell, in the repository:
 ```powershell
 powershell -NoProfile -ExecutionPolicy RemoteSigned -File ops\ahmad-setup.ps1 ollama
-ollama pull llama3.2:3b                # in a new window if `ollama` isn't found yet
+ollama pull llama3.2:3b                # chat, 2.0 GB; in a new window if `ollama` isn't found yet
+ollama pull llama3.1:8b                # privacy check, 4.9 GB; both stay loaded, about 8.2 GB of RAM
 powershell -NoProfile -ExecutionPolicy RemoteSigned -File ops\ahmad-setup.ps1 search
 powershell -NoProfile -ExecutionPolicy RemoteSigned -File ops\ahmad-setup.ps1 deploy
 ```

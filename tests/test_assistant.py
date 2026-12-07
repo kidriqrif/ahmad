@@ -8,8 +8,8 @@ import pytest
 from conftest import FIND_CLAUDE, FakeBrain
 
 from ahmad import brains, skills
-from ahmad.assistant import NOT_VERIFIED, Assistant
-from ahmad.brains import Claude, Labeller, footer, is_private, route
+from ahmad.assistant import KEPT_HOME, NOT_VERIFIED, Assistant
+from ahmad.brains import Claude, Labeller, Local, footer, is_private, route
 from ahmad.core.store import is_halted, is_paused, set_state
 from ahmad.intents import normalise
 
@@ -104,11 +104,21 @@ async def test_the_local_model_never_lowers_what_the_word_list_found(settings, c
     assert brains["nim"].calls == 0 and brains["label"].calls == 0  # no second opinion needed or wanted
 
 
-async def test_the_owner_naming_a_brain_skips_the_local_model(settings, conn, brains):
+async def test_naming_a_remote_brain_does_not_skip_the_local_model(settings, conn, brains):
     brains["label"] = FakeBrain("yes")
     a = Assistant(settings, conn, brains)
+    assert await say(a, "use claude for this, how are you") == [f"from local {KEPT_HOME}"]
+    assert brains["claude"].calls == 0 and brains["nim"].calls == 0 and brains["label"].calls == 1
+    brains["label"].reply = "no"  # when it sees nothing private, the named brain is used as before
     assert await say(a, "use claude for this, how are you") == ["On it.", "from claude"]
-    assert brains["label"].calls == 0
+
+
+async def test_naming_a_remote_brain_does_not_send_a_private_word_out(settings, conn, brains):
+    a = Assistant(settings, conn, brains)
+    for brain in ("claude", "nim"):
+        assert await say(a, f"use {brain} for this, what's my bank password") == [f"from local {KEPT_HOME}"]
+    assert brains["claude"].calls == 0 and brains["nim"].calls == 0
+    assert await say(a, "do it locally, what's my bank password") == ["from local"]  # nothing was refused
 
 
 @pytest.mark.parametrize("trouble", ["fail", "hang"])
@@ -125,6 +135,15 @@ async def test_a_failing_or_hanging_local_model_changes_nothing(settings, conn, 
 def test_the_real_assistant_has_the_labeller_with_a_short_wait(settings, conn):
     label = Assistant(settings, conn).brains["label"]
     assert isinstance(label, Labeller) and label.timeout < 5 and label.num_predict < 10
+    assert label.options == {"temperature": 0}  # the same request must get the same label every time
+
+
+def test_the_labeller_has_a_bigger_model_than_chat_and_falls_back_to_the_chat_model(settings):
+    assert settings.ahmad_label_model and settings.ahmad_label_model != settings.ahmad_local_model
+    assert Labeller(settings).model == settings.ahmad_label_model
+    assert Local(settings).model == settings.ahmad_local_model  # chat keeps its own model
+    assert Labeller(settings.model_copy(update={"ahmad_label_model": ""})).model == settings.ahmad_local_model
+    assert Labeller.keep_alive != Local.keep_alive  # the label model stays loaded through quiet spells
 
 
 async def test_private_turns_stay_out_of_remote_history(settings, conn, brains):
@@ -240,6 +259,9 @@ async def test_start_fresh_while_on_it_is_still_being_sent(settings, conn, brain
 def test_router():
     assert route("tell me a joke") == (["nim", "local"], "simple")  # a simple request never reaches Claude
     assert route("help me plan my week")[0][0] == "claude"
+    assert route("how are you", "claude")[0] == ["claude", "nim", "local"]
+    assert route("what's my bank password", "claude") == (["local"], "private (owner asked for claude)")
+    assert route("what's my bank password", "local") == (["local"], "private (owner asked for local)")
     assert route("what is my bank pin")[0] == ["local"]
     assert route("anything", "nim")[0][0] == "nim"
     assert footer(["claude", "nim", "local"], "claude") == ""

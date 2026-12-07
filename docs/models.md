@@ -20,8 +20,21 @@ A `/no_think` prompt prefix does not work reliably. The NIM client sends the fla
 
 Latency varies a lot run to run on the free tier. The router treats NIM as "fast but not guaranteed": it uses a 6 s timeout, then falls back to local.
 
+**Free-tier limit (checked 2026-12-07).** About 40 requests a minute per model. This figure comes from forum
+posts, not from NVIDIA: no official table was found, so treat it as an estimate. `TokenBucket(40)` in `brains.py`
+uses it, and a 429 reply gets one retry after 0.5 s, then falls back to the local model. The limit is per key, and
+the same key now also feeds claude-mem's note-taking (provider `openai-compatible`, preset `nvidia-nim`). Its
+busiest minute so far was 11 requests (log of 2026-12-07, no 429 seen), so both fit, but Ahmad's bucket assumes
+it has the whole budget. If 429s show up in Ahmad's audit log, lower the bucket or give claude-mem its own key.
+
 ## Local (Ollama)
-`llama3.2:3b` is the default: 1.5 s for a warm short reply, 5.8 s from cold. `phi4-mini` and `qwen3:4b-instruct` work
-but are slower. Avoid the plain `qwen3:4b` tag: it is a thinking model that ignores `think: false`, takes about 20 s
+`llama3.2:3b` is the default chat model: 1.5 s for a warm short reply, 5.8 s from cold. `phi4-mini` and
+`qwen3:4b-instruct` work but are slower.
+
+**Privacy label model: `llama3.1:8b`** (`ahmad_label_model`, 4.9 GB download, about 5.6 GB in RAM). It was the only one
+of five that passed the bar on 40 fresh requests: 18 of 20 private requests caught, 0 of 20 harmless ones flagged,
+about 1.8 s per answer. The 3B chat model caught 5 of 20. It is not used for chat: its replies are about 2.3 times
+slower (median 8.2 s against 3.5 s). Both models stay loaded, 8.2 GB of this laptop's 15.6 GB. `gemma3:4b`,
+`qwen2.5:7b-instruct` and `qwen3:8b` failed and were removed. Details in [benchmarks.md](benchmarks.md). Avoid the plain `qwen3:4b` tag: it is a thinking model that ignores `think: false`, takes about 20 s
 and answers with its reasoning. Numbers are in [benchmarks.md](benchmarks.md). Tool-call reliability gets tested when
 a phase first gives the local model tools.
