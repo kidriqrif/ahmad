@@ -14,7 +14,9 @@ def test_parse():
     assert hotkey.parse("Win+Alt+A") == (0x8 | 0x1, ord("A"))
     assert hotkey.parse("ctrl + shift + f24") == (0x2 | 0x4, 0x87)
     assert hotkey.parse("ctrl+space") == (0x2, 0x20)
-    for bad in ("a", "super+a", "alt+", "alt+f25", "alt+enter", ""):
+    assert hotkey.parse("Home") == (0, 0x24)  # alone, as the owner asked
+    assert hotkey.parse("ctrl+home") == (0x2, 0x24)
+    for bad in ("a", "f5", "space", "super+a", "alt+", "alt+f25", "alt+enter", ""):
         with pytest.raises(ValueError):
             hotkey.parse(bad)
 

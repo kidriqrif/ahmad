@@ -28,9 +28,9 @@ class HotkeyTaken(OSError):
 
 
 def parse(spec: str) -> tuple[int, int]:
-    """'win+alt+a' -> (modifier flags, virtual key code). A modifier is required."""
+    """'win+alt+a' -> (modifier flags, virtual key code). A modifier is required, except for 'home'."""
     *mods, key = [p.strip() for p in spec.lower().split("+")]
-    if not mods or any(m not in _MODIFIERS for m in mods):
+    if (not mods and key != "home") or any(m not in _MODIFIERS for m in mods):
         raise ValueError(f"{spec!r}: use one or more of {', '.join(_MODIFIERS)} and a key, like {TALK_KEY}")
     if len(key) == 1 and key.isascii() and key.isalnum():
         code = ord(key.upper())
@@ -38,8 +38,10 @@ def parse(spec: str) -> tuple[int, int]:
         code = 0x70 + int(key[1:]) - 1
     elif key == "space":
         code = 0x20
+    elif key == "home":
+        code = 0x24  # the only key that works alone: it takes the Home key from every program
     else:
-        raise ValueError(f"{spec!r}: the key must be a letter, a digit, f1 to f24 or space")
+        raise ValueError(f"{spec!r}: the key must be a letter, a digit, f1 to f24, space or home")
     return sum({_MODIFIERS[m] for m in mods}), code
 
 

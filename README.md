@@ -111,7 +111,8 @@ powershell -NoProfile -ExecutionPolicy RemoteSigned -File ops\install-voice.ps1 
 ```
 It builds its own venv under `%LOCALAPPDATA%\Ahmad`, checks the Kokoro files against pinned hashes and adds the
 Startup shortcut. Windows must allow desktop apps to use the microphone (Settings, Privacy & security,
-Microphone). If another program owns the hotkey, set `AHMAD_HOTKEY` in `%LOCALAPPDATA%\Ahmad\voice.env`.
+Microphone). If another program owns the hotkey, set `AHMAD_HOTKEY` in `%LOCALAPPDATA%\Ahmad\voice.env`. A key needs a
+modifier, like `win+alt+a`, except `home`, which works alone but then does nothing else in any program.
 
 **8. Check:** run the `doctor` step from the repository, as in step 3. It says what is broken and how to fix it.
 
