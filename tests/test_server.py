@@ -109,7 +109,9 @@ async def test_kill_switch_over_the_pipe_cancels_hung_work(settings, conn):
         w.write(b'{"type": "hear", "id": 2, "text": "Ahmad stop everything"}\n')
         await w.drain()
         msgs = [json.loads(await asyncio.wait_for(r.readline(), 1)) for _ in range(3)]
-        assert time.monotonic() - t < 0.1
+        # The cancel must not wait for the hung brain (that would be seconds). 0.1 s was too tight for shared
+        # CI runners, which took 0.11 s and 0.16 s on two runs.
+        assert time.monotonic() - t < 0.5
         assert {(m["type"], m["id"]) for m in msgs} == {("say", 2), ("done", 2), ("done", 1)}
         assert is_halted(conn)
         w.close()
