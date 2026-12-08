@@ -163,9 +163,15 @@ class Server:
             return 0
         ids = [r["id"] for r in rows]
         tries = {r["id"]: r["alerts"] + 1 for r in rows}
+        push = asyncio.ensure_future(notify.push(self.s))
+        self.a.track(push)  # a halt cancels an alert that has not gone out yet
         try:
-            await notify.push(self.s)
+            await push
             audit(self.conn, "core", "message.owner", "alerted", 1, approvals=ids)
+        except asyncio.CancelledError:
+            if asyncio.current_task().cancelling():
+                raise  # core is shutting down
+            return 0  # halted: nothing is marked, so the alert goes out after the owner resumes
         except notify.Unsent as e:
             audit(self.conn, "core", "message.owner", "failed", 1, approvals=ids, error=str(e))
         except notify.Refused as e:

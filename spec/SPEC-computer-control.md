@@ -131,15 +131,21 @@ contains the text of anything that looks private.
   authenticated-channel option is not built.
 - **Built 2026-12-09 (the owner chose ntfy and asked for the simple version): a one-way push for urgent
   approvals.** An action marked `urgent` that needs the owner's okay alerts the phone at max priority with one
-  fixed sentence that holds nothing private, again every 10 minutes for at most 2 hours (12 alerts) while it is
-  unanswered; one alert covers every urgent approval waiting. Approvals that are not urgent never reach the
-  phone; they wait at the laptop. Not alerted while Ahmad is halted. A failed try counts toward the cap, so a dead
-  network cannot fill the audit log. The topic name is a secret in `ahmad.env` (`NTFY_TOPIC`), validated, and never
-  written to an error, a log or the audit log. Code: `ahmad/core/notify.py`, `Server.send_alerts`.
+  fixed sentence that holds nothing private, again every 10 minutes while it is unanswered, at most 12 attempts
+  for each approval. The cap counts attempts, not elapsed time: a failed attempt counts, and time while Ahmad is
+  halted does not, so a resume can alert again after more than two hours. Each approval has its own 10-minute
+  clock, and one alert covers the urgent approvals that are due at that moment, so a new approval can alert less
+  than 10 minutes after the last alert. Approvals that are not urgent never reach the phone; they wait at the
+  laptop. Any unanswered approval expires after 12 hours (`APPROVAL_TTL`), drops out of "what's waiting" and
+  nothing happens. A halt cancels an alert that has not gone out yet, and it is sent after the owner resumes.
+  Counting failed attempts means a dead network cannot fill the audit log. The alert is refused unless the ntfy
+  address is https, because the secret topic name is part of the address. The topic name is a secret in
+  `ahmad.env` (`NTFY_TOPIC`), validated, and never written to an error, a log or the audit log. Code:
+  `ahmad/core/notify.py`, `Server.send_alerts`.
   **Not built:** the second topic, the reply stream, the cursor, the 12-hour gap halt and "stop" from the phone,
   because they exist only to carry replies and this version has none. They stay here as the design if the owner
-  ever wants them. Also not built: the laptop message when the alerts give up (the approval just keeps waiting,
-  and "what's waiting" lists it), and any caller that sets `urgent` (no skill needs it yet).
+  ever wants them. Also not built: the laptop message when the alerts give up (the approval just waits until it
+  expires after 12 hours, and "what's waiting" lists it until then), and any caller that sets `urgent` (no skill needs it yet).
 - The owner has to install the ntfy app and give Ahmad the topic name (never in the repo).
 
 ## Success criteria (when built)

@@ -81,9 +81,11 @@ staging file. A line it can't parse stops the import, and both files stay as the
 starts, so if it is already running, run `svc restart` from the elevated copy.
 
 **Phone alerts (free).** An approval marked urgent alerts your phone, and one that can wait stays on the laptop
-until you ask "what's waiting". Install the ntfy app on your phone, subscribe to a long random topic name (16 or more
-letters and digits, kept secret), and put the same name in `ahmad.env` as `NTFY_TOPIC=`. The alert is the same fixed
-sentence every time, sent again every 10 minutes for up to 2 hours until you answer at the laptop. The phone cannot
+until you ask "what's waiting". Install the ntfy app on your phone, subscribe to a long random topic name (16 to 64
+letters, digits, `-` or `_`, kept secret), and put the same name in `ahmad.env` as `NTFY_TOPIC=`. The alert is the
+same fixed sentence every time. If you haven't answered, it is sent again every 10 minutes, up to 12 attempts for
+each approval; a failed attempt counts, and time while Ahmad is halted does not, so it can alert again after you
+resume. An approval nobody answers expires after 12 hours and drops out of "what's waiting". The phone cannot
 answer: a phone "yes" never approves anything. On Android, the ntfy app has a notification channel for each
 priority, and the max-priority one can be set to override Do Not Disturb (Settings, Channel settings). Nothing creates an urgent approval
 yet; the first action that needs one will set `urgent=True`. `doctor` checks that the topic is set.

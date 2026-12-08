@@ -1,5 +1,6 @@
 """Phone alerts for urgent approvals: who is alerted, how often, and that nothing private or secret leaks."""
 
+import asyncio
 import json
 import sqlite3
 from datetime import timedelta
@@ -122,10 +123,36 @@ async def test_nothing_is_sent_while_halted_or_without_a_topic(box, conn, monkey
     monkeypatch.setattr(notify, "push", fake)
     await queue(a, True)
     a.halt()
+    assert store.is_halted(conn)
     assert await srv.send_alerts() == 0
-    store.set_state(conn, "halted", "")
-    srv.s = settings  # no NTFY_TOPIC
+    store.set_state(conn, "halt", "")  # resumed: only the missing topic can hold it back now
+    assert not store.is_halted(conn)
+    with_topic, srv.s = srv.s, settings  # no NTFY_TOPIC
     assert await srv.send_alerts() == 0 and srv.pushed == []
+    srv.s = with_topic
+    assert await srv.send_alerts() == 1 and len(srv.pushed) == 1  # so the guard above was the topic
+
+
+async def test_a_halt_cancels_an_alert_that_has_not_gone_out(box, conn, monkeypatch):
+    srv, _, a = box
+    started, release = asyncio.Event(), asyncio.Event()
+    sent = []
+
+    async def slow(_settings):
+        started.set()
+        await release.wait()
+        sent.append(1)
+
+    monkeypatch.setattr(notify, "push", slow)
+    n = await queue(a, True)
+    task = asyncio.create_task(srv.send_alerts())
+    await started.wait()
+    a.halt()  # while the request is still on its way
+    assert await asyncio.wait_for(task, 2) == 0 and sent == []  # a missing cancel times out, not hangs
+    assert row(conn, n)["alerts"] == 0 and row(conn, n)["alerted"] is None
+    store.set_state(conn, "halt", "")
+    release.set()
+    assert await srv.send_alerts() == 1 and sent == [1]  # after the resume it goes out
 
 
 async def test_a_failed_try_counts_and_waits_ten_minutes(box, conn, monkeypatch):
@@ -221,6 +248,14 @@ async def test_the_topic_never_appears_in_a_network_error(settings, monkeypatch)
     with pytest.raises(notify.Unsent) as e:
         await notify.push(s)
     assert TOPIC not in str(e.value) and "ConnectError" in str(e.value)
+
+
+async def test_a_plain_http_address_is_refused_before_the_topic_is_sent(settings, monkeypatch):
+    serve(monkeypatch, lambda req: pytest.fail("nothing may be sent over http"))
+    s = settings.model_copy(update={"ntfy_topic": SecretStr(TOPIC), "ahmad_ntfy_url": "http://ntfy.sh"})
+    with pytest.raises(notify.Refused) as e:
+        await notify.push(s)
+    assert TOPIC not in str(e.value)
 
 
 @pytest.mark.parametrize("bad", ["", "  ", "a/b", "x?y=1", "has space", "a" * 65])

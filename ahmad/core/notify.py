@@ -34,6 +34,8 @@ async def push(s: Settings) -> None:
     topic = topic_of(s)
     if not topic:
         raise Refused("no valid topic")
+    if not s.ahmad_ntfy_url.startswith("https://"):  # the topic is part of the address: never in the clear
+        raise Refused("the ntfy address is not https")
     try:
         async with httpx.AsyncClient() as c:
             r = await c.post(
