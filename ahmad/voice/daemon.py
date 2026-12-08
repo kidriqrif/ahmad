@@ -17,7 +17,7 @@ import numpy as np
 
 from ahmad.intents import is_kill
 from ahmad.speakable import sentences
-from ahmad.voice.audio import EARCONS, mic_source
+from ahmad.voice.audio import EARCONS, OUT_RATE, mic_source
 from ahmad.voice.client import CoreClient
 from ahmad.voice.hotkey import TALK_KEY, Hotkey, HotkeyTaken
 from ahmad.voice.speech import Ears, Mouth
@@ -46,6 +46,7 @@ class Voice:
         self.current: asyncio.Task | None = None
         self.switching = asyncio.Lock()  # one conversation at a time, even if the hotkey is mashed
         self.marks: dict[str, float] = {}
+        self.dry: list[float] = []  # seconds the speaker sat silent, waiting for the next sentence
         self.halts = 0  # bumped by "stop everything", so a reminder held back here is dropped, not said
         self.presses: set[asyncio.Task] = set()  # hotkey presses still being acted on
         self.on_heard: Callable[[str], None] = lambda text: None
@@ -65,7 +66,7 @@ class Voice:
         """One exchange. True if Ahmad answered something, so a follow-up window makes sense."""
         await self.earcon(cue, wait=True)
         audio = await self.ears.capture(self.source(), start_timeout, self.end_silence)
-        self.marks = {"captured": time.monotonic()}
+        self.marks, self.dry = {"captured": time.monotonic()}, []
         if audio is None:
             log("turn: heard nothing")
             if verified:
@@ -102,9 +103,14 @@ class Voice:
                 await q.put(None)
 
         producer = asyncio.create_task(produce())  # synthesise the next sentence while this one plays
+        play_end = 0.0  # when the audio handed over so far will have been heard
         try:
             while (samples := await q.get()) is not None:
-                self.marks.setdefault("first_audio", time.monotonic())
+                now = time.monotonic()
+                self.marks.setdefault("first_audio", now)
+                if play_end and now > play_end:
+                    self.dry.append(now - play_end)  # the next sentence was not ready in time
+                play_end = max(now, play_end) + len(samples) / OUT_RATE
                 await self.sink.play(samples)
             await self.sink.done()
             await producer  # surface its errors
@@ -127,6 +133,9 @@ class Voice:
         if "transcribed" in m and "first_audio" in m:  # timings only: transcripts stay out of the journal
             stt, first = m["transcribed"] - m["captured"], m["first_audio"] - m["captured"]
             log(f"turn: stt {stt:.2f}s, first audio {first:.2f}s")
+            if self.dry:
+                n, total, worst = len(self.dry), sum(self.dry), max(self.dry)
+                log(f"turn: speech broke off {n}x, {total:.1f}s in all, longest {worst:.1f}s")
 
     async def interrupt_and(self, coro) -> None:
         """Stop whatever is playing or listening (barge-in), then start coro."""

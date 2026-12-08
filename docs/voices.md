@@ -33,6 +33,8 @@ Set the voice in `%LOCALAPPDATA%\Ahmad\voice.env`, then restart the frontend fro
 # in voice.env:  AHMAD_VOICE=hm_omega+am_michael
 powershell -NoProfile -ExecutionPolicy RemoteSigned -File ops\install-voice.ps1 -Start
 ```
+If the voice sounds slow, set `AHMAD_SPEED` in `voice.env` (1 is normal, 1.15 is a little quicker, up to 2) and run
+the same command.
 To make a sample of another voice or blend without using the speaker:
 ```powershell
 & "$env:LOCALAPPDATA\Ahmad\venv\Scripts\ahmad-voice.exe" say "Hello there" -o "$env:TEMP\hello.wav" --voice bm_george

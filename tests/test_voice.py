@@ -96,6 +96,18 @@ async def test_turn_then_unverified_follow_up():
     assert v.ears.hints == [True, False]  # the names hint makes Whisper hear words in a TV's babble
 
 
+async def test_a_late_sentence_is_counted_as_a_break_in_the_speech():
+    class SlowCore(FakeCore):
+        async def ask(self, text, verified=True):
+            yield "First."
+            await asyncio.sleep(0.2)
+            yield "Second."
+
+    v = voice(core=SlowCore())
+    await v.reply("hello", True)
+    assert len(v.dry) == 1 and 0.15 < v.dry[0] < 1.0
+
+
 async def test_nothing_heard_plays_the_nothing_cue():
     v = voice(ears=FakeEars())
     v.ears.heard = []
@@ -257,6 +269,15 @@ def test_voice_blend():
     want = (k.get_voice_style("hm_omega") * 3 + k.get_voice_style("am_onyx")) / 4
     assert np.allclose(m.voice, want) and m.lang == "en-us"
     assert Mouth(VOICE_DIR, "bm_george").lang == "en-gb"
+
+
+@pytest.mark.skipif(not (VOICE_DIR / "voices-v1.0.bin").exists(), reason="Kokoro files not downloaded")
+def test_speed_makes_the_same_sentence_shorter():
+    from ahmad.voice.speech import Mouth
+
+    line = "It is seven thirty in the evening."
+    normal, fast = Mouth(VOICE_DIR).speak(line), Mouth(VOICE_DIR, speed=1.3).speak(line)
+    assert len(fast) < len(normal) * 0.9
 
 
 async def test_pressing_the_hotkey_starts_a_turn():

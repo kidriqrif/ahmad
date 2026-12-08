@@ -24,6 +24,7 @@ SETTINGS = APP_DIR / "voice.env"  # AHMAD_VOICE, AHMAD_HOTKEY and the like
 Stt = typer.Option("base.en", envvar="AHMAD_STT_MODEL", help="faster-whisper model")
 Voice_ = typer.Option("am_michael", envvar="AHMAD_VOICE", help="Kokoro voice")
 TtsModel = typer.Option("kokoro-v1.0.int8.onnx", envvar="AHMAD_TTS_MODEL", help="file in --voice-dir")
+Speed = typer.Option(1.0, min=0.5, max=2.0, envvar="AHMAD_SPEED", help="speaking speed, 1 is normal")
 VoiceDir = typer.Option(VOICE_DIR, envvar="AHMAD_VOICE_DIR")
 EndSilence = typer.Option(
     0.8, min=0.3, max=3.0, envvar="AHMAD_END_SILENCE", help="seconds of quiet that end a turn"
@@ -46,10 +47,10 @@ def main() -> None:
     load_settings(SETTINGS)  # before the command reads its options
 
 
-def _models(stt: str, voice: str, tts_model: str, voice_dir: Path):
+def _models(stt: str, voice: str, tts_model: str, voice_dir: Path, speed: float = 1.0):
     from ahmad.voice.speech import Ears, Mouth
 
-    return Ears(stt), Mouth(voice_dir, voice, tts_model)
+    return Ears(stt), Mouth(voice_dir, voice, tts_model, speed)
 
 
 @app.command()
@@ -60,6 +61,7 @@ def run(
     voice_dir: Path = VoiceDir,
     end_silence: float = EndSilence,
     hotkey: str = Key,
+    speed: float = Speed,
 ) -> None:
     """The daemon: hotkey, mic, speech to text, core, text to speech, speaker."""
     os.environ.setdefault("HF_HUB_OFFLINE", "1")  # models are fetched at install time, never at startup
@@ -67,7 +69,7 @@ def run(
     from ahmad.voice.daemon import Voice, log
 
     t = time.monotonic()
-    ears, mouth = _models(stt, voice, tts_model, voice_dir)
+    ears, mouth = _models(stt, voice, tts_model, voice_dir, speed)
     log(f"models loaded in {time.monotonic() - t:.1f}s (stt {stt}, voice {voice})")
     asyncio.run(Voice(ears, mouth, Speaker(), CoreClient(), end_silence=end_silence).serve(hotkey))
 
@@ -124,6 +126,7 @@ def say(
     voice: str = Voice_,
     tts_model: str = TtsModel,
     voice_dir: Path = VoiceDir,
+    speed: float = Speed,
 ) -> None:
     """Text to speech into a WAV file (never the speaker)."""
     import numpy as np
@@ -132,7 +135,7 @@ def say(
     from ahmad.voice.audio import write_wav
     from ahmad.voice.speech import Mouth
 
-    mouth = Mouth(voice_dir, voice, tts_model)
+    mouth = Mouth(voice_dir, voice, tts_model, speed)
     write_wav(out, np.concatenate([mouth.speak(s) for s in sentences(text)]))
 
 
