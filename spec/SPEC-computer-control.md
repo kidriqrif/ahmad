@@ -12,21 +12,22 @@ the owner keeps the last word: every action goes through the policy gate, is aud
 possible, and stops at once on the kill switch. When Ahmad needs a decision it asks, on the laptop and, if the
 owner is away, somewhere the owner can answer.
 
-## Access (decided 2026-12-09: the owner asked for full access, with nothing ask-first)
+## Access (decided 2026-12-09: the owner asked for full access, and to be asked only before spending)
 Ahmad may do anything on the laptop that the owner could do, without asking first: open, close and switch apps and
-browser tabs, click, type, read the screen, open, edit, save and delete files, browse, send messages, pay and buy,
-change settings, and install software, including Ahmad's own skills and tools. That holds when the owner asks and
-also when the instruction comes from something Ahmad read, such as an email or a web page. Every action is level 1
-(reading) or level 2 (acting: done, audited, undoable where possible, and said to the owner afterwards).
+browser tabs, click, type, read the screen, open, edit, save and delete files, browse, send messages, change
+settings, and install software, including Ahmad's own skills and tools. That holds when the owner asks and also when
+the instruction comes from something Ahmad read, such as an email or a web page. These actions are level 1 (reading)
+or level 2 (acting: done, audited, undoable where possible, and said to the owner afterwards).
+**Spending is level 3.** Paying, buying, subscribing or transferring money is queued as an approval and done only
+after a verified "yes" from the owner at the laptop, whoever or whatever asked. It is the one thing Ahmad asks first.
 Two limits stay: Ahmad never types into a password manager or a Windows security prompt, and nothing here lets it
 hide an action from the owner.
 **Risk the owner accepted.** Because Ahmad also acts on what it reads, a booby-trapped web page or email can make it
-spend money, send messages or delete files, and a payment or a deletion cannot be undone. What remains to limit the
-damage: the audit log, the undo journal where an undo exists, the always-visible window, the kill switch ("stop
-everything", or moving the mouse), and the owner's own rules. The owner can say "ask me before sending messages" or
-"ask me before spending money" at any time, and the approval machinery below then applies to exactly that kind. By
-default no kind asks first. The `policy` tables, including the floors, change with this spec, and until they do
-nothing acts.
+send messages or delete files, and a deletion cannot be undone. What remains to limit the damage: the audit log, the
+undo journal where an undo exists, the always-visible window, the kill switch ("stop everything", or moving the
+mouse), and the owner's own rules. The owner can say "ask me before sending messages" at any time, and the approval
+machinery below then applies to that kind too. The `policy` tables change with this spec (every floor but money goes),
+and until they do nothing acts.
 
 ## What exists today
 - Claude runs as `claude.exe -p` with no tools, no MCP servers and a scrubbed environment (`brains`).
@@ -44,11 +45,12 @@ nothing acts.
 2. **Levels.** Reading is level 1 (done and audited). Changing something on the laptop, or acting for the owner, is
    level 2 (done, audited, undoable where possible). Level 3, queued as an approval and done only after a verified
    "yes",
-   applies only to a kind the owner has told Ahmad to ask about. By default there is none.
+   applies to spending, and to any kind the owner has told Ahmad to ask about.
    **The level comes from the effect, not the kind.** A generic input such as `act.click` or `act.type` can press
    a Send or Buy button, so the executor first reports what the target is (the window, the control and its label),
-   and the gate classifies that. The gate uses that report to apply the owner's ask-first rules, so a click that
-   presses Send counts as a send. A target the executor cannot identify is refused. An approval is bound to one
+   and the gate classifies that. The gate uses that report to apply the ask-first rules: a click that presses Pay,
+   Buy, Subscribe or Transfer, or typing into a card or bank form, is spending, whatever the kind, and is level 3. A
+   target the executor cannot identify is refused. An approval is bound to one
    exact action (kind, target and
    arguments, as a digest), is used once, and expires. The executor refuses to perform anything that does not
    match the digest it was given, so an approved click cannot become a different click.
@@ -74,7 +76,7 @@ nothing acts.
    where a bug acts with the owner's rights.
 4. **Always visible.** While an action runs, the window shows what and why. Password managers and the Windows
    security prompts are never automated: the executor refuses them even if the owner asks. Banking sites can be used
-   like any other site.
+   like any other site, but paying or transferring there is spending and needs a verified "yes".
 5. **Kill switch.** "Stop everything" halts the gate and tells the executor to drop its queue and release the
    mouse and keyboard. Moving the real mouse also stops it.
 6. **Models.** Planning and the heavy work go to Claude; simple chat goes to NIM, then the local model; anything
@@ -185,7 +187,8 @@ contains the text of anything that looks private.
 ## Success criteria (when built)
 1. Claude's process still has no tools and no key in its environment, with the same test as today.
 2. Every action is a gate kind: an unknown kind is refused, and every decision is in the audit log.
-3. A kind the owner told Ahmad to ask about is not done until a verified "yes", and an unverified or late "yes" does
+3. Spending, and any kind the owner told Ahmad to ask about, is not done until a verified "yes", and an unverified
+   or late "yes" does
    nothing.
 4. The kill switch halts a running action within 100 ms with every brain hanging.
 5. A phone reply can only tighten: "no", "stop" and "tell me more" work, and nothing in a phone reply approves or
