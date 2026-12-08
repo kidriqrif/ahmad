@@ -1,7 +1,8 @@
 # Spec: computer control and reaching the owner — DRAFT, V0
 
 Status: **draft for the owner to read and change. Nothing here is built, and nothing gives Claude any tool until
-the owner approves this file.** Written 2026-12-07 after the owner described the goal: an always-on assistant on
+the owner approves this file.** Written 2026-12-07, revised 2026-12-09 (full access, see Access), after the owner
+   described the goal: an always-on assistant on
 the laptop that can reach the owner when it needs a decision, and can do what a person at the computer can do.
 Module map: `spec/phase1-capability-map.md`. Depends on `policy`, `intents` and `window`.
 
@@ -10,6 +11,22 @@ Let Ahmad act on the laptop the way a person would (open and read files, use a b
 the owner keeps the last word: every action goes through the policy gate, is audited, can be undone where that is
 possible, and stops at once on the kill switch. When Ahmad needs a decision it asks, on the laptop and, if the
 owner is away, somewhere the owner can answer.
+
+## Access (decided 2026-12-09: the owner asked for full access)
+Ahmad may use the laptop the way the owner does, for anything the owner asks: open, close and switch apps and
+browser tabs, click, type, read the screen, open, edit and save files, browse, and send messages. Those are level 1
+(reading) or level 2 (changing or acting: done, audited, undoable where possible, and said to the owner afterwards).
+Ahmad asks first, as level 3, only in these cases:
+- **The instruction came from something Ahmad read** (an email, a web page, a file), not from the owner. Anything
+  that sends, changes or deletes stays level 3 then, whatever the kind, because someone else may have written that
+  text. This is the one rule that protects the owner from a booby-trapped page.
+- **Money:** paying, buying or transferring.
+- **Deleting for good.** A delete that goes to the Recycle Bin or can be undone is level 2.
+- **Ahmad's own skills and tools:** installing or changing them is level 3, because that is Ahmad changing itself.
+Ahmad never types into a password manager or a Windows security prompt, even if the owner asks.
+The other kinds that were floored at level 3 (new contacts, system settings, sharing personal data, posting
+publicly, calls and texts) become level 2 when the owner asked. The `policy` tables change with this spec, and
+until they do nothing acts. "Stop everything" and the audit log stay exactly as described below.
 
 ## What exists today
 - Claude runs as `claude.exe -p` with no tools, no MCP servers and a scrubbed environment (`brains`).
@@ -24,17 +41,20 @@ owner is away, somewhere the owner can answer.
    it asks for a kind (for example `act.open_file`, `act.browser.read`, `act.type`, `act.click`, `act.shell`)
    with arguments. Core passes that to the gate; only the gate runs the handler. Claude never sees a
    credential and never runs a command itself.
-2. **Levels.** Reading is level 1 (done and audited). Changing something on the laptop is level 2 (done, audited,
-   undoable where possible). Anything that spends money, sends a message to another person, deletes data, installs
-   software, changes a setting or touches credentials is level 3: queued as an approval and done only after a
-   verified "yes". Floors stay: the owner cannot lower a floored kind with "just do it".
+2. **Levels.** Reading is level 1 (done and audited). Changing something on the laptop, or acting for the owner, is
+   level 2 (done, audited, undoable where possible). Level 3 is only what the Access section lists: queued as an
+   approval and done only after a verified "yes". Three floors stay that "just do it" cannot lower: money, deleting
+   for good and Ahmad's own skills.
    **The level comes from the effect, not the kind.** A generic input such as `act.click` or `act.type` can press
    a Send or Buy button, so the executor first reports what the target is (the window, the control and its label),
-   and the gate classifies that. A target that sends, buys, deletes, installs, changes a setting or cannot be
-   identified is level 3, whatever the kind. An approval is bound to one exact action (kind, target and
+   and the gate classifies that. A target that spends money, deletes for good or cannot be identified is level 3,
+   whatever the kind. One that sends or changes something is level 3 only when the instruction came from something
+   Ahmad read. An approval is bound to one exact action (kind, target and
    arguments, as a digest), is used once, and expires. The executor refuses to perform anything that does not
    match the digest it was given, so an approved click cannot become a different click.
-   The digest is not enough for an action whose result depends on what is on the screen, such as Send. The
+   A Send the owner asked for is level 2: it needs no approval, but Ahmad reads the sent message back and tells the
+   owner what went out. The rest of this paragraph is for a level 3 Send. The digest is not enough for an action
+   whose result depends on what is on the screen, such as Send. The
    approval shows the owner the recipient, the exact message text and every attachment (its file name and a hash
    of its contents), and the digest covers all three. The executor reads them again immediately before the send
    and refuses if any has changed or cannot be read, including an attachment it cannot open and hash.
@@ -51,9 +71,9 @@ owner is away, somewhere the owner can answer.
    `ahmad-hands` program runs there as the owner, takes requests from core over a second named pipe, and refuses
    anything core's gate has not signed off. Its design needs its own spec before any code: it is the one place
    where a bug acts with the owner's rights.
-4. **Always visible.** While an action runs, the window shows what and why. A fixed list of things is never
-   automated (banking sites, password managers, the Windows security prompts), so the executor refuses them
-   even if approved.
+4. **Always visible.** While an action runs, the window shows what and why. Password managers and the Windows
+   security prompts are never automated: the executor refuses them even if the owner asks. Banking sites can be read
+   and navigated; paying or transferring is level 3.
 5. **Kill switch.** "Stop everything" halts the gate and tells the executor to drop its queue and release the
    mouse and keyboard. Moving the real mouse also stops it.
 6. **Models.** Planning and the heavy work go to Claude; simple chat goes to NIM, then the local model; anything
@@ -121,8 +141,10 @@ contains the text of anything that looks private.
   and the cursor still points before the unhandled message. The time of the last message is not used, so a quiet
   topic is not a gap. If more than 12 hours pass without such a read (time when Ahmad itself was switched off
   counts), a "stop" may have expired unread, so core halts as if it had heard "stop" and says so on the laptop
-  screen. Only the owner at the laptop can resume it, and it then asks again any question still open. If the stream cannot be kept up, it falls back to polling at a rate chosen against the free
-  limits, with the same cursor, and the owner is told the delay. Replies stay tighten-only (see the rule above), so the owner still answers
+  screen. Only the owner at the laptop can resume it, and it then asks again any question still open. If the stream
+  cannot be kept up, it falls back to polling at a rate chosen against the free
+  limits, with the same cursor, and the owner is told the delay. Replies stay tighten-only (see the rule above), so
+  the owner still answers
   any approval at the laptop. Anyone who learns the topic name could send "stop", which only halts Ahmad; the
   names are secrets kept in `ahmad.env`, never in the repo.
 - **A real call (SMS or voice) is dropped unless a free way exists**, because such services usually cost money
@@ -141,14 +163,16 @@ contains the text of anything that looks private.
   but only if the approval is still open then: one that was answered or expired during the halt is not alerted.
   A refused alert (the phone service answers 4xx other than 429, such as 403, or the address is not https) is
   not retried for that approval, and fixing the setting later does not bring it back; only later urgent
-  approvals alert. Counting failed attempts means a dead network cannot fill the audit log. The alert is refused unless the ntfy
+  approvals alert. Counting failed attempts means a dead network cannot fill the audit log. The alert is refused
+  unless the ntfy
   address is https, because the secret topic name is part of the address. The topic name is a secret in
   `ahmad.env` (`NTFY_TOPIC`), validated, and never written to an error, a log or the audit log. Code:
   `ahmad/core/notify.py`, `Server.send_alerts`.
   **Not built:** the second topic, the reply stream, the cursor, the 12-hour gap halt and "stop" from the phone,
   because they exist only to carry replies and this version has none. They stay here as the design if the owner
   ever wants them. Also not built: the laptop message when the alerts give up (the approval just waits until it
-  expires after 12 hours, and "what's waiting" lists it until then), and any caller that sets `urgent` (no skill needs it yet).
+  expires after 12 hours, and "what's waiting" lists it until then), and any caller that sets `urgent` (no skill
+  needs it yet).
 - **Decided 2026-12-09 (the owner chose "Ahmad decides"): when an approval is urgent.** Ahmad's code sets `urgent`,
   never a model, and only when both are true: the request came from the owner (`provenance` is `owner`, never
   something Ahmad read, so an email cannot make the phone buzz), and the task has a deadline that would pass
@@ -167,15 +191,17 @@ contains the text of anything that looks private.
    With that option, a reply approves only the one open question: a wrong, reused, late or other-question code
    changes nothing. "Stop" is the exception: it halts Ahmad and any running action even with no code and no open
    question, and resuming needs the owner at the laptop.
-6. A Send whose recipient, text or attachments changed after approval, or that the executor cannot read, is
+6. An instruction that came from something Ahmad read never sends, changes or deletes anything without a verified
+   "yes".
+7. A Send whose recipient, text or attachments changed after approval, or that the executor cannot read, is
    refused. So is a Send by key press that skips the check, and any Send in an app that could change the message
    between the last read and the send.
 
 ## Boundaries
 - Always: the gate runs every action; audit before and after; the executor refuses what the gate has not signed.
-- Ask first: any new dependency, any new kind that acts on another person or on money, the executor's design.
-- Never: give Claude a shell, a browser or a key directly; automate banking, password managers or Windows security
-  prompts; send a private-looking request to a remote brain or an outside service.
+- Ask first: any new dependency, any new kind that moves money, the executor's design.
+- Never: give Claude a shell, a browser or a key directly; type into password managers or Windows security prompts;
+   move money without a verified yes; send a private-looking request to a remote brain or an outside service.
 
 ## Out of scope for this draft
 - The wake word and the speaker check, which would let spoken turns count as verified away from the keyboard.
