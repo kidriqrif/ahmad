@@ -54,6 +54,11 @@ MIGRATIONS = [
       undone TEXT
     );
     """,
+    """
+    ALTER TABLE approvals ADD COLUMN urgent INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE approvals ADD COLUMN alerts INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE approvals ADD COLUMN alerted TEXT;
+    """,
 ]
 VERSION = len(MIGRATIONS)
 ACTORS = {"owner", "core", "claude", "nim", "local", "ahmadctl"}

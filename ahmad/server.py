@@ -21,12 +21,14 @@ from datetime import UTC, datetime, timedelta
 
 from ahmad import intents
 from ahmad.assistant import Assistant
-from ahmad.core import pipes, win32
+from ahmad.core import notify, pipes, win32
 from ahmad.core.config import Settings
 from ahmad.core.store import audit, is_halted, now, open_store
 
 MAX_LINE = 64 * 1024
 LATE = timedelta(minutes=2)
+ALERT_EVERY = timedelta(minutes=10)  # an unanswered urgent approval is alerted again
+ALERT_MAX = 12  # two hours of that, then it stops; the approval still waits at the laptop
 
 
 class Server:
@@ -146,6 +148,42 @@ class Server:
                 sent += 1
         return sent
 
+    async def send_alerts(self) -> int:
+        """Alert the owner's phone about urgent approvals nobody has answered: one alert covers all of them,
+        again every ALERT_EVERY, at most ALERT_MAX times each. Held while halted. A failed try counts, so a
+        dead network cannot fill the audit log. Approvals that are not urgent never reach the phone."""
+        if not notify.topic_of(self.s) or is_halted(self.conn):
+            return 0
+        rows = self.conn.execute(
+            "SELECT id, alerts FROM approvals WHERE urgent=1 AND decided IS NULL AND expires > ?"
+            " AND alerts < ? AND (alerted IS NULL OR alerted <= ?) ORDER BY id",
+            (now(), ALERT_MAX, now(-ALERT_EVERY)),
+        ).fetchall()
+        if not rows:
+            return 0
+        ids = [r["id"] for r in rows]
+        tries = {r["id"]: r["alerts"] + 1 for r in rows}
+        try:
+            await notify.push(self.s)
+            audit(self.conn, "core", "message.owner", "alerted", 1, approvals=ids)
+        except notify.Unsent as e:
+            audit(self.conn, "core", "message.owner", "failed", 1, approvals=ids, error=str(e))
+        except notify.Refused as e:
+            audit(self.conn, "core", "message.owner", "refused", 1, approvals=ids, error=str(e))
+            tries = dict.fromkeys(ids, ALERT_MAX)  # it will not work later either
+        for i, n in tries.items():
+            self.conn.execute("UPDATE approvals SET alerts=?, alerted=? WHERE id=?", (n, now(), i))
+        return len(ids)
+
+    async def alert_loop(self) -> None:
+        while True:  # its own loop, so a slow or failing phone service can never hold up reminders
+            await asyncio.sleep(30)
+            try:
+                await self.send_alerts()
+            except Exception as e:
+                audit(self.conn, "core", "core.error", "failed", error=repr(e)[:300])
+                await asyncio.sleep(60)
+
     async def reminder_loop(self) -> None:
         while True:
             await asyncio.sleep(1)
@@ -162,4 +200,4 @@ async def serve(s: Settings) -> None:
     srv = await server.start()
     audit(conn, "core", "core.start", "started")
     async with srv:
-        await asyncio.gather(srv.serve_forever(), server.reminder_loop())
+        await asyncio.gather(srv.serve_forever(), server.reminder_loop(), server.alert_loop())

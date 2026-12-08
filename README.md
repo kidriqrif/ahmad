@@ -80,6 +80,14 @@ refused). Then run the `import-env` step the same way. It merges them into `ahma
 staging file. A line it can't parse stops the import, and both files stay as they were. Core reads the keys when it
 starts, so if it is already running, run `svc restart` from the elevated copy.
 
+**Phone alerts (free).** An approval marked urgent alerts your phone, and one that can wait stays on the laptop
+until you ask "what's waiting". Install the ntfy app on your phone, subscribe to a long random topic name (16 or more
+letters and digits, kept secret), and put the same name in `ahmad.env` as `NTFY_TOPIC=`. The alert is the same fixed
+sentence every time, sent again every 10 minutes for up to 2 hours until you answer at the laptop. The phone cannot
+answer: a phone "yes" never approves anything. On Android, the ntfy app has a notification channel for each
+priority, and the max-priority one can be set to override Do Not Disturb (Settings, Channel settings). Nothing creates an urgent approval
+yet; the first action that needs one will set `urgent=True`. `doctor` checks that the topic is set.
+
 The pipe name has a default, and you should leave it. If you ever change it, set `AHMAD_PIPE` twice: in `ahmad`'s
 `ahmad.env` for core, and in your own user environment (`setx AHMAD_PIPE <name>`, then sign in again) for the voice
 daemon and the chat window. They run as you and cannot read `ahmad`'s file. Core and the frontends must agree.

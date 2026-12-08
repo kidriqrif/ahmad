@@ -12,7 +12,7 @@ from urllib.parse import urlparse
 import httpx
 
 from ahmad import brains
-from ahmad.core import win32
+from ahmad.core import notify, win32
 from ahmad.core.config import Settings
 from ahmad.core.importenv import env_path
 
@@ -158,6 +158,24 @@ def _nim() -> Check:
     return Check("nim", ok, detail, "" if ok else "check the key, or set AHMAD_NIM_MODEL to a listed model")
 
 
+def _ntfy() -> Check:
+    # no request is sent: a check must not ring the owner's phone
+    s = Settings()
+    topic = notify.topic_of(s)
+    if not topic:
+        return Check(
+            "ntfy",
+            False,
+            "NTFY_TOPIC not set, or not 1-64 letters, digits, - or _: no phone alerts",
+            f"add a long random name, then: {SETUP} import-env",
+        )
+    if len(topic) < 16:
+        return Check("ntfy", False, "NTFY_TOPIC is short enough to guess", "use a longer random name")
+    if not s.ahmad_ntfy_url.startswith("https://"):
+        return Check("ntfy", False, "AHMAD_NTFY_URL is not https, so the topic name travels in the clear", "")
+    return Check("ntfy", True, "topic set, urgent approvals alert your phone")
+
+
 def _model_pulled(name: str, model: str) -> Check:
     try:
         tags = httpx.get(Settings().ahmad_ollama_url + "/api/tags", timeout=3).json()
@@ -187,6 +205,7 @@ CHECKS: list[Callable[[], Check]] = [
     _rules,
     _claude,
     _nim,
+    _ntfy,
     _ollama,
     _local_model,
     _label_model,

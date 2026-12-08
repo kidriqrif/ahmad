@@ -129,8 +129,18 @@ contains the text of anything that looks private.
   and need a public address for the replies. Ahmad asks the owner before anything that could cost money.
 - **A phone "yes" never approves a level 3 action.** Phone replies stay tighten-only, as proposed above, so the
   authenticated-channel option is not built.
-- Nothing is built. The owner has to install the phone app and give Ahmad its keys (never in the repo) before any
-  code can be tested.
+- **Built 2026-12-09 (the owner chose ntfy and asked for the simple version): a one-way push for urgent
+  approvals.** An action marked `urgent` that needs the owner's okay alerts the phone at max priority with one
+  fixed sentence that holds nothing private, again every 10 minutes for at most 2 hours (12 alerts) while it is
+  unanswered; one alert covers every urgent approval waiting. Approvals that are not urgent never reach the
+  phone; they wait at the laptop. Not alerted while Ahmad is halted. A failed try counts toward the cap, so a dead
+  network cannot fill the audit log. The topic name is a secret in `ahmad.env` (`NTFY_TOPIC`), validated, and never
+  written to an error, a log or the audit log. Code: `ahmad/core/notify.py`, `Server.send_alerts`.
+  **Not built:** the second topic, the reply stream, the cursor, the 12-hour gap halt and "stop" from the phone,
+  because they exist only to carry replies and this version has none. They stay here as the design if the owner
+  ever wants them. Also not built: the laptop message when the alerts give up (the approval just keeps waiting,
+  and "what's waiting" lists it), and any caller that sets `urgent` (no skill needs it yet).
+- The owner has to install the ntfy app and give Ahmad the topic name (never in the repo).
 
 ## Success criteria (when built)
 1. Claude's process still has no tools and no key in its environment, with the same test as today.

@@ -1,0 +1,245 @@
+"""Phone alerts for urgent approvals: who is alerted, how often, and that nothing private or secret leaks."""
+
+import json
+import sqlite3
+from datetime import timedelta
+
+import httpx
+import pytest
+from pydantic import SecretStr
+
+from ahmad.assistant import Assistant
+from ahmad.core import doctor, notify, store, win32
+from ahmad.core.store import open_store
+from ahmad.policy import Action, _load
+from ahmad.server import ALERT_MAX, Server
+
+TOPIC = "alerts-topic-0123456789abcdef"
+
+
+@pytest.fixture
+def box(settings, conn, brains):
+    """A server with a topic configured, whose pushes are recorded instead of sent."""
+    s = settings.model_copy(update={"ntfy_topic": SecretStr(TOPIC)})
+    a = Assistant(s, conn, brains)
+
+    async def handler(act):
+        return "sent"
+
+    a.gate.register("message.contact", handler)
+    srv = Server(s, conn, a, owner_sid=win32.current_sid())
+    srv.pushed = []
+    srv.outcome = None  # None: it works; or an exception to raise
+
+    async def fake_push(_settings):
+        if srv.outcome:
+            raise srv.outcome
+        srv.pushed.append(1)
+
+    return srv, fake_push, a
+
+
+async def queue(a, urgent, target="Sam"):
+    out = await a.gate.run(
+        Action("message.contact", target=target, summary=f"message {target}", urgent=urgent)
+    )
+    return out.approval
+
+
+def row(conn, n):
+    return conn.execute("SELECT * FROM approvals WHERE id=?", (n,)).fetchone()
+
+
+def age_alert(conn, n, minutes):
+    conn.execute("UPDATE approvals SET alerted=? WHERE id=?", (store.now(-timedelta(minutes=minutes)), n))
+
+
+# --- who is alerted and when ---------------------------------------------------------------------------
+
+
+async def test_an_urgent_approval_alerts_the_phone_once_until_ten_minutes_pass(box, conn, monkeypatch):
+    srv, fake, a = box
+    monkeypatch.setattr(notify, "push", fake)
+    n = await queue(a, urgent=True)
+    assert row(conn, n)["urgent"] == 1
+    assert await srv.send_alerts() == 1
+    assert await srv.send_alerts() == 0  # too soon
+    assert len(srv.pushed) == 1 and row(conn, n)["alerts"] == 1
+    age_alert(conn, n, 11)
+    assert await srv.send_alerts() == 1  # still unanswered: again
+    assert len(srv.pushed) == 2
+    assert (
+        conn.execute(
+            "SELECT count(*) FROM audit WHERE kind='message.owner' AND decision='alerted'"
+        ).fetchone()[0]
+        == 2
+    )
+
+
+async def test_an_approval_that_can_wait_never_reaches_the_phone(box, conn, monkeypatch):
+    srv, fake, a = box
+    monkeypatch.setattr(notify, "push", fake)
+    n = await queue(a, urgent=False)
+    assert row(conn, n)["urgent"] == 0
+    assert await srv.send_alerts() == 0 and srv.pushed == []
+
+
+async def test_one_alert_covers_every_waiting_urgent_approval(box, conn, monkeypatch):
+    srv, fake, a = box
+    monkeypatch.setattr(notify, "push", fake)
+    await queue(a, True, "A")
+    await queue(a, True, "B")
+    assert await srv.send_alerts() == 2
+    assert len(srv.pushed) == 1
+
+
+async def test_an_answered_approval_stops_the_alerts(box, conn, monkeypatch):
+    srv, fake, a = box
+    monkeypatch.setattr(notify, "push", fake)
+    n = await queue(a, True)
+    await srv.send_alerts()
+    a.gate.reject(n)
+    age_alert(conn, n, 11)
+    assert await srv.send_alerts() == 0 and len(srv.pushed) == 1
+
+
+async def test_it_gives_up_after_the_cap(box, conn, monkeypatch):
+    srv, fake, a = box
+    monkeypatch.setattr(notify, "push", fake)
+    n = await queue(a, True)
+    conn.execute(
+        "UPDATE approvals SET alerts=?, alerted=? WHERE id=?",
+        (ALERT_MAX - 1, store.now(-timedelta(minutes=11)), n),
+    )
+    assert await srv.send_alerts() == 1  # the last one
+    age_alert(conn, n, 11)
+    assert await srv.send_alerts() == 0 and len(srv.pushed) == 1
+    assert row(conn, n)["decided"] is None  # the approval itself still waits at the laptop
+
+
+async def test_nothing_is_sent_while_halted_or_without_a_topic(box, conn, monkeypatch, settings):
+    srv, fake, a = box
+    monkeypatch.setattr(notify, "push", fake)
+    await queue(a, True)
+    a.halt()
+    assert await srv.send_alerts() == 0
+    store.set_state(conn, "halted", "")
+    srv.s = settings  # no NTFY_TOPIC
+    assert await srv.send_alerts() == 0 and srv.pushed == []
+
+
+async def test_a_failed_try_counts_and_waits_ten_minutes(box, conn, monkeypatch):
+    srv, fake, a = box
+    monkeypatch.setattr(notify, "push", fake)
+    srv.outcome = notify.Unsent("ConnectError")
+    n = await queue(a, True)
+    assert await srv.send_alerts() == 1
+    assert await srv.send_alerts() == 0  # not every 30 seconds while the network is down
+    assert row(conn, n)["alerts"] == 1
+    assert conn.execute(
+        "SELECT detail FROM audit WHERE decision='failed' AND kind='message.owner'"
+    ).fetchone()
+    srv.outcome = None
+    age_alert(conn, n, 11)
+    assert await srv.send_alerts() == 1 and len(srv.pushed) == 1
+
+
+async def test_a_refusal_is_not_retried(box, conn, monkeypatch):
+    srv, fake, a = box
+    monkeypatch.setattr(notify, "push", fake)
+    srv.outcome = notify.Refused("HTTP 403")
+    n = await queue(a, True)
+    assert await srv.send_alerts() == 1
+    age_alert(conn, n, 11)
+    assert await srv.send_alerts() == 0
+    assert row(conn, n)["alerts"] == ALERT_MAX
+
+
+def test_an_old_stored_action_without_the_urgent_flag_still_loads():
+    assert _load('{"kind": "message.contact", "target": "Sam"}').urgent is False
+
+
+def test_a_version_2_database_migrates_with_its_approvals(tmp_path):
+    path = tmp_path / "v2.db"
+    c = sqlite3.connect(path)
+    for m in store.MIGRATIONS[:2]:
+        for stmt in store._split(m):
+            c.execute(stmt)
+    c.execute("PRAGMA user_version=2")
+    c.execute(
+        "INSERT INTO approvals(kind, action, reason, created, expires) VALUES ('k', '{}', 'r', 'n', 'x')"
+    )
+    c.commit()
+    c.close()
+    c = open_store(path)
+    assert c.execute("PRAGMA user_version").fetchone()[0] == store.VERSION == 3
+    r = c.execute("SELECT urgent, alerts, alerted FROM approvals").fetchone()
+    assert tuple(r) == (0, 0, None)
+
+
+# --- the request itself --------------------------------------------------------------------------------
+
+
+def serve(monkeypatch, handler):
+    real = httpx.AsyncClient
+    monkeypatch.setattr(notify.httpx, "AsyncClient", lambda: real(transport=httpx.MockTransport(handler)))
+
+
+async def test_the_alert_is_one_max_priority_post_with_fixed_text(settings, monkeypatch):
+    seen = []
+
+    def handler(req):
+        seen.append(req)
+        return httpx.Response(200, json={})
+
+    serve(monkeypatch, handler)
+    s = settings.model_copy(update={"ntfy_topic": SecretStr(TOPIC)})
+    await notify.push(s)
+    (req,) = seen
+    assert req.method == "POST" and str(req.url) == f"https://ntfy.sh/{TOPIC}"
+    assert req.headers["priority"] == "urgent" and req.headers["title"] == "Ahmad"
+    assert req.content.decode() == notify.TEXT
+
+
+@pytest.mark.parametrize(
+    ("status", "exc"), [(429, notify.Unsent), (503, notify.Unsent), (403, notify.Refused)]
+)
+async def test_status_codes_decide_whether_to_retry(settings, monkeypatch, status, exc):
+    serve(monkeypatch, lambda req: httpx.Response(status))
+    s = settings.model_copy(update={"ntfy_topic": SecretStr(TOPIC)})
+    with pytest.raises(exc) as e:
+        await notify.push(s)
+    assert TOPIC not in str(e.value)
+
+
+async def test_the_topic_never_appears_in_a_network_error(settings, monkeypatch):
+    def handler(req):
+        raise httpx.ConnectError(f"failed to reach {req.url}")
+
+    serve(monkeypatch, handler)
+    s = settings.model_copy(update={"ntfy_topic": SecretStr(TOPIC)})
+    with pytest.raises(notify.Unsent) as e:
+        await notify.push(s)
+    assert TOPIC not in str(e.value) and "ConnectError" in str(e.value)
+
+
+@pytest.mark.parametrize("bad", ["", "  ", "a/b", "x?y=1", "has space", "a" * 65])
+def test_a_topic_that_could_change_the_url_is_not_used(settings, bad):
+    assert notify.topic_of(settings.model_copy(update={"ntfy_topic": SecretStr(bad)})) == ""
+
+
+# --- doctor --------------------------------------------------------------------------------------------
+
+
+def test_doctor_checks_the_topic_without_sending_anything(monkeypatch):
+    monkeypatch.setattr(notify.httpx, "AsyncClient", lambda: pytest.fail("a check must not send an alert"))
+    monkeypatch.setenv("AHMAD_NTFY_URL", "https://ntfy.sh")
+    monkeypatch.setenv("NTFY_TOPIC", "")
+    assert not doctor._ntfy().ok
+    monkeypatch.setenv("NTFY_TOPIC", "short")
+    assert "guess" in doctor._ntfy().detail
+    monkeypatch.setenv("NTFY_TOPIC", TOPIC)
+    assert doctor._ntfy().ok
+    monkeypatch.setenv("AHMAD_NTFY_URL", "http://ntfy.sh")
+    assert not doctor._ntfy().ok
+    assert TOPIC not in json.dumps([doctor._ntfy().detail, doctor._ntfy().fix])
