@@ -23,8 +23,10 @@ Kokoro can blend any voices: `name:weight+name:weight` (equal weights if you lea
 names, `+` is written `_plus_`.
 
 ## Switch
-Chosen on 2026-12-07 (the owner asked Claude to pick): `hm_omega+am_michael`, set in `voice.env`. Its sample is
-`hm_omega_plus_am_michael.wav`. Change it any time with the steps below.
+Changed on 2026-12-09: the owner wants a Jarvis-like voice, so Claude picked the calm British `bm_george`. The
+earlier choice, from 2026-12-07, was `hm_omega+am_michael`. Samples of `bm_george`, `bm_lewis`, `bm_daniel`,
+`bm_fable` and a `bm_george:0.7+bm_lewis:0.3` blend are in the samples folder as `jarvis_*.wav`. Set `AHMAD_VOICE`
+in `voice.env` to change it, using the steps below.
 
 Set the voice in `%LOCALAPPDATA%\Ahmad\voice.env`, then restart the frontend from the repository:
 ```powershell
