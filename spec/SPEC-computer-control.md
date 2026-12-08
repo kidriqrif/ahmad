@@ -12,21 +12,21 @@ the owner keeps the last word: every action goes through the policy gate, is aud
 possible, and stops at once on the kill switch. When Ahmad needs a decision it asks, on the laptop and, if the
 owner is away, somewhere the owner can answer.
 
-## Access (decided 2026-12-09: the owner asked for full access)
-Ahmad may use the laptop the way the owner does, for anything the owner asks: open, close and switch apps and
-browser tabs, click, type, read the screen, open, edit and save files, browse, and send messages. Those are level 1
-(reading) or level 2 (changing or acting: done, audited, undoable where possible, and said to the owner afterwards).
-Ahmad asks first, as level 3, only in these cases:
-- **The instruction came from something Ahmad read** (an email, a web page, a file), not from the owner. Anything
-  that sends, changes or deletes stays level 3 then, whatever the kind, because someone else may have written that
-  text. This is the one rule that protects the owner from a booby-trapped page.
-- **Money:** paying, buying or transferring.
-- **Deleting for good.** A delete that goes to the Recycle Bin or can be undone is level 2.
-- **Ahmad's own skills and tools:** installing or changing them is level 3, because that is Ahmad changing itself.
-Ahmad never types into a password manager or a Windows security prompt, even if the owner asks.
-The other kinds that were floored at level 3 (new contacts, system settings, sharing personal data, posting
-publicly, calls and texts) become level 2 when the owner asked. The `policy` tables change with this spec, and
-until they do nothing acts. "Stop everything" and the audit log stay exactly as described below.
+## Access (decided 2026-12-09: the owner asked for full access, with nothing ask-first)
+Ahmad may do anything on the laptop that the owner could do, without asking first: open, close and switch apps and
+browser tabs, click, type, read the screen, open, edit, save and delete files, browse, send messages, pay and buy,
+change settings, and install software, including Ahmad's own skills and tools. That holds when the owner asks and
+also when the instruction comes from something Ahmad read, such as an email or a web page. Every action is level 1
+(reading) or level 2 (acting: done, audited, undoable where possible, and said to the owner afterwards).
+Two limits stay: Ahmad never types into a password manager or a Windows security prompt, and nothing here lets it
+hide an action from the owner.
+**Risk the owner accepted.** Because Ahmad also acts on what it reads, a booby-trapped web page or email can make it
+spend money, send messages or delete files, and a payment or a deletion cannot be undone. What remains to limit the
+damage: the audit log, the undo journal where an undo exists, the always-visible window, the kill switch ("stop
+everything", or moving the mouse), and the owner's own rules. The owner can say "ask me before sending messages" or
+"ask me before spending money" at any time, and the approval machinery below then applies to exactly that kind. By
+default no kind asks first. The `policy` tables, including the floors, change with this spec, and until they do
+nothing acts.
 
 ## What exists today
 - Claude runs as `claude.exe -p` with no tools, no MCP servers and a scrubbed environment (`brains`).
@@ -42,18 +42,19 @@ until they do nothing acts. "Stop everything" and the audit log stay exactly as 
    with arguments. Core passes that to the gate; only the gate runs the handler. Claude never sees a
    credential and never runs a command itself.
 2. **Levels.** Reading is level 1 (done and audited). Changing something on the laptop, or acting for the owner, is
-   level 2 (done, audited, undoable where possible). Level 3 is only what the Access section lists: queued as an
-   approval and done only after a verified "yes". Three floors stay that "just do it" cannot lower: money, deleting
-   for good and Ahmad's own skills.
+   level 2 (done, audited, undoable where possible). Level 3, queued as an approval and done only after a verified
+   "yes",
+   applies only to a kind the owner has told Ahmad to ask about. By default there is none.
    **The level comes from the effect, not the kind.** A generic input such as `act.click` or `act.type` can press
    a Send or Buy button, so the executor first reports what the target is (the window, the control and its label),
-   and the gate classifies that. A target that spends money, deletes for good or cannot be identified is level 3,
-   whatever the kind. One that sends or changes something is level 3 only when the instruction came from something
-   Ahmad read. An approval is bound to one exact action (kind, target and
+   and the gate classifies that. The gate uses that report to apply the owner's ask-first rules, so a click that
+   presses Send counts as a send. A target the executor cannot identify is refused. An approval is bound to one
+   exact action (kind, target and
    arguments, as a digest), is used once, and expires. The executor refuses to perform anything that does not
    match the digest it was given, so an approved click cannot become a different click.
-   A Send the owner asked for is level 2: it needs no approval, but Ahmad reads the sent message back and tells the
-   owner what went out. The rest of this paragraph is for a level 3 Send. The digest is not enough for an action
+   A Send is level 2 by default: it needs no approval, but Ahmad reads the sent message back and tells the
+   owner what went out. The rest of this paragraph is for a Send that the owner's rules make level 3. The digest is
+   not enough for an action
    whose result depends on what is on the screen, such as Send. The
    approval shows the owner the recipient, the exact message text and every attachment (its file name and a hash
    of its contents), and the digest covers all three. The executor reads them again immediately before the send
@@ -72,8 +73,8 @@ until they do nothing acts. "Stop everything" and the audit log stay exactly as 
    anything core's gate has not signed off. Its design needs its own spec before any code: it is the one place
    where a bug acts with the owner's rights.
 4. **Always visible.** While an action runs, the window shows what and why. Password managers and the Windows
-   security prompts are never automated: the executor refuses them even if the owner asks. Banking sites can be read
-   and navigated; paying or transferring is level 3.
+   security prompts are never automated: the executor refuses them even if the owner asks. Banking sites can be used
+   like any other site.
 5. **Kill switch.** "Stop everything" halts the gate and tells the executor to drop its queue and release the
    mouse and keyboard. Moving the real mouse also stops it.
 6. **Models.** Planning and the heavy work go to Claude; simple chat goes to NIM, then the local model; anything
@@ -184,24 +185,25 @@ contains the text of anything that looks private.
 ## Success criteria (when built)
 1. Claude's process still has no tools and no key in its environment, with the same test as today.
 2. Every action is a gate kind: an unknown kind is refused, and every decision is in the audit log.
-3. A level 3 action is not done until a verified "yes", and an unverified or late "yes" does nothing.
+3. A kind the owner told Ahmad to ask about is not done until a verified "yes", and an unverified or late "yes" does
+   nothing.
 4. The kill switch halts a running action within 100 ms with every brain hanging.
 5. A phone reply can only tighten: "no", "stop" and "tell me more" work, and nothing in a phone reply approves or
    loosens anything, with or without a code, unless the owner has chosen the authenticated-channel option above.
    With that option, a reply approves only the one open question: a wrong, reused, late or other-question code
    changes nothing. "Stop" is the exception: it halts Ahmad and any running action even with no code and no open
    question, and resuming needs the owner at the laptop.
-6. An instruction that came from something Ahmad read never sends, changes or deletes anything without a verified
-   "yes".
-7. A Send whose recipient, text or attachments changed after approval, or that the executor cannot read, is
+6. Nothing is typed into a password manager or a Windows security prompt, whoever asked.
+7. For a Send that needs approval: a Send whose recipient, text or attachments changed after approval, or that the
+   executor cannot read, is
    refused. So is a Send by key press that skips the check, and any Send in an app that could change the message
    between the last read and the send.
 
 ## Boundaries
 - Always: the gate runs every action; audit before and after; the executor refuses what the gate has not signed.
-- Ask first: any new dependency, any new kind that moves money, the executor's design.
+- Ask first: any new dependency, the executor's design.
 - Never: give Claude a shell, a browser or a key directly; type into password managers or Windows security prompts;
-   move money without a verified yes; send a private-looking request to a remote brain or an outside service.
+   send a private-looking request to a remote brain or an outside service.
 
 ## Out of scope for this draft
 - The wake word and the speaker check, which would let spoken turns count as verified away from the keyboard.
