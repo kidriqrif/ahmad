@@ -137,8 +137,11 @@ contains the text of anything that looks private.
   clock, and one alert covers the urgent approvals that are due at that moment, so a new approval can alert less
   than 10 minutes after the last alert. Approvals that are not urgent never reach the phone; they wait at the
   laptop. Any unanswered approval expires after 12 hours (`APPROVAL_TTL`), drops out of "what's waiting" and
-  nothing happens. A halt cancels an alert that has not gone out yet, and it is sent after the owner resumes.
-  Counting failed attempts means a dead network cannot fill the audit log. The alert is refused unless the ntfy
+  nothing happens. A halt cancels an alert that has not gone out yet, and it is sent after the owner resumes,
+  but only if the approval is still open then: one that was answered or expired during the halt is not alerted.
+  A refused alert (the phone service answers 4xx other than 429, such as 403, or the address is not https) is
+  not retried for that approval, and fixing the setting later does not bring it back; only later urgent
+  approvals alert. Counting failed attempts means a dead network cannot fill the audit log. The alert is refused unless the ntfy
   address is https, because the secret topic name is part of the address. The topic name is a secret in
   `ahmad.env` (`NTFY_TOPIC`), validated, and never written to an error, a log or the audit log. Code:
   `ahmad/core/notify.py`, `Server.send_alerts`.

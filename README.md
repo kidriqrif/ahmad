@@ -85,7 +85,8 @@ until you ask "what's waiting". Install the ntfy app on your phone, subscribe to
 letters, digits, `-` or `_`, kept secret), and put the same name in `ahmad.env` as `NTFY_TOPIC=`. The alert is the
 same fixed sentence every time. If you haven't answered, it is sent again every 10 minutes, up to 12 attempts for
 each approval; a failed attempt counts, and time while Ahmad is halted does not, so it can alert again after you
-resume. An approval nobody answers expires after 12 hours and drops out of "what's waiting". The phone cannot
+resume. If the phone service refuses an alert (an HTTP 403, say) or the address isn't https, that approval is
+not alerted again, even after you fix the setting; only later urgent approvals alert. An approval nobody answers expires after 12 hours and drops out of "what's waiting". The phone cannot
 answer: a phone "yes" never approves anything. On Android, the ntfy app has a notification channel for each
 priority, and the max-priority one can be set to override Do Not Disturb (Settings, Channel settings). Nothing creates an urgent approval
 yet; the first action that needs one will set `urgent=True`. `doctor` checks that the topic is set.
