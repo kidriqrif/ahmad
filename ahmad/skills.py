@@ -155,8 +155,10 @@ def _at(hour: str, minute: str | None, ampm: str | None, tomorrow: bool, base: d
 def _spoken_clock(t: datetime) -> str:
     if t.minute == 0 and t.hour in (0, 12):
         return "midnight" if t.hour == 0 else "noon"
-    s = t.strftime("%I:%M %p").lstrip("0").replace(":00", "").lower()
-    return s.replace("am", "a.m.").replace("pm", "p.m.")
+    clock = t.strftime("%I:%M").lstrip("0").replace(":00", "")
+    # "a.m." is read out letter by letter and sounds broken up: say it the way people do
+    part = "in the morning" if t.hour < 12 else "in the afternoon" if t.hour < 18 else "in the evening"
+    return f"{clock} {part}"
 
 
 def _dot(s: str) -> str:

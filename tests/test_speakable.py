@@ -30,9 +30,14 @@ def test_titles_and_times_dont_end_sentences():
 
 def test_clock():
     d = datetime(2026, 11, 30)
-    assert [_spoken_clock(d.replace(hour=h, minute=m)) for h, m in ((0, 0), (12, 0), (19, 30), (7, 0))] == [
+    times = ((0, 0), (12, 0), (19, 30), (7, 0), (6, 40), (0, 30), (15, 5), (23, 0))
+    assert [_spoken_clock(d.replace(hour=h, minute=m)) for h, m in times] == [
         "midnight",
         "noon",
-        "7:30 p.m.",
-        "7 a.m.",
+        "7:30 in the evening",
+        "7 in the morning",
+        "6:40 in the morning",
+        "12:30 in the morning",
+        "3:05 in the afternoon",
+        "11 in the evening",
     ]
