@@ -450,7 +450,7 @@ def test_v1_database_migrates_with_its_rows(tmp_path):
     c.commit()
     c.close()
     c = open_store(path)
-    assert c.execute("PRAGMA user_version").fetchone()[0] == store.VERSION == 2
+    assert c.execute("PRAGMA user_version").fetchone()[0] == store.VERSION == 3
     assert c.execute("SELECT text FROM reminders").fetchone()[0] == "Reminder: x."
     assert c.execute("SELECT count(*) FROM audit").fetchone()[0] == 1
     assert c.execute("SELECT count(*) FROM approvals").fetchone()[0] == 0

@@ -11,12 +11,14 @@ from collections.abc import AsyncIterator
 
 from ahmad.core import pipes
 
-PIPE = os.environ.get("AHMAD_PIPE") or pipes.CORE_PIPE
-
 
 class CoreClient:
-    def __init__(self, pipe: str = PIPE, trusted: set[str] | None = None):
-        self.pipe, self.trusted = pipe, trusted  # trusted: SIDs that may be on the other end
+    def __init__(self, pipe: str | None = None, trusted: set[str] | None = None):
+        # AHMAD_PIPE must be set in the owner's own environment: this program cannot read the core's ahmad.env
+        self.pipe, self.trusted = (
+            pipe or os.environ.get("AHMAD_PIPE") or pipes.CORE_PIPE,
+            trusted,
+        )  # trusted: SIDs that may be on the other end
         self.ids = itertools.count(1)
         self.replies: dict[int, asyncio.Queue] = {}
         self.alerts: asyncio.Queue[str] = asyncio.Queue()  # reminders and other unprompted speech

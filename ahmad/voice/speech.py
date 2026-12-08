@@ -82,9 +82,16 @@ class Ears:
 
 
 class Mouth:
-    def __init__(self, model_dir: Path, voice: str = "am_michael", model: str = "kokoro-v1.0.int8.onnx"):
+    def __init__(
+        self,
+        model_dir: Path,
+        voice: str = "am_michael",
+        model: str = "kokoro-v1.0.int8.onnx",
+        speed: float = 1.0,
+    ):
         from kokoro_onnx import Kokoro
 
+        self.speed = speed
         self.kokoro = Kokoro(str(model_dir / model), str(model_dir / "voices-v1.0.bin"))
         self.voice = self.style(voice)
         self.lang = "en-gb" if all(v.startswith("b") for v in voice.split("+")) else "en-us"
@@ -102,5 +109,5 @@ class Mouth:
 
     def speak(self, text: str) -> np.ndarray:
         """24 kHz float32 samples."""
-        samples, _rate = self.kokoro.create(text, voice=self.voice, lang=self.lang)
+        samples, _rate = self.kokoro.create(text, voice=self.voice, lang=self.lang, speed=self.speed)
         return samples.astype(np.float32)

@@ -118,6 +118,7 @@ class Action:
     count: int = 1
     provenance: str = "owner"  # "owner" or "untrusted"
     summary: str = ""  # what it does, as Ahmad says it: "remind you to stretch at 3 p.m."
+    urgent: bool = False  # if it needs the owner's okay, alert their phone instead of waiting for the laptop
 
 
 def _dump(a: Action) -> str:
@@ -274,8 +275,8 @@ class Gate:
         if lvl == 3:
             reason = _reason(action, rules, paused)
             cur = self.conn.execute(
-                "INSERT INTO approvals(kind, action, reason, created, expires) VALUES (?,?,?,?,?)",
-                (action.kind, _dump(action), reason, now(), now(APPROVAL_TTL)),
+                "INSERT INTO approvals(kind, action, reason, created, expires, urgent) VALUES (?,?,?,?,?,?)",
+                (action.kind, _dump(action), reason, now(), now(APPROVAL_TTL), int(action.urgent)),
             )
             n = cur.lastrowid
             audit(self.conn, actor, action.kind, "needs_approval", lvl, target=action.target, approval=n)

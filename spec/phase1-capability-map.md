@@ -14,44 +14,58 @@ same policy gate and audit log every later feature will use. Each module then gr
 | `intents` | English kill switch matched before any brain, resume, pause/resume autonomy, start fresh, status, brain overrides, rule commands, "what's waiting", undo, approval replies | "Change it to …" | `SPEC-intents.md` |
 | `brains` | Claude CLI (no tools, scrubbed env), NIM (token bucket, thinking off), Ollama; rules router with spoken overrides and a fallback footer; a privacy label from the local model; routes and labels audited | Claude session resume, `ask_claude` advisor | this file |
 | `skills` | Time and date, Singapore weather (Open-Meteo), web search (SearXNG, summarised), reminders and timers, Markdown notes and to-dos in the work folder | Everything that acts for the owner (Phases 3 to 6) | this file |
-| `frontend-ipc` | `ahmad run` serving JSON lines on the named pipe `\\.\pipe\ahmad-core`, owner account only, alert subscription | Telegram as a second frontend (Phase 2) | this file |
+| `frontend-ipc` | `ahmad run` serving JSON lines on the named pipe `\\.\pipe\ahmad-core`, owner account only, alert subscription | Reaching the owner away from the laptop (decided, not built: see below) | this file |
+| `window` | A chat window for the owner: type to Ahmad, see replies, reminders raise the window | Showing waiting approvals as buttons | `SPEC-window.md` |
 | `voice` | Owner-side daemon: global hotkey, Silero VAD endpointing, faster-whisper with a names hint on hotkey turns, Kokoro by sentence, earcons, barge-in, follow-up window | Echo cancellation, a Malay-accented English voice | this file |
 | `wake` | Nothing: the hotkey stands in for the wake word | Custom "Ahmad" wake word, voice enrollment, speaker check | later spec |
 
 ## brains (skeleton)
-- **Router, rules only.** A spoken override ("use Claude for this", "do it locally") wins, even over the privacy
-  rule, because the owner chose the brain out loud. Without one, anything that looks private (passwords, bank,
-  medical) goes to the local model only and never leaves the laptop. Planning and other
-  long jobs go to Claude first. Everything else goes to NIM first. Each chain falls back to the next brain, and a
-  short spoken footer says when that happened.
+- **Router, rules only.** Anything that looks private (passwords, bank, medical) goes to the local model only and
+  never leaves the laptop (provided `ahmad_ollama_url` still points at it), **even when the owner names a remote
+  brain** ("use Claude for this"); the reply then says the request was kept on the laptop. "Do it locally" always works. (Owner delegated the choice and Claude
+  decided on 2026-12-07: a spoken request is unverified, and an override that skipped the check was the one way to
+  send private words out. Until then a spoken override won.) Planning and other
+  long jobs go to Claude first, then NIM, then the local model. Everything else goes to NIM, then the local model,
+  and never to Claude (owner decision, 2026-12-07: Claude is for the heavy work). Each chain falls back to the
+  next brain, and a short spoken footer says when that happened.
 - **Claude** runs as `claude.exe -p` with no tools, no MCP servers, no session persistence and an environment cut
   down to an allowlist: what a Windows program needs to find itself, its profile and a temp folder. Only a real
   `claude.exe` on `PATH` is used, never a `.cmd` wrapper, whose arguments would pass through a shell. The prompt
   goes on stdin. A test runs the real command builder against a stand-in and checks that no key reaches it.
 - **NIM** has a 40-per-minute token bucket, one retry and thinking turned off. **Ollama** runs `llama3.2:3b` by
-  default, because the `qwen3:4b` tag is a thinking model that ignores `think: false` and takes about 20 seconds
-  per answer here.
+  default for chat, because the `qwen3:4b` tag is a thinking model that ignores `think: false` and takes about 20
+  seconds per answer here. The privacy label uses a bigger model, `llama3.1:8b` (see below).
 
 ## brains: the privacy label
 The word list in the router misses private details that use no listed word ("my therapist said to stop"). So a
-request that no override named and the word list passed is first put to the **local model** as one yes/no question,
-with a three-token answer and a 3 second wait. A "yes" sends it down the local-only chain, exactly like a word-list hit.
+request that the word list passed and that would go to NIM or Claude, whether or not the owner named one, is first
+put to a **local label model** (`ahmad_label_model`, `llama3.1:8b`, chosen on 2026-12-07 from five candidates)
+as one yes/no question, with a three-token answer, temperature 0 and a 4 second wait. A "yes" sends it
+down the local-only chain, exactly like a word-list hit; if the owner had named a remote brain, the reply says the
+request was kept on the laptop.
 
 - **It can only add privacy.** A "no", an unclear answer, a failure and a timeout all leave what the word list said.
-  A request the word list already calls private, and a request where the owner named a brain, are never put to it.
-  Text that tries to talk the model into saying no gains nothing for the same reason.
+  A request the word list already calls private, and one that already goes to the local model ("do it locally"),
+  are never put to it. Text that tries to talk the model into saying no gains nothing for the same reason.
 - **The text stays on the laptop, as long as `ahmad_ollama_url` does.** It is not checked: a remote address there
   sends every request, private ones included, off the device, and the local-only chain uses the same address. This
   is why the labeller is the local model and not the tiny NIM model the brief names: a remote labeller would receive every request, private ones included, before the router could keep
   them home. The audit log records only "private", "clear" or "failed", never the words.
 - **After a failure it stays quiet for 60 seconds**, because Windows takes about 2 seconds to refuse a connection
   when Ollama isn't running, and every turn would pay that.
-- **Known limits.** The first turn after the model has been idle for 30 minutes usually times out while the model
-  loads, so it gets no label. Skills run before routing, so the label never sees them: a web search that the
-  word list passes still reaches SearXNG, and a reminder or note is marked private in the history by the word list
-  alone, so a later turn to a remote brain can carry it. A 3B model will sometimes say "yes" to something harmless;
-  that request then gets a local answer, with no footer. Speed and accuracy have not been measured: Ollama is not
-  installed on the development machine.
+- **Known limits.** The label model stays loaded for 24 hours, but the first turn after Ollama itself starts waits
+  on a cold load (about 19 s) and gets no label. Skills run before routing, so the label never sees them: a web
+  search that the word list passes still reaches SearXNG, and a reminder or note is marked private in the history
+  by the word list alone, so a later turn to a remote brain can carry it. The model sometimes says "yes" to
+  something harmless; that request then gets a local answer. There is no footer unless the owner named a remote
+  brain, in which case the reply says it was kept on the laptop.
+- **Measured on 2026-12-07** (40 fresh made-up requests, CPU-only laptop, `docs/benchmarks.md`): `llama3.1:8b`
+  caught 18 of 20 private requests (it missed a card PIN and a note to a landlord about not paying), flagged 0 of 20
+  harmless ones, and answered in 1.8 s warm, 2.5 s at worst. The 3B model it replaced caught 5 of 20. Twenty
+  requests are few, so the true catch rate could be anywhere from about 70% to 97%. Every request bound for NIM or
+  Claude now waits about 1.8 s for the label, and the models take 8.2 GB of RAM together (both stayed loaded in a
+  test, with 0.7 GB free; speech and voice are not counted). If the label model is not pulled, every label fails and
+  the check never runs; `doctor` reports it. It is a second check, not a guarantee.
 
 ## skills (skeleton)
 Each skill is a policy kind with one handler, run only by the gate: `read.time`, `read.weather`, `read.web`,
@@ -102,11 +116,16 @@ frontend marks it unverified, and a frontend can only lower that.
 
 ## Pull requests
 1. The walking skeleton: everything in the "in the skeleton" column.
-2. Then one PR per deepened module: Telegram, wake word. (Approvals, undo and rule commands joined the skeleton PR
+2. Then one PR per deepened module: the chat window (done 2026-12-07), wake word. (Approvals, undo and rule commands joined the skeleton PR
    overnight on 2026-12-01, and the labeller on 2026-12-06 at the owner's request.)
 
 Each PR goes from `agent-staging` to `main`, gets a CodeRabbit review, and the owner merges.
 
 ## Owner input needed
-- Pick a voice from the samples in `docs/voices.md`.
+- **Reaching you away from the laptop (decided 2026-12-07, not built).** "Call my phone if it needs my input" needs
+  an outside service and a way to take your answer back, which makes the phone a second frontend with its own
+  trust question. The owner dropped Telegram, asked Claude to choose, and said every service must be free: a push
+  from a free service first, a real call only if a free way exists, and a phone "yes" never approves a risky action. To build it, the owner installs the phone
+  app and gives Ahmad its keys. Details: `spec/SPEC-computer-control.md`, under "Reaching the owner".
+- Voice: chosen on 2026-12-07 (`hm_omega+am_michael`, see `docs/voices.md`). The owner can change it any time.
 - Wake word (later PR): about 15 minutes of recordings, saying the name both ways, plus near misses.

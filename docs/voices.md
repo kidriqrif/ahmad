@@ -23,11 +23,18 @@ Kokoro can blend any voices: `name:weight+name:weight` (equal weights if you lea
 names, `+` is written `_plus_`.
 
 ## Switch
+Changed on 2026-12-09: the owner wants a Jarvis-like voice, so Claude picked the calm British `bm_george`. The
+earlier choice, from 2026-12-07, was `hm_omega+am_michael`. Samples of `bm_george`, `bm_lewis`, `bm_daniel`,
+`bm_fable` and a `bm_george:0.7+bm_lewis:0.3` blend are in the samples folder as `jarvis_*.wav`. Set `AHMAD_VOICE`
+in `voice.env` to change it, using the steps below.
+
 Set the voice in `%LOCALAPPDATA%\Ahmad\voice.env`, then restart the frontend from the repository:
 ```powershell
 # in voice.env:  AHMAD_VOICE=hm_omega+am_michael
 powershell -NoProfile -ExecutionPolicy RemoteSigned -File ops\install-voice.ps1 -Start
 ```
+If the voice sounds slow, set `AHMAD_SPEED` in `voice.env` (1 is normal, 1.15 is a little quicker, up to 2) and run
+the same command.
 To make a sample of another voice or blend without using the speaker:
 ```powershell
 & "$env:LOCALAPPDATA\Ahmad\venv\Scripts\ahmad-voice.exe" say "Hello there" -o "$env:TEMP\hello.wav" --voice bm_george

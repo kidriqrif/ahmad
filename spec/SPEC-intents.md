@@ -21,7 +21,8 @@ answers in plain English.
   - Commands that make Ahmad do more need a verified speaker: resume after a halt, resume autonomy. Without it,
     Ahmad refuses and says why, so a TV or another person can't loosen anything.
   - Until the wake-word speaker check exists, a turn started with the hotkey is verified (someone is physically at
-    the laptop). A turn heard in the follow-up window is not. The `ahmad hear` harness takes `--verified`.
+    the laptop), and so is a message typed in the chat window (owner decision, 2026-12-07). A turn heard in the
+    follow-up window is not. The `ahmad hear` harness takes `--verified`.
 
 | Command | Phrasings | Loosens |
 |---|---|---|

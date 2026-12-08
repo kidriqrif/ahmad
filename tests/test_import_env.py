@@ -47,9 +47,7 @@ def test_merges_over_existing_keys(env_file):
     assert env_file.read_text() == "A=new\nB=keep\n"
 
 
-@pytest.mark.parametrize(
-    "bad", ["just PAYLOAD", "1BAD=PAYLOAD", "A-B=PAYLOAD", "=PAYLOAD", "A=PAY\0LOAD"]
-)
+@pytest.mark.parametrize("bad", ["just PAYLOAD", "1BAD=PAYLOAD", "A-B=PAYLOAD", "=PAYLOAD", "A=PAY\0LOAD"])
 def test_rejects_unparseable_line_and_changes_nothing(env_file, bad):
     assert run(env_file, "A=1\n").returncode == 0
     before = env_file.read_bytes()

@@ -17,11 +17,14 @@ action passes one policy gate and lands in an append-only audit log. See
   and say "carry on".
 - **Type instead (developer tool):** `& "$env:LOCALAPPDATA\Ahmad\venv\Scripts\ahmad-voice.exe" send "what time is it"`.
 - **Pick a brain:** add "use Claude for this", "use NIM" or "do it locally". Anything that sounds private
-  (passwords, bank, medical) stays on the local model, unless you name a remote brain: then that one turn's words
-  go to it (never your earlier private turns). As a second check, the local model reads each request that would
-  otherwise go to NIM or Claude, and keeps it on the laptop if it holds private details. It is not a guarantee:
-  it needs Ollama running (`ollama` step below); a failed, unclear or "no" answer leaves the word list's choice;
-  reminders, notes and web searches never reach it; and the `ahmad_ollama_url` setting has to stay on this laptop
+  (passwords, bank, medical) stays on the local model, even when you name a remote brain: Ahmad answers locally
+  and says it kept the request at home (decided 2026-12-07, because a spoken request is not verified and it
+  would otherwise be the one way to send private words out). As a second check, the local model reads each
+  request that would otherwise go to NIM or Claude, named or not, and keeps it on the laptop if it holds private
+  details. It is not a guarantee:
+  it needs Ollama running (`ollama` step below); a failed, unclear or "no" answer leaves the word list's choice,
+  and after a failure or a timeout the check is skipped for the next 60 seconds, so every request in that minute
+  goes unread; reminders, notes and web searches never reach it; and the `ahmad_ollama_url` setting has to stay on this laptop
   (the default) for anything to stay local.
 
 ## Where things run
@@ -29,6 +32,7 @@ action passes one policy gate and lands in an append-only audit log. See
 |---|---|---|---|
 | Core: policy, brains, skills, reminders | `ahmad`, a standard user | the scheduled task `Ahmad core`, with Windows | the `logs` step of `ops\ahmad-setup.ps1` |
 | Voice: hotkey, mic, speech, speaker | you | the `Ahmad voice` shortcut in your Startup folder | `%LOCALAPPDATA%\Ahmad\voice.log` |
+| Chat window: type to Ahmad, reminders pop up | you | the `Ahmad window` shortcut in your Startup folder | `%LOCALAPPDATA%\Ahmad\window.log` |
 
 They talk only through the named pipe `\\.\pipe\ahmad-core`. Core answers only your account, and the voice
 frontend checks that core's account made the pipe before it sends anything. The mic is open only while you're in a
@@ -62,17 +66,34 @@ before you rely on it.
 **3. Local model, search and the first release**, in a normal PowerShell, in the repository:
 ```powershell
 powershell -NoProfile -ExecutionPolicy RemoteSigned -File ops\ahmad-setup.ps1 ollama
-ollama pull llama3.2:3b                # in a new window if `ollama` isn't found yet
+ollama pull llama3.2:3b                # chat, 2.0 GB; in a new window if `ollama` isn't found yet
+ollama pull llama3.1:8b                # privacy check, 4.9 GB; both stay loaded, about 8.2 GB of RAM
 powershell -NoProfile -ExecutionPolicy RemoteSigned -File ops\ahmad-setup.ps1 search
 powershell -NoProfile -ExecutionPolicy RemoteSigned -File ops\ahmad-setup.ps1 deploy
 ```
-`deploy` builds the committed `HEAD` as `ahmad`, so it asks for that account's password.
+The `ollama` step also puts an `Ollama` shortcut in your Startup folder, so the local model comes back after a
+restart once you have signed in. `deploy` builds the committed `HEAD` as `ahmad`, so it asks for that account's password.
 
 **4. Keys.** Put `KEY=value` lines in `%USERPROFILE%\.ahmad-staging\ahmad.env`, using the keys in
 `ops/ahmad.env.example`, and save the file as UTF-8 (Notepad does; `>` in Windows PowerShell writes UTF-16, which is
 refused). Then run the `import-env` step the same way. It merges them into `ahmad`'s own `ahmad.env` and deletes the
 staging file. A line it can't parse stops the import, and both files stay as they were. Core reads the keys when it
 starts, so if it is already running, run `svc restart` from the elevated copy.
+
+**Phone alerts (free).** An approval marked urgent alerts your phone, and one that can wait stays on the laptop
+until you ask "what's waiting". Install the ntfy app on your phone, subscribe to a long random topic name (16 to 64
+letters, digits, `-` or `_`, kept secret), and put the same name in `ahmad.env` as `NTFY_TOPIC=`. The alert is the
+same fixed sentence every time. If you haven't answered, it is sent again every 10 minutes, up to 12 attempts for
+each approval; a failed attempt counts, and time while Ahmad is halted does not, so it can alert again after you
+resume. If the phone service refuses an alert (an HTTP 403, say) or the address isn't https, that approval is
+not alerted again, even after you fix the setting; only later urgent approvals alert. An approval nobody answers expires after 12 hours and drops out of "what's waiting". The phone cannot
+answer: a phone "yes" never approves anything. On Android, the ntfy app has a notification channel for each
+priority, and the max-priority one can be set to override Do Not Disturb (Settings, Channel settings). Nothing creates an urgent approval
+yet; the first action that needs one will set `urgent=True`. `doctor` checks that the topic is set.
+
+The pipe name has a default, and you should leave it. If you ever change it, set `AHMAD_PIPE` twice: in `ahmad`'s
+`ahmad.env` for core, and in your own user environment (`setx AHMAD_PIPE <name>`, then sign in again) for the voice
+daemon and the chat window. They run as you and cannot read `ahmad`'s file. Core and the frontends must agree.
 
 **5. Claude.** Open a window as that account with `runas /user:ahmad powershell`, install the native Claude Code
 there so `claude.exe` is on its `PATH`, run `claude` once to sign in, and close the window.
@@ -91,11 +112,14 @@ powershell -NoProfile -ExecutionPolicy RemoteSigned -File ops\install-voice.ps1 
 ```
 It builds its own venv under `%LOCALAPPDATA%\Ahmad`, checks the Kokoro files against pinned hashes and adds the
 Startup shortcut. Windows must allow desktop apps to use the microphone (Settings, Privacy & security,
-Microphone). If another program owns the hotkey, set `AHMAD_HOTKEY` in `%LOCALAPPDATA%\Ahmad\voice.env`.
+Microphone). If another program owns the hotkey, set `AHMAD_HOTKEY` in `%LOCALAPPDATA%\Ahmad\voice.env`. A key needs a
+modifier, like `win+alt+a`, except `home`, which works alone but then does nothing else in any program.
 
 **8. Check:** run the `doctor` step from the repository, as in step 3. It says what is broken and how to fix it.
 
 ## Updating
+- **Models:** if a release changes `ahmad_local_model` or `ahmad_label_model`, run `ollama pull <name>` for the new
+  one before `svc restart`. Without the label model the privacy check never runs; `doctor` reports it.
 - **Core:** commit, run `deploy`, then `svc restart` from the elevated copy.
 - **Voice:** run `powershell -NoProfile -ExecutionPolicy RemoteSigned -File ops\install-voice.ps1` again.
   It restarts a running frontend.
@@ -108,8 +132,9 @@ Microphone). If another program owns the hotkey, set `AHMAD_HOTKEY` in `%LOCALAP
   Move-Item -Force "$ahmad\ahmad-setup.new.ps1" "$ahmad\ahmad-setup.ps1"
   ```
 
-**To stop it running:** `svc disable` and `svc stop` (elevated), and delete `Ahmad voice` from your Startup folder
-(`shell:startup`).
+**To stop it running:** `svc disable` and `svc stop` (elevated), and delete `Ahmad voice` and `Ahmad window` from your
+Startup folder (`shell:startup`; `Ollama` is there too, if you want the local model off as well). Also close the Ahmad chat window if it is open: deleting the shortcut does not
+close it, and it keeps retrying core every 5 seconds until you do.
 
 ## Development
 ```powershell

@@ -26,6 +26,34 @@ def test_broken_check_does_not_hide_others(monkeypatch):
     assert results[1].name == "python"
 
 
+def pulled(monkeypatch, *names):
+    class Tags:
+        def json(self):
+            return {"models": [{"name": n} for n in names]}
+
+    monkeypatch.setattr(doctor.httpx, "get", lambda *a, **k: Tags())
+
+
+def test_doctor_notices_a_label_model_that_was_never_pulled(monkeypatch):
+    monkeypatch.setenv("AHMAD_LOCAL_MODEL", "chat:3b")
+    monkeypatch.setenv("AHMAD_LABEL_MODEL", "big:8b")
+    pulled(monkeypatch, "chat:3b")  # an install that followed the old README
+    chat, label = doctor._local_model(), doctor._label_model()
+    assert chat.ok and not label.ok and label.fix == "ollama pull big:8b"
+    pulled(monkeypatch, "chat:3b", "big:8b")
+    assert doctor._label_model().ok
+    monkeypatch.setenv("AHMAD_LABEL_MODEL", "")  # empty: the chat model does the label
+    assert doctor._label_model().ok
+
+
+def test_doctor_finds_a_model_named_without_its_tag(monkeypatch):
+    monkeypatch.setenv("AHMAD_LABEL_MODEL", "llama3.1")  # Ollama means llama3.1:latest
+    pulled(monkeypatch, "llama3.1:latest")
+    assert doctor._label_model().ok
+    pulled(monkeypatch, "llama3.1:8b")  # a different tag is a different model
+    assert not doctor._label_model().ok
+
+
 def test_env_file_must_be_private(tmp_path, monkeypatch):
     f = tmp_path / "ahmad.env"
     f.write_text("X=1\n")
@@ -117,3 +145,10 @@ def test_the_suggested_repair_removes_every_other_grant(tmp_path, folder):
     if folder:  # a folder made inside it must not get the Guests entry that only subfolders inherited
         (target / "sub").mkdir()
         assert win32.others_with_access(target / "sub") == []
+
+
+def test_doctor_notices_an_ollama_that_is_not_on_this_laptop(monkeypatch):
+    monkeypatch.setenv("AHMAD_OLLAMA_URL", "http://192.168.1.5:11434")
+    monkeypatch.setattr(doctor.httpx, "get", lambda *a, **k: pytest.fail("asked another machine"))
+    check = doctor._ollama()
+    assert not check.ok and "not on this laptop" in check.detail

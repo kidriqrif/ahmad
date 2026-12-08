@@ -4,6 +4,7 @@ dot-source the scripts and call single functions; no setup step is ever run."""
 import os
 import shutil
 import subprocess
+import tempfile
 import zipfile
 from pathlib import Path
 
@@ -21,8 +22,15 @@ def powershell(*args: str, env: dict | None = None) -> subprocess.CompletedProce
     cmd = [str(POWERSHELL), "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "RemoteSigned", *args]
     # pytest may itself run under PowerShell 7, whose module path Windows PowerShell cannot use
     base = {k: v for k, v in os.environ.items() if k.upper() != "PSMODULEPATH"}
+    # cwd: a PowerShell with no LOCALAPPDATA writes its module cache to .\Microsoft\ in the current folder
     return subprocess.run(  # noqa: S603
-        cmd, capture_output=True, text=True, errors="replace", timeout=300, env={**base, **(env or {})}
+        cmd,
+        capture_output=True,
+        text=True,
+        errors="replace",
+        timeout=300,
+        env={**base, **(env or {})},
+        cwd=tempfile.gettempdir(),
     )
 
 
@@ -152,6 +160,15 @@ def test_only_loopback_listeners_pass():
         "Test-LoopbackOnly @('192.168.1.5'); Test-LoopbackOnly @()"
     )
     assert r.stdout.split() == ["True", "False", "False", "False"], r.stderr
+
+
+def test_ollama_gets_a_startup_link_that_points_at_its_app(tmp_path):
+    app = tmp_path / "Ollama" / "ollama app.exe"
+    r = with_setup(
+        f"Install-OllamaStartup '{tmp_path}' '{app}'; "
+        f"(New-Object -ComObject WScript.Shell).CreateShortcut('{tmp_path / 'Ollama.lnk'}').TargetPath"
+    )
+    assert str(app) in r.stdout, r.stdout + r.stderr
 
 
 def test_staging_file_survives_a_failed_import(tmp_path):

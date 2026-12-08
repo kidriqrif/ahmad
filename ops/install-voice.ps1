@@ -1,8 +1,8 @@
 <#
 .SYNOPSIS
-Installs or updates the voice frontend for the current user: its own venv, the Kokoro voice files, the
-speech-to-text model and a shortcut that starts it at sign-in. Runs as you, never elevated. Run it again
-after pulling to update.
+Installs or updates the voice frontend and the chat window for the current user: their own venv, the Kokoro
+voice files, the speech-to-text model and shortcuts that start both at sign-in. Runs as you, never elevated.
+Run it again after pulling to update.
 
 .PARAMETER Start
 Also start (or restart) it now.
@@ -56,11 +56,11 @@ function Get-VoiceFile([string]$Folder, [string]$Name, [string]$Sha256) {
     Move-Item -LiteralPath $part -Destination $path -Force
 }
 
-function Install-Shortcut([string]$Program, [string]$Folder) {
-    $link = Join-Path ([Environment]::GetFolderPath('Startup')) 'Ahmad voice.lnk'
+function Install-Shortcut([string]$Name, [string]$Program, [string]$Arguments, [string]$Folder) {
+    $link = Join-Path ([Environment]::GetFolderPath('Startup')) "$Name.lnk"
     $shortcut = (New-Object -ComObject WScript.Shell).CreateShortcut($link)
     $shortcut.TargetPath = $Program
-    $shortcut.Arguments = 'run'
+    $shortcut.Arguments = $Arguments
     $shortcut.WorkingDirectory = $Folder
     $shortcut.Save()
     Write-Step "starts at sign-in: $link"
@@ -106,12 +106,17 @@ function Install-Voice([string]$Repo, [string]$App, [bool]$Autostart, [bool]$Sta
     }
 
     $program = Join-Path $venv 'Scripts\ahmad-voicew.exe'
-    if ($Autostart) { Install-Shortcut $program $App }
+    $window = Join-Path $venv 'Scripts\ahmad-window.exe'
+    if ($Autostart) {
+        Install-Shortcut 'Ahmad voice' $program 'run' $App
+        Install-Shortcut 'Ahmad window' $window '' $App
+    }
     if ($StartNow -or $wasRunning) {
         Start-Process -FilePath $program -ArgumentList 'run' -WorkingDirectory $App
+        Start-Process -FilePath $window -WorkingDirectory $App
         Write-Step 'started'
     }
-    Write-Step "done. Log: $(Join-Path $App 'voice.log')"
+    Write-Step "done. Logs: $(Join-Path $App 'voice.log'), $(Join-Path $App 'window.log')"
 }
 
 # dot-sourcing (the tests do) only defines the functions

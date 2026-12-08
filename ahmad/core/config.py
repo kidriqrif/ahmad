@@ -27,6 +27,12 @@ class Settings(BaseSettings):
     ahmad_ollama_url: str = "http://127.0.0.1:11434"
     ahmad_searxng_url: str = "http://127.0.0.1:8888"
     ahmad_local_model: str = "llama3.2:3b"
+    # the model that reads each request for private details, on the same Ollama server so it stays on the
+    # laptop. Bigger than the chat model on purpose: the 3B one caught 5 of 20 private requests, this one 18
+    # (docs/benchmarks.md). Empty means use the chat model above.
+    ahmad_label_model: str = "llama3.1:8b"
+    # phone alerts for urgent approvals go through ntfy (free). Empty NTFY_TOPIC means no alerts.
+    ahmad_ntfy_url: str = "https://ntfy.sh"
     ahmad_nim_url: str = "https://integrate.api.nvidia.com/v1"
     ahmad_nim_model: str = "nvidia/nemotron-3.5-super-vl-120b-a12b"
     ahmad_claude_model: str = "sonnet"
@@ -37,8 +43,8 @@ class Settings(BaseSettings):
 
     # secrets: SecretStr keeps them out of repr, logs and the audit log
     nvidia_api_key: SecretStr | None = None
-    telegram_bot_token: SecretStr | None = None
-    gmail_app_password: SecretStr | None = None
+    # the topic name is the only thing keeping strangers off the alerts, so it is a secret too
+    ntfy_topic: SecretStr | None = None
 
     @property
     def db_path(self) -> Path:

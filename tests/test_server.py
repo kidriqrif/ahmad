@@ -1,4 +1,5 @@
 import asyncio
+import contextlib
 import json
 import time
 import uuid
@@ -108,7 +109,9 @@ async def test_kill_switch_over_the_pipe_cancels_hung_work(settings, conn):
         w.write(b'{"type": "hear", "id": 2, "text": "Ahmad stop everything"}\n')
         await w.drain()
         msgs = [json.loads(await asyncio.wait_for(r.readline(), 1)) for _ in range(3)]
-        assert time.monotonic() - t < 0.1
+        # The cancel must not wait for the hung brain (that would be seconds). 0.1 s was too tight for shared
+        # CI runners, which took 0.11 s and 0.16 s on two runs.
+        assert time.monotonic() - t < 0.5
         assert {(m["type"], m["id"]) for m in msgs} == {("say", 2), ("done", 2), ("done", 1)}
         assert is_halted(conn)
         w.close()
@@ -257,3 +260,33 @@ async def test_client_drops_replies_it_gave_up_on():
         assert await asyncio.wait_for(c.alerts.get(), 1) == "stretch"
         assert c.alerts.empty()  # the stale reply was never treated as a reminder
         await c.close()
+
+
+async def test_one_failed_delivery_does_not_stop_the_reminder_loop(settings, conn, monkeypatch):
+    srv = Server(settings, conn, assistant=object(), owner_sid=ME)
+    calls = []
+
+    async def deliver_due():
+        calls.append(1)
+        if len(calls) == 1:
+            raise ValueError("not a time")  # not a database error
+        return 0
+
+    srv.deliver_due = deliver_due
+    real_sleep = asyncio.sleep
+    waits = []
+
+    async def quick(seconds):
+        waits.append(seconds)
+        await real_sleep(0)
+
+    monkeypatch.setattr(asyncio, "sleep", quick)
+    task = asyncio.create_task(srv.reminder_loop())
+    while len(calls) < 2 and not task.done():
+        await real_sleep(0)
+    task.cancel()
+    with contextlib.suppress(asyncio.CancelledError):
+        await task
+    assert len(calls) >= 2, "the loop ended after the first failure"
+    assert conn.execute("SELECT count(*) FROM audit WHERE kind='core.error'").fetchone()[0] == 1
+    assert 60 in waits, "a failing loop must back off, or a lasting fault fills the audit log"

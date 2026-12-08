@@ -7,11 +7,12 @@ import tempfile
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
+from urllib.parse import urlparse
 
 import httpx
 
 from ahmad import brains
-from ahmad.core import win32
+from ahmad.core import notify, win32
 from ahmad.core.config import Settings
 from ahmad.core.importenv import env_path
 
@@ -43,7 +44,11 @@ def _http(name: str, url: str, path: str, fix: str) -> Check:
 
 
 def _ollama() -> Check:
-    return _http("ollama", Settings().ahmad_ollama_url, "/api/version", f"{SETUP} ollama")
+    url = Settings().ahmad_ollama_url
+    if urlparse(url).hostname not in ("127.0.0.1", "localhost", "::1"):  # private requests are sent here
+        fix = "set AHMAD_OLLAMA_URL back to http://127.0.0.1:11434"
+        return Check("ollama", False, f"{url} is not on this laptop, so private requests would leave it", fix)
+    return _http("ollama", url, "/api/version", f"{SETUP} ollama")
 
 
 def _searxng() -> Check:
@@ -153,19 +158,44 @@ def _nim() -> Check:
     return Check("nim", ok, detail, "" if ok else "check the key, or set AHMAD_NIM_MODEL to a listed model")
 
 
-def _local_model() -> Check:
-
+def _ntfy() -> Check:
+    # no request is sent: a check must not ring the owner's phone
     s = Settings()
-    model = s.ahmad_local_model
+    topic = notify.topic_of(s)
+    if not topic:
+        return Check(
+            "ntfy",
+            False,
+            "NTFY_TOPIC not set, or not 1-64 letters, digits, - or _: no phone alerts",
+            f"add a long random name, then: {SETUP} import-env",
+        )
+    if len(topic) < 16:
+        return Check("ntfy", False, "NTFY_TOPIC is short enough to guess", "use a longer random name")
+    if not s.ahmad_ntfy_url.startswith("https://"):
+        return Check("ntfy", False, "AHMAD_NTFY_URL is not https, so the topic name travels in the clear", "")
+    return Check("ntfy", True, "topic set, urgent approvals alert your phone")
+
+
+def _model_pulled(name: str, model: str) -> Check:
     try:
-        tags = httpx.get(s.ahmad_ollama_url + "/api/tags", timeout=3).json()
+        tags = httpx.get(Settings().ahmad_ollama_url + "/api/tags", timeout=3).json()
         names = [m["name"] for m in tags.get("models", [])]
     except (httpx.HTTPError, ValueError, KeyError) as e:
-        return Check("local-model", False, f"ollama unreachable ({type(e).__name__})", f"{SETUP} ollama")
-    ok = model in names
-    return Check(
-        "local-model", ok, model + (" pulled" if ok else " not pulled"), "" if ok else f"ollama pull {model}"
-    )
+        return Check(name, False, f"ollama unreachable ({type(e).__name__})", f"{SETUP} ollama")
+    # Ollama lists a bare name such as "llama3.1" as "llama3.1:latest"
+    tagged = model if ":" in model.rsplit("/", 1)[-1] else model + ":latest"
+    ok = tagged in names
+    return Check(name, ok, model + (" pulled" if ok else " not pulled"), "" if ok else f"ollama pull {model}")
+
+
+def _local_model() -> Check:
+    return _model_pulled("local-model", Settings().ahmad_local_model)
+
+
+def _label_model() -> Check:
+    # a missing label model fails open on every turn: the privacy check silently never runs
+    s = Settings()
+    return _model_pulled("label-model", s.ahmad_label_model or s.ahmad_local_model)
 
 
 CHECKS: list[Callable[[], Check]] = [
@@ -175,8 +205,10 @@ CHECKS: list[Callable[[], Check]] = [
     _rules,
     _claude,
     _nim,
+    _ntfy,
     _ollama,
     _local_model,
+    _label_model,
     _searxng,
     _owner,
     _notes,
