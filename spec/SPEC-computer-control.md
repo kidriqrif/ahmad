@@ -149,6 +149,12 @@ contains the text of anything that looks private.
   because they exist only to carry replies and this version has none. They stay here as the design if the owner
   ever wants them. Also not built: the laptop message when the alerts give up (the approval just waits until it
   expires after 12 hours, and "what's waiting" lists it until then), and any caller that sets `urgent` (no skill needs it yet).
+- **Decided 2026-12-09 (the owner chose "Ahmad decides"): when an approval is urgent.** Ahmad's code sets `urgent`,
+  never a model, and only when both are true: the request came from the owner (`provenance` is `owner`, never
+  something Ahmad read, so an email cannot make the phone buzz), and the task has a deadline that would pass
+  before the approval expires (a due time within the next 12 hours, `APPROVAL_TTL`). Everything else waits at the
+  laptop. The attempt cap and the daily limit above still apply. Not built, because no feature asks for an okay yet:
+  each feature that does will say what its deadline is.
 - The owner has to install the ntfy app and give Ahmad the topic name (never in the repo).
 
 ## Success criteria (when built)
