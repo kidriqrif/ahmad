@@ -81,15 +81,32 @@ staging file. A line it can't parse stops the import, and both files stay as the
 starts, so if it is already running, run `svc restart` from the elevated copy.
 
 **Phone alerts (free).** An approval marked urgent alerts your phone, and one that can wait stays on the laptop
-until you ask "what's waiting". Install the ntfy app on your phone, subscribe to a long random topic name (16 to 64
-letters, digits, `-` or `_`, kept secret), and put the same name in `ahmad.env` as `NTFY_TOPIC=`. The alert is the
-same fixed sentence every time. If you haven't answered, it is sent again every 10 minutes, up to 12 attempts for
-each approval; a failed attempt counts, and time while Ahmad is halted does not, so it can alert again after you
-resume. If the phone service refuses an alert (an HTTP 403, say) or the address isn't https, that approval is
-not alerted again, even after you fix the setting; only later urgent approvals alert. An approval nobody answers expires after 12 hours and drops out of "what's waiting". The phone cannot
-answer: a phone "yes" never approves anything. On Android, the ntfy app has a notification channel for each
-priority, and the max-priority one can be set to override Do Not Disturb (Settings, Channel settings). Nothing creates an urgent approval
-yet; the first action that needs one will set `urgent=True`. `doctor` checks that the topic is set.
+until you ask "what's waiting". Alerts come from a Telegram bot of your own:
+1. In Telegram, open @BotFather, send `/newbot`, and follow the questions. It gives you a token. Keep it secret:
+   whoever holds it can speak as the bot.
+2. Open your new bot and press Start, then send it one word. Telegram does not let a bot message you before that.
+3. Open `https://api.telegram.org/bot<token>/getUpdates` in a browser, with your token in place of `<token>`, and
+   copy the number after `"chat":{"id":`. That is your Telegram id.
+4. Put both in `ahmad.env` as `TELEGRAM_BOT_TOKEN=` and `TELEGRAM_OWNER_CHAT_ID=`, then run `import-env`.
+
+The alert is the same fixed sentence every time. If you haven't answered, it is sent again every 10 minutes, up to
+12 attempts for each approval; a failed attempt counts, and time while Ahmad is halted does not, so it can alert
+again after you resume. If Telegram refuses an alert (an HTTP 403 before you pressed Start, say) or the address isn't
+https, that approval is not alerted again, even after you fix the setting; only later urgent approvals alert. An
+approval nobody answers expires after 12 hours and drops out of "what's waiting". A phone "yes" never approves
+anything. Telegram has no alert priority, so an alert does not override Do Not Disturb: turn sound on for the bot's
+chat on the phone. Nothing creates an urgent approval yet; the first action that needs one will set `urgent=True`.
+`doctor` checks that the token and your id are set.
+
+**Texting Ahmad.** With the bot set up, text it from your phone. Only plain text from your own Telegram account
+in the private chat counts; anything else is ignored without a reply, and a text older than 10 minutes when core
+reads it (core was off) is not acted on. You can ask for what Ahmad does when you ask by voice. You can say "no"
+or "stop everything" (that halts Ahmad at once). A "yes", "carry on" and rules that loosen something work only at
+the laptop, so a stolen phone or Telegram account cannot approve anything. If your request looks private, the
+answer is not sent to Telegram: the bot says it is waiting on the laptop, and the laptop speaks and shows it.
+Turn on Telegram's two-step verification, because whoever controls the account can text Ahmad. Core reads the
+bot keys when it starts, so run `svc restart` after `deploy` to turn texting on.
+
 
 The pipe name has a default, and you should leave it. If you ever change it, set `AHMAD_PIPE` twice: in `ahmad`'s
 `ahmad.env` for core, and in your own user environment (`setx AHMAD_PIPE <name>`, then sign in again) for the voice

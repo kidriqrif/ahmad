@@ -15,13 +15,15 @@ from ahmad.core.store import open_store
 from ahmad.policy import Action, _load
 from ahmad.server import ALERT_MAX, Server
 
-TOPIC = "alerts-topic-0123456789abcdef"
+TOKEN = "123456789:AAH_fake-token-0123456789abcdefghijk"  # noqa: S105  (a fake)
+CHAT = "987654321"
+WITH_BOT = {"telegram_bot_token": SecretStr(TOKEN), "telegram_owner_chat_id": CHAT}
 
 
 @pytest.fixture
 def box(settings, conn, brains):
-    """A server with a topic configured, whose pushes are recorded instead of sent."""
-    s = settings.model_copy(update={"ntfy_topic": SecretStr(TOPIC)})
+    """A server with a bot configured, whose pushes are recorded instead of sent."""
+    s = settings.model_copy(update=WITH_BOT)
     a = Assistant(s, conn, brains)
 
     async def handler(act):
@@ -118,19 +120,19 @@ async def test_it_gives_up_after_the_cap(box, conn, monkeypatch):
     assert row(conn, n)["decided"] is None  # the approval itself still waits at the laptop
 
 
-async def test_nothing_is_sent_while_halted_or_without_a_topic(box, conn, monkeypatch, settings):
+async def test_nothing_is_sent_while_halted_or_without_a_bot(box, conn, monkeypatch, settings):
     srv, fake, a = box
     monkeypatch.setattr(notify, "push", fake)
     await queue(a, True)
     a.halt()
     assert store.is_halted(conn)
     assert await srv.send_alerts() == 0
-    store.set_state(conn, "halt", "")  # resumed: only the missing topic can hold it back now
+    store.set_state(conn, "halt", "")  # resumed: only the missing bot can hold it back now
     assert not store.is_halted(conn)
-    with_topic, srv.s = srv.s, settings  # no NTFY_TOPIC
+    with_bot, srv.s = srv.s, settings  # no bot token or chat id
     assert await srv.send_alerts() == 0 and srv.pushed == []
-    srv.s = with_topic
-    assert await srv.send_alerts() == 1 and len(srv.pushed) == 1  # so the guard above was the topic
+    srv.s = with_bot
+    assert await srv.send_alerts() == 1 and len(srv.pushed) == 1  # so the guard above was the bot
 
 
 async def test_a_halt_cancels_an_alert_that_has_not_gone_out(box, conn, monkeypatch):
@@ -212,69 +214,86 @@ def serve(monkeypatch, handler):
     monkeypatch.setattr(notify.httpx, "AsyncClient", lambda: real(transport=httpx.MockTransport(handler)))
 
 
-async def test_the_alert_is_one_max_priority_post_with_fixed_text(settings, monkeypatch):
+async def test_the_alert_is_one_post_with_fixed_text(settings, monkeypatch):
     seen = []
 
     def handler(req):
         seen.append(req)
-        return httpx.Response(200, json={})
+        return httpx.Response(200, json={"ok": True})
 
     serve(monkeypatch, handler)
-    s = settings.model_copy(update={"ntfy_topic": SecretStr(TOPIC)})
-    await notify.push(s)
+    await notify.push(settings.model_copy(update=WITH_BOT))
     (req,) = seen
-    assert req.method == "POST" and str(req.url) == f"https://ntfy.sh/{TOPIC}"
-    assert req.headers["priority"] == "urgent" and req.headers["title"] == "Ahmad"
-    assert req.content.decode() == notify.TEXT
+    assert req.method == "POST" and str(req.url) == f"https://api.telegram.org/bot{TOKEN}/sendMessage"
+    assert json.loads(req.content) == {"chat_id": int(CHAT), "text": notify.TEXT}
 
 
 @pytest.mark.parametrize(
-    ("status", "exc"), [(429, notify.Unsent), (503, notify.Unsent), (403, notify.Refused)]
-)
+    ("status", "exc"),
+    [(429, notify.Unsent), (503, notify.Unsent), (400, notify.Refused), (401, notify.Refused),
+     (403, notify.Refused), (404, notify.Refused)],
+)  # fmt: skip
 async def test_status_codes_decide_whether_to_retry(settings, monkeypatch, status, exc):
     serve(monkeypatch, lambda req: httpx.Response(status))
-    s = settings.model_copy(update={"ntfy_topic": SecretStr(TOPIC)})
     with pytest.raises(exc) as e:
-        await notify.push(s)
-    assert TOPIC not in str(e.value)
+        await notify.push(settings.model_copy(update=WITH_BOT))
+    assert TOKEN not in str(e.value)
 
 
-async def test_the_topic_never_appears_in_a_network_error(settings, monkeypatch):
+async def test_the_token_never_appears_in_a_network_error(settings, monkeypatch):
     def handler(req):
         raise httpx.ConnectError(f"failed to reach {req.url}")
 
     serve(monkeypatch, handler)
-    s = settings.model_copy(update={"ntfy_topic": SecretStr(TOPIC)})
     with pytest.raises(notify.Unsent) as e:
-        await notify.push(s)
-    assert TOPIC not in str(e.value) and "ConnectError" in str(e.value)
+        await notify.push(settings.model_copy(update=WITH_BOT))
+    assert TOKEN not in str(e.value) and "ConnectError" in str(e.value)
 
 
-async def test_a_plain_http_address_is_refused_before_the_topic_is_sent(settings, monkeypatch):
+async def test_a_plain_http_address_is_refused_before_the_token_is_sent(settings, monkeypatch):
     serve(monkeypatch, lambda req: pytest.fail("nothing may be sent over http"))
-    s = settings.model_copy(update={"ntfy_topic": SecretStr(TOPIC), "ahmad_ntfy_url": "http://ntfy.sh"})
+    s = settings.model_copy(update={**WITH_BOT, "ahmad_telegram_url": "http://api.telegram.org"})
     with pytest.raises(notify.Refused) as e:
         await notify.push(s)
-    assert TOPIC not in str(e.value)
+    assert TOKEN not in str(e.value)
 
 
-@pytest.mark.parametrize("bad", ["", "  ", "a/b", "x?y=1", "has space", "a" * 65])
-def test_a_topic_that_could_change_the_url_is_not_used(settings, bad):
-    assert notify.topic_of(settings.model_copy(update={"ntfy_topic": SecretStr(bad)})) == ""
+@pytest.mark.parametrize(
+    "bad",
+    ["", "  ", "123456789", "123456789:short", "abc:AAH_fake-token-0123456789abcdefghijk",
+     "123456789:AAH_fake/token-0123456789abcdefghijk", "123456789:AAH_fake?x=1-0123456789abcdefghijk",
+     "123456789:AAH fake token 0123456789abcdefghijk", "123456789:" + "a" * 65],
+)  # fmt: skip
+def test_a_token_that_could_change_the_address_is_not_used(settings, bad):
+    assert notify.token_of(settings.model_copy(update={"telegram_bot_token": SecretStr(bad)})) == ""
+
+
+@pytest.mark.parametrize("bad", ["", " ", "0", "-100123", "12 34", "1/2", "12.5", "abc", "9" * 21])
+def test_a_chat_id_that_is_not_a_private_chat_is_not_used(settings, bad):
+    assert notify.chat_of(settings.model_copy(update={"telegram_owner_chat_id": bad})) == ""
+
+
+async def test_a_missing_chat_id_sends_nothing(settings, monkeypatch):
+    serve(monkeypatch, lambda req: pytest.fail("nothing may be sent without a chat id"))
+    s = settings.model_copy(update={"telegram_bot_token": SecretStr(TOKEN)})
+    with pytest.raises(notify.Refused):
+        await notify.push(s)
 
 
 # --- doctor --------------------------------------------------------------------------------------------
 
 
-def test_doctor_checks_the_topic_without_sending_anything(monkeypatch):
+def test_doctor_checks_the_bot_without_sending_anything(monkeypatch):
     monkeypatch.setattr(notify.httpx, "AsyncClient", lambda: pytest.fail("a check must not send an alert"))
-    monkeypatch.setenv("AHMAD_NTFY_URL", "https://ntfy.sh")
-    monkeypatch.setenv("NTFY_TOPIC", "")
-    assert not doctor._ntfy().ok
-    monkeypatch.setenv("NTFY_TOPIC", "short")
-    assert "guess" in doctor._ntfy().detail
-    monkeypatch.setenv("NTFY_TOPIC", TOPIC)
-    assert doctor._ntfy().ok
-    monkeypatch.setenv("AHMAD_NTFY_URL", "http://ntfy.sh")
-    assert not doctor._ntfy().ok
-    assert TOPIC not in json.dumps([doctor._ntfy().detail, doctor._ntfy().fix])
+    monkeypatch.setenv("AHMAD_TELEGRAM_URL", "https://api.telegram.org")
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "")
+    monkeypatch.setenv("TELEGRAM_OWNER_CHAT_ID", CHAT)
+    assert not doctor._telegram().ok
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", TOKEN)
+    monkeypatch.setenv("TELEGRAM_OWNER_CHAT_ID", "")
+    assert not doctor._telegram().ok
+    monkeypatch.setenv("TELEGRAM_OWNER_CHAT_ID", CHAT)
+    assert doctor._telegram().ok
+    monkeypatch.setenv("AHMAD_TELEGRAM_URL", "http://api.telegram.org")
+    assert not doctor._telegram().ok
+    assert TOKEN not in json.dumps([doctor._telegram().detail, doctor._telegram().fix])

@@ -16,6 +16,7 @@ same policy gate and audit log every later feature will use. Each module then gr
 | `skills` | Time and date, Singapore weather (Open-Meteo), web search (SearXNG, summarised), reminders and timers, Markdown notes and to-dos in the work folder | Everything that acts for the owner (Phases 3 to 6) | this file |
 | `frontend-ipc` | `ahmad run` serving JSON lines on the named pipe `\\.\pipe\ahmad-core`, owner account only, alert subscription | Reaching the owner away from the laptop (decided, not built: see below) | this file |
 | `window` | A chat window for the owner: type to Ahmad, see replies, reminders raise the window | Showing waiting approvals as buttons | `SPEC-window.md` |
+| `hands` | Nothing yet. Approved spec, no code: an executor in the owner's session that identifies a target, then performs one action, and refuses password managers and Windows security prompts in its own code | Everything: the spec is approved, with no code | `SPEC-ahmad-hands.md` |
 | `voice` | Owner-side daemon: global hotkey, Silero VAD endpointing, faster-whisper with a names hint on hotkey turns, Kokoro by sentence, earcons, barge-in, follow-up window | Echo cancellation, a Malay-accented English voice | this file |
 | `wake` | Nothing: the hotkey stands in for the wake word | Custom "Ahmad" wake word, voice enrollment, speaker check | later spec |
 
@@ -122,10 +123,9 @@ frontend marks it unverified, and a frontend can only lower that.
 Each PR goes from `agent-staging` to `main`, gets a CodeRabbit review, and the owner merges.
 
 ## Owner input needed
-- **Reaching you away from the laptop (decided 2026-12-07, not built).** "Call my phone if it needs my input" needs
-  an outside service and a way to take your answer back, which makes the phone a second frontend with its own
-  trust question. The owner dropped Telegram, asked Claude to choose, and said every service must be free: a push
-  from a free service first, a real call only if a free way exists, and a phone "yes" never approves a risky action. To build it, the owner installs the phone
-  app and gives Ahmad its keys. Details: `spec/SPEC-computer-control.md`, under "Reaching the owner".
+- **Reaching you away from the laptop (alerts and texting built 2026-12-09).** The
+  owner chose a free Telegram bot: Telegram says which account sent a message, so a text from the owner's own id
+  in a private chat is a turn from the owner. It can ask for what Ahmad does on request and say stop, but a yes,
+  carry on and loosening rules stay at the laptop. Private answers are never sent through Telegram. A call from a second Telegram account (the owner has a spare number), where Ahmad speaks and later may converse, is decided and not built. To use it, the owner makes the bot and gives Ahmad its token and their Telegram id. Details: `spec/SPEC-computer-control.md`, under "Reaching the owner".
 - Voice: chosen on 2026-12-07 (`hm_omega+am_michael`, see `docs/voices.md`). The owner can change it any time.
 - Wake word (later PR): about 15 minutes of recordings, saying the name both ways, plus near misses.

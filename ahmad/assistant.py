@@ -42,6 +42,11 @@ LABEL_PAUSE = 60  # seconds without asking after a failure: a missing Ollama cos
 
 NOTES = {"self.note", "read.notes", "organise.notes"}  # the owner's notes never reach a remote brain
 KEPT_HOME = "That looked private, so I kept it on this laptop."
+ON_IT = "On it."
+# skills that read stored things back, and commands whose answer is not a fixed sentence: another channel
+# (see texting.py) must not get these, because a held answer or an old reminder can sit in what they say
+STORED = {"read.reminders", "organise.reminders"}
+PLAIN_COMMANDS = {"resume", "pause_autonomy", "resume_autonomy", "start_fresh", "status"}
 HALTED = "I'm stopped right now. Say carry on when you want me back."
 NOT_VERIFIED = "I can only do that when I'm sure it's you, so I've left things as they are."
 YES_UNVERIFIED = "I can only take a yes when I'm sure it's you. Press the key and say yes."
@@ -82,8 +87,10 @@ class Assistant:
         t = datetime.now().astimezone()
         return f"{persona}\n\nIt is now {t:%A %d %B %Y, %I:%M %p} in {self.s.ahmad_place}."
 
-    async def hear(self, text: str, verified: bool) -> AsyncIterator[str]:
-        """Yield each line Ahmad would say. `verified` is True only for the owner (see server.py)."""
+    async def hear(self, text: str, verified: bool, trace: dict | None = None) -> AsyncIterator[str]:
+        """Yield each line Ahmad would say. `verified` is True only for the owner (see server.py). A caller
+        that must keep private answers off other channels passes `trace`: it gets "private" set to False only
+        when this turn was judged clear of private details, so a path that says nothing counts as private."""
         if intents.is_kill(text):  # before anything else, and with no brain involved
             yield self.halt()
             return
@@ -97,6 +104,8 @@ class Assistant:
         self.open = None
         cmd = intents.match_command(text)
         if cmd:
+            if trace is not None:
+                trace["private"] = cmd.name not in PLAIN_COMMANDS
             yield await self._command(cmd, verified)
             return
         if (rule := intents.match_rule(text)) and (reply := self._rule(*rule, n, verified)):
@@ -115,6 +124,8 @@ class Assistant:
             else:
                 # the reply counts too: reading back a reminder can say what the question didn't
                 private = is_private(text) or is_private(out.text) or action.kind in NOTES
+                if trace is not None:
+                    trace["private"] = private or action.kind in STORED
                 self._remember(epoch, text, out.text, private)
             yield out.text
             return
@@ -127,7 +138,7 @@ class Assistant:
         refused = override in ("claude", "nim") and chain == CHAINS["local"]
         audit(self.conn, "core", "brain.route", "routed", chain=chain, reason=reason)
         if chain[0] == "claude":
-            yield "On it."  # Claude takes a few seconds; say something first
+            yield ON_IT  # Claude takes a few seconds; say something first
         msgs = [*self.history, {"role": "user", "content": rest}]
         answer, used = await self.think(chain, msgs)
         reply = speakable(answer)
@@ -137,7 +148,10 @@ class Assistant:
             reply = f"{reply} {KEPT_HOME}"
         # a reply the local model built from private turns is private too
         saw_private = used == "local" and any(m.get("local") for m in msgs)
-        self._remember(epoch, rest, reply, chain == CHAINS["local"] or is_private(rest) or saw_private)
+        private = chain == CHAINS["local"] or is_private(rest) or saw_private
+        self._remember(epoch, rest, reply, private)
+        if trace is not None:
+            trace["private"] = private
         yield reply
 
     async def _looks_private(self, text: str) -> bool:

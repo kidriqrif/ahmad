@@ -158,22 +158,20 @@ def _nim() -> Check:
     return Check("nim", ok, detail, "" if ok else "check the key, or set AHMAD_NIM_MODEL to a listed model")
 
 
-def _ntfy() -> Check:
+def _telegram() -> Check:
     # no request is sent: a check must not ring the owner's phone
     s = Settings()
-    topic = notify.topic_of(s)
-    if not topic:
+    if not notify.configured(s):
         return Check(
-            "ntfy",
+            "telegram",
             False,
-            "NTFY_TOPIC not set, or not 1-64 letters, digits, - or _: no phone alerts",
-            f"add a long random name, then: {SETUP} import-env",
+            "TELEGRAM_BOT_TOKEN or TELEGRAM_OWNER_CHAT_ID is missing or not valid: no phone alerts or texts",
+            f"make a bot with @BotFather, press Start on it, add both keys, then: {SETUP} import-env",
         )
-    if len(topic) < 16:
-        return Check("ntfy", False, "NTFY_TOPIC is short enough to guess", "use a longer random name")
-    if not s.ahmad_ntfy_url.startswith("https://"):
-        return Check("ntfy", False, "AHMAD_NTFY_URL is not https, so the topic name travels in the clear", "")
-    return Check("ntfy", True, "topic set, urgent approvals alert your phone")
+    if not s.ahmad_telegram_url.startswith("https://"):
+        detail = "AHMAD_TELEGRAM_URL is not https, so the bot token travels in the clear"
+        return Check("telegram", False, detail, "")
+    return Check("telegram", True, "bot and chat set: urgent alerts go to your phone, and you can text Ahmad")
 
 
 def _model_pulled(name: str, model: str) -> Check:
@@ -205,7 +203,7 @@ CHECKS: list[Callable[[], Check]] = [
     _rules,
     _claude,
     _nim,
-    _ntfy,
+    _telegram,
     _ollama,
     _local_model,
     _label_model,
