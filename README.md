@@ -98,6 +98,16 @@ anything. Telegram has no alert priority, so an alert does not override Do Not D
 chat on the phone. Nothing creates an urgent approval yet; the first action that needs one will set `urgent=True`.
 `doctor` checks that the token and your id are set.
 
+**Texting Ahmad.** With the bot set up, text it from your phone. Only plain text from your own Telegram account
+in the private chat counts; anything else is ignored without a reply, and a text older than 10 minutes when core
+reads it (core was off) is not acted on. You can ask for what Ahmad does when you ask by voice. You can say "no"
+or "stop everything" (that halts Ahmad at once). A "yes", "carry on" and rules that loosen something work only at
+the laptop, so a stolen phone or Telegram account cannot approve anything. If your request looks private, the
+answer is not sent to Telegram: the bot says it is waiting on the laptop, and the laptop speaks and shows it.
+Turn on Telegram's two-step verification, because whoever controls the account can text Ahmad. Core reads the
+bot keys when it starts, so run `svc restart` after `deploy` to turn texting on.
+
+
 The pipe name has a default, and you should leave it. If you ever change it, set `AHMAD_PIPE` twice: in `ahmad`'s
 `ahmad.env` for core, and in your own user environment (`setx AHMAD_PIPE <name>`, then sign in again) for the voice
 daemon and the chat window. They run as you and cannot read `ahmad`'s file. Core and the frontends must agree.

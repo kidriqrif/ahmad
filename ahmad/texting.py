@@ -1,0 +1,196 @@
+"""Texting Ahmad from Telegram, for when the owner is away from the laptop.
+
+Core asks Telegram for new messages with one long request at a time. A message counts only if it is a plain
+text sent by the owner's own account in a private chat with the bot. Everything else is ignored without a
+reply, and only a count of it is logged, never the text.
+
+A counted text is a turn from the owner that is NOT verified (see server.py): the owner can ask for anything
+Ahmad does when asked, and can say "no" or "stop", but a "yes", "carry on" and every rule that loosens
+something only work at the laptop, where a key press shows who is there. Telegram sees what passes through it,
+so a reply goes there only if the turn was judged free of private details. Otherwise the answer is kept for
+the laptop, where it is spoken and shown like a reminder, and Telegram gets one fixed line.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import time
+from collections.abc import Callable
+
+import httpx
+
+from ahmad import intents
+from ahmad.assistant import HALTED, NOT_VERIFIED, ON_IT, YES_UNVERIFIED, Assistant
+from ahmad.core import notify
+from ahmad.core.config import Settings
+from ahmad.core.store import audit, get_state, set_state
+
+OFFSET = "telegram.offset"  # the id of the next message to ask for: a handled text is never handled twice
+LONG_POLL = 50  # seconds Telegram holds a request open while it waits for a message
+STALE = 600  # a text older than this when it is read (core was off) is not acted on
+MAX_IN = 2000  # characters; the same limit as the pipe
+IGNORED_EVERY = 600  # seconds between audit rows for ignored messages
+
+WAITING = "The answer is waiting on the laptop."
+STOPPED = "Okay, I've stopped everything. Only the laptop can bring me back."
+HELLO = (
+    "Ahmad here. Text me what you would say out loud. A yes, carry on and loosening rules need the laptop."
+)
+NON_TEXT = "I only read text for now."
+TOO_LONG = f"That is too long for me (over {MAX_IN} characters)."
+MISSED = "I was off when you sent that, so I did not act on it. Send it again if you still need it."
+FAILED = "Sorry, something went wrong on my side."
+# lines from the assistant that hold nothing private, reworded for a phone instead of a key press
+FIXED = {
+    HALTED: "I'm stopped right now. Only the laptop can bring me back.",
+    NOT_VERIFIED: "That only works at the laptop, so I've left things as they are.",
+    YES_UNVERIFIED: "A yes only counts at the laptop. I've left the question open.",
+}
+FORWARDED = ("forward_origin", "forward_date", "forward_from", "forward_from_chat", "via_bot")
+
+
+class Texting:
+    def __init__(self, s: Settings, conn, assistant: Assistant, hold: Callable[[str], None]):
+        self.s, self.conn, self.a, self.hold = s, conn, assistant, hold
+        self.owner = int(notify.chat_of(s))
+        self.lock = asyncio.Lock()  # turns are answered in the order they arrived
+        self.turns: set[asyncio.Task] = set()
+        self.ignored = 0
+        self.ignored_at = float("-inf")
+        self.failing = False
+
+    # ---- listening -------------------------------------------------------------------------------------
+
+    async def run(self) -> None:
+        quiet = not get_state(self.conn, OFFSET)  # the first start: what piled up before it is old news
+        delay = 5
+        async with httpx.AsyncClient(timeout=LONG_POLL + 10) as c:
+            while True:
+                try:
+                    await self.handle(await self.fetch(c, self.offset()), quiet)
+                    quiet, delay, self.failing = False, 5, False
+                except (notify.Unsent, notify.Refused) as e:
+                    self._failed(str(e))
+                    delay = 300 if isinstance(e, notify.Refused) else min(delay * 2, 60)
+                    await asyncio.sleep(delay)
+                except Exception as e:  # one bad message must not stop the listener
+                    audit(self.conn, "core", "core.error", "failed", error=repr(e)[:300])
+                    await asyncio.sleep(60)
+
+    def offset(self) -> int | None:
+        stored = get_state(self.conn, OFFSET)
+        return int(stored) if stored else None
+
+    async def fetch(self, c: httpx.AsyncClient, offset: int | None) -> list[dict]:
+        """New messages. Only plain messages are asked for: an edited message is never a new command."""
+        url = notify.method_url(self.s, "getUpdates")
+        body: dict = {"timeout": LONG_POLL, "allowed_updates": ["message"]}
+        if offset is not None:
+            body["offset"] = offset
+        try:
+            r = await c.post(url, json=body)
+        except (httpx.HTTPError, httpx.InvalidURL) as e:
+            raise notify.Unsent(type(e).__name__) from None  # str(e) can hold the address and the token
+        if r.status_code == 409:  # another program is asking for the same messages: wait it out
+            raise notify.Unsent("HTTP 409")
+        notify.check(r)
+        try:
+            result = r.json()["result"]
+        except (ValueError, KeyError, TypeError):
+            raise notify.Unsent("unreadable answer") from None
+        if not isinstance(result, list):
+            raise notify.Unsent("unreadable answer")
+        return result
+
+    def _failed(self, why: str) -> None:
+        if not self.failing:  # one row when it starts failing, not one per try
+            audit(self.conn, "core", "telegram.listen", "failed", error=why)
+        self.failing = True
+
+    # ---- one batch ---------------------------------------------------------------------------------------
+
+    async def handle(self, updates: list, quiet: bool = False) -> None:
+        missed = False
+        for u in updates:
+            if not isinstance(u, dict) or not isinstance(u.get("update_id"), int):
+                continue
+            set_state(
+                self.conn, OFFSET, str(u["update_id"] + 1)
+            )  # before acting: a crash never repeats a text
+            m = u.get("message")
+            if not self._from_owner(m):
+                self._ignore()
+            elif not isinstance(m.get("date"), int) or time.time() - m["date"] > STALE:
+                missed = True
+            else:
+                await self._take(m)
+        if missed and not quiet:
+            await self._say(MISSED)
+
+    def _from_owner(self, m) -> bool:
+        if not isinstance(m, dict) or any(k in m for k in FORWARDED):
+            return False
+        chat, sender = m.get("chat"), m.get("from")
+        return (
+            isinstance(chat, dict)
+            and isinstance(sender, dict)
+            and chat.get("type") == "private"
+            and chat.get("id") == self.owner
+            and sender.get("id") == self.owner
+            and sender.get("is_bot") is not True
+        )
+
+    def _ignore(self) -> None:
+        self.ignored += 1
+        if time.monotonic() - self.ignored_at >= IGNORED_EVERY:
+            audit(self.conn, "core", "telegram.ignored", "ignored", count=self.ignored)
+            self.ignored, self.ignored_at = 0, time.monotonic()
+
+    async def _take(self, m: dict) -> None:
+        text = m.get("text")
+        if not isinstance(text, str):
+            await self._say(NON_TEXT)
+        elif len(text) > MAX_IN:
+            await self._say(TOO_LONG)
+        elif text.strip().lower().startswith("/start"):
+            await self._say(HELLO)
+        elif intents.is_kill(text):  # at once, never queued behind a brain call
+            audit(self.conn, "owner", "telegram.turn", "stop", chars=len(text))
+            self.a.halt()
+            await self._say(STOPPED)
+        else:
+            audit(self.conn, "owner", "telegram.turn", "received", chars=len(text))
+            t = asyncio.create_task(self._turn(text))
+            self.a.track(t)  # a halt cancels it
+            self.turns.add(t)
+            t.add_done_callback(self.turns.discard)
+
+    # ---- one turn ----------------------------------------------------------------------------------------
+
+    async def _turn(self, text: str) -> None:
+        async with self.lock:
+            trace: dict = {}
+            lines: list[str] = []
+            try:
+                async for line in self.a.hear(text, verified=False, trace=trace):
+                    if line == ON_IT:
+                        await self._say(ON_IT)
+                    elif line:
+                        lines.append(line)
+            except Exception as e:  # like respond() in server.py: one bad request must not stop the service
+                audit(self.conn, "core", "core.error", "failed", error=repr(e)[:300])
+                await self._say(FAILED)
+                return
+            if not lines:
+                return
+            if trace.get("private") is False or all(line in FIXED for line in lines):
+                await self._say("\n".join(FIXED.get(line, line) for line in lines))
+            else:  # private, or a path that never said it was clear: it stays on the laptop
+                self.hold("Answer to your text: " + "\n".join(lines))
+                await self._say(WAITING)
+
+    async def _say(self, text: str) -> None:
+        try:
+            await notify.send(self.s, text)
+        except (notify.Unsent, notify.Refused) as e:
+            audit(self.conn, "core", "message.owner", "failed", 1, via="telegram", error=str(e))

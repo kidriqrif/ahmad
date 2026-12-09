@@ -123,8 +123,9 @@ frontend marks it unverified, and a frontend can only lower that.
 Each PR goes from `agent-staging` to `main`, gets a CodeRabbit review, and the owner merges.
 
 ## Owner input needed
-- **Reaching you away from the laptop (alerts built 2026-12-09, texting decided 2026-12-09, not built).** The
+- **Reaching you away from the laptop (alerts and texting built 2026-12-09).** The
   owner chose a free Telegram bot: Telegram says which account sent a message, so a text from the owner's own id
-  in a private chat can do what voice does, except approve spending, which stays at the laptop. Private answers are never sent through Telegram. A call from a second Telegram account (the owner has a spare number), where Ahmad speaks and later may converse, is decided and not built. To use texting, the owner makes the bot and gives Ahmad its token and their Telegram id. Details: `spec/SPEC-computer-control.md`, under "Reaching the owner".
+  in a private chat is a turn from the owner. It can ask for what Ahmad does on request and say stop, but a yes,
+  carry on and loosening rules stay at the laptop. Private answers are never sent through Telegram. A call from a second Telegram account (the owner has a spare number), where Ahmad speaks and later may converse, is decided and not built. To use it, the owner makes the bot and gives Ahmad its token and their Telegram id. Details: `spec/SPEC-computer-control.md`, under "Reaching the owner".
 - Voice: chosen on 2026-12-07 (`hm_omega+am_michael`, see `docs/voices.md`). The owner can change it any time.
 - Wake word (later PR): about 15 minutes of recordings, saying the name both ways, plus near misses.

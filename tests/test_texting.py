@@ -1,0 +1,284 @@
+"""Texting Ahmad from Telegram: who counts, what a text can and cannot do, and that nothing private or secret
+goes out through Telegram."""
+
+import asyncio
+import json
+import time
+
+import httpx
+import pytest
+from conftest import FakeBrain
+from pydantic import SecretStr
+
+from ahmad import texting
+from ahmad.assistant import HALTED, NOT_VERIFIED, YES_UNVERIFIED, Assistant
+from ahmad.core import notify, win32
+from ahmad.core.store import get_state, is_halted
+from ahmad.policy import Action
+from ahmad.server import Server
+from ahmad.texting import FIXED, Texting
+
+TOKEN = "123456789:AAH_fake-token-0123456789abcdefghijk"  # noqa: S105  (a fake)
+OWNER = 987654321
+WITH_BOT = {"telegram_bot_token": SecretStr(TOKEN), "telegram_owner_chat_id": str(OWNER)}
+SOMEONE = 555000111
+
+
+@pytest.fixture
+def tx(settings, conn, brains, monkeypatch):
+    """Texting with the network replaced: what Telegram would be sent is recorded in tx.sent."""
+    s = settings.model_copy(update=WITH_BOT)
+    a = Assistant(s, conn, brains)
+    srv = Server(s, conn, a, owner_sid=win32.current_sid())
+    t = Texting(s, conn, a, srv.hold)
+    t.sent = []
+
+    async def fake_send(_settings, text):
+        t.sent.append(text)
+
+    monkeypatch.setattr(notify, "send", fake_send)
+    return t
+
+
+def msg(text="hello", uid=1, **over):
+    m = {
+        "chat": {"id": OWNER, "type": "private"},
+        "from": {"id": OWNER, "is_bot": False},
+        "date": int(time.time()),
+        "text": text,
+    }
+    m.update(over)
+    return {"update_id": uid, "message": m}
+
+
+async def feed(t, *updates, quiet=False):
+    await t.handle(list(updates), quiet)
+    await asyncio.gather(*t.turns, return_exceptions=True)
+
+
+def reminders(conn):
+    return [r["text"] for r in conn.execute("SELECT text FROM reminders")]
+
+
+# --- what a text from the owner can do ------------------------------------------------------------------
+
+
+async def test_a_plain_question_is_answered_on_telegram(tx):
+    await feed(tx, msg("what is the capital of France"))
+    assert tx.sent == ["from nim"]
+
+
+async def test_a_private_answer_stays_off_telegram(tx, conn):
+    tx.a.brains["local"].reply = "LOCAL-ANSWER-ABOUT-THE-PIN"
+    await feed(tx, msg("what is my bank pin hint"))
+    assert tx.sent == [texting.WAITING]
+    assert [r for r in reminders(conn) if "LOCAL-ANSWER-ABOUT-THE-PIN" in r]  # kept for the laptop
+    assert not any("LOCAL-ANSWER" in x for x in tx.sent)
+
+
+async def test_a_yes_by_text_does_not_approve(tx, conn):
+    async def handler(act):
+        return "sent"
+
+    tx.a.gate.register("message.contact", handler)
+    out = await tx.a.gate.run(Action("message.contact", target="Sam", summary="message Sam"))
+    tx.a.open = ("approval", out.approval)
+    await feed(tx, msg("yes"))
+    row = conn.execute("SELECT decided FROM approvals WHERE id=?", (out.approval,)).fetchone()
+    assert row["decided"] is None and tx.a.open == ("approval", out.approval)
+    assert tx.sent == [FIXED[YES_UNVERIFIED]]
+
+
+async def test_a_no_by_text_does_decline(tx, conn):
+    async def handler(act):
+        return "sent"
+
+    tx.a.gate.register("message.contact", handler)
+    out = await tx.a.gate.run(Action("message.contact", target="Sam", summary="message Sam"))
+    tx.a.open = ("approval", out.approval)
+    await feed(tx, msg("no"))
+    assert conn.execute("SELECT decided FROM approvals WHERE id=?", (out.approval,)).fetchone()["decided"]
+
+
+async def test_carry_on_by_text_does_not_resume(tx, conn):
+    tx.a.halt()
+    await feed(tx, msg("carry on"))
+    assert is_halted(conn)
+    assert tx.sent == [FIXED[NOT_VERIFIED]]
+
+
+async def test_a_halted_ahmad_says_so_in_phone_words(tx):
+    tx.a.halt()
+    await feed(tx, msg("what time is it please"))
+    assert tx.sent == [FIXED[HALTED]]
+    assert "key" not in tx.sent[0] and "carry on" not in tx.sent[0]
+
+
+async def test_stop_by_text_halts_and_cancels_a_running_turn(tx, conn):
+    tx.a.brains["nim"] = FakeBrain(hang=True)
+    await tx.handle([msg("what is the capital of France", 1)], False)
+    await asyncio.sleep(0.05)
+    assert tx.turns  # still working
+    await tx.handle([msg("stop everything", 2)], False)
+    await asyncio.gather(*tx.turns, return_exceptions=True)
+    assert is_halted(conn) and not tx.turns
+    assert tx.sent == [texting.STOPPED]  # no answer to the cancelled question
+
+
+async def test_a_bad_request_gets_an_apology_not_a_crash(tx):
+    tx.a.brains["nim"] = FakeBrain(fail=True)
+    tx.a.brains["local"] = FakeBrain(fail=True)
+    await feed(tx, msg("what is the capital of France"))
+    assert len(tx.sent) == 1  # the brains' own fallback line, or the apology: one reply either way
+
+
+async def test_a_failed_reply_is_logged_and_does_not_raise(tx, conn, monkeypatch):
+    async def down(_s, text):
+        raise notify.Unsent("ConnectError")
+
+    monkeypatch.setattr(notify, "send", down)
+    await feed(tx, msg("what is the capital of France"))
+    row = conn.execute("SELECT detail FROM audit WHERE kind='message.owner' AND decision='failed'").fetchone()
+    assert "ConnectError" in row["detail"]
+
+
+# --- who counts -----------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "over",
+    [
+        {"from": {"id": SOMEONE, "is_bot": False}},  # someone else, in the owner's chat
+        {"chat": {"id": SOMEONE, "type": "private"}, "from": {"id": SOMEONE, "is_bot": False}},
+        {"chat": {"id": -100123, "type": "supergroup"}},  # a group, even with the owner in it
+        {"from": {"id": OWNER, "is_bot": True}},
+        {"forward_origin": {"type": "user"}},  # not the owner's own words
+        {"via_bot": {"id": 1}},
+        {"chat": "private"},
+        {"from": None},
+    ],
+)
+async def test_only_the_owners_own_private_text_counts(tx, conn, over):
+    await feed(tx, msg("STRANGER-WORDS stop everything", **over))
+    assert tx.sent == [] and not is_halted(conn)
+    assert tx.a.brains["nim"].calls == 0
+    assert not any("STRANGER-WORDS" in r["detail"] for r in conn.execute("SELECT detail FROM audit"))
+
+
+async def test_ignored_messages_are_only_counted(tx, conn):
+    await feed(tx, msg("x", 1, **{"from": {"id": SOMEONE, "is_bot": False}}))
+    row = conn.execute("SELECT detail FROM audit WHERE kind='telegram.ignored'").fetchone()
+    assert json.loads(row["detail"]) == {"count": 1}
+
+
+async def test_a_stale_text_is_not_acted_on(tx):
+    await feed(tx, msg("what is the capital of France", date=int(time.time()) - 3600))
+    assert tx.a.brains["nim"].calls == 0
+    assert tx.sent == [texting.MISSED]
+
+
+async def test_the_first_start_says_nothing_about_old_texts(tx):
+    await feed(tx, msg("hello", date=int(time.time()) - 3600), quiet=True)
+    assert tx.sent == [] and tx.a.brains["nim"].calls == 0
+
+
+async def test_a_text_without_a_date_is_not_acted_on(tx):
+    update = msg("what is the capital of France")
+    del update["message"]["date"]
+    await feed(tx, update)
+    assert tx.a.brains["nim"].calls == 0
+
+
+@pytest.mark.parametrize(
+    ("over", "reply"),
+    [
+        ({"text": None, "photo": [{}]}, texting.NON_TEXT),
+        ({"text": "x" * (texting.MAX_IN + 1)}, texting.TOO_LONG),
+        ({"text": "/start"}, texting.HELLO),
+    ],
+)
+async def test_texts_that_are_not_requests(tx, over, reply):
+    update = msg()
+    update["message"].update(over)
+    if update["message"]["text"] is None:
+        del update["message"]["text"]
+    await feed(tx, update)
+    assert tx.sent == [reply] and tx.a.brains["nim"].calls == 0
+
+
+# --- not handled twice ------------------------------------------------------------------------------------
+
+
+async def test_the_next_offset_is_kept_in_the_database(tx, conn, settings):
+    await feed(tx, msg("hello", 41), msg("hello again", 42))
+    assert get_state(conn, texting.OFFSET) == "43"
+    again = Texting(tx.s, conn, tx.a, tx.hold)  # a restart
+    assert again.offset() == 43
+
+
+async def test_the_offset_moves_even_for_ignored_and_stale_texts(tx, conn):
+    await feed(tx, msg("x", 7, **{"from": {"id": SOMEONE, "is_bot": False}}), msg("y", 8, date=1))
+    assert get_state(conn, texting.OFFSET) == "9"
+
+
+# --- the requests to Telegram ---------------------------------------------------------------------------
+
+
+async def fetch_with(tx, handler):
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as c:
+        return await tx.fetch(c, 43)
+
+
+async def test_it_asks_only_for_plain_messages_from_the_stored_offset(tx):
+    seen = []
+
+    def handler(req):
+        seen.append((req.url.path, json.loads(req.content)))
+        return httpx.Response(200, json={"ok": True, "result": [{"update_id": 43}]})
+
+    assert await fetch_with(tx, handler) == [{"update_id": 43}]
+    path, body = seen[0]
+    assert path.endswith("/getUpdates") and body["offset"] == 43
+    assert body["allowed_updates"] == ["message"] and body["timeout"] == texting.LONG_POLL
+
+
+@pytest.mark.parametrize(
+    ("status", "exc"),
+    [(409, notify.Unsent), (429, notify.Unsent), (502, notify.Unsent), (401, notify.Refused)],
+)
+async def test_status_codes_decide_whether_to_wait_or_give_up(tx, status, exc):
+    with pytest.raises(exc):
+        await fetch_with(tx, lambda req: httpx.Response(status))
+
+
+async def test_an_unreadable_answer_is_a_failed_try(tx):
+    with pytest.raises(notify.Unsent):
+        await fetch_with(tx, lambda req: httpx.Response(200, text="not json"))
+    with pytest.raises(notify.Unsent):
+        await fetch_with(tx, lambda req: httpx.Response(200, json={"ok": True, "result": "no"}))
+
+
+async def test_the_token_never_appears_in_a_network_error(tx):
+    def handler(req):
+        raise httpx.ConnectError(f"failed to reach {req.url}")
+
+    with pytest.raises(notify.Unsent) as e:
+        await fetch_with(tx, handler)
+    assert TOKEN not in str(e.value) and str(e.value) == "ConnectError"
+
+
+async def test_a_plain_http_address_is_refused_before_the_token_is_sent(tx):
+    tx.s = tx.s.model_copy(update={"ahmad_telegram_url": "http://api.telegram.org"})
+
+    def handler(req):
+        pytest.fail("the token must not travel in the clear")
+
+    with pytest.raises(notify.Refused):
+        await fetch_with(tx, handler)
+
+
+async def test_the_server_keeps_an_answer_for_the_laptop(settings, conn, brains):
+    srv = Server(settings, conn, Assistant(settings, conn, brains), owner_sid=win32.current_sid())
+    srv.hold("the held answer")
+    row = conn.execute("SELECT * FROM reminders").fetchone()
+    assert row["text"] == "the held answer" and row["delivered"] is None

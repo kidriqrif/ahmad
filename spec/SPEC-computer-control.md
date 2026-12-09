@@ -96,7 +96,7 @@ and until they do nothing acts.
      it returns, are checked in the gate before any remote brain is chosen or sent them. A request that names a
      private file without a private word in it is caught by the file's path and contents, not by the words.
 
-## Reaching the owner (alerts built 2026-12-09; texting decided, not built)
+## Reaching the owner (alerts and texting built 2026-12-09; the call decided, not built)
 The owner wants Ahmad to reach their phone when they are away, and to text Ahmad with the same abilities as
 talking to it. **Decided 2026-12-09: a Telegram bot, which is free.** The owner chose it over a push service
 because Telegram tells the bot which account sent each message, and a push service cannot: anyone who learned its
@@ -155,30 +155,48 @@ stages, and the second starts only if the first works reliably.
   ringer, and a community note says an abuse flag can reach all of a person's accounts. Keep the calls rare (the
   3-ring cap) and never use the owner's main account as the ringer. If the ringer is banned, alerts fall back to
   the bot's text.
-- **Test before any code.** (1) Read the source of the small `tg-ringer` package and of the call library (`pytgcalls` with its `ntgcalls`
-  binary, which Telethon can drive), then decide what to use; install nothing before that. The binary is native
-  code, so check it has a Windows build for Python 3.12 and what it asks for. (2) Place about 20 test calls and
-  count how many connect and carry sound: a public report says outgoing private calls connect in about a second or
-  not at all, in roughly 40 to 50 percent of cases. If too many fail, stage 1 stays ring-only. (3) On the owner's
-  phone, check that the call rings loudly, whether the voice is clear, and what it does under Do Not Disturb. The owner said earlier that Ahmad must not override
-  Do Not Disturb, so if a call breaks through, the owner decides whether to keep it.
+- **Test before any code.** (1) Read the source of the small `tg-ringer` package and of the call library
+  (`pytgcalls` with its `ntgcalls` binary, which Telethon can drive), then decide what to use; install nothing
+  before that. The binary is native code, so check it has a Windows build for Python 3.12 and what it asks for.
+  (2) Place about 20 test calls and count how many connect and carry sound: a public report says outgoing
+  private calls connect in about a second or not at all, in roughly 40 to 50 percent of cases. If too many fail,
+  stage 1 stays ring-only. (3) On the owner's phone, check that the call rings loudly, whether the voice is
+  clear, and what it does under Do Not Disturb. The owner said earlier that Ahmad must not override Do Not
+  Disturb, so if a call breaks through, the owner decides whether to keep it.
 
-### Texting Ahmad (decided, not built)
-- Core asks Telegram for new messages with one long-lived request (`getUpdates`), reconnects when it drops, and
-  keeps the id of the last message it handled in its database, so a message is never handled twice and a restart
-  does not replay it.
-- A message counts only if it is in a private chat and its sender's id is the owner's. Anything else is ignored,
-  and only a count of ignored messages is logged, never their text.
-- A counted text is a typed turn from the owner: **verified for levels 1 and 2**, so it can do what voice can,
-  including everything the executor does. It never approves a level 3 action. A spending "yes" is given only at
-  the laptop, as decided above, and a "yes" by Telegram does nothing.
-- "Stop everything" by Telegram halts Ahmad and any running action at once. Resuming needs the owner at the
-  laptop.
-- Telegram's servers can read what passes through them. So a reply goes to Telegram only if the request was not
-  judged private. For a private request Telegram gets "The answer is waiting on the laptop." and the answer shows
-  in the window. Text only in V0: no files, photos or voice notes.
-- Risk: whoever controls the owner's Telegram account, or holds the bot token, controls the laptop as far as voice
-  does. The owner should turn on Telegram's two-step verification.
+### Texting Ahmad (built 2026-12-09)
+Code: `ahmad/texting.py`, started by `ahmad/server.py` whenever the bot token and the owner's id are set.
+- Core asks Telegram for new messages with one long request (`getUpdates`, 50 seconds), asks only for plain
+  messages (an edited message is never a new command), waits and retries when it fails (5 seconds, doubling to
+  a minute; 5 minutes if Telegram refuses the token), and keeps the id of the next message in its database
+  (`telegram.offset`), written before the text is acted on, so a restart never replays a text.
+- A message counts only if it is plain text from the owner's id in a private chat with the bot, not a forward
+  and not sent through another bot. Anything else is ignored without a reply, and only a count is logged (one
+  audit row at most every 10 minutes), never the text. A text longer than 2000 characters is refused, and a
+  photo, file or voice note gets "I only read text for now."
+- A text older than 10 minutes when core reads it (core was off) is not acted on, and the owner is told once to
+  send it again. The first start after setup says nothing about old texts.
+- **A counted text is a turn that is not verified**, the flag the window already uses for a turn without a key
+  press. The owner can ask for anything Ahmad does on request, and can say "no" or "stop". A "yes", "carry on"
+  and every rule that loosens something (`allow ...`, `just ...`) work only at the laptop, where a key press
+  shows who is there. So a text never approves a level 3 action, never approves spending, and never resumes
+  Ahmad after a stop. Telegram gets its own wording for these refusals, not "press the key".
+- "Stop everything" by text halts Ahmad and every running turn at once, even while a slow answer is being made.
+  Resuming needs the owner at the laptop.
+- Turns are answered in the order they arrived. A slow Claude job sends "On it." first.
+- **Private answers stay off Telegram.** A reply goes to Telegram only if the turn was judged free of private
+  details by the same checks that keep a request off Claude and NIM (the word list, the local label model, the
+  owner's notes, history that was private). If the turn was private, or never said it was clear, the answer is
+  kept as a reminder for the laptop, where it is spoken and shown at once or as soon as the window or voice
+  daemon connects, and Telegram gets "The answer is waiting on the laptop."
+- Open point for the executor: how a text may start level 1 and 2 computer actions is decided when the hands
+  are built, because the gate must then know that a turn came by text. Until then a text can do what Ahmad does
+  on request today (questions, notes, reminders, search), not computer actions.
+- Known limit: any turn that is not a "yes" or "no" closes the question Ahmad last asked, so a text sent while
+  an approval question is open at the laptop closes the question. The approval itself still waits in the queue
+  and "what's waiting" lists it.
+- Risk the owner accepted: whoever controls the owner's Telegram account, or holds the bot token, can do by text
+  everything above. The owner should turn on Telegram's two-step verification.
 
 ## Success criteria (when built)
 1. Claude's process still has no tools and no key in its environment, with the same test as today.
@@ -189,8 +207,8 @@ stages, and the second starts only if the first works reliably.
 4. The kill switch halts a running action within 100 ms with every brain hanging: nothing new starts and held input
    is released. An action already issued to a program cannot be recalled, so it is named to the owner.
 5. A Telegram message counts only from the owner's id in a private chat, and anything else is ignored. A
-   Telegram "yes" never approves a level 3 action. "Stop" by Telegram halts Ahmad, and only the owner at the
-   laptop resumes it. A private answer is never sent to Telegram.
+   Telegram "yes" never approves anything, and "carry on" never resumes. "Stop" by Telegram halts Ahmad, and only
+   the owner at the laptop resumes it. A private answer is never sent to Telegram.
 6. Nothing is typed into a password manager or a Windows security prompt, whoever asked.
 7. For a Send that needs approval: a Send whose recipient, text or attachments changed after approval, or that the
    executor cannot read, is

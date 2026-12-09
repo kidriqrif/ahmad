@@ -1,6 +1,6 @@
-"""Phone alerts through a Telegram bot (free). An alert only says "come to the laptop". The text is fixed and
-holds nothing private, because it passes through Telegram's servers in readable form. The bot token sits in
-the request address, so it never goes into an error, a log or the audit log."""
+"""Messages to the owner's phone through a Telegram bot (free). An alert only says "come to the laptop". Its
+text is fixed and holds nothing private, because everything passes through Telegram's servers in readable
+form. The bot token sits in the request address, so it never goes into an error, a log or the audit log."""
 
 from __future__ import annotations
 
@@ -11,6 +11,7 @@ import httpx
 from ahmad.core.config import Settings
 
 TEXT = "I need your okay on something urgent. Answer me at the laptop."
+MAX_TEXT = 4000  # Telegram refuses a message over 4096 characters
 # what BotFather hands out, and nothing that could change the request address
 _TOKEN = re.compile(r"\d{1,20}:[A-Za-z0-9_-]{20,64}")
 _CHAT = re.compile(r"[1-9]\d{0,19}")  # a private chat: its id is the person's own positive number
@@ -40,22 +41,34 @@ def configured(s: Settings) -> bool:
     return bool(token_of(s) and chat_of(s))
 
 
-async def push(s: Settings) -> None:
-    """Send one alert to the owner. Raises Unsent or Refused, never with the token in the message."""
+def method_url(s: Settings, method: str) -> str:
+    """The address of one bot method. Raises Refused unless the token is usable and the address is https."""
     if not configured(s):
         raise Refused("no valid bot token and chat id")
     if not s.ahmad_telegram_url.startswith("https://"):  # the token is in the address: never in the clear
         raise Refused("the Telegram address is not https")
-    try:
-        async with httpx.AsyncClient() as c:
-            r = await c.post(
-                f"{s.ahmad_telegram_url.rstrip('/')}/bot{token_of(s)}/sendMessage",
-                json={"chat_id": int(chat_of(s)), "text": TEXT},
-                timeout=10,
-            )
-    except (httpx.HTTPError, httpx.InvalidURL) as e:
-        raise Unsent(type(e).__name__) from None  # str(e) can hold the address, so only the type is kept
+    return f"{s.ahmad_telegram_url.rstrip('/')}/bot{token_of(s)}/{method}"
+
+
+def check(r: httpx.Response) -> None:
+    """Turn a bad answer into Unsent (try again later) or Refused (it will not work later either)."""
     if r.status_code == 429 or r.status_code >= 500:
         raise Unsent(f"HTTP {r.status_code}")
     if not r.is_success:
         raise Refused(f"HTTP {r.status_code}")  # 403 until the owner has pressed Start on the bot
+
+
+async def send(s: Settings, text: str) -> None:
+    """Send one message to the owner. Raises Unsent or Refused, never with the token in the message."""
+    url = method_url(s, "sendMessage")
+    try:
+        async with httpx.AsyncClient() as c:
+            r = await c.post(url, json={"chat_id": int(chat_of(s)), "text": text[:MAX_TEXT]}, timeout=10)
+    except (httpx.HTTPError, httpx.InvalidURL) as e:
+        raise Unsent(type(e).__name__) from None  # str(e) can hold the address, so only the type is kept
+    check(r)
+
+
+async def push(s: Settings) -> None:
+    """The urgent-approval alert: fixed text, nothing private."""
+    await send(s, TEXT)

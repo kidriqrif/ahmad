@@ -24,6 +24,7 @@ from ahmad.assistant import Assistant
 from ahmad.core import notify, pipes, win32
 from ahmad.core.config import Settings
 from ahmad.core.store import audit, is_halted, now, open_store
+from ahmad.texting import Texting
 
 MAX_LINE = 64 * 1024
 LATE = timedelta(minutes=2)
@@ -181,6 +182,11 @@ class Server:
             self.conn.execute("UPDATE approvals SET alerts=?, alerted=? WHERE id=?", (n, now(), i))
         return len(ids)
 
+    def hold(self, text: str) -> None:
+        """Keep an answer for the laptop: it is spoken and shown there like a reminder, now if a frontend is
+        connected, or when one next connects. Used for answers that must not go through Telegram."""
+        self.conn.execute("INSERT INTO reminders(due, text, created) VALUES (?,?,?)", (now(), text, now()))
+
     async def alert_loop(self) -> None:
         while True:  # its own loop, so a slow or failing phone service can never hold up reminders
             await asyncio.sleep(30)
@@ -206,4 +212,7 @@ async def serve(s: Settings) -> None:
     srv = await server.start()
     audit(conn, "core", "core.start", "started")
     async with srv:
-        await asyncio.gather(srv.serve_forever(), server.reminder_loop(), server.alert_loop())
+        jobs = [srv.serve_forever(), server.reminder_loop(), server.alert_loop()]
+        if notify.configured(s):  # the same bot that alerts also takes texts
+            jobs.append(Texting(s, conn, server.a, server.hold).run())
+        await asyncio.gather(*jobs)

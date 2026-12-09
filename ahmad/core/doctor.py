@@ -165,13 +165,13 @@ def _telegram() -> Check:
         return Check(
             "telegram",
             False,
-            "TELEGRAM_BOT_TOKEN or TELEGRAM_OWNER_CHAT_ID is missing or not valid: no phone alerts",
+            "TELEGRAM_BOT_TOKEN or TELEGRAM_OWNER_CHAT_ID is missing or not valid: no phone alerts or texts",
             f"make a bot with @BotFather, press Start on it, add both keys, then: {SETUP} import-env",
         )
     if not s.ahmad_telegram_url.startswith("https://"):
         detail = "AHMAD_TELEGRAM_URL is not https, so the bot token travels in the clear"
         return Check("telegram", False, detail, "")
-    return Check("telegram", True, "bot and chat set, urgent approvals alert your phone")
+    return Check("telegram", True, "bot and chat set: urgent alerts go to your phone, and you can text Ahmad")
 
 
 def _model_pulled(name: str, model: str) -> Check:
