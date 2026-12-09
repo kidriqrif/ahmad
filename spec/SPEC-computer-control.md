@@ -1,9 +1,10 @@
-# Spec: computer control and reaching the owner — DRAFT, V0
+# Spec: computer control and reaching the owner — V0, approved 2026-12-09
 
-Status: **draft for the owner to read and change. Nothing here is built, and nothing gives Claude any tool until
-the owner approves this file.** Written 2026-12-07, revised 2026-12-09 (full access, see Access), after the owner
-   described the goal: an always-on assistant on
-the laptop that can reach the owner when it needs a decision, and can do what a person at the computer can do.
+Status: **approved by the owner on 2026-12-09 (full access, asked first only before spending). Nothing here is
+built, and nothing gives Claude any tool until the executor's own spec, `spec/SPEC-ahmad-hands.md`, is approved
+and built.** Written 2026-12-07, revised 2026-12-09 (see Access), after the owner described the goal: an
+always-on assistant on the laptop that can reach the owner when it needs a decision, and can do what a person at
+the computer can do.
 Module map: `spec/phase1-capability-map.md`. Depends on `policy`, `intents` and `window`.
 
 ## Objective
@@ -72,8 +73,8 @@ and until they do nothing acts.
    and that spec must meet this paragraph before any code is written.
 3. **An executor in the owner's session.** Mouse, keyboard and screen need the owner's desktop, so a small
    `ahmad-hands` program runs there as the owner, takes requests from core over a second named pipe, and refuses
-   anything core's gate has not signed off. Its design needs its own spec before any code: it is the one place
-   where a bug acts with the owner's rights.
+   anything core's gate has not signed off. Its design needs its own spec before any code
+   (`spec/SPEC-ahmad-hands.md`): it is the one place where a bug acts with the owner's rights.
 4. **Always visible.** While an action runs, the window shows what and why. Password managers and the Windows
    security prompts are never automated: the executor refuses them even if the owner asks. Banking sites can be used
    like any other site, but paying or transferring there is spending and needs a verified "yes".
