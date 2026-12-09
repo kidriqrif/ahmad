@@ -191,7 +191,8 @@ contains the text of anything that looks private.
 3. Spending, and any kind the owner told Ahmad to ask about, is not done until a verified "yes", and an unverified
    or late "yes" does
    nothing.
-4. The kill switch halts a running action within 100 ms with every brain hanging.
+4. The kill switch halts a running action within 100 ms with every brain hanging: nothing new starts and held input
+   is released. An action already issued to a program cannot be recalled, so it is named to the owner.
 5. A phone reply can only tighten: "no", "stop" and "tell me more" work, and nothing in a phone reply approves or
    loosens anything, with or without a code, unless the owner has chosen the authenticated-channel option above.
    With that option, a reply approves only the one open question: a wrong, reused, late or other-question code

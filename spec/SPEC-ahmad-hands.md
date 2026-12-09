@@ -15,7 +15,8 @@ rights, so it stays small, takes few dependencies and trusts nothing it is told.
 - Full access: everything is level 1 (reading) or level 2 (acting), except spending, which is level 3 and always
   needs a verified "yes" from the owner at the laptop. The owner can add "ask me before X" rules for a kind.
 - Never typed into: password managers and Windows security prompts. Nothing hides an action from the owner.
-- Kill switch: "stop everything", or moving the real mouse, halts everything within 100 ms with every brain hanging.
+- Kill switch: "stop everything", or moving the real mouse, halts Ahmad within 100 ms with every brain hanging:
+  nothing new starts and held input is released. An action already issued to a program cannot be recalled.
 - The level comes from the effect, not the kind. A Send is held still from its last read to the send itself.
 - Claude keeps running with no tools. Only the gate runs a handler, and every action is audited before and after.
 
@@ -52,7 +53,9 @@ The gate needs the target before it can pick a level, and the action must still 
 - **The digest** is SHA-256 over canonical JSON of the kind, the arguments and the stable identity of the target:
   the program's file path, the window class, the control's role, name and automation id, and for a browser the
   page address. For a `send` or `spend` it also covers the text of the form or dialog around the control, so a
-  changed total, recipient or attachment makes the approval useless. The window title is left out because it
+  changed total or recipient makes the approval useless. For a `send` it also covers the message text and each
+  attachment's file name **and a hash of its contents**, because an attachment can change and keep its name. An
+  attachment hands cannot open and hash makes the send refused. The window title is left out because it
   changes by itself. A false refusal costs the owner one more question. A false allow is not acceptable.
 - **`expires`** is a time, at most 10 seconds ahead. After it, hands refuses.
 - **The ticket** is what a verified "yes" turns into. `Gate.approve` mints `HMAC-SHA256(key, digest | expires |
@@ -115,10 +118,15 @@ settings). The owner can still do all of it by hand.
 2. **Typed or clicked input** (SendInput) only if the element has no pattern, and then with a check before each
    event that the foreground window and the element under the pointer are still the identified ones. Text goes in
    character by character, with the halt flag checked between characters, and never through the clipboard.
-3. **Send and spend** are done by a pattern on the element read in the same step (one cached UI Automation
-   snapshot, so the read and the act are one call), or by input while hands holds the owner's input blocked for at
-   most 50 ms (a watchdog lets go at 100 ms). If neither can be done, the send or spend is refused, and Ahmad says
-   it cannot hold still there. A key press that sends goes through the same check as a click.
+3. **Send and spend.** UI Automation has no atomic read-and-act: a cached snapshot only prefetches properties,
+   and the invoke that follows is a separate call, so the app can change the recipient, text, attachment or total
+   in between. Hands narrows that gap and does not claim to close it. It takes the snapshot, compares it with the
+   digest and issues the invoke straight away, with the owner's input blocked for at most 50 ms (a watchdog lets
+   go at 100 ms), then reads back what was sent. It does this **only where the content cannot change by itself in
+   that gap** (no autocomplete that rewrites a recipient, no shared document, no page script that edits the form).
+   V0 allows it only in the apps and pages the spike verifies, and refuses everywhere else, with Ahmad saying it
+   cannot hold still there. For a spend it cannot hold still, Ahmad does every step up to the last click and asks
+   the owner to press it. A key press that sends goes through the same check as a click.
 4. After a send, hands reads the sent message and compares it with what was approved. A mismatch cannot be undone,
    so hands halts and Ahmad tells the owner at once.
 
@@ -148,6 +156,11 @@ opened with `act.open`, and the page's controls are clicked and typed like any o
   input event, releases every key and button hands holds and the input block, and answers `halted`. A worker stuck
   inside a UI Automation call (a frozen program can block it for seconds) is **abandoned**: its late result is
   thrown away. After three abandoned workers hands restarts itself.
+- **A halt stops what has not been issued. It cannot recall what has.** An invoke or an input event already
+  handed to a program may still finish after hands says `halted`, because providers can handle an invoke
+  asynchronously. So the `halted` answer names the action that was in flight, core's audit records it as "issued,
+  outcome unknown", and Ahmad tells the owner which one it was. To keep that window small, each request is one
+  pattern call or a few input events with a deadline, and no request starts once the flag is set.
 - **Real input aborts.** Hands listens for Raw Input from a real device while it acts. A real mouse move or key
   press halts the action and says why. Events it injects itself carry no device and are ignored. It does not use a
   low-level hook, because Windows silently removes a hook that answers too slowly, which would end the kill switch
@@ -193,9 +206,10 @@ the laptop resumes it. The numbers are guesses until tested on the laptop and ar
 - One action at a time, one screen session, no screenshots and no vision.
 
 ## Changes the gate needs (`ahmad/policy.py`; the tables change with this spec)
-- `BASE`: add `see.*` at 1 and `act.*` at 2; `message.contact`, `call.*` and `text.*` go from 3 to 2.
-- `FLOORED`: only `money.*` stays (with the new `money.spend`). `delete.irreversible`, `system.*`,
-  `skill.install`, `contact.new`, `share.personal_data` and `post.public` leave it, and take level 2.
+- `BASE`: add `see.*` at 1, and `act.*`, `delete.irreversible`, `system.*`, `skill.install`, `contact.new`,
+  `share.personal_data` and `post.public` at 2; `message.contact`, `call.*` and `text.*` go from 3 to 2. A kind
+  missing from `BASE` falls back to level 3 (`level()` in `ahmad/policy.py`), so each one must be listed.
+- `FLOORED`: only `money.*` stays (with the new `money.spend`). The six kinds above leave it.
 - `OUTBOUND` goes, and with it the rule that lifts an outbound action to level 3 when it came from something
   Ahmad read. `provenance` stays, for the audit log and for the urgent-alert rule. The conditions on
   `reply.routine` and `calendar.accept` go too.
@@ -210,7 +224,8 @@ the laptop resumes it. The numbers are guesses until tested on the laptop and ar
 2. Can an unelevated process block input for a few milliseconds, and does the watchdog release it?
 3. Do Chrome, Edge and Firefox expose address, tabs, buttons and form text through UI Automation here, and what
    switches it on?
-4. How long does one cached snapshot of a large page take? The 50 ms hold depends on it.
+4. How long is the gap between a cached snapshot and the invoke that follows it, and in which apps and pages can
+   the content change inside it? The 50 ms hold, and the list of places a send or spend is allowed, depend on it.
 5. How long does a UI Automation call to a frozen program block, and does abandoning the worker free the pipe
    thread in time?
 
@@ -244,11 +259,13 @@ the laptop resumes it. The numbers are guesses until tested on the laptop and ar
    refused, and nothing is typed or returned, whoever asked. So is a password field, if the owner keeps that
    limit.
 4. A client that is not the `ahmad` account gets nothing, and core refuses a pipe the owner did not make.
-5. A halt reaches a worker hung in a call within 100 ms, releases held input, and its late result is discarded.
+5. A halt reaches a worker hung in a call within 100 ms, releases held input, names the action in flight, and
+   its late result is discarded.
 6. A real mouse move or key press during an action aborts it; an injected one does not (checked by hand on the
    laptop, not in CI).
 7. A broken pipe leaves hands idle and refusing until core reconnects.
-8. A send whose recipient, text or attachment changes between the last read and the send is refused. A send hands
+8. A send whose recipient, text or attachment changes between the last read and the send is refused, and so is
+   one whose attachment changed under the same name or cannot be read. A send hands
    cannot hold still is refused.
 9. The brake halts at its limits and only the owner resumes.
 10. With the new tables, `money.spend` is level 3 and no rule can lower it, every other kind in this spec is level
