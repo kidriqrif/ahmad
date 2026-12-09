@@ -103,7 +103,7 @@ because Telegram tells the bot which account sent each message, and a push servi
 topic name could write to it. Ahmad only makes outbound requests, so no public address or tunnel is opened. The
 owner makes the bot with @BotFather, presses Start on it, and puts the token (`TELEGRAM_BOT_TOKEN`) and their own
 numeric Telegram id (`TELEGRAM_OWNER_CHAT_ID`) in `ahmad.env`, never in the repo. Every service must be free (the
-owner's rule), and a real call (SMS or voice) is dropped unless a free way exists.
+owner's rule), and a call or SMS through a paid service is out. A free ring is decided below.
 
 ### Alerts (built)
 - An action marked `urgent` that needs the owner's okay sends one fixed sentence, with nothing private in it, to
@@ -128,6 +128,30 @@ owner's rule), and a real call (SMS or voice) is dropped unless a free way exist
   something Ahmad read, so an email cannot make the phone buzz), and the task has a deadline that would pass
   before the approval expires (a due time within the next 12 hours). Everything else waits at the laptop. Not
   built, because no feature asks for an okay yet: each feature that does will say what its deadline is.
+
+### Ringing the owner (decided 2026-12-09, not built)
+A bot cannot place a call. The owner has a spare phone number, so a second Telegram account (the "ringer") can ring
+the owner's own account like any Telegram call.
+- **Ring only, no speech.** The ringer places one call to the owner's id and hangs up after about 30 seconds or
+  when the owner answers. The sentence still arrives as the bot's message. Speech in a private call is not
+  reliable with the free tools, so V0 does not try it.
+- **When.** Ahmad's code decides, never a model. The first alert is the text. If the approval is still unanswered
+  at the next repeat (10 minutes later), that repeat is a ring plus the text, at most 3 rings for each approval,
+  and one call at a time. The same halt, https and expiry rules as the text alert apply.
+- **The ringer never listens.** It sends no messages, reads none and runs no command. Only the call request goes
+  out. A message sent to the ringer does nothing.
+- **Keys.** The owner signs in once at the laptop with an SMS code on the spare number, and the login file stays
+  in the `ahmad` account's own folder, never in the repo, never printed or logged. It is a full key to the ringer
+  account, which holds nothing else. Settings: `TELEGRAM_RINGER_API_ID` and `TELEGRAM_RINGER_API_HASH` (free, from
+  my.telegram.org), set like the other keys.
+- **Risk the owner accepted.** Telegram watches accounts that sign in through unofficial clients and may ban the
+  ringer, and a community note says an abuse flag can reach all of a person's accounts. Keep the calls rare (the
+  3-ring cap) and never use the owner's main account as the ringer. If the ringer is banned, alerts fall back to
+  the bot's text.
+- **Test before any code.** (1) Read the source of the small `tg-ringer` package, then either use it or write the
+  call request ourselves with Telethon (MIT); install nothing before that. (2) On the owner's phone, check that
+  the call rings loudly and what it does under Do Not Disturb. The owner said earlier that Ahmad must not override
+  Do Not Disturb, so if a call breaks through, the owner decides whether to keep it.
 
 ### Texting Ahmad (decided, not built)
 - Core asks Telegram for new messages with one long-lived request (`getUpdates`), reconnects when it drops, and
