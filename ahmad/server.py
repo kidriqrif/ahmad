@@ -152,7 +152,7 @@ class Server:
         """Alert the owner's phone about urgent approvals nobody has answered: one alert covers all of them,
         again every ALERT_EVERY, at most ALERT_MAX times each. Held while halted. A failed try counts, so a
         dead network cannot fill the audit log. Approvals that are not urgent never reach the phone."""
-        if not notify.topic_of(self.s) or is_halted(self.conn):
+        if not notify.configured(self.s) or is_halted(self.conn):
             return 0
         rows = self.conn.execute(
             "SELECT id, alerts FROM approvals WHERE urgent=1 AND decided IS NULL AND expires > ?"
