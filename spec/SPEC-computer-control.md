@@ -185,10 +185,14 @@ Code: `ahmad/texting.py`, started by `ahmad/server.py` whenever the bot token an
   Resuming needs the owner at the laptop.
 - Turns are answered in the order they arrived. A slow Claude job sends "On it." first.
 - **Private answers stay off Telegram.** A reply goes to Telegram only if the turn was judged free of private
-  details by the same checks that keep a request off Claude and NIM (the word list, the local label model, the
-  owner's notes, history that was private). If the turn was private, or never said it was clear, the answer is
-  kept as a reminder for the laptop, where it is spoken and shown at once or as soon as the window or voice
-  daemon connects, and Telegram gets "The answer is waiting on the laptop."
+  details. For a question that goes to a brain, that is the same check that keeps a request off Claude and NIM
+  (the word list, the local label model, history that was private). For a skill it is the word list on the
+  request and the reply, and the owner's notes and anything read back from storage (reminders) are always
+  private. A command answers on Telegram only when its answer is a fixed sentence ("start fresh", "are you
+  there", "pause autonomy"); "what's waiting", the recap, the rules and "undo" are kept for the laptop, as is a
+  "no" to an approval. If the turn was private, or never said it was clear, the answer is kept as a reminder
+  for the laptop, where it is spoken and shown at once or as soon as the window or voice daemon connects, and
+  Telegram gets "The answer is waiting on the laptop."
 - Open point for the executor: how a text may start level 1 and 2 computer actions is decided when the hands
   are built, because the gate must then know that a turn came by text. Until then a text can do what Ahmad does
   on request today (questions, notes, reminders, search), not computer actions.

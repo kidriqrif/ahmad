@@ -43,6 +43,10 @@ LABEL_PAUSE = 60  # seconds without asking after a failure: a missing Ollama cos
 NOTES = {"self.note", "read.notes", "organise.notes"}  # the owner's notes never reach a remote brain
 KEPT_HOME = "That looked private, so I kept it on this laptop."
 ON_IT = "On it."
+# skills that read stored things back, and commands whose answer is not a fixed sentence: another channel
+# (see texting.py) must not get these, because a held answer or an old reminder can sit in what they say
+STORED = {"read.reminders", "organise.reminders"}
+PLAIN_COMMANDS = {"resume", "pause_autonomy", "resume_autonomy", "start_fresh", "status"}
 HALTED = "I'm stopped right now. Say carry on when you want me back."
 NOT_VERIFIED = "I can only do that when I'm sure it's you, so I've left things as they are."
 YES_UNVERIFIED = "I can only take a yes when I'm sure it's you. Press the key and say yes."
@@ -100,6 +104,8 @@ class Assistant:
         self.open = None
         cmd = intents.match_command(text)
         if cmd:
+            if trace is not None:
+                trace["private"] = cmd.name not in PLAIN_COMMANDS
             yield await self._command(cmd, verified)
             return
         if (rule := intents.match_rule(text)) and (reply := self._rule(*rule, n, verified)):
@@ -119,7 +125,7 @@ class Assistant:
                 # the reply counts too: reading back a reminder can say what the question didn't
                 private = is_private(text) or is_private(out.text) or action.kind in NOTES
                 if trace is not None:
-                    trace["private"] = private
+                    trace["private"] = private or action.kind in STORED
                 self._remember(epoch, text, out.text, private)
             yield out.text
             return

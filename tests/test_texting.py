@@ -76,6 +76,37 @@ async def test_a_private_answer_stays_off_telegram(tx, conn):
     assert not any("LOCAL-ANSWER" in x for x in tx.sent)
 
 
+async def test_a_held_answer_cannot_leak_back_out_through_the_reminders(tx, conn):
+    """With no frontend connected the held answer sits in the reminders, and reading them back by text must
+    not send it to Telegram."""
+    tx.a.brains[
+        "local"
+    ].reply = "LOCAL-ANSWER-XYZ"  # no word from the private list, so only the kind guards it
+    await feed(tx, msg("what is my bank pin hint", 1))
+    tx.sent.clear()
+    await feed(tx, msg("what reminders do I have", 2))
+    assert tx.sent == [texting.WAITING]
+    assert not any("LOCAL-ANSWER" in x for x in tx.sent)
+    await feed(tx, msg("cancel my reminders", 3))
+    assert not any("LOCAL-ANSWER" in x for x in tx.sent)
+
+
+async def test_what_is_waiting_is_not_sent_to_telegram(tx):
+    async def handler(act):
+        return "sent"
+
+    tx.a.gate.register("message.contact", handler)
+    await tx.a.gate.run(Action("message.contact", target="Dr Lim", summary="message Dr Lim about the biopsy"))
+    await feed(tx, msg("what's waiting"))
+    assert tx.sent == [texting.WAITING] and not any("Lim" in x for x in tx.sent)
+
+
+@pytest.mark.parametrize("said", ["start fresh", "are you there", "pause autonomy"])
+async def test_fixed_confirmations_are_sent(tx, said):
+    await feed(tx, msg(said))
+    assert tx.sent and tx.sent[0] != texting.WAITING
+
+
 async def test_a_yes_by_text_does_not_approve(tx, conn):
     async def handler(act):
         return "sent"
