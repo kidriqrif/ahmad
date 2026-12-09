@@ -6,8 +6,9 @@ Commands, layout, code style and secrets rules are inherited from `spec/SPEC-pha
 
 ## Objective
 Give the owner a way to type to Ahmad. The owner's laptop runs Ahmad around the clock, so the window can stay
-open in the foreground. It is a second owner-side frontend next to the voice daemon, and it replaces the Telegram
-frontend that was planned for Phase 2 (owner decision, 2026-12-07: a program on the laptop, not a chat service).
+open in the foreground. It is a second owner-side frontend next to the voice daemon, and it was chosen
+over making a chat service the main frontend (owner decision, 2026-12-07: a program on the laptop). A Telegram bot
+is a separate channel for alerts and texts when the owner is away (`spec/SPEC-computer-control.md`).
 
 ## Behaviour
 - **Where it runs.** As the owner, never as `ahmad`, started at sign-in by the `Ahmad window` shortcut that

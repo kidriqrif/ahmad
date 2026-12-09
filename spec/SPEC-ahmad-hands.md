@@ -201,6 +201,8 @@ the laptop resumes it. The numbers are guesses until tested on the laptop and ar
 - `OUTBOUND` goes, and with it the rule that lifts an outbound action to level 3 when it came from something
   Ahmad read. `provenance` stays, for the audit log and for the urgent-alert rule. The conditions on
   `reply.routine` and `calendar.accept` go too.
+- `_reason()` also reads `OUTBOUND`, so it changes in the same step: a level 3 action raised by an owner rule
+  still goes to the approval queue, with a reason that does not depend on the table.
 - The class comes from the executor's report, never from Claude's request, so a model cannot lower it.
 - The approval row already stores the whole action, so the report and digest ride in `details`; no migration.
 - `ALIASES` gain the words for the new kinds, so "ask me before deleting" and "ask me before running programs"
@@ -227,8 +229,13 @@ Decided by the owner, 2026-12-09:
   fields, refusing a clipboard marked by a password manager, and the protected things (hands' own halt, key,
   programs and shortcuts, and `%LOCALAPPDATA%\Ahmad`). Hands may now change all of those, and an instruction in
   something Ahmad reads could make it do so. The loop brake (section 10) does not prevent that. Only the owner's
-  `deploy` copies repository code into the installed programs, and hands cannot run it, because it needs an
+    `deploy` copies repository code into the installed programs, and hands cannot run it, because it needs an
   elevated copy and the `ahmad` account's password.
+- **Two consequences, recorded so the specs agree.** (1) The two limits in section 5 bind hands' own actions.
+  A program started by `act.shell` is not watched, so it could type into a password manager or answer a Windows
+  security prompt: the owner accepted that gap with option (c). (2) The kill switch ("stop everything", moving the
+  mouse) is hands' own halt. If Ahmad changed or stopped hands, the switch might not stop it, and only the
+  owner's own steps would: ending the process, or the `svc stop` and shortcut steps in the README.
 
 - **One new dependency: `comtypes`** (MIT licence, checked on PyPI), for UI Automation. It is an optional extra,
   `hands`, so it is installed only for hands and not for core or voice. The other ways were PowerShell and .NET

@@ -123,10 +123,9 @@ frontend marks it unverified, and a frontend can only lower that.
 Each PR goes from `agent-staging` to `main`, gets a CodeRabbit review, and the owner merges.
 
 ## Owner input needed
-- **Reaching you away from the laptop (decided 2026-12-07, not built).** "Call my phone if it needs my input" needs
-  an outside service and a way to take your answer back, which makes the phone a second frontend with its own
-  trust question. The owner dropped Telegram, asked Claude to choose, and said every service must be free: a push
-  from a free service first, a real call only if a free way exists, and a phone "yes" never approves a risky action. To build it, the owner installs the phone
-  app and gives Ahmad its keys. Details: `spec/SPEC-computer-control.md`, under "Reaching the owner".
+- **Reaching you away from the laptop (alerts built 2026-12-09, texting decided 2026-12-09, not built).** The
+  owner chose a free Telegram bot: Telegram says which account sent a message, so a text from the owner's own id
+  in a private chat can do what voice does, except approve spending, which stays at the laptop. Private answers are
+  never sent through Telegram. To use it, the owner makes the bot and gives Ahmad its token and their Telegram id. Details: `spec/SPEC-computer-control.md`, under "Reaching the owner".
 - Voice: chosen on 2026-12-07 (`hm_omega+am_michael`, see `docs/voices.md`). The owner can change it any time.
 - Wake word (later PR): about 15 minutes of recordings, saying the name both ways, plus near misses.

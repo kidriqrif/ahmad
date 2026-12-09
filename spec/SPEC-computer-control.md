@@ -11,7 +11,7 @@ Module map: `spec/phase1-capability-map.md`. Depends on `policy`, `intents` and 
 Let Ahmad act on the laptop the way a person would (open and read files, use a browser, type and click), while
 the owner keeps the last word: every action goes through the policy gate, is audited, can be undone where that is
 possible, and stops at once on the kill switch. When Ahmad needs a decision it asks, on the laptop and, if the
-owner is away, somewhere the owner can answer.
+owner is away, on their phone.
 
 ## Access (decided 2026-12-09: the owner asked for full access, and to be asked only before spending)
 Ahmad may do anything on the laptop that the owner could do, without asking first: open, close and switch apps and
@@ -26,7 +26,8 @@ hide an action from the owner.
 **Risk the owner accepted.** Because Ahmad also acts on what it reads, a booby-trapped web page or email can make it
 send messages or delete files, and a deletion cannot be undone. What remains to limit the damage: the audit log, the
 undo journal where an undo exists, the always-visible window, the kill switch ("stop everything", or moving the
-mouse), and the owner's own rules. The owner can say "ask me before sending messages" at any time, and the approval
+mouse) as long as Ahmad has not changed hands' own halt (the owner chose not to forbid that, see
+`spec/SPEC-ahmad-hands.md`), and the owner's own rules. The owner can say "ask me before sending messages" at any time, and the approval
 machinery below then applies to that kind too. The `policy` tables change with this spec (every floor but money goes),
 and until they do nothing acts.
 
@@ -95,95 +96,55 @@ and until they do nothing acts.
      it returns, are checked in the gate before any remote brain is chosen or sent them. A request that names a
      private file without a private word in it is caught by the file's path and contents, not by the words.
 
-## Reaching the owner (decided, not built)
-The owner wants Ahmad to reach their phone when they are away from home. The owner dropped Telegram on
-2026-12-07. Every way of doing this sends a short message through an outside service, and every reply from a phone
-is an input from outside the laptop, so it has to be treated as less trusted than a key press. Prices and limits
-change, so check them before choosing.
+## Reaching the owner (alerts built 2026-12-09; texting decided, not built)
+The owner wants Ahmad to reach their phone when they are away, and to text Ahmad with the same abilities as
+talking to it. **Decided 2026-12-09: a Telegram bot, which is free.** The owner chose it over a push service
+because Telegram tells the bot which account sent each message, and a push service cannot: anyone who learned its
+topic name could write to it. Ahmad only makes outbound requests, so no public address or tunnel is opened. The
+owner makes the bot with @BotFather, presses Start on it, and puts the token (`TELEGRAM_BOT_TOKEN`) and their own
+numeric Telegram id (`TELEGRAM_OWNER_CHAT_ID`) in `ahmad.env`, never in the repo. Every service must be free (the
+owner's rule), and a real call (SMS or voice) is dropped unless a free way exists.
 
-| Option | Setup | Reply path | Notes |
-|---|---|---|---|
-| Push notification service (such as ntfy or Pushover) | an app on the phone and a secret topic or key | none, or a link back | Simple, one-way. The owner answers at the laptop or by calling in. |
-| SMS or voice call (such as Twilio) | a phone number, an account and keys, usually paid | a reply text, or spoken or keyed digits | Closest to a call to the phone. Replies need a public address, or polling. |
-| Email (Gmail keys are already in the env template) | an app password | a reply email | Slow, but no new account. Easy to spoof, so replies need a code. |
-
-Proposed rule for any phone reply: it counts as **unverified**, so it can only tighten: say no, stop, or ask for
-more. It cannot approve or loosen anything, and it is acted on even without a code, because doing less is the safe
-direction (the same rule as in `SPEC-intents.md`). A code that arrives inside the notification proves nothing,
-since anyone who can read the notification can quote the code back. If the owner chooses to let a phone "yes"
-approve a level 3 action, it must come through a channel that authenticates the sender independently of the
-notification (the service's own verified sender or a signed reply), and carry a one-time code that reached the
-owner by a different route, such as the laptop screen. Ahmad asks one question at a time. Each question has its
-own code, valid for that question only, used once, and expiring after a few minutes; a reply is matched to the one
-open question and does nothing if it names another, repeats a used code, or arrives after the question closed.
-The one exception is "stop": a stop from the phone halts Ahmad at once, with or without a code and whether or not
-a question is open, including while an approved action is running. A false stop only stops Ahmad, which is the
-safe direction (as in `SPEC-intents.md`), and only the owner resumes, at the laptop. The notification never
-contains the text of anything that looks private.
-
-**Decided on 2026-12-07.** The owner told Claude to choose, so this is a default the owner can change:
-- **Every service must be free** (the owner's rule, same day). **Step one is a push notification from a free
-  service**, such as ntfy, whose hosted tier is free. Limits of the anonymous ntfy.sh tier, read from
-  `https://ntfy.sh/v1/account` on 2026-12-07 (they can change; check again before building): 250 messages a day per
-  IP address, messages kept 12 hours, no phone calls, 5 emails a day, 20 MB of attachments in total and 2 MB per
-  file, and a burst limit of about 60 messages within a few seconds (it answers 429 above that). Ahmad sends the
-  alert again until the owner acknowledges it, so the service does not need a repeat feature of its own, but the
-  repeats are capped well under the daily limit: for example one repeat every 10 minutes for at most 2 hours per
-  question, then it stops and says so on the laptop screen. ntfy also limits plain requests (its documented
-  default is a burst of 60, then one more request every 5 seconds; ntfy.sh's own values are not published), so
-  replies are read from one long-lived streaming subscription to the topic, not from frequent polling. If the
-  daily limit is ever reached, Ahmad logs it and shows it on the laptop rather than retrying. Ahmad only makes
-  outbound requests, so no public address or tunnel is opened on the laptop. The owner's acknowledgement and any
-  reply are read from a second secret topic that the phone posts to, with tap buttons for "no", "stop" and
-  "tell me more". Ahmad listens to it the whole time it is up, not only while a question is open, so a "stop" from
-  the phone arrives with no question open too. It holds one streaming connection open and reconnects when it
-  drops. Every message has an id: core stores the id of the last message it handled, resumes from that cursor after
-  a reconnect or a poll, and never handles the same id twice, so a replayed old "stop" cannot halt Ahmad again
-  after the owner resumes it. The service keeps messages for 12 hours only. Core saves when it last read the topic
-  successfully, by stream or by poll, and moves that time forward only after every message in the read has been
-  handled (a "stop" applied and the halt saved). A crash between reading and handling then leaves the old time,
-  and the cursor still points before the unhandled message. The time of the last message is not used, so a quiet
-  topic is not a gap. If more than 12 hours pass without such a read (time when Ahmad itself was switched off
-  counts), a "stop" may have expired unread, so core halts as if it had heard "stop" and says so on the laptop
-  screen. Only the owner at the laptop can resume it, and it then asks again any question still open. If the stream
-  cannot be kept up, it falls back to polling at a rate chosen against the free
-  limits, with the same cursor, and the owner is told the delay. Replies stay tighten-only (see the rule above), so
-  the owner still answers
-  any approval at the laptop. Anyone who learns the topic name could send "stop", which only halts Ahmad; the
-  names are secrets kept in `ahmad.env`, never in the repo.
-- **A real call (SMS or voice) is dropped unless a free way exists**, because such services usually cost money
-  and need a public address for the replies. Ahmad asks the owner before anything that could cost money.
-- **A phone "yes" never approves a level 3 action.** Phone replies stay tighten-only, as proposed above, so the
-  authenticated-channel option is not built.
-- **Built 2026-12-09 (the owner chose ntfy and asked for the simple version): a one-way push for urgent
-  approvals.** An action marked `urgent` that needs the owner's okay alerts the phone at max priority with one
-  fixed sentence that holds nothing private, again every 10 minutes while it is unanswered, at most 12 attempts
-  for each approval. The cap counts attempts, not elapsed time: a failed attempt counts, and time while Ahmad is
-  halted does not, so a resume can alert again after more than two hours. Each approval has its own 10-minute
-  clock, and one alert covers the urgent approvals that are due at that moment, so a new approval can alert less
-  than 10 minutes after the last alert. Approvals that are not urgent never reach the phone; they wait at the
-  laptop. Any unanswered approval expires after 12 hours (`APPROVAL_TTL`), drops out of "what's waiting" and
-  nothing happens. A halt cancels an alert that has not gone out yet, and it is sent after the owner resumes,
-  but only if the approval is still open then: one that was answered or expired during the halt is not alerted.
-  A refused alert (the phone service answers 4xx other than 429, such as 403, or the address is not https) is
-  not retried for that approval, and fixing the setting later does not bring it back; only later urgent
-  approvals alert. Counting failed attempts means a dead network cannot fill the audit log. The alert is refused
-  unless the ntfy
-  address is https, because the secret topic name is part of the address. The topic name is a secret in
-  `ahmad.env` (`NTFY_TOPIC`), validated, and never written to an error, a log or the audit log. Code:
+### Alerts (built)
+- An action marked `urgent` that needs the owner's okay sends one fixed sentence, with nothing private in it, to
+  the owner's private chat, again every 10 minutes while it is unanswered, at most 12 attempts for each approval.
+  The cap counts attempts, not elapsed time: a failed attempt counts, and time while Ahmad is halted does not, so
+  a resume can alert again after more than two hours. Each approval has its own 10-minute clock, and one alert
+  covers the urgent approvals that are due at that moment. Approvals that are not urgent never reach the phone;
+  they wait at the laptop. Any unanswered approval expires after 12 hours (`APPROVAL_TTL`) and drops out of
+  "what's waiting".
+- A halt cancels an alert that has not gone out yet, and it is sent after the owner resumes, but only if the
+  approval is still open then. A refused alert (Telegram answers 4xx other than 429, such as 403 before the owner
+  has pressed Start, or the address is not https) is not retried for that approval, and fixing the setting later
+  does not bring it back; only later urgent approvals alert. Counting failed attempts means a dead network cannot
+  fill the audit log.
+- The bot token is in the request address, so the alert is refused unless the address is https. The token and the
+  chat id are validated before use, and the token is never written to an error, a log or the audit log. Code:
   `ahmad/core/notify.py`, `Server.send_alerts`.
-  **Not built:** the second topic, the reply stream, the cursor, the 12-hour gap halt and "stop" from the phone,
-  because they exist only to carry replies and this version has none. They stay here as the design if the owner
-  ever wants them. Also not built: the laptop message when the alerts give up (the approval just waits until it
-  expires after 12 hours, and "what's waiting" lists it until then), and any caller that sets `urgent` (no skill
-  needs it yet).
+- Telegram has no priority setting, so an alert does not override Do Not Disturb. The owner turns on sound for the
+  bot's chat on the phone.
 - **Decided 2026-12-09 (the owner chose "Ahmad decides"): when an approval is urgent.** Ahmad's code sets `urgent`,
   never a model, and only when both are true: the request came from the owner (`provenance` is `owner`, never
   something Ahmad read, so an email cannot make the phone buzz), and the task has a deadline that would pass
-  before the approval expires (a due time within the next 12 hours, `APPROVAL_TTL`). Everything else waits at the
-  laptop. The attempt cap and the daily limit above still apply. Not built, because no feature asks for an okay yet:
-  each feature that does will say what its deadline is.
-- The owner has to install the ntfy app and give Ahmad the topic name (never in the repo).
+  before the approval expires (a due time within the next 12 hours). Everything else waits at the laptop. Not
+  built, because no feature asks for an okay yet: each feature that does will say what its deadline is.
+
+### Texting Ahmad (decided, not built)
+- Core asks Telegram for new messages with one long-lived request (`getUpdates`), reconnects when it drops, and
+  keeps the id of the last message it handled in its database, so a message is never handled twice and a restart
+  does not replay it.
+- A message counts only if it is in a private chat and its sender's id is the owner's. Anything else is ignored,
+  and only a count of ignored messages is logged, never their text.
+- A counted text is a typed turn from the owner: **verified for levels 1 and 2**, so it can do what voice can,
+  including everything the executor does. It never approves a level 3 action. A spending "yes" is given only at
+  the laptop, as decided above, and a "yes" by Telegram does nothing.
+- "Stop everything" by Telegram halts Ahmad and any running action at once. Resuming needs the owner at the
+  laptop.
+- Telegram's servers can read what passes through them. So a reply goes to Telegram only if the request was not
+  judged private. For a private request Telegram gets "The answer is waiting on the laptop." and the answer shows
+  in the window. Text only in V0: no files, photos or voice notes.
+- Risk: whoever controls the owner's Telegram account, or holds the bot token, controls the laptop as far as voice
+  does. The owner should turn on Telegram's two-step verification.
 
 ## Success criteria (when built)
 1. Claude's process still has no tools and no key in its environment, with the same test as today.
@@ -193,11 +154,9 @@ contains the text of anything that looks private.
    nothing.
 4. The kill switch halts a running action within 100 ms with every brain hanging: nothing new starts and held input
    is released. An action already issued to a program cannot be recalled, so it is named to the owner.
-5. A phone reply can only tighten: "no", "stop" and "tell me more" work, and nothing in a phone reply approves or
-   loosens anything, with or without a code, unless the owner has chosen the authenticated-channel option above.
-   With that option, a reply approves only the one open question: a wrong, reused, late or other-question code
-   changes nothing. "Stop" is the exception: it halts Ahmad and any running action even with no code and no open
-   question, and resuming needs the owner at the laptop.
+5. A Telegram message counts only from the owner's id in a private chat, and anything else is ignored. A
+   Telegram "yes" never approves a level 3 action. "Stop" by Telegram halts Ahmad, and only the owner at the
+   laptop resumes it. A private answer is never sent to Telegram.
 6. Nothing is typed into a password manager or a Windows security prompt, whoever asked.
 7. For a Send that needs approval: a Send whose recipient, text or attachments changed after approval, or that the
    executor cannot read, is
