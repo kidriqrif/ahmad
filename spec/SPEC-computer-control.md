@@ -1,8 +1,8 @@
 # Spec: computer control and reaching the owner — V0, approved 2026-12-09
 
 Status: **approved by the owner on 2026-12-09 (full access, asked first only before spending). Nothing here is
-built, and nothing gives Claude any tool until the executor's own spec, `spec/SPEC-ahmad-hands.md`, is approved
-and built.** Written 2026-12-07, revised 2026-12-09 (see Access), after the owner described the goal: an
+built, and nothing gives Claude any tool until the executor, specified in `spec/SPEC-ahmad-hands.md` (approved
+2026-12-09), is built.** Written 2026-12-07, revised 2026-12-09 (see Access), after the owner described the goal: an
 always-on assistant on the laptop that can reach the owner when it needs a decision, and can do what a person at
 the computer can do.
 Module map: `spec/phase1-capability-map.md`. Depends on `policy`, `intents` and `window`.

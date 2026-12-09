@@ -1,8 +1,9 @@
-# Spec: ahmad-hands, the executor — DRAFT, V0
+# Spec: ahmad-hands, the executor — V0, approved 2026-12-09
 
-Status: **draft for the owner to read and change. Nothing here is built.** Written 2026-12-09, after the owner
-approved `spec/SPEC-computer-control.md` (full access, asked first only before spending). That file says the
-executor needs its own spec before any code; this is it. Depends on `policy`, `core` (pipes, audit, halt) and
+Status: **approved by the owner, 2026-12-09. Nothing is built yet.** The approval allows the spike on this laptop
+(the section "Needs a test"), and then code, one module at a time. Written after the owner approved
+`spec/SPEC-computer-control.md` (full access, asked first only before spending). That file says the executor
+needs its own spec before any code; this is it. Depends on `policy`, `core` (pipes, audit, halt) and
 `window`. Module map: `spec/phase1-capability-map.md`.
 
 ## Objective
@@ -229,11 +230,10 @@ Decided by the owner, 2026-12-09:
   `deploy` copies repository code into the installed programs, and hands cannot run it, because it needs an
   elevated copy and the `ahmad` account's password.
 
-Still open:
-- **A new dependency.** UI Automation from Python needs `comtypes`, a Python package for Windows COM (check its
-  licence before adding; as far as I know it is MIT). Other ways: PowerShell and .NET for every call (no
-  dependency, but 200 to 500 ms each and a process per call), or hand-written COM through `ctypes` (no dependency,
-  but long and easy to get wrong). **Recommended: `comtypes`**, only in hands. The parent spec says to ask first.
+- **One new dependency: `comtypes`** (MIT licence, checked on PyPI), for UI Automation. It is an optional extra,
+  `hands`, so it is installed only for hands and not for core or voice. The other ways were PowerShell and .NET
+  for every call (200 to 500 ms each) or hand-written COM through `ctypes` (long and easy to get wrong).
+
 
 ## Success criteria (when built)
 1. A `perform` whose digest does not match the target found now is refused. For `send` and `spend`, so is one
@@ -263,6 +263,6 @@ Still open:
 - Never: elevate; open a network listener or a browser debugging port; return password or refused content; act on
   an unidentified target; put typed or screen text in hands' own log; let a request choose its own class or level.
 
-## Out of scope for this draft
+## Out of scope
 - Screenshots and vision, a second machine, another user's session, and anything that needs the screen locked.
 - Phone replies and the wake word (see the parent spec).

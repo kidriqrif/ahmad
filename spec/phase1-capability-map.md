@@ -16,7 +16,7 @@ same policy gate and audit log every later feature will use. Each module then gr
 | `skills` | Time and date, Singapore weather (Open-Meteo), web search (SearXNG, summarised), reminders and timers, Markdown notes and to-dos in the work folder | Everything that acts for the owner (Phases 3 to 6) | this file |
 | `frontend-ipc` | `ahmad run` serving JSON lines on the named pipe `\\.\pipe\ahmad-core`, owner account only, alert subscription | Reaching the owner away from the laptop (decided, not built: see below) | this file |
 | `window` | A chat window for the owner: type to Ahmad, see replies, reminders raise the window | Showing waiting approvals as buttons | `SPEC-window.md` |
-| `hands` | Nothing yet. Draft: an executor in the owner's session that identifies a target, then performs one action, and refuses password managers and Windows security prompts in its own code | Everything: it is a draft, with no code | `SPEC-ahmad-hands.md` |
+| `hands` | Nothing yet. Approved spec, no code: an executor in the owner's session that identifies a target, then performs one action, and refuses password managers and Windows security prompts in its own code | Everything: the spec is approved, with no code | `SPEC-ahmad-hands.md` |
 | `voice` | Owner-side daemon: global hotkey, Silero VAD endpointing, faster-whisper with a names hint on hotkey turns, Kokoro by sentence, earcons, barge-in, follow-up window | Echo cancellation, a Malay-accented English voice | this file |
 | `wake` | Nothing: the hotkey stands in for the wake word | Custom "Ahmad" wake word, voice enrollment, speaker check | later spec |
 
