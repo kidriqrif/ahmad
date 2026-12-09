@@ -103,7 +103,7 @@ because Telegram tells the bot which account sent each message, and a push servi
 topic name could write to it. Ahmad only makes outbound requests, so no public address or tunnel is opened. The
 owner makes the bot with @BotFather, presses Start on it, and puts the token (`TELEGRAM_BOT_TOKEN`) and their own
 numeric Telegram id (`TELEGRAM_OWNER_CHAT_ID`) in `ahmad.env`, never in the repo. Every service must be free (the
-owner's rule), and a call or SMS through a paid service is out. A free ring is decided below.
+owner's rule), and a call or SMS through a paid service is out. A free call is decided below.
 
 ### Alerts (built)
 - An action marked `urgent` that needs the owner's okay sends one fixed sentence, with nothing private in it, to
@@ -129,12 +129,19 @@ owner's rule), and a call or SMS through a paid service is out. A free ring is d
   before the approval expires (a due time within the next 12 hours). Everything else waits at the laptop. Not
   built, because no feature asks for an okay yet: each feature that does will say what its deadline is.
 
-### Ringing the owner (decided 2026-12-09, not built)
-A bot cannot place a call. The owner has a spare phone number, so a second Telegram account (the "ringer") can ring
-the owner's own account like any Telegram call.
-- **Ring only, no speech.** The ringer places one call to the owner's id and hangs up after about 30 seconds or
-  when the owner answers. The sentence still arrives as the bot's message. Speech in a private call is not
-  reliable with the free tools, so V0 does not try it.
+### Calling the owner (decided 2026-12-09, not built)
+A bot cannot place a call. The owner has a spare phone number, so a second Telegram account (the "ringer") can call
+the owner's own account like any Telegram call. The owner wants Ahmad to talk on that call, so it is built in two
+stages, and the second starts only if the first works reliably.
+- **Stage 1: Ahmad speaks.** The ringer places one call to the owner's id. When the owner answers, Ahmad says the
+  alert sentence in its own voice, and then the open question if the request was not judged private (for a
+  private request it says only that the answer is waiting on the laptop). It hangs up after the owner has heard
+  it, or after about 30 seconds unanswered. The sentence also arrives as the bot's message. If the call connects
+  but no sound can be sent, the ring and the message still go out.
+- **Stage 2: a conversation.** Only after stage 1 has worked for a while. The owner's spoken reply is turned into
+  text on the laptop and handled like a text from the owner: verified for levels 1 and 2, never approves a level 3
+  action, and a spending "yes" is still given only at the laptop. Whoever answers the owner's Telegram account
+  counts as the owner, the same as for a text.
 - **When.** Ahmad's code decides, never a model. The first alert is the text. If the approval is still unanswered
   at the next repeat (10 minutes later), that repeat is a ring plus the text, at most 3 rings for each approval,
   and one call at a time. The same halt, https and expiry rules as the text alert apply.
@@ -148,9 +155,12 @@ the owner's own account like any Telegram call.
   ringer, and a community note says an abuse flag can reach all of a person's accounts. Keep the calls rare (the
   3-ring cap) and never use the owner's main account as the ringer. If the ringer is banned, alerts fall back to
   the bot's text.
-- **Test before any code.** (1) Read the source of the small `tg-ringer` package, then either use it or write the
-  call request ourselves with Telethon (MIT); install nothing before that. (2) On the owner's phone, check that
-  the call rings loudly and what it does under Do Not Disturb. The owner said earlier that Ahmad must not override
+- **Test before any code.** (1) Read the source of the small `tg-ringer` package and of the call library (`pytgcalls` with its `ntgcalls`
+  binary, which Telethon can drive), then decide what to use; install nothing before that. The binary is native
+  code, so check it has a Windows build for Python 3.12 and what it asks for. (2) Place about 20 test calls and
+  count how many connect and carry sound: a public report says outgoing private calls connect in about a second or
+  not at all, in roughly 40 to 50 percent of cases. If too many fail, stage 1 stays ring-only. (3) On the owner's
+  phone, check that the call rings loudly, whether the voice is clear, and what it does under Do Not Disturb. The owner said earlier that Ahmad must not override
   Do Not Disturb, so if a call breaks through, the owner decides whether to keep it.
 
 ### Texting Ahmad (decided, not built)
