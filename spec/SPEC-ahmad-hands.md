@@ -65,11 +65,11 @@ The gate needs the target before it can pick a level, and the action must still 
   refuses either without a valid ticket for exactly that digest.
 - What the ticket protects: against a bug that reaches hands without the gate's approval path, and against stale,
   replayed or altered requests. What it does not protect: if an attacker controls core, they hold the key and the
-  gate. The hard refusals (section 5) and the brake (section 11) are what still hold then.
+  gate. The hard refusals (section 5) and the brake (section 10) are what still hold then.
 
 ### 4. The target report and the class
 The report says what is about to be touched: the program (file path, product name, publisher if signed), the
-window (class and title), the control (role, name, automation id, state, and whether it is a password field), for
+window (class and title), the control (role, name, automation id and state), for
 a browser the page address and the tab title, the label of the form or dialog around the control, and for a file
 kind the full path after resolving `..`, links and junctions. The class is the effect:
 - `read`: reads the screen or a file and changes nothing.
@@ -81,7 +81,7 @@ kind the full path after resolving `..`, links and junctions. The class is the e
   their Chinese forms (付款, 购买, 订阅, 转账, 下单). **In a payment context** (a checkout, payment or transfer
   page or dialog, a store's purchase window, a bank's pages) every action that is not scrolling or reading counts
   as `spend`, and so does a control there with no usable name.
-- `refused`: a hard refusal (section 5), a protected target (section 6), `blocked`, or a target hands cannot
+- `refused`: a hard refusal (section 5), `blocked`, or a target hands cannot
   identify. As in the parent spec, an unidentifiable target is refused, so a click by screen position alone
   never happens.
 The classifier is one function in hands: word lists and rules in code, with tests. It errs towards `spend`,
@@ -97,22 +97,9 @@ the gate and no rule from the owner turns them off; changing one is a change to 
 - It never touches the Windows security prompts it can reach: sign-in and Windows Hello, Windows Security,
   credential dialogs and Credential Manager. The UAC prompt it cannot reach at all.
 - It never returns the content of either to core.
-- **Extra limits I propose, not yet the owner's decision** (see Decisions, which also covers section 6): it never
-  types into or reads a password field in any program, and never reads a clipboard that carries the "exclude from
-  history" markers password managers set. Until the owner decides, hands treats both as on.
 
-### 6. Protected things
-"Nothing hides an action from the owner" needs a few things Ahmad cannot switch off. Hands refuses to write,
-delete, rename, change the permissions of, or end the process of: its own folder and key file, the voice,
-window and hands programs and their shortcuts, and `%LOCALAPPDATA%\Ahmad` (which holds their programs and
-settings). The owner can still do all of it by hand.
-- Ahmad **can** edit its own skills as code in the repository. Nothing goes live until the owner runs `deploy`,
-  which needs an elevated copy and the `ahmad` account's password. That step stays the owner's, and it is the
-  one place between Ahmad's own code and the gate's rights.
-- For `act.shell` and any program Ahmad starts, this rule is **best effort**: hands checks the program and its
-  arguments for protected paths and refuses the obvious ones, but it cannot see inside a script.
 
-### 7. How an action is done
+### 6. How an action is done
 1. **A UI Automation pattern on the identified element** (invoke, set value, toggle, select, expand, scroll,
    close). It acts on the element by identity: no mouse path, no focus needed, nothing that can drift.
 2. **Typed or clicked input** (SendInput) only if the element has no pattern, and then with a check before each
@@ -130,7 +117,7 @@ settings). The owner can still do all of it by hand.
 4. After a send, hands reads the sent message and compares it with what was approved. A mismatch cannot be undone,
    so hands halts and Ahmad tells the owner at once.
 
-### 8. Kinds
+### 7. Kinds
 | Kind | What it does | Class |
 |---|---|---|
 | `see.windows` | list windows: program, title | read |
@@ -151,7 +138,7 @@ opened with `act.open`, and the page's controls are clicked and typed like any o
 `act.shell` (`winget`, `pip` in Ahmad's own venv). The gate maps the class to a kind and level: `read` to
 `see.*`, `change` to `act.*`, `send` to `message.contact`, `spend` to `money.spend`.
 
-### 9. Halt, and failing stopped
+### 8. Halt, and failing stopped
 - `halt` is handled on the pipe thread, not in the worker's queue. It sets a flag the worker checks before every
   input event, releases every key and button hands holds and the input block, and answers `halted`. A worker stuck
   inside a UI Automation call (a frozen program can block it for seconds) is **abandoned**: its late result is
@@ -171,7 +158,7 @@ opened with `act.open`, and the page's controls are clicked and typed like any o
   refuses until core connects again. It starts idle and acts only on a valid request.
 - On start it releases every modifier key, in case it died between a key down and its key up.
 
-### 10. What comes back, and undo
+### 9. What comes back, and undo
 - Everything returned from the screen or a file carries where it came from (program, page address, resolved path),
   so the gate's private check can look at the source and the text before any remote brain is chosen (parent
   spec, item 6). Hands returns at most 20,000 characters and a limited tree depth per call. It returns no pixels
@@ -186,12 +173,12 @@ opened with `act.open`, and the page's controls are clicked and typed like any o
 - Ahmad says one line per task when it is done and says any failure, not one line per click. Every step is still
   in the window and in the audit log.
 
-### 11. A brake for loops
+### 10. A brake for loops
 Not a question for the owner: a guard against a runaway loop. If hands performs more than 120 changes, 5 sends or
 20 `delete.irreversible` in one minute, it halts as if told to stop, Ahmad tells the owner, and only the owner at
 the laptop resumes it. The numbers are guesses until tested on the laptop and are constants in code.
 
-### 12. What V0 cannot do
+### 11. What V0 cannot do
 - Elevated programs, the UAC prompt, the lock screen and the secure desktop (`blocked`): a locked laptop can
   be neither seen nor touched.
 - Programs with no accessibility tree (many games, remote-desktop windows, some canvas apps): `unidentifiable`,
@@ -199,8 +186,8 @@ the laptop resumes it. The numbers are guesses until tested on the laptop and ar
 - **"Ask before spending" is best effort.** The classifier is a heuristic (section 4), and hands cannot see what a
   program does. `act.shell` and `act.open` (which can start a program) are class `change`, so a script or a
   command-line tool that pays or starts billed resources, such as a cloud or payment tool, would run at level 2
-  with no "yes". A short list of billing-capable tools counts as `spend` (see Decisions), but it cannot be
-  complete.
+  with no "yes". A short list of billing-capable tools counts as `spend` (the owner's choice, see Decisions), but it
+  cannot be complete.
 - An owner's ask-first rule works on kinds, so "ask me before deleting" does not cover what a program deletes
   inside `act.shell`. The owner can ask Ahmad to ask before `act.shell` itself.
 - One action at a time, one screen session, no screenshots and no vision.
@@ -229,35 +216,32 @@ the laptop resumes it. The numbers are guesses until tested on the laptop and ar
 5. How long does a UI Automation call to a frozen program block, and does abandoning the worker free the pipe
    thread in time?
 
-## Decisions for the owner
-- **Spending and `act.shell`.** Options: (a) every `act.shell` is level 3, which is safe and means Ahmad asks
-  before running any program; (b) level 2 only for a short allowlist (`winget`, `pip` in Ahmad's own venv, `git`)
-  and level 3 for the rest; (c) level 2 for all, with a short list of billing-capable tools (cloud and payment
-  command-line tools) counted as `spend`, and the gap stated plainly. **Recommended: (c)**, because (a) and (b)
-  turn "only spending asks" into "programs ask", which is not what the owner chose. The cost is that "ask before
-  spending" is best effort, in two ways: the on-screen classifier is a heuristic, and a program's own actions
-  are not checked.
-- **Limits I added beyond the owner's two.** (1) Never type into or read a password field in any program: Ahmad
-  could still click "Sign in" after the browser fills the password itself, but could never type a password it
-  read in an email. (2) Never read a clipboard marked by a password manager. (3) Section 6, protected things: hands
-  cannot switch off its own halt, key, programs or shortcuts. (4) Ahmad's own skills go live only when the owner
-  runs `deploy`. **Recommended: keep all four.** Each one can be dropped by editing this spec.
+## Decisions
+Decided by the owner, 2026-12-09:
+- **`act.shell` is level 2.** Programs run without asking. A short list of billing-capable command-line tools
+  (cloud and payment tools) counts as `spend`. The spend rule is for money only: it lifts nothing else to
+  level 3. "Ask before spending" stays best effort, in two ways: the on-screen classifier is a heuristic, and a
+  program's own actions are not checked.
+- **No limits beyond the owner's two** (password managers, Windows security prompts). Dropped: refusing password
+  fields, refusing a clipboard marked by a password manager, and the protected things (hands' own halt, key,
+  programs and shortcuts, and `%LOCALAPPDATA%\Ahmad`). Hands may now change all of those, and an instruction in
+  something Ahmad reads could make it do so. The loop brake (section 10) does not prevent that. Only the owner's
+  `deploy` copies repository code into the installed programs, and hands cannot run it, because it needs an
+  elevated copy and the `ahmad` account's password.
+
+Still open:
 - **A new dependency.** UI Automation from Python needs `comtypes`, a Python package for Windows COM (check its
   licence before adding; as far as I know it is MIT). Other ways: PowerShell and .NET for every call (no
   dependency, but 200 to 500 ms each and a process per call), or hand-written COM through `ctypes` (no dependency,
   but long and easy to get wrong). **Recommended: `comtypes`**, only in hands. The parent spec says to ask first.
-- **Protecting hands from `act.shell`.** Best effort in V0 (above). The stronger option is a deny rule in
-  Windows on hands' folder and key file for the owner's own account. **Recommended: best effort now, revisit
-  after the spike.**
 
 ## Success criteria (when built)
 1. A `perform` whose digest does not match the target found now is refused. For `send` and `spend`, so is one
    whose form text changed. Tested with a fake desktop that changes things between the two steps.
 2. A `spend` without a valid ticket for exactly that digest is refused, as is an expired, used or other-digest
    ticket, even when the request says level 1.
-3. A password manager, a Windows security prompt, a protected path and an unidentifiable target are each
-   refused, and nothing is typed or returned, whoever asked. So is a password field, if the owner keeps that
-   limit.
+3. A password manager, a Windows security prompt and an unidentifiable target are each refused, and nothing is
+   typed or returned, whoever asked.
 4. A client that is not the `ahmad` account gets nothing, and core refuses a pipe the owner did not make.
 5. A halt reaches a worker hung in a call within 100 ms, releases held input, names the action in flight, and
    its late result is discarded.
@@ -275,7 +259,7 @@ the laptop resumes it. The numbers are guesses until tested on the laptop and ar
 ## Boundaries
 - Always: identify before perform; refuse what does not match; audit before and after; one action at a time; stay
   unelevated.
-- Ask first: any new dependency; any new kind; any change to sections 5 and 6.
+- Ask first: any new dependency; any new kind; any change to section 5.
 - Never: elevate; open a network listener or a browser debugging port; return password or refused content; act on
   an unidentified target; put typed or screen text in hands' own log; let a request choose its own class or level.
 
