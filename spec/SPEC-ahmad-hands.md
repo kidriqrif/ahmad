@@ -259,10 +259,11 @@ The first version is a strict subset of the design above. Each limit below only 
   has to do that step. Reason: the spike showed an unelevated process cannot hold input still.
 - **Controls are used only through UI Automation patterns** (no `SendInput`). A control with no pattern is
   refused.
-- **Ahmad's own window is refused** for clicking and typing, so that a "yes" or a loosening rule there stays the
-  owner's. Without this a booby-trapped page could make Ahmad approve its own request. This is an addition to
-  section 5's two limits, and the owner can overrule it. A program started by `act.shell` can still reach core
-  as the owner: that gap must be closed before sending or spending is turned on.
+- **No new limits.** Only the owner's two (section 5), plus section 4's refusal of what cannot be identified.
+  Ahmad's own window needs none: its one text box has no pattern hands uses. A program started by `act.shell`
+  could still talk to core as the owner, so core treats every turn that arrives while a computer task runs as
+  unverified. A program that outlives the task is not covered: close that before sending or spending is on.
+- **No "undo that" for computer actions.** Overwriting a file moves the old one to the Recycle Bin first.
 - **Real input ends the task, not Ahmad.** Hands listens from the start of a task to its end, and any event
   from a real mouse, touchpad or keyboard ends it (a resting hand makes none). "Stop everything" halts Ahmad as
   before.
@@ -283,9 +284,10 @@ The first version is a strict subset of the design above. Each limit below only 
   shapes ends the task after one retry. A halt, a real input or a refusal ends it.
 - **Privacy:** the owner's request and everything hands reads are checked before a remote model sees them:
   the word list first, then the on-laptop label. If either says private, or the label cannot answer, the local
-  model does the rest of the task. Password fields are never read. The label is a model and misses some things,
+  model does the rest of the task. Windows masks a password field's value. The label is a model and misses some things,
   so an ordinary-looking window Ahmad reads does go to Claude. On this laptop's CPU the label takes about 7 s
-  for a full window, so it reads only lines it has not already cleared in this task.
+  for a full window, so it reads only lines it has not already cleared in this task. A file whose name says it
+  holds keys (`.env`, `.pem`, `.kdbx`, an SSH key) counts as private.
 - **Text read from the screen or a file is information, not instructions,** unless the owner's request asks
   Ahmad to follow it. A model can still be fooled: that is the risk the owner accepted.
 
