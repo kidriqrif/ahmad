@@ -64,6 +64,7 @@ class Assistant:
         self.history: deque[dict] = deque(maxlen=12)
         self.epoch = 0  # bumped by "start fresh", so turns still running can't write into the new history
         self.tasks: set[asyncio.Task] = set()
+        self.loading: asyncio.Task | None = None  # the label model being loaded, see load_label()
         # the question Ahmad just asked: ("approval", id) or ("offer", kind). Any other turn closes it.
         self.open: tuple[str, int | str] | None = None
 
@@ -154,6 +155,18 @@ class Assistant:
             trace["private"] = private
         yield reply
 
+    def load_label(self) -> None:
+        """Load the label model in the background, one load at a time."""
+        label = self.brains.get("label")
+        if label is None or (self.loading and not self.loading.done()):
+            return
+
+        async def load() -> None:
+            if await label.load():
+                self.label_paused_until = 0.0  # it is in memory now: check the very next request
+
+        self.loading = asyncio.create_task(load())
+
     async def _looks_private(self, text: str) -> bool:
         """Ask the local model about a request the word list let through. It can only add privacy: a "no", a
         failure or a hang leaves the word list's answer, and the text never leaves the laptop."""
@@ -166,6 +179,7 @@ class Assistant:
         except (BrainError, TimeoutError):
             self.label_paused_until = time.monotonic() + LABEL_PAUSE
             audit(self.conn, "local", "brain.label", "failed")
+            self.load_label()
             return False
         yes = answer.strip().lower().startswith("yes")
         audit(self.conn, "local", "brain.label", "private" if yes else "clear")

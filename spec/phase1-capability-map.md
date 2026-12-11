@@ -54,8 +54,10 @@ request was kept on the laptop.
   them home. The audit log records only "private", "clear" or "failed", never the words.
 - **After a failure it stays quiet for 60 seconds**, because Windows takes about 2 seconds to refuse a connection
   when Ollama isn't running, and every turn would pay that.
-- **Known limits.** The label model stays loaded for 24 hours, but the first turn after Ollama itself starts waits
-  on a cold load (about 19 s) and gets no label. Skills run before routing, so the label never sees them: a web
+- **Known limits.** The label model stays loaded for 24 hours. Core asks Ollama to load it when core starts and
+  again after a failed label, because a cold load (7 to 19 s) outlasts the 4 s wait and Ollama drops a load whose
+  caller gave up: until 2026-12-12 the label had never answered in the installed core. Turns made before the load
+  ends get no label. Skills run before routing, so the label never sees them: a web
   search that the word list passes still reaches SearXNG, and a reminder or note is marked private in the history
   by the word list alone, so a later turn to a remote brain can carry it. The model sometimes says "yes" to
   something harmless; that request then gets a local answer. There is no footer unless the owner named a remote

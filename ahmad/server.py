@@ -212,6 +212,7 @@ async def serve(s: Settings) -> None:
     srv = await server.start()
     audit(conn, "core", "core.start", "started")
     async with srv:
+        server.a.load_label()  # so the first request after a restart is already checked, if Ollama is up
         jobs = [srv.serve_forever(), server.reminder_loop(), server.alert_loop()]
         if notify.configured(s):  # the same bot that alerts also takes texts
             jobs.append(Texting(s, conn, server.a, server.hold).run())
