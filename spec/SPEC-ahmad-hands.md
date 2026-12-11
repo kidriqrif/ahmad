@@ -280,7 +280,7 @@ The first version is a strict subset of the design above. Each limit below only 
 - **Everything else is planned one step at a time by Claude** (NIM, then the local model, if Claude is down).
   Claude still has no tools: it answers with one JSON object, either `{"do": kind, "args": {...}}` or
   `{"say": "..."}` to finish. Core checks it, asks hands to identify the target, runs it through the gate, and
-  gives Claude the result for the next step. At most 15 steps and 3 minutes. Output that is not one of the two
+  gives Claude the result for the next step. At most 15 steps and 5 minutes (reading a long screen takes the on-laptop label up to 25 seconds). Output that is not one of the two
   shapes ends the task after one retry. A halt, a real input or a refusal ends it.
 - **Privacy:** the owner's request and everything hands reads are checked before a remote model sees them:
   the word list first, then the on-laptop label. If either says private, or the label cannot answer, the local

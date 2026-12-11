@@ -27,15 +27,32 @@ action passes one policy gate and lands in an append-only audit log. See
   goes unread; reminders, notes and web searches never reach it; and the `ahmad_ollama_url` setting has to stay on this laptop
   (the default) for anything to stay local.
 
+- **Work the laptop:** by voice (with the hotkey, so Ahmad is sure it is you) or in the chat window, say "open
+  notepad", "open my downloads", "what's open" or "what's on my screen", or ask for something longer, such as
+  "click save in notepad" or "delete the old notes file". Ahmad can read windows and files, open programs, files
+  and web addresses, click and type into controls, copy to the clipboard, write, copy and move files, delete to
+  the Recycle Bin and run programs. Deleting and overwriting always go to the Recycle Bin first. He never
+  presses a button that would send a message or pay: he stops and leaves that one to you. He stays out of
+  password managers and Windows security prompts, and he never reads a password field. A longer request is
+  planned one step at a time by Claude (or by the local model if it is private), at most 15 steps and 5 minutes.
+  If you touch the mouse or keyboard, he stops at once; keep your hands off while he works. "Stop everything"
+  stops him too. The details are in [spec/SPEC-ahmad-hands.md](spec/SPEC-ahmad-hands.md).
+- **Work the laptop by text:** off until you say, at the laptop, "let me control the laptop by text" (turn it off
+  with "stop controlling the laptop by text"). Then a text can do the same, and Telegram only hears "Done." or "I
+  couldn't do that."; what Ahmad saw stays on the laptop. Turn on Telegram's two-step verification first.
+
 ## Where things run
 | Piece | Runs as | Started by | Log |
 |---|---|---|---|
 | Core: policy, brains, skills, reminders | `ahmad`, a standard user | the scheduled task `Ahmad core`, with Windows | the `logs` step of `ops\ahmad-setup.ps1` |
 | Voice: hotkey, mic, speech, speaker | you | the `Ahmad voice` shortcut in your Startup folder | `%LOCALAPPDATA%\Ahmad\voice.log` |
 | Chat window: type to Ahmad, reminders pop up | you | the `Ahmad window` shortcut in your Startup folder | `%LOCALAPPDATA%\Ahmad\window.log` |
+| Hands: reads the screen and works the laptop for core | you | the `Ahmad hands` shortcut in your Startup folder | `%LOCALAPPDATA%\Ahmad\hands.log` |
 
-They talk only through the named pipe `\\.\pipe\ahmad-core`. Core answers only your account, and the voice
-frontend checks that core's account made the pipe before it sends anything. The mic is open only while you're in a
+They talk only through named pipes. Core answers only your account, and the voice frontend checks that core's
+account made `\\.\pipe\ahmad-core` before it sends anything. Hands, which runs as you, answers only core's
+account on `\\.\pipe\ahmad-hands`, and core checks that you made that pipe. Hands logs which kinds of action ran
+and how they ended, never what was typed or read. The mic is open only while you're in a
 turn. Notes and to-dos live in `%ProgramData%\Ahmad\work`, which you and `ahmad` share. Ollama and Docker Desktop
 run in your session, so the local model and web search work once you've signed in.
 
