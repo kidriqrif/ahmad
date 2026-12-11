@@ -208,16 +208,23 @@ the laptop resumes it. The numbers are guesses until tested on the laptop and ar
 - `ALIASES` gain the words for the new kinds, so "ask me before deleting" and "ask me before running programs"
   work as rules.
 
-## Needs a test on this laptop before any code (a spike, no commits to the repo)
-1. Does Raw Input tell injected input from real here (a null device for injected events), and what move or key
-   threshold ignores a resting hand but catches a deliberate move?
-2. Can an unelevated process block input for a few milliseconds, and does the watchdog release it?
-3. Do Chrome, Edge and Firefox expose address, tabs, buttons and form text through UI Automation here, and what
-   switches it on?
-4. How long is the gap between a cached snapshot and the invoke that follows it, and in which apps and pages can
-   the content change inside it? The 50 ms hold, and the list of places a send or spend is allowed, depend on it.
-5. How long does a UI Automation call to a frozen program block, and does abandoning the worker free the pipe
-   thread in time?
+## The spike on this laptop (done 2026-12-12, no spike code committed)
+Hands runs at normal (Medium) integrity. `runas /trustlevel` from an elevated shell does not give that; start a
+test from Explorer.
+1. **Raw Input tells injected input from real.** Injected mouse and key events carry no device (47 and 94 of
+   them), real ones do (539 and 20, none without), and a hand resting on the mouse made no events at all. A
+   deliberate move reached 503 units in 100 ms. The injected run was at High integrity: at Medium the injection
+   was blocked because an elevated window had focus. Still to check by hand: the touchpad, and whether a real move
+   reaches hands while an elevated window has focus.
+2. **An unelevated process cannot block input** (`BlockInput` returns false). Section 6.3's hold-still is not
+   possible, so V0 refuses every `send`, and stops before the last click of every `spend`.
+3. **Edge (the only browser here) exposes** the address bar and its text, tab titles, buttons, field values (a
+   password field is flagged and its value masked) and page text. The first snapshot has fewer elements than the
+   second (45, then 59): Chromium switches accessibility on when first asked. A snapshot took 63 to 125 ms.
+4. **Find then invoke took 16 to 47 ms.** It only matters once a send can be held still, so no app or page was
+   verified.
+5. **A call into a frozen program blocked for over 40 s.** The calling thread was free again as soon as it stopped
+   waiting, so abandoning the worker works.
 
 ## Decisions
 Decided by the owner, 2026-12-09:
