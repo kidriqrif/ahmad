@@ -11,6 +11,7 @@ from collections.abc import Awaitable, Callable
 from ahmad.core import win32
 
 CORE_PIPE = r"\\.\pipe\ahmad-core"
+HANDS_PIPE = r"\\.\pipe\ahmad-hands"
 OnClient = Callable[[asyncio.StreamReader, asyncio.StreamWriter], Awaitable[None]]
 
 

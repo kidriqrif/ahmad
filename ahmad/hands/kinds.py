@@ -1,0 +1,336 @@
+"""One method per kind of action. Each one finds its target and says what it would do, without doing it;
+`Target.run` does it. Hands calls the method again before running, so the two must match (section 3)."""
+
+from __future__ import annotations
+
+import os
+import shutil
+import threading
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+
+from ahmad.hands import rules
+from ahmad.hands.rules import Refused
+
+MAX_SCREEN = 4000  # characters of one window. The on-laptop label reads all of it: about 4 per 15 ms
+MAX_TEXT = 16000  # characters of a file, the clipboard or a program's output
+MAX_ENTRIES = 200
+DOCUMENT = 2000  # characters shown of a document's text; other values are cut at 200
+CLICKS = ("invoke", "toggle", "select", "expand")
+ADDRESS_BARS = {"address and search bar", "address field", "search or enter address"}
+
+
+@dataclass
+class Target:
+    summary: str  # what it does, as Ahmad says it; never holds typed text or file contents
+    identity: dict  # what must not change between identify and perform
+    run: Callable[[threading.Event], str]
+    name: str = ""  # these three are what rules.classify() reads
+    place: str = ""
+    program: str = ""
+
+
+def cap(text: str, limit: int = MAX_TEXT) -> str:
+    return text if len(text) <= limit else text[:limit] + "\n(more not shown)"
+
+
+def full_path(said: object) -> Path:
+    """The real file behind what was asked for. Relative paths are refused: they'd mean hands' own folder."""
+    if not isinstance(said, str) or not said.strip():
+        raise Refused("unidentifiable", "I need the path of a file or folder.")
+    path = Path(os.path.expandvars(os.path.expanduser(said.strip())))
+    if not path.is_absolute():
+        raise Refused("unidentifiable", "I need the full path, such as ~/Documents/notes.txt.")
+    path = path.resolve()
+    if any(rules.never_touch(program=part) for part in path.parts):
+        raise Refused("refused", "I won't go into a password manager's files.")
+    return path
+
+
+def _string(args: dict, key: str) -> str:
+    value = args.get(key)
+    if not isinstance(value, str):
+        raise Refused("unidentifiable", f"That needs '{key}' as text.")
+    return value
+
+
+class Kinds:
+    def __init__(self, desktop):
+        self.desktop = desktop
+        self.window_refs: dict[str, int] = {}  # "w1" -> window handle
+        self.element_refs: dict[str, tuple] = {}  # "e1" -> (handle, role, name, automation id, nth)
+
+    def identify(self, kind: str, args: dict) -> Target:
+        method = getattr(self, kind.replace(".", "_"), None) if kind.startswith(("see.", "act.")) else None
+        if method is None or not isinstance(args, dict):
+            raise Refused("unidentifiable", "I don't know how to do that.")
+        return method(args)
+
+    # ---- windows and what is in them ---------------------------------------------------------------------
+
+    def _ref(self, handle: int) -> str:
+        for ref, h in self.window_refs.items():
+            if h == handle:
+                return ref
+        ref = f"w{len(self.window_refs) + 1}"
+        self.window_refs[ref] = handle
+        return ref
+
+    def _window(self, ref: object):
+        handle = self.window_refs.get(ref) if ref else self.desktop.front()
+        window = next((w for w in self.desktop.windows() if w.handle == handle), None)
+        if window is None:
+            raise Refused("unidentifiable", "I can't find that window.")
+        if why := rules.never_touch(window.program, window.title):
+            raise Refused("refused", f"I'm not touching that: {why}.")
+        return window
+
+    def _contents(self, window):
+        """The window's controls and, for a browser, its address."""
+        elements = self.desktop.elements(window.handle, rules.secret_container)
+        address = next((e.value for e in elements if e.role == "edit" and e.name.lower() in ADDRESS_BARS), "")
+        if why := rules.never_touch(address=address):
+            raise Refused("refused", f"I'm not touching that: {why}.")
+        return elements, address
+
+    def see_windows(self, args: dict) -> Target:
+        def run(stop: threading.Event) -> str:
+            lines = []
+            for w in self.desktop.windows():
+                hidden = rules.never_touch(w.program, w.title)
+                shown = f"({hidden})" if hidden else f"{w.title} [{rules.file_name(w.program)}]"
+                lines.append(f"{self._ref(w.handle)}: {shown}")
+            return cap("\n".join(lines) or "No windows are open.")
+
+        return Target("list your open windows", {}, run)
+
+    def see_window(self, args: dict) -> Target:
+        window = self._window(args.get("window"))
+
+        def run(stop: threading.Event) -> str:
+            elements, address = self._contents(window)
+            self.element_refs = {}
+            seen: dict[tuple, int] = {}
+            lines = [f"Window: {window.title} [{rules.file_name(window.program)}]"]
+            if address:
+                lines.append(f"Address: {address}")
+            for e in elements:
+                key = (e.role, e.name, e.auto_id)
+                nth = seen[key] = seen.get(key, -1) + 1
+                value = (
+                    "(password)"
+                    if e.password
+                    else " ".join(e.value.split())[: DOCUMENT if e.role == "document" else 200]
+                )
+                if e.role == "text" and not e.can:
+                    if e.name.strip():
+                        lines.append(f"  {' '.join(e.name.split())[:300]}")
+                    continue
+                if not e.can and not value:
+                    continue
+                ref = f"e{len(self.element_refs) + 1}"
+                self.element_refs[ref] = (window.handle, e.role, e.name, e.auto_id, nth)
+                label = " ".join(e.name.split())[:120]
+                lines.append(f"{ref} {e.role} '{label}'" + (f" = '{value}'" if value else ""))
+            return cap("\n".join(lines), MAX_SCREEN)
+
+        return Target(
+            "read the window", {"program": window.program, "window": window.handle}, run, name=window.title
+        )
+
+    def _element(self, args: dict):
+        known = self.element_refs.get(args.get("element"))
+        if known is None:
+            raise Refused("unidentifiable", "I don't know that control. Read the window again.")
+        handle, role, name, auto_id, nth = known
+        window = next((w for w in self.desktop.windows() if w.handle == handle), None)
+        if window is None:
+            raise Refused("unidentifiable", "That window has gone.")
+        if why := rules.never_touch(window.program, window.title):
+            raise Refused("refused", f"I'm not touching that: {why}.")
+        elements, address = self._contents(window)
+        matches = [e for e in elements if (e.role, e.name, e.auto_id) == (role, name, auto_id)]
+        if len(matches) <= nth:
+            raise Refused("unidentifiable", "That control has gone. Read the window again.")
+        element = matches[nth]
+        identity = {
+            "program": window.program,
+            "window": handle,
+            "role": role,
+            "name": name,
+            "auto_id": auto_id,
+            "nth": nth,
+            "address": address,
+        }
+        return element, identity, f"{address} {window.title} {element.where}"
+
+    def act_click(self, args: dict) -> Target:
+        element, identity, place = self._element(args)
+        if not any(p in element.can for p in CLICKS):
+            raise Refused("unidentifiable", "I can't press that one.")
+        label = element.name or element.role
+
+        def run(stop: threading.Event) -> str:
+            self.desktop.click(element)
+            return f"Clicked {label}."
+
+        return Target(f"click '{label}'", identity, run, name=element.name, place=place)
+
+    def act_type(self, args: dict) -> Target:
+        text = _string(args, "text")
+        element, identity, place = self._element(args)
+        if "value" not in element.can:
+            raise Refused("unidentifiable", "I can't type into that one.")
+        label = element.name or element.role
+
+        def run(stop: threading.Event) -> str:
+            self.desktop.set_value(element, text)
+            return f"Typed into {label}."
+
+        return Target(f"type into '{label}'", identity, run, name=element.name, place=place)
+
+    def act_focus(self, args: dict) -> Target:
+        window = self._window(args.get("window"))
+
+        def run(stop: threading.Event) -> str:
+            self.desktop.focus(window.handle)
+            return f"Brought {window.title} to the front."
+
+        identity = {"program": window.program, "window": window.handle}
+        return Target(f"switch to {window.title}", identity, run)
+
+    def act_close(self, args: dict) -> Target:
+        window = self._window(args.get("window"))
+
+        def run(stop: threading.Event) -> str:
+            self.desktop.close(window.handle)
+            return f"Asked {window.title} to close."
+
+        identity = {"program": window.program, "window": window.handle}
+        return Target(f"close {window.title}", identity, run)
+
+    def act_open(self, args: dict) -> Target:
+        said = _string(args, "target").strip()
+        found = self.desktop.resolve(said)  # (what to open, how to say it), or None
+        if found is None:
+            raise Refused("unidentifiable", f"I can't find anything called {said}.")
+        target, spoken = found
+        if why := rules.never_touch(address=target):
+            raise Refused("refused", f"I'm not opening that: {why}.")
+
+        def run(stop: threading.Event) -> str:
+            self.desktop.open(target)
+            return f"Opened {spoken}."
+
+        return Target(f"open {spoken}", {"opens": target}, run)
+
+    # ---- the clipboard, files and programs ---------------------------------------------------------------
+
+    def see_clipboard(self, args: dict) -> Target:
+        def run(stop: threading.Event) -> str:
+            return cap(self.desktop.clipboard_read() or "The clipboard has no text.")
+
+        return Target("read the clipboard", {}, run)
+
+    def act_clipboard(self, args: dict) -> Target:
+        text = _string(args, "text")
+
+        def run(stop: threading.Event) -> str:
+            self.desktop.clipboard_write(text)
+            return "Copied it to the clipboard."
+
+        return Target("put text on the clipboard", {}, run)
+
+    def see_file(self, args: dict) -> Target:
+        path = full_path(args.get("path"))
+
+        def run(stop: threading.Event) -> str:
+            if path.is_dir():
+                names = sorted(f"{p.name}{os.sep if p.is_dir() else ''}" for p in path.iterdir())
+                more = f"\n(and {len(names) - MAX_ENTRIES} more)" if len(names) > MAX_ENTRIES else ""
+                return cap(f"Folder {path}:\n" + "\n".join(names[:MAX_ENTRIES]) + more)
+            if not path.is_file():
+                raise Refused("unidentifiable", f"There is no {path.name} there.")
+            with path.open("rb") as f:
+                data = f.read(MAX_TEXT * 2)
+            if b"\0" in data:
+                return f"{path} is not a text file ({path.stat().st_size} bytes)."
+            return cap(f"File {path}:\n{data.decode('utf-8-sig', errors='replace')}")
+
+        return Target(f"read {path.name}", {"path": str(path)}, run)
+
+    def _make_room(self, path: Path) -> None:
+        """Nothing is overwritten for good: what was there goes to the Recycle Bin first."""
+        if path.is_dir():
+            raise Refused("unidentifiable", f"{path.name} is a folder.")
+        if path.exists():
+            self.desktop.recycle(path)
+
+    def act_file(self, args: dict) -> Target:
+        op = args.get("op")
+        if op not in ("write", "copy", "move"):
+            raise Refused("unidentifiable", "I can write, copy or move a file.")
+        path = full_path(args.get("path"))
+        if op == "write":
+            text = _string(args, "text")
+
+            def write(stop: threading.Event) -> str:
+                self._make_room(path)
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(text, encoding="utf-8")
+                return f"Wrote {path}."
+
+            return Target(f"write {path.name}", {"op": op, "path": str(path)}, write)
+        to = full_path(args.get("to"))
+        if to.is_dir():
+            to = to / path.name
+        if not path.exists() or to == path:
+            raise Refused("unidentifiable", f"I can't {op} {path.name} there.")
+
+        def transfer(stop: threading.Event) -> str:
+            self._make_room(to)
+            to.parent.mkdir(parents=True, exist_ok=True)
+            if op == "move":
+                shutil.move(path, to)
+            elif path.is_dir():
+                shutil.copytree(path, to)
+            else:
+                shutil.copy2(path, to)
+            return f"{'Moved' if op == 'move' else 'Copied'} {path.name} to {to}."
+
+        return Target(f"{op} {path.name}", {"op": op, "path": str(path), "to": str(to)}, transfer)
+
+    def act_delete(self, args: dict) -> Target:
+        path = full_path(args.get("path"))
+        if not path.exists():
+            raise Refused("unidentifiable", f"There is no {path.name} there.")
+        if path == Path(path.anchor) or path == Path.home().resolve():
+            raise Refused("refused", "I won't delete a whole drive or your whole home folder.")
+
+        def run(stop: threading.Event) -> str:
+            self.desktop.recycle(path)
+            return f"Moved {path.name} to the Recycle Bin."
+
+        return Target(f"delete {path.name}", {"path": str(path)}, run)
+
+    def act_shell(self, args: dict) -> Target:
+        argv = args.get("argv")
+        if not (isinstance(argv, list) and argv and all(isinstance(a, str) for a in argv)):
+            raise Refused("unidentifiable", "A program needs a list of arguments.")
+        program = shutil.which(argv[0])
+        if program is None:
+            raise Refused("unidentifiable", f"I can't find a program called {argv[0]}.")
+        if rules.vault_tool(program):
+            raise Refused("refused", "I'm not running that: it hands out stored passwords.")
+        cwd = full_path(args.get("cwd") or "~")
+        seconds = args.get("seconds", 30)
+        seconds = min(max(seconds, 1), 60) if isinstance(seconds, (int, float)) else 30
+
+        def run(stop: threading.Event) -> str:
+            code, output = self.desktop.run([program, *argv[1:]], cwd, seconds, stop)
+            ended = "was stopped" if code is None else f"ended with code {code}"
+            return cap(f"{rules.file_name(program)} {ended}.\n{output}")
+
+        identity = {"program": program, "cwd": str(cwd)}
+        return Target(f"run {rules.tool_name(program)}", identity, run, name=" ".join(argv), program=program)

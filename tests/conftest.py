@@ -45,6 +45,7 @@ def settings(tmp_path):
         _env_file=None,  # never read the real ahmad.env
         ahmad_home=tmp_path / "home",
         ahmad_pipe=rf"\\.\pipe\ahmad-test-{uuid.uuid4().hex}",
+        ahmad_hands_pipe=rf"\\.\pipe\ahmad-test-hands-{uuid.uuid4().hex}",  # never the real hands
         ahmad_work=tmp_path,
         ahmad_owner=getpass.getuser(),
         nvidia_api_key="nvapi-SECRET-test-value",
