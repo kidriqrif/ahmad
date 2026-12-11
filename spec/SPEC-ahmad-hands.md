@@ -217,7 +217,7 @@ test from Explorer.
    was blocked because an elevated window had focus. Still to check by hand: the touchpad, and whether a real move
    reaches hands while an elevated window has focus.
 2. **An unelevated process cannot block input** (`BlockInput` returns false). Section 6.3's hold-still is not
-   possible, so V0 refuses every `send`, and stops before the last click of every `spend`.
+   possible, so V0 refuses `send` and `spend`.
 3. **Edge (the only browser here) exposes** the address bar and its text, tab titles, buttons, field values (a
    password field is flagged and its value masked) and page text. The first snapshot has fewer elements than the
    second (45, then 59): Chromium switches accessibility on when first asked. A snapshot took 63 to 125 ms.
@@ -248,6 +248,46 @@ Decided by the owner, 2026-12-09:
   `hands`, so it is installed only for hands and not for core or voice. The other ways were PowerShell and .NET
   for every call (200 to 500 ms each) or hand-written COM through `ctypes` (long and easy to get wrong).
 
+
+## V0 as built (2026-12-12): what the first version does and leaves out
+The first version is a strict subset of the design above. Each limit below only removes something.
+- **Kinds:** `see.windows`, `see.window`, `see.clipboard`, `see.file`, `act.open`, `act.focus`, `act.close`,
+  `act.click`, `act.type`, `act.clipboard`, `act.file` (write, move, copy), `act.delete` (Recycle Bin),
+  `act.shell`. No `act.key`, `act.scroll` or `delete.irreversible`.
+- **No sending and no spending.** Hands refuses class `send` and `spend`, and any request at level 3. So there
+  is no ticket and no key file yet, and no approval is ever queued for a computer action: Ahmad says the owner
+  has to do that step. Reason: the spike showed an unelevated process cannot hold input still.
+- **Controls are used only through UI Automation patterns** (no `SendInput`). A control with no pattern is
+  refused.
+- **Ahmad's own window is refused** for clicking and typing, so that a "yes" or a loosening rule there stays the
+  owner's. Without this a booby-trapped page could make Ahmad approve its own request. This is an addition to
+  section 5's two limits, and the owner can overrule it. A program started by `act.shell` can still reach core
+  as the owner: that gap must be closed before sending or spending is turned on.
+- **Real input ends the task, not Ahmad.** Hands listens from the start of a task to its end, and any event
+  from a real mouse, touchpad or keyboard ends it (a resting hand makes none). "Stop everything" halts Ahmad as
+  before.
+- **Policy:** `see.*` is level 1 and `act.*` level 2. The floors and the other changes in the section above wait
+  until sending and spending work, because nothing else has a handler.
+
+### The planner (how a request becomes actions)
+- **Who may drive the laptop:** a verified turn (a key press or the window). A voice follow-up with no key
+  press cannot. The owner's text from Telegram can only after the owner has said "let me control the laptop by
+  text" at the laptop (off to start: whoever holds the Telegram account would otherwise hold the laptop, so turn
+  on two-step verification first). A texted task answers with one fixed line (done, or not done); what it read
+  stays on the laptop.
+- **Short requests need no model:** "open <name, address or path>" and "what's open" go straight to hands.
+- **Everything else is planned one step at a time by Claude** (NIM, then the local model, if Claude is down).
+  Claude still has no tools: it answers with one JSON object, either `{"do": kind, "args": {...}}` or
+  `{"say": "..."}` to finish. Core checks it, asks hands to identify the target, runs it through the gate, and
+  gives Claude the result for the next step. At most 15 steps and 3 minutes. Output that is not one of the two
+  shapes ends the task after one retry. A halt, a real input or a refusal ends it.
+- **Privacy:** the owner's request and everything hands reads are checked before a remote model sees them:
+  the word list first, then the on-laptop label. If either says private, or the label cannot answer, the local
+  model does the rest of the task. Password fields are never read. The label is a model and misses some things,
+  so an ordinary-looking window Ahmad reads does go to Claude. On this laptop's CPU the label takes about 7 s
+  for a full window, so it reads only lines it has not already cleared in this task.
+- **Text read from the screen or a file is information, not instructions,** unless the owner's request asks
+  Ahmad to follow it. A model can still be fooled: that is the risk the owner accepted.
 
 ## Success criteria (when built)
 1. A `perform` whose digest does not match the target found now is refused. For `send` and `spend`, so is one
