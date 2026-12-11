@@ -156,6 +156,12 @@ class Labeller(Local):
         return True
 
 
+class ScreenLabel(Labeller):
+    """The same question about what is on the screen. That is far longer text, so it gets longer."""
+
+    timeout = 40.0  # 100 lines took 16 s on this CPU
+
+
 # what a Windows program needs to find itself, its profile and a temp folder. Nothing that holds a key.
 CHILD_ENV = (
     "PATH", "PATHEXT", "SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "COMSPEC", "USERPROFILE", "HOMEDRIVE",

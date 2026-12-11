@@ -8,12 +8,15 @@ import time
 import httpx
 import pytest
 from conftest import FakeBrain
+from fakedesktop import FakeDesktop
 from pydantic import SecretStr
 
 from ahmad import texting
-from ahmad.assistant import HALTED, NOT_VERIFIED, YES_UNVERIFIED, Assistant
-from ahmad.core import notify, win32
-from ahmad.core.store import get_state, is_halted
+from ahmad.assistant import LAPTOP_NOT_BY_TEXT, NOT_VERIFIED, YES_UNVERIFIED, Assistant
+from ahmad.computer import HALTED
+from ahmad.core import notify, pipes, win32
+from ahmad.core.store import get_state, is_halted, set_state
+from ahmad.hands.service import Hands
 from ahmad.policy import Action
 from ahmad.server import Server
 from ahmad.texting import FIXED, Texting
@@ -313,3 +316,30 @@ async def test_the_server_keeps_an_answer_for_the_laptop(settings, conn, brains)
     srv.hold("the held answer")
     row = conn.execute("SELECT * FROM reminders").fetchone()
     assert row["text"] == "the held answer" and row["delivered"] is None
+
+
+# --- the laptop -----------------------------------------------------------------------------------------
+
+
+async def test_a_text_cannot_work_the_laptop_until_the_owner_allows_it(tx):
+    await feed(tx, msg("open notepad"))
+    assert tx.sent == [LAPTOP_NOT_BY_TEXT]
+
+
+async def test_a_texted_laptop_task_gets_one_fixed_line_and_the_details_stay_home(tx, conn, settings):
+    set_state(conn, "computer.by_text", "1")
+    desktop = FakeDesktop()
+    hands = Hands(desktop, {win32.current_sid()})
+    async with await pipes.serve(
+        settings.ahmad_hands_pipe, hands.on_client, allow=win32.current_sid(), limit=64 * 1024
+    ):
+        await feed(tx, msg("open notepad"))
+    assert tx.sent == [texting.DONE]
+    assert [r for r in reminders(conn) if "Opened notepad." in r]  # kept for the laptop
+    assert desktop.log == [("open", r"C:\Windows\notepad.exe")]
+
+
+async def test_a_texted_laptop_task_that_fails_says_only_that_it_failed(tx, conn):
+    set_state(conn, "computer.by_text", "1")
+    await feed(tx, msg("open notepad"))  # hands is not running
+    assert tx.sent == [texting.NOT_DONE]

@@ -20,7 +20,14 @@ from collections.abc import Callable
 import httpx
 
 from ahmad import intents
-from ahmad.assistant import HALTED, NOT_VERIFIED, ON_IT, YES_UNVERIFIED, Assistant
+from ahmad.assistant import (
+    LAPTOP_NOT_BY_TEXT,
+    NOT_VERIFIED,
+    ON_IT,
+    YES_UNVERIFIED,
+    Assistant,
+)
+from ahmad.computer import BUSY, HALTED
 from ahmad.core import notify
 from ahmad.core.config import Settings
 from ahmad.core.store import audit, get_state, set_state
@@ -32,6 +39,9 @@ MAX_IN = 2000  # characters; the same limit as the pipe
 IGNORED_EVERY = 600  # seconds between audit rows for ignored messages
 
 WAITING = "The answer is waiting on the laptop."
+# a texted laptop task: what it saw stays on the laptop, and Telegram learns only how it ended
+DONE = "Done. The details are on the laptop."
+NOT_DONE = "I couldn't do that. The details are on the laptop."
 STOPPED = "Okay, I've stopped everything. Only the laptop can bring me back."
 HELLO = (
     "Ahmad here. Text me what you would say out loud. A yes, carry on and loosening rules need the laptop."
@@ -45,6 +55,8 @@ FIXED = {
     HALTED: "I'm stopped right now. Only the laptop can bring me back.",
     NOT_VERIFIED: "That only works at the laptop, so I've left things as they are.",
     YES_UNVERIFIED: "A yes only counts at the laptop. I've left the question open.",
+    LAPTOP_NOT_BY_TEXT: LAPTOP_NOT_BY_TEXT,
+    BUSY: BUSY,
 }
 FORWARDED = ("forward_origin", "forward_date", "forward_from", "forward_from_chat", "via_bot")
 
@@ -172,7 +184,7 @@ class Texting:
             trace: dict = {}
             lines: list[str] = []
             try:
-                async for line in self.a.hear(text, verified=False, trace=trace):
+                async for line in self.a.hear(text, verified=False, trace=trace, texted=True):
                     if line == ON_IT:
                         await self._say(ON_IT)
                     elif line:
@@ -183,7 +195,10 @@ class Texting:
                 return
             if not lines:
                 return
-            if trace.get("private") is False or all(line in FIXED for line in lines):
+            if "done" in trace:
+                self.hold("Answer to your text: " + "\n".join(lines))
+                await self._say(DONE if trace["done"] else NOT_DONE)
+            elif trace.get("private") is False or all(line in FIXED for line in lines):
                 await self._say("\n".join(FIXED.get(line, line) for line in lines))
             else:  # private, or a path that never said it was clear: it stays on the laptop
                 self.hold("Answer to your text: " + "\n".join(lines))

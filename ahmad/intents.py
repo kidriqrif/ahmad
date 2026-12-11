@@ -37,6 +37,15 @@ COMMANDS: dict[str, tuple[bool, list[str]]] = {
         ],
     ),
     "recap": (False, ["what did you do today", "what have you done today", "recap", "give me a recap"]),
+    "text_control_on": (
+        True,
+        [
+            "let me control the laptop by text",
+            "allow laptop control by text",
+            "you can control the laptop from my texts",
+        ],
+    ),
+    "text_control_off": (False, ["stop controlling the laptop by text", "stop laptop control by text"]),
     # undo doesn't loosen: the inverse action goes through the gate like anything else
     "undo": (False, ["undo that", "undo", "cancel that", "take that back"]),
 }
@@ -94,6 +103,16 @@ OVERRIDES = {
     "nim": ["use nim for this", "use nim", "use nvidia"],
 }
 
+# A request to work the laptop. The wording decides, before any brain sees it. Narrow on purpose: anything
+# else goes to the brains, which tell the owner how to ask.
+_COMPUTER = re.compile(
+    r"^(?:open|close|launch|click|type|go to|visit|delete|rename|install|uninstall|download) \S"
+    r"|^(?:run|copy|move|save|create|make|write)\b.*\b(?:file|folder|program|command|clipboard|notepad)\b"
+    r"|\b(?:on|using) (?:the|my) (?:laptop|computer|pc|screen)\b"
+    r"|\bmy (?:screen|clipboard|downloads|desktop|documents)\b"
+    r"|^what(?:s| is) open\b|^what windows are open\b"
+)
+
 _LEAD = re.compile(r"^(?:(?:hey|ok|okay|eh|oi|yo)\s+)?(?:ahmad|ahmed)\b\s*")
 _FILLER = re.compile(r"\b(?:please|can you|could you)\b")
 
@@ -150,6 +169,10 @@ def match_rule(text: str) -> tuple[str, str] | None:
             if (m := re.fullmatch(p, n)) and m[1] not in _PRONOUN:
                 return verb, m[1]
     return None
+
+
+def is_computer(text: str) -> bool:
+    return bool(_COMPUTER.search(_plain(text)))
 
 
 def split_override(text: str) -> tuple[str | None, str]:
