@@ -152,9 +152,9 @@ def parse(answer: str) -> dict | None:
         args = obj.get("args")
         obj = {"say": args.get("text") or args.get("say") if isinstance(args, dict) else args}
     if isinstance(obj.get("say"), str):
-        return obj
+        return {"say": obj["say"]}
     if isinstance(obj.get("do"), str) and isinstance(obj.get("args", {}), dict):
-        return obj
+        return {"do": obj["do"], "args": obj.get("args", {})}
     return None
 
 
@@ -278,7 +278,12 @@ class Computer:
     # ---- everything else ---------------------------------------------------------------------------------
 
     async def plan(self, request: str, local: bool = False) -> Result:
-        private = local or is_private(request) or await self.a._looks_private(request)
+        private = (
+            local
+            or is_private(request)
+            or bool(_KEY_SHAPED.search(request))
+            or await self.a._looks_private(request, unsure=True)
+        )
         chain = CHAINS["local"] if private else CHAINS["claude"]
         msgs = [{"role": "user", "content": f"The owner asks: {request}", "local": private}]
         cleared: set[str] = set()  # lines the on-laptop label has already passed in this task
@@ -306,9 +311,8 @@ class Computer:
                             seen = await self._step(kind, args)
                         except HandsError as e:
                             seen = f"Failed: {e}"
-                        # only these bring back something Ahmad did not already know
-                        reads = kind.startswith("see.") or kind == "act.shell"
-                        if reads and chain != CHAINS["local"] and not await self._clear(args, seen, cleared):
+                        # an action's reply too: it can name a window or a file that was never read
+                        if chain != CHAINS["local"] and not await self._clear(args, seen, cleared):
                             chain, private = CHAINS["local"], True  # the laptop's own model does the rest
                             audit(self.a.conn, "core", "brain.route", "routed", reason="private on screen")
                         quoted = "\n".join(f"| {line}" for line in seen.splitlines())

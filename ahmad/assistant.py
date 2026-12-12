@@ -239,8 +239,8 @@ class Assistant:
 
     async def _looks_private(self, text: str, brain: str = "label", unsure: bool = False) -> bool:
         """Ask the local model about text the word list let through; the text never leaves the laptop.
-        `unsure` is the answer when it fails or hangs: False for a request (the label can only add to what the
-        word list found), True for what is read off the screen."""
+        `unsure` is the answer when it fails, hangs or says neither yes nor no: False for a chat request (the
+        label can only add to what the word list found), True for the screen and for a laptop task."""
         if brain == "label" and self.computer.busy:
             # the laptop task holds this same 8B model for up to a minute a step: the question could not be
             # answered in time, and an unanswered request goes out. Keep it on the laptop instead.
@@ -257,7 +257,8 @@ class Assistant:
             audit(self.conn, "local", "brain.label", "failed")
             self.load_label()
             return unsure
-        yes = answer.strip().lower().startswith("yes")
+        said = answer.strip().lower()
+        yes = said.startswith("yes") or (unsure and not said.startswith("no"))
         audit(self.conn, "local", "brain.label", "private" if yes else "clear")
         return yes
 

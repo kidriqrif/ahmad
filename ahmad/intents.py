@@ -110,7 +110,7 @@ _COMPUTER = re.compile(
     r"|^(?:run|copy|move|save|create|make|write)\b.*\b(?:file|folder|program|command|clipboard|notepad)\b"
     r"|\b(?:on|using) (?:the|my) (?:laptop|computer|pc|screen)\b"
     r"|\bmy (?:screen|clipboard|downloads|desktop|documents)\b"
-    r"|^what(?:s| is) open\b|^what windows are open\b"
+    r"|^(?:what(?:s| is)|what windows are) open(?: right)?(?: now)?$"
 )
 
 _LEAD = re.compile(r"^(?:(?:hey|ok|okay|eh|oi|yo)\s+)?(?:ahmad|ahmed)\b\s*")

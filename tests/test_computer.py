@@ -9,7 +9,7 @@ from conftest import FakeBrain
 from fakedesktop import FakeDesktop
 from test_server import _talk, _until_done
 
-from ahmad import computer
+from ahmad import computer, intents
 from ahmad.assistant import (
     LABEL_PROMPT,
     LAPTOP_NOT_BY_TEXT,
@@ -190,7 +190,7 @@ async def test_a_muddled_planner_gets_one_more_try_then_stops(settings, conn, br
 
 async def test_a_planner_that_never_finishes_is_stopped(settings, conn, brains, laptop):
     brains["claude"] = Script(*[act("see.windows")] * 30)
-    out = await say(assistant(settings, conn, brains), "what windows are open and then tell me more")
+    out = await say(assistant(settings, conn, brains), "what windows are open on my laptop")
     assert out[-1] == computer.TOO_MANY and brains["claude"].calls == computer.MAX_STEPS
 
 
@@ -245,17 +245,17 @@ async def test_a_key_on_the_screen_never_reaches_a_remote_brain(settings, conn, 
     assert brains["screen"].calls == 0  # the shape alone decided
 
 
-@pytest.mark.parametrize("label", ["yes", None])
+@pytest.mark.parametrize("label", ["yes", "I am not sure", "", None])
 async def test_the_label_decides_for_the_screen_and_no_answer_means_private(
     settings, conn, brains, laptop, label
 ):
     brains["claude"] = Script(act("see.windows"), '{"say": "claude should not get here"}')
     brains["planner"] = Script('{"say": "kept home"}')
-    if label:
+    if label is not None:
         brains["screen"] = FakeBrain(label)
     else:
         del brains["screen"]  # no label model at all
-    assert await say(assistant(settings, conn, brains), "what windows are open and more") == [
+    assert await say(assistant(settings, conn, brains), "what windows are open on my laptop") == [
         ON_IT,
         "kept home",
     ]
@@ -265,7 +265,7 @@ async def test_the_label_decides_for_the_screen_and_no_answer_means_private(
 async def test_a_clear_screen_stays_with_claude(settings, conn, brains, laptop):
     brains["claude"] = Script(act("see.windows"), '{"say": "Two windows."}')
     trace: dict = {}
-    out = await say(assistant(settings, conn, brains), "what windows are open and how many", trace=trace)
+    out = await say(assistant(settings, conn, brains), "how many windows are open on my laptop", trace=trace)
     assert out == [ON_IT, "Two windows."] and brains["planner"].calls == 0 and trace["private"] is False
     assert brains["screen"].calls == 1
 
@@ -283,6 +283,51 @@ async def test_a_private_request_is_planned_on_the_laptop_from_the_start(setting
     brains["planner"] = Script('{"say": "done at home"}')
     out = await say(assistant(settings, conn, brains), "open my bank statement on my desktop")
     assert out == [ON_IT, "done at home"] and brains["claude"].calls == 0
+
+
+@pytest.mark.parametrize("label", ["yes", "hard to say", None])
+async def test_a_laptop_request_the_label_cannot_clear_is_planned_on_the_laptop(
+    settings, conn, brains, laptop, label
+):
+    brains["planner"] = Script('{"say": "kept home"}')
+    if label:
+        brains["label"] = FakeBrain(label)
+    else:
+        del brains["label"]
+    out = await say(assistant(settings, conn, brains), "click save on my screen")
+    assert out == [ON_IT, "kept home"] and brains["claude"].calls == 0 and brains["nim"].calls == 0
+
+
+async def test_a_key_in_the_request_never_reaches_a_remote_brain(settings, conn, brains, laptop):
+    brains["planner"] = Script('{"say": "kept home"}')
+    request = f"type sk-{'A' * 24} into the text editor on my laptop"
+    assert await say(assistant(settings, conn, brains), request) == [ON_IT, "kept home"]
+    assert brains["claude"].calls == 0 and brains["nim"].calls == 0
+
+
+async def test_what_an_action_answers_is_checked_too(settings, conn, brains, laptop):
+    d, _ = laptop
+    key = "nvapi-" + "a1" * 20
+    d.shown[0].title = f"{key} - Notepad"  # closing the front window answers with a title nobody has read
+    brains["claude"] = Script(act("act.close"), '{"say": "claude should not get here"}')
+    brains["planner"] = Script('{"say": "kept home"}')
+    out = await say(assistant(settings, conn, brains), "close it on my laptop, the front one")
+    assert out == [ON_IT, "kept home"] and d.log == [("close", 1)]
+    assert key not in json.dumps(brains["claude"].seen) + json.dumps(brains["nim"].seen)
+
+
+@pytest.mark.parametrize(
+    ("said", "about_the_laptop"),
+    [
+        ("what's open", True),
+        ("What windows are open?", True),
+        ("what is open right now", True),
+        ("what is open source software", False),
+        ("what's open on sunday", False),
+    ],
+)
+def test_only_the_whole_question_asks_about_the_windows(said, about_the_laptop):
+    assert intents.is_computer(said) is about_the_laptop
 
 
 # ---- stopping -------------------------------------------------------------------------------------------
@@ -331,7 +376,7 @@ async def test_screen_text_and_requests_get_their_own_privacy_question(settings,
 
     brains["label"], brains["screen"] = Asked(), Asked()
     brains["claude"] = Script(act("see.windows"), '{"say": "Two windows."}')
-    await say(assistant(settings, conn, brains), "what windows are open and more")
+    await say(assistant(settings, conn, brains), "what windows are open on my laptop")
     assert asked[0] == LABEL_PROMPT and asked[-1] == SCREEN_PROMPT
 
 
@@ -424,7 +469,8 @@ async def test_nothing_counts_as_the_owner_while_the_laptop_is_being_worked(sett
     ("answer", "expected"),
     [
         ('{"do": "see.windows", "args": {}}', {"do": "see.windows", "args": {}}),
-        ('{"do": "see.windows"}', {"do": "see.windows"}),
+        ('{"do": "see.windows"}', {"do": "see.windows", "args": {}}),
+        ('{"do": "see.windows", "say": null}', {"do": "see.windows", "args": {}}),
         ('Sure!\n```json\n{"say": "Done."}\n```', {"say": "Done."}),
         ('{"say": "ok"} and then {"do": "act.shell"}', {"say": "ok"}),  # the first one only
         ('{"do": "say", "args": "Sent."}', {"say": "Sent."}),
