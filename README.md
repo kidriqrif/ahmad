@@ -33,7 +33,9 @@ action passes one policy gate and lands in an append-only audit log. See
   and web addresses, click and type into controls, copy to the clipboard, write, copy and move files, delete to
   the Recycle Bin and run programs. Deleting and overwriting always go to the Recycle Bin first. He never
   presses a button that would send a message or pay: he stops and leaves that one to you. He stays out of
-  password managers and Windows security prompts, and he never reads a password field. A longer request is
+  password managers and Windows security prompts, and he never reads a password field. He cannot see or work
+  windows that run as administrator, or the lock screen. Anything on screen that sounds private or is shaped like
+  an API key stays on the local model; a secret with no recognisable shape can still reach Claude. A longer request is
   planned one step at a time by Claude (or by the local model if it is private), at most 15 steps and 5 minutes.
   If you touch the mouse or keyboard, he stops at once; keep your hands off while he works. "Stop everything"
   stops him too. The details are in [spec/SPEC-ahmad-hands.md](spec/SPEC-ahmad-hands.md).

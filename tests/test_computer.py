@@ -222,6 +222,26 @@ async def test_a_password_is_never_in_what_any_brain_reads(settings, conn, brain
     assert "hunter2" not in seen and "(password)" in seen
 
 
+@pytest.mark.parametrize(
+    "shaped",  # fakes, built here so no scanner takes one for real
+    [
+        "export NIM=" + "nvapi-" + "A1b2C3d4E5f6G7h8I9j0",
+        "123456789:" + "AAH" + "fake-token-0123456789abcdefghijk",
+        "OPENAI_API_KEY=" + "A1b2C3d4E5f6G7h8",
+        "-----BEGIN OPENSSH " + "PRIVATE KEY-----",
+    ],
+)
+async def test_a_key_on_the_screen_never_reaches_a_remote_brain(settings, conn, brains, laptop, shaped):
+    d, _ = laptop
+    d.screen[1].append(__import__("fakedesktop").Element("document", "Terminal", value=shaped))
+    brains["claude"] = Script(act("see.window"), '{"say": "claude should not get here"}')
+    brains["local"] = Script('{"say": "kept home"}')
+    out = await say(assistant(settings, conn, brains), "what's on my screen")
+    assert out == [ON_IT, "kept home"]
+    assert shaped not in json.dumps(brains["claude"].seen) + json.dumps(brains["nim"].seen)
+    assert brains["screen"].calls == 0  # the shape alone decided
+
+
 @pytest.mark.parametrize("label", ["yes", None])
 async def test_the_label_decides_for_the_screen_and_no_answer_means_private(
     settings, conn, brains, laptop, label

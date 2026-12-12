@@ -38,8 +38,10 @@ rights, so it stays small, takes few dependencies and trusts nothing it is told.
 - `\\.\pipe\ahmad-hands`, made by hands with `ahmad.core.pipes.serve` as it is: only the owner, SYSTEM and the
   `ahmad` account can open it. Core connects with `pipes.connect(..., trusted={the owner's SID})`, so a program
   that took the name first is refused. Hands checks each client with `pipes.peer_sid` and answers only `ahmad`.
-- One client, one request at a time. A request that arrives while hands is busy gets `busy`. JSON lines of at
-  most 64 KB, each with an `id`.
+- One client, one request at a time. A second request on the same connection while one is running gets `busy`.
+  Core runs one task at a time, so a new connection from core means the old one is finished or dying: hands stops
+  it and serves the new one. Other callers are refused before this. Remote (SMB) clients are refused by the pipe.
+  JSON lines of at most 64 KB, each with an `id`.
 - Core is the only client by design. Nothing else is ever told to talk to hands.
 
 ### 3. Two steps: identify, then perform
@@ -280,14 +282,16 @@ The first version is a strict subset of the design above. Each limit below only 
 - **Everything else is planned one step at a time by Claude** (NIM, then the local model, if Claude is down).
   Claude still has no tools: it answers with one JSON object, either `{"do": kind, "args": {...}}` or
   `{"say": "..."}` to finish. Core checks it, asks hands to identify the target, runs it through the gate, and
-  gives Claude the result for the next step. At most 15 steps and 5 minutes (reading a long screen takes the on-laptop label up to 25 seconds). Output that is not one of the two
-  shapes ends the task after one retry. A halt, a real input or a refusal ends it.
+  gives Claude the result for the next step. At most 15 steps and 5 minutes (the on-laptop label may take up to
+  40 seconds on a long screen). Output that is not one of the two shapes ends the task after one retry. A halt, a
+  real input or a refusal ends it.
 - **Privacy:** the owner's request and everything hands reads are checked before a remote model sees them:
   the word list first, then the on-laptop label. If either says private, or the label cannot answer, the local
   model does the rest of the task. Windows masks a password field's value. The label is a model and misses some things,
   so an ordinary-looking window Ahmad reads does go to Claude. On this laptop's CPU the label takes about 7 s
   for a full window, so it reads only lines it has not already cleared in this task. A file whose name says it
-  holds keys (`.env`, `.pem`, `.kdbx`, an SSH key) counts as private.
+  holds keys (`.env`, `.pem`, `.kdbx`, an SSH key) counts as private, and so does text shaped like an API key, a
+  bot token or a private key, whatever the label says. A secret with no recognisable shape can still get through.
 - **Text read from the screen or a file is information, not instructions,** unless the owner's request asks
   Ahmad to follow it. A model can still be fooled: that is the risk the owner accepted.
 

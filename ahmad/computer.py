@@ -78,6 +78,15 @@ _OPEN = re.compile(r"open (?:up )?(.+)", re.I)
 _WHATS_OPEN = re.compile(r"(?:what(?:'s|s| is)|what windows are) open", re.I)
 _SECRET_FILE = re.compile(r"\.(env|pem|key|pfx|p12|kdbx)\b|id_rsa|id_ed25519|[\\/]\.ssh\b", re.I)
 _REF = re.compile(r"^e\d+ \w+ ")
+# Keys and tokens are not "private words", and a screen or a terminal is where they show up. The label is
+# not trusted with them: anything shaped like one stays on the laptop.
+_KEY_SHAPED = re.compile(
+    r"nvapi-[\w-]{12,}|\bsk-[\w-]{16,}|\b\d{8,10}:[\w-]{30,}|\bgh[pousr]_\w{20,}|github_pat_\w{20,}"
+    r"|\bAKIA[0-9A-Z]{16}\b|\bAIza[\w-]{30,}|\bxox[abprs]-[\w-]{10,}|-----BEGIN [A-Z ]*PRIVATE KEY"
+    r"|\beyJ[\w-]{8,}\.[\w-]{8,}\.[\w-]{8,}"
+    r"|(?:api[_-]?key|secret|token|passwd)['\"]?\s*[:=]\s*['\"]?[\w./+-]{12,}",
+    re.I,
+)
 
 
 @dataclass
@@ -307,8 +316,8 @@ class Computer:
             return Result(TOO_SLOW, False, private)
 
     async def _clear(self, args: dict, seen: str, cleared: set[str]) -> bool:
-        """True if a remote model may read this: no listed word, and a clear "no" from the label."""
-        if _SECRET_FILE.search(json.dumps(args, default=str)) or is_private(seen):
+        """True if a remote model may read this: no listed word or key, and a clear "no" from the label."""
+        if _SECRET_FILE.search(json.dumps(args, default=str)) or is_private(seen) or _KEY_SHAPED.search(seen):
             return False
         lines = [_REF.sub("", line) for line in seen.splitlines()]
         new = [line for line in lines if line not in cleared]
