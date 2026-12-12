@@ -266,7 +266,7 @@ The first version is a strict subset of the design above. Each limit below only 
   could still talk to core as the owner, so core treats every turn that arrives while a computer task runs as
   unverified. A program that outlives the task is not covered: close that before sending or spending is on.
 - **No "undo that" for computer actions.** An overwritten file goes to the Recycle Bin, and only once the new
-  one is ready beside it: a write, copy or move that fails leaves the old file where it was.
+  one is ready beside it: a write, copy or move that fails leaves the old file where it was, or at worst in the Bin.
 - **Real input ends the task, not Ahmad.** Hands listens from the start of a task to its end, and any event
   from a real mouse, touchpad or keyboard ends it (a resting hand makes none). This holds for short requests
   too. If Windows will not report input, the task does not start. "Stop everything" halts Ahmad as before.

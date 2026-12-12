@@ -172,7 +172,7 @@ modifier, like `win+alt+a`, except `home`, which works alone but then does nothi
 
 **To stop it running:** `svc disable` and `svc stop` (elevated), and delete `Ahmad voice`, `Ahmad window` and
 `Ahmad hands` from your Startup folder (`shell:startup`; `Ollama` is there too, if you want the local model off as
-well). Hands left running does nothing with core stopped, and ends when you sign out. Also close the Ahmad chat window if it is open: deleting the shortcut does not
+well). To close hands that is already running, `Stop-Process -Name ahmad-handsw`. Also close the Ahmad chat window if it is open: deleting the shortcut does not
 close it, and it keeps retrying core every 5 seconds until you do.
 
 ## Development
