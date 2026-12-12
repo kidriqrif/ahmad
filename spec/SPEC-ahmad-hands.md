@@ -299,6 +299,9 @@ The first version is a strict subset of the design above. Each limit below only 
   and said so when asked for a button that was not there. The 8B model did the task in 57 s but, asked for the
   missing button, tried Send instead; the send rule stopped it. On the laptop's own model a wrong but harmless
   button can still be pressed. It is shown only the first 5,000 characters of each result.
+- **While Ahmad is working the laptop, every other request is treated as private** and answered by the local chat
+  model. The label is the same 8B model, takes 45 s or more behind a plan step, and an unanswered request would
+  otherwise go out.
 - **Text read from the screen or a file is information, not instructions,** unless the owner's request asks
   Ahmad to follow it. A model can still be fooled: that is the risk the owner accepted.
 

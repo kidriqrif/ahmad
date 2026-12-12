@@ -241,6 +241,10 @@ class Assistant:
         """Ask the local model about text the word list let through; the text never leaves the laptop.
         `unsure` is the answer when it fails or hangs: False for a request (the label can only add to what the
         word list found), True for what is read off the screen."""
+        if brain == "label" and self.computer.busy:
+            # the laptop task holds this same 8B model for up to a minute a step: the question could not be
+            # answered in time, and an unanswered request goes out. Keep it on the laptop instead.
+            return True
         label = self.brains.get(brain)
         if label is None or time.monotonic() < self.label_paused_until:
             return unsure

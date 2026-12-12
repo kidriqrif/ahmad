@@ -37,7 +37,8 @@ action passes one policy gate and lands in an append-only audit log. See
   windows that run as administrator, or the lock screen. Anything on screen that sounds private or is shaped like
   an API key stays on the laptop's model; a secret with no recognisable shape can still reach Claude. A longer request is
   planned one step at a time by Claude (or by the laptop's own 8B model if it is private), at most 15 steps and 5
-  minutes. The laptop's model is much weaker than Claude here: watch it, and check what it did.
+  minutes. The laptop's model is much weaker than Claude here: watch it, and check what it did. While Ahmad works
+  the laptop, your other questions are answered by the laptop's chat model, which is slower and weaker.
   If you touch the mouse or keyboard, he stops at once; keep your hands off while he works. "Stop everything"
   stops him too. The details are in [spec/SPEC-ahmad-hands.md](spec/SPEC-ahmad-hands.md).
 - **Work the laptop by text:** off until you say, at the laptop, "let me control the laptop by text" (turn it off

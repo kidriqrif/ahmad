@@ -347,6 +347,26 @@ async def test_the_laptops_model_is_reminded_what_was_asked_after_a_long_read(se
     assert brains["claude"].calls == 0 and brains["local"].calls == 0
 
 
+async def test_while_the_laptop_is_being_worked_other_requests_stay_on_it(settings, conn, brains, laptop):
+    d, _ = laptop
+    d.run_blocks = True
+    brains["planner"] = Script(act("act.shell", argv=["git", "log"]))
+    brains["local"] = Script("from the laptop")
+    a = assistant(settings, conn, brains)
+    task = asyncio.create_task(say(a, "run the command git log, do it locally"))
+    a.track(task)
+    await asyncio.get_running_loop().run_in_executor(None, d.started.wait, 5)
+    asked = [brains[name].calls for name in ("label", "claude", "nim")]
+    trace: dict = {}
+    out = await say(a, "how are you", verified=False, texted=True, trace=trace)
+    assert out == ["from the laptop"] and trace["private"] is True  # so a text is held, not sent back
+    # the label was skipped, not timed out: a timeout would pause it past the end of the task
+    assert [brains[name].calls for name in ("label", "claude", "nim")] == asked
+    assert a.label_paused_until == 0
+    a.halt()
+    await asyncio.gather(task, return_exceptions=True)
+
+
 async def test_stop_everything_from_a_second_window_ends_the_laptop_task(settings, conn, brains, laptop):
     d, service = laptop
     d.run_blocks = True

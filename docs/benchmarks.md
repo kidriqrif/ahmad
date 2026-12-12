@@ -121,6 +121,20 @@ any request with the word "pin" stays on the laptop, "pin this window" included.
   other than Ollama's default, and a different prompt on the 8B. `qwen3:8b` is a thinking model, but with
   `think: false` every one of its answers began with "yes" or "no", so its low score is not a parsing problem.
 
+## Laptop control (2026-12-12, `llama3.1:8b` and `llama3.2:3b`, CPU only)
+
+- **Screen privacy question.** Asked the question written for spoken requests, the 8B label called a real list of
+  open windows private. `SCREEN_PROMPT` clears it. On made-up screens it flagged 0 of 14 ordinary and missed 0 of
+  12 private (the set it was adjusted on), then 0 of 8 and 0 of 8 on screens written before it was run on them.
+  The request question scored the same on both sets, so the real window list is the only difference seen.
+- **Planner,** typing into a throwaway form and pressing a button, one run each: Claude 48 s (about 6 s a step);
+  the 8B model 57 s (4 to 22 s a step). The 3B model, handed the task halfway by the old label question, closed the
+  form, moved to other windows and wrote a file nobody asked for. Told "do it locally" from the start it answered in
+  the wrong shape and did nothing.
+- **A button that is not there:** Claude said so (25 s). The 8B model tried Send instead; the send rule stopped it.
+- **One model, two jobs:** the request label takes 0.8 s alone and 45 to 51 s when it arrives during an 8B plan
+  step, against its 4 s limit. So while Ahmad works the laptop, other requests stay on it without asking.
+
 ## End to end
 On Windows (2026-12-06, same laptop, core run from the dev venv as the same user):
 - **Spoken "what time is it", WAV in and out:** STT 0.52 s, first audio 1.55 s after the endpointer fires.
