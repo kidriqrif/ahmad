@@ -1,6 +1,8 @@
 """The parts of the real desktop that can be tried without touching anybody's screen, keys or clipboard."""
 
 import ctypes
+import importlib.util
+import os
 import sys
 import threading
 import time
@@ -101,3 +103,17 @@ def test_clipboard_text_is_written_with_a_window_to_own_it(monkeypatch, works):
         with pytest.raises(OSError):
             desktop.Desktop().clipboard_write("hi")
     assert opened[0] and len(freed) == (0 if works else 1)
+
+
+def test_the_input_check_tells_an_administrator_program_from_the_rest():
+    path = Path(__file__).parents[1] / "ops" / "check-input.py"
+    spec = importlib.util.spec_from_file_location("check_input", path)
+    check = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(check)
+    assert check.elevated(os.getpid()) is bool(ctypes.windll.shell32.IsUserAnAdmin())
+    assert check.elevated(0) is None  # the idle process: Windows will not say
+    assert [check.verdict(9, True), check.verdict(1, True), check.verdict(0, False)] == [
+        "PASS",
+        "NOT SEEN",
+        "NOT TESTED",
+    ]

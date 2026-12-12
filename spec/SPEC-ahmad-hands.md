@@ -265,10 +265,13 @@ The first version is a strict subset of the design above. Each limit below only 
   Ahmad's own window needs none: its one text box has no pattern hands uses. A program started by `act.shell`
   could still talk to core as the owner, so core treats every turn that arrives while a computer task runs as
   unverified. A program that outlives the task is not covered: close that before sending or spending is on.
-- **No "undo that" for computer actions.** Overwriting a file moves the old one to the Recycle Bin first.
+- **No "undo that" for computer actions.** An overwritten file goes to the Recycle Bin, and only once the new
+  one is ready beside it: a write, copy or move that fails leaves the old file where it was.
 - **Real input ends the task, not Ahmad.** Hands listens from the start of a task to its end, and any event
-  from a real mouse, touchpad or keyboard ends it (a resting hand makes none). "Stop everything" halts Ahmad as
-  before.
+  from a real mouse, touchpad or keyboard ends it (a resting hand makes none). This holds for short requests
+  too. If Windows will not report input, the task does not start. "Stop everything" halts Ahmad as before.
+- **A control with lookalikes** (same role, name and id) is told apart by order, so it is refused once their number
+  changes. A list that is reordered and keeps the same number is not noticed.
 - **Policy:** `see.*` is level 1 and `act.*` level 2. The floors and the other changes in the section above wait
   until sending and spending work, because nothing else has a handler.
 
@@ -286,8 +289,9 @@ The first version is a strict subset of the design above. Each limit below only 
   40 seconds on a long screen). Output that is not one of the two shapes ends the task after one retry. A halt, a
   real input or a refusal ends it.
 - **Privacy:** the owner's request and everything hands reads are checked before a remote model sees them:
-  the word list first, then the on-laptop label. If either says private, or the label cannot answer, the laptop's
-  8B model (the label's) does the rest of the task. The 3B chat
+  the word list first, then the on-laptop label. If either says private, or the label cannot answer or does not
+  plainly say no, the laptop's 8B model (the label's) does the rest of the task. A request holding something
+  shaped like a key counts as private, and the result of every step is checked, an action's answer included. The 3B chat
   model is not used for this: in a live run it closed a window, moved on to others and wrote a file nobody asked
   for. Screen text gets its own privacy question: asked the one written for requests, the label called a plain
   list of open windows private. Windows masks a password field's value. The label is a model and misses some things,

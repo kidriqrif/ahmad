@@ -20,7 +20,9 @@ class Settings(BaseSettings):
     ahmad_home: Path = Path.home() / ".ahmad"
     ahmad_work: Path = Path(os.environ.get("PROGRAMDATA", r"C:\ProgramData")) / "Ahmad" / "work"
     ahmad_pipe: str = CORE_PIPE
-    ahmad_hands_pipe: str = HANDS_PIPE  # the owner's hands, which core drives
+    # the owner's hands, which core drives. Only tests override it: hands does not read ahmad.env, so a value
+    # set there would leave core calling a pipe nobody serves
+    ahmad_hands_pipe: str = HANDS_PIPE
     # the only account allowed to talk to core. No default: `ops\ahmad-setup.ps1 deploy` writes it into
     # ahmad.env, and `ahmad run` refuses to start without it.
     ahmad_owner: str = ""
