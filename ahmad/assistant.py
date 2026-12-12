@@ -6,6 +6,7 @@ Used by `ahmad run` (over the pipe) and by the `ahmad hear` test harness.
 from __future__ import annotations
 
 import asyncio
+import re
 import sqlite3
 import time
 from collections import deque
@@ -258,7 +259,7 @@ class Assistant:
             self.load_label()
             return unsure
         said = answer.strip().lower()
-        yes = said.startswith("yes") or (unsure and not said.startswith("no"))
+        yes = said.startswith("yes") or (unsure and not re.match(r"no\b", said))  # "not sure" is no "no"
         audit(self.conn, "local", "brain.label", "private" if yes else "clear")
         return yes
 

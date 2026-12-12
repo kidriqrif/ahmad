@@ -183,8 +183,9 @@ _dispatch = _api(user32, "DispatchMessageW", ctypes.c_ssize_t, ctypes.POINTER(w.
 _thread_message = _api(user32, "PostThreadMessageW", w.BOOL, w.DWORD, w.UINT, w.WPARAM, w.LPARAM)
 _thread_id = _api(kernel32, "GetCurrentThreadId", w.DWORD)
 
-SETTLE = 1.0  # seconds at the start when the owner may still be letting go of the key or mouse that asked
+SETTLE = 1.0  # seconds at the start when mouse movement is not counted: keys and buttons always are
 MOVE = 30  # mouse units within half a second: a resting hand makes none
+WATCH_START = 2.0  # seconds Windows has to start reporting input
 
 
 # Windows gives a process one raw-input registration per kind of device: the newest watcher holds it, and an
@@ -193,19 +194,18 @@ _raw_lock = threading.Lock()
 _raw_window: list = [None]
 
 
-def _watch(on_input, ready: threading.Event, ids: list[int]) -> None:
+def _watch(on_input, ready: threading.Event, ids: list[int], cancelled: threading.Event) -> None:
     window = _create_window(0, "Static", None, 0, 0, 0, 0, 0, w.HWND(-3), None, None, None)  # message-only
     devices = (_RawDevice * 2)(_RawDevice(1, 2, 0x100, window), _RawDevice(1, 6, 0x100, window))  # INPUTSINK
-    with _raw_lock:
-        registered = bool(window) and bool(_register_raw(devices, 2, ctypes.sizeof(_RawDevice)))
-        if registered:
+    with _raw_lock:  # so watch() cannot give up between the registering and the saying so
+        if not cancelled.is_set() and window and _register_raw(devices, 2, ctypes.sizeof(_RawDevice)):
             _raw_window[0] = window
-    if not registered:  # no ids: watch() says so
+            ids.append(_thread_id())
+    if not ids:  # watch() says so
         if window:
             _destroy_window(window)
         ready.set()
         return
-    ids.append(_thread_id())
     msg = w.MSG()
     ready.set()
     started, moved, since = time.monotonic(), 0, 0.0
@@ -220,8 +220,6 @@ def _watch(on_input, ready: threading.Event, ids: list[int]) -> None:
             continue
         head = _RawHeader.from_buffer(buffer)
         now = time.monotonic()
-        if now - started < SETTLE:
-            continue
         if head.dwType == 1:
             # a key going down, not coming up, from a real keyboard
             if head.hDevice and not _RawKey.from_buffer(buffer, header).Flags & 1:
@@ -232,7 +230,8 @@ def _watch(on_input, ready: threading.Event, ids: list[int]) -> None:
             mouse = _RawMouse.from_buffer(buffer, header)
             if now - since > 0.5:
                 moved, since = 0, now
-            moved += abs(mouse.lLastX) + abs(mouse.lLastY)
+            if now - started >= SETTLE:  # before that, the hand that sent the request is still leaving
+                moved += abs(mouse.lLastX) + abs(mouse.lLastY)
             # buttons going down (left, right, middle, X1, X2), the wheels, or a real move
             if mouse.ulButtons & 0x0D55 or moved >= MOVE:
                 on_input("mouse")
@@ -516,10 +515,12 @@ class Desktop:
     def watch(self, on_input):
         """Call on_input("mouse"/"keyboard") when the owner touches one, until the returned function is run.
         OSError if Windows will not say: a task the owner cannot interrupt must not start."""
-        ready, ids = threading.Event(), []
-        thread = threading.Thread(target=_watch, args=(on_input, ready, ids), daemon=True)
+        ready, ids, cancelled = threading.Event(), [], threading.Event()
+        thread = threading.Thread(target=_watch, args=(on_input, ready, ids, cancelled), daemon=True)
         thread.start()
-        ready.wait(2)
+        if not ready.wait(WATCH_START):
+            with _raw_lock:
+                cancelled.set()  # one that is late must not take the input from the next watcher
         if not ids:
             raise OSError("Windows will not report the mouse and keyboard")
 

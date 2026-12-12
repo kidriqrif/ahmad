@@ -267,9 +267,11 @@ The first version is a strict subset of the design above. Each limit below only 
   unverified. A program that outlives the task is not covered: close that before sending or spending is on.
 - **No "undo that" for computer actions.** An overwritten file goes to the Recycle Bin, and only once the new
   one is ready beside it: a write, copy or move that fails leaves the old file where it was, or at worst in the Bin.
-- **Real input ends the task, not Ahmad.** Hands listens from the start of a task to its end, and any event
-  from a real mouse, touchpad or keyboard ends it (a resting hand makes none). This holds for short requests
-  too. If Windows will not report input, the task does not start. "Stop everything" halts Ahmad as before.
+- **Real input ends the task, not Ahmad.** Hands listens from the start of a task to its end: a key or button
+  going down, a wheel turn, or the mouse moving 30 units within half a second ends it (less is taken for
+  jitter, so a very slow drift does not count). Movement in the first second is not counted: that is the hand
+  leaving the mouse after asking. This holds for short requests too. If Windows will not report input, the
+  task does not start. "Stop everything" halts Ahmad as before.
 - **A control with lookalikes** (same role, name and id) is told apart by order, so it is refused once their number
   changes. A list that is reordered and keeps the same number is not noticed.
 - **Policy:** `see.*` is level 1 and `act.*` level 2. The floors and the other changes in the section above wait

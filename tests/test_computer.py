@@ -245,7 +245,7 @@ async def test_a_key_on_the_screen_never_reaches_a_remote_brain(settings, conn, 
     assert brains["screen"].calls == 0  # the shape alone decided
 
 
-@pytest.mark.parametrize("label", ["yes", "I am not sure", "", None])
+@pytest.mark.parametrize("label", ["yes", "I am not sure", "Not sure", "Nope", "", None])
 async def test_the_label_decides_for_the_screen_and_no_answer_means_private(
     settings, conn, brains, laptop, label
 ):
@@ -328,6 +328,34 @@ async def test_what_an_action_answers_is_checked_too(settings, conn, brains, lap
 )
 def test_only_the_whole_question_asks_about_the_windows(said, about_the_laptop):
     assert intents.is_computer(said) is about_the_laptop
+
+
+@pytest.mark.parametrize("label", ["no", "No.", " no\n"])
+async def test_a_plain_no_from_the_label_is_clear(settings, conn, brains, laptop, label):
+    brains["claude"] = Script(act("see.windows"), '{"say": "claude read it"}')
+    brains["screen"] = FakeBrain(label)
+    out = await say(assistant(settings, conn, brains), "what windows are open on my laptop")
+    assert out[-1] == "claude read it"
+
+
+async def test_a_short_request_that_fails_is_not_remembered_for_a_remote_brain(
+    settings, conn, brains, laptop
+):
+    d, _ = laptop
+    d.known["vault"] = (r"C:\Program Files\Bitwarden\Bitwarden.exe", "vault")
+    computer_ = assistant(settings, conn, brains).computer
+    refused = await computer_.direct("open vault")
+
+    def broken(target):
+        raise RuntimeError("no handler")
+
+    d.open = broken
+    failed = await computer_.direct("open https://example.invalid/sk-" + "A" * 24)
+    assert (failed.done, failed.private) == (False, True)
+    d.unwatchable = True
+    unwatched = await computer_.direct("open https://example.invalid/sk-" + "A" * 24)
+    assert (refused.done, refused.private) == (False, True)
+    assert (unwatched.done, unwatched.private) == (False, True)
 
 
 # ---- stopping -------------------------------------------------------------------------------------------

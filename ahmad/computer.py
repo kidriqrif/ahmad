@@ -269,10 +269,11 @@ class Computer:
                     # never into a remote brain's history: nothing has labelled what was asked for
                     return Result(await self._step("act.open", {"target": opening[1]}), True, True)
                 listed = (await self._step("see.windows", {})).splitlines()
+        # private even when it failed: nothing has labelled what was asked for, so no remote brain reads it
         except Stop as e:
-            return Result(str(e), False, False)
+            return Result(str(e), False, True)
         except HandsError as e:
-            return None if e.code == "unidentifiable" else Result(str(e), False, False)
+            return None if e.code == "unidentifiable" else Result(str(e), False, True)
         titles = [line.split(": ", 1)[-1].rsplit(" [", 1)[0] for line in listed]
         more = f", and {len(titles) - 8} more" if len(titles) > 8 else ""
         # window titles can say anything, so they stay out of what a remote brain reads later

@@ -172,7 +172,11 @@ modifier, like `win+alt+a`, except `home`, which works alone but then does nothi
 
 **To stop it running:** `svc disable` and `svc stop` (elevated), and delete `Ahmad voice`, `Ahmad window` and
 `Ahmad hands` from your Startup folder (`shell:startup`; `Ollama` is there too, if you want the local model off as
-well). To close hands that is already running, `Stop-Process -Name ahmad-handsw`. Also close the Ahmad chat window if it is open: deleting the shortcut does not
+well). To close hands that is already running (it may have restarted itself under Python):
+```powershell
+Get-CimInstance Win32_Process | Where-Object { $_.Name -match '^(ahmad-handsw|pythonw?)\.exe$' -and
+    $_.CommandLine -match 'ahmad-handsw|-m ahmad\.hands\b' } | ForEach-Object { Stop-Process -Id $_.ProcessId -ErrorAction SilentlyContinue }
+``` Also close the Ahmad chat window if it is open: deleting the shortcut does not
 close it, and it keeps retrying core every 5 seconds until you do.
 
 ## Development

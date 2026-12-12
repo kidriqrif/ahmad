@@ -8,6 +8,7 @@ import threading
 import time
 from ctypes import wintypes as w
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -52,6 +53,67 @@ def test_no_watch_if_windows_will_not_report_input(monkeypatch):
     monkeypatch.setattr(desktop, "_register_raw", lambda *args: 0)
     with pytest.raises(OSError):
         desktop.Desktop().watch(lambda device: None)
+
+
+def test_a_watcher_that_is_late_never_takes_the_input(monkeypatch):
+    create, registered_by, gone = desktop._create_window, [], threading.Event()
+    monkeypatch.setattr(desktop, "WATCH_START", 0.05)
+    monkeypatch.setattr(desktop, "_create_window", lambda *args: time.sleep(0.3) or create(*args))
+    monkeypatch.setattr(desktop, "_register_raw", lambda *args: registered_by.append(args) or 1)
+    destroy = desktop._destroy_window
+    monkeypatch.setattr(desktop, "_destroy_window", lambda window: (destroy(window), gone.set()))
+    with pytest.raises(OSError):
+        desktop.Desktop().watch(lambda device: None)
+    assert gone.wait(3) and registered_by == []
+
+
+def noticed(monkeypatch, *events) -> list[str]:
+    """What the watcher reports when Windows hands it (seconds after it starts, "key" | "mouse", fields).
+    No real input is read."""
+    queue, seen, clock = list(events), [], [100.0]
+
+    def get_message(msg, *args):
+        if not queue:
+            return 0
+        msg._obj.message = 0x00FF  # WM_INPUT
+        return 1
+
+    def raw_data(handle, command, buffer, size, header):
+        at, kind, fields = queue.pop(0)
+        clock[0] = 100.0 + at
+        head = desktop._RawHeader(dwType=1 if kind == "key" else 0, hDevice=fields.pop("device", 1))
+        body = desktop._RawKey(**fields) if kind == "key" else desktop._RawMouse(**fields)
+        ctypes.memmove(buffer, bytes(head) + bytes(body), ctypes.sizeof(head) + ctypes.sizeof(body))
+        return ctypes.sizeof(head) + ctypes.sizeof(body)
+
+    monkeypatch.setattr(desktop, "time", SimpleNamespace(monotonic=lambda: clock[0]))
+    monkeypatch.setattr(desktop, "_register_raw", lambda *args: 1)
+    monkeypatch.setattr(desktop, "_get_message", get_message)
+    monkeypatch.setattr(desktop, "_raw_data", raw_data)
+    desktop._watch(seen.append, threading.Event(), [], threading.Event())
+    return seen
+
+
+@pytest.mark.parametrize(
+    "event, device",
+    [
+        ((0.1, "key", {}), "keyboard"),  # keys and buttons count from the first moment
+        ((0.1, "mouse", {"ulButtons": 0x0001}), "mouse"),
+        ((0.1, "mouse", {"lLastX": 200}), None),  # the hand that asked is still leaving
+        ((1.5, "mouse", {"lLastX": 200}), "mouse"),
+        ((1.5, "mouse", {"lLastX": 3}), None),  # jitter
+        ((1.5, "key", {"Flags": 1}), None),  # a key coming up
+        ((1.5, "key", {"device": 0}), None),  # injected, not the owner
+    ],
+)
+def test_what_counts_as_the_owner_touching_the_laptop(monkeypatch, event, device):
+    at, kind, fields = event
+    assert noticed(monkeypatch, (at, kind, dict(fields))) == ([device] if device else [])
+
+
+def test_movement_from_the_first_second_is_not_carried_over(monkeypatch):
+    moved = [(0.9, "mouse", {"lLastX": 200}), (1.1, "mouse", {"lLastX": 1})]
+    assert noticed(monkeypatch, *moved) == []
 
 
 def run(code: str, seconds: float = 20) -> tuple[int | None, str]:

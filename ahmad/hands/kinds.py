@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import os
+import secrets
 import shutil
 import threading
 from collections import Counter
@@ -273,7 +274,9 @@ class Kinds:
 
         return Target(f"read {path.name}", {"path": str(path)}, run)
 
-    def _put(self, to: Path, make: Callable[[Path], object], undo: Callable[[Path], object]) -> None:
+    def _put(
+        self, to: Path, make: Callable[[Path], object], undo: Callable[[Path], object], stop: threading.Event
+    ) -> None:
         """Make a new thing at `to`. Nothing is overwritten for good: what was there goes to the Recycle Bin,
         and only once the new one is ready beside it, so a failure leaves the old one where it was."""
         if to.is_dir():
@@ -282,11 +285,14 @@ class Kinds:
         if not to.exists():
             make(to)
             return
-        part = to.with_name(f"~{to.name}.ahmad-new")
+        # short whatever the destination is called: a long name of its own would not fit
+        part = to.with_name(f"~ahmad-{secrets.token_hex(4)}.tmp")
         if part.exists():
             raise Refused("unidentifiable", f"{part.name} is in the way.")
         try:
             make(part)
+            if stop.is_set():  # it was said to have stopped: the old one stays
+                raise Refused("halted", "I stopped.")
             self.desktop.recycle(to)
             part.replace(to)
         except BaseException:
@@ -302,7 +308,7 @@ class Kinds:
             text = _string(args, "text")
 
             def write(stop: threading.Event) -> str:
-                self._put(path, lambda p: p.write_text(text, encoding="utf-8"), _discard)
+                self._put(path, lambda p: p.write_text(text, encoding="utf-8"), _discard, stop)
                 return f"Wrote {path}."
 
             return Target(f"write {path.name}", {"op": op, "path": str(path)}, write)
@@ -328,7 +334,7 @@ class Kinds:
                 shutil.move(new, path)
 
         def transfer(stop: threading.Event) -> str:
-            self._put(to, make, undo)
+            self._put(to, make, undo, stop)
             return f"{'Moved' if op == 'move' else 'Copied'} {path.name} to {to}."
 
         return Target(f"{op} {path.name}", {"op": op, "path": str(path), "to": str(to)}, transfer)

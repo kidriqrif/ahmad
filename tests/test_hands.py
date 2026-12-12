@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import shutil
 import threading
 import time
 from pathlib import Path
@@ -226,6 +227,31 @@ def test_the_old_file_stays_when_the_new_one_cannot_be_made(tmp_path, monkeypatc
     with pytest.raises(OSError):
         see(k, "act.file", args)
     assert old.read_text(encoding="utf-8") == "old" and source.exists() and d.log == []
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["old.txt", "source.txt"]
+
+
+@pytest.mark.parametrize("op", ["write", "copy", "move"])
+def test_a_stop_while_the_new_file_is_made_keeps_the_old_one(tmp_path, monkeypatch, op):
+    d = FakeDesktop()
+    k = Kinds(d)
+    old, source = tmp_path / "old.txt", tmp_path / "source.txt"
+    old.write_text("old", encoding="utf-8")
+    source.write_text("new", encoding="utf-8")
+    stop = threading.Event()
+    owner, name = {"write": (Path, "write_text"), "copy": (shutil, "copy2"), "move": (shutil, "move")}[op]
+    real = getattr(owner, name)
+
+    def slow(*args, **kw):  # the owner touches the mouse while this runs
+        real(*args, **kw)
+        stop.set()
+
+    monkeypatch.setattr(owner, name, slow)
+    args = {"op": op, "path": str(old if op == "write" else source)}
+    args |= {"text": "new"} if op == "write" else {"to": str(old)}
+    with pytest.raises(Refused) as e:
+        k.identify("act.file", args).run(stop)
+    assert e.value.code == "halted" and d.log == []
+    assert old.read_text(encoding="utf-8") == "old" and source.read_text(encoding="utf-8") == "new"
     assert sorted(p.name for p in tmp_path.iterdir()) == ["old.txt", "source.txt"]
 
 
