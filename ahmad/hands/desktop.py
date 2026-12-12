@@ -127,6 +127,7 @@ _set_clipboard = _api(user32, "SetClipboardData", w.HANDLE, w.UINT, w.HANDLE)
 _alloc = _api(kernel32, "GlobalAlloc", w.HGLOBAL, w.UINT, ctypes.c_size_t)
 _lock = _api(kernel32, "GlobalLock", ctypes.c_void_p, w.HGLOBAL)
 _unlock = _api(kernel32, "GlobalUnlock", w.BOOL, w.HGLOBAL)
+_free = _api(kernel32, "GlobalFree", w.HGLOBAL, w.HGLOBAL)
 
 _create_job = _api(kernel32, "CreateJobObjectW", w.HANDLE, ctypes.c_void_p, w.LPCWSTR)
 _assign_job = _api(kernel32, "AssignProcessToJobObject", w.BOOL, w.HANDLE, w.HANDLE)
@@ -134,9 +135,9 @@ _end_job = _api(kernel32, "TerminateJobObject", w.BOOL, w.HANDLE, w.UINT)
 _resume = _api(ntdll, "NtResumeProcess", ctypes.c_long, w.HANDLE)
 
 
-def _clipboard_open() -> None:
+def _clipboard_open(owner: int | None = None) -> None:
     for _ in range(20):  # another program may be holding it for a moment
-        if _open_clipboard(None):
+        if _open_clipboard(owner):
             return
         time.sleep(0.05)
     raise OSError("the clipboard is busy")
@@ -186,10 +187,24 @@ SETTLE = 1.0  # seconds at the start when the owner may still be letting go of t
 MOVE = 30  # mouse units within half a second: a resting hand makes none
 
 
+# Windows gives a process one raw-input registration per kind of device: the newest watcher holds it, and an
+# older one that is closing must not take it away.
+_raw_lock = threading.Lock()
+_raw_window: list = [None]
+
+
 def _watch(on_input, ready: threading.Event, ids: list[int]) -> None:
     window = _create_window(0, "Static", None, 0, 0, 0, 0, 0, w.HWND(-3), None, None, None)  # message-only
     devices = (_RawDevice * 2)(_RawDevice(1, 2, 0x100, window), _RawDevice(1, 6, 0x100, window))  # INPUTSINK
-    _register_raw(devices, 2, ctypes.sizeof(_RawDevice))
+    with _raw_lock:
+        registered = bool(window) and bool(_register_raw(devices, 2, ctypes.sizeof(_RawDevice)))
+        if registered:
+            _raw_window[0] = window
+    if not registered:  # no ids: watch() says so
+        if window:
+            _destroy_window(window)
+        ready.set()
+        return
     ids.append(_thread_id())
     msg = w.MSG()
     ready.set()
@@ -210,7 +225,7 @@ def _watch(on_input, ready: threading.Event, ids: list[int]) -> None:
         if head.dwType == 1:
             # a key going down, not coming up, from a real keyboard
             if head.hDevice and not _RawKey.from_buffer(buffer, header).Flags & 1:
-                on_input()
+                on_input("keyboard")
         # any mouse, device or not: a precision touchpad can report none, and hands never moves the mouse
         # shortcut: when hands starts to inject input, tell its own events apart by dwExtraInfo
         elif head.dwType == 0:
@@ -220,9 +235,12 @@ def _watch(on_input, ready: threading.Event, ids: list[int]) -> None:
             moved += abs(mouse.lLastX) + abs(mouse.lLastY)
             # buttons going down (left, right, middle, X1, X2), the wheels, or a real move
             if mouse.ulButtons & 0x0D55 or moved >= MOVE:
-                on_input()
-    devices = (_RawDevice * 2)(_RawDevice(1, 2, 1, None), _RawDevice(1, 6, 1, None))  # RIDEV_REMOVE
-    _register_raw(devices, 2, ctypes.sizeof(_RawDevice))
+                on_input("mouse")
+    with _raw_lock:
+        if _raw_window[0] == window:
+            devices = (_RawDevice * 2)(_RawDevice(1, 2, 1, None), _RawDevice(1, 6, 1, None))  # RIDEV_REMOVE
+            _register_raw(devices, 2, ctypes.sizeof(_RawDevice))
+            _raw_window[0] = None
     _destroy_window(window)
 
 
@@ -281,7 +299,8 @@ class Desktop:
             self.local.uia.ElementFromHandle(handle).SetFocus()
 
     def close(self, handle: int) -> None:
-        _post(handle, 0x0010, 0, 0)  # WM_CLOSE: the program may ask about unsaved work
+        if not _post(handle, 0x0010, 0, 0):  # WM_CLOSE: the program may ask about unsaved work
+            raise OSError("Windows would not pass the request on")
 
     # ---- controls ----------------------------------------------------------------------------------------
 
@@ -416,15 +435,29 @@ class Desktop:
     def clipboard_write(self, text: str) -> None:
         data = ctypes.create_unicode_buffer(text)
         handle = _alloc(0x0002, ctypes.sizeof(data))  # GMEM_MOVEABLE
-        ctypes.memmove(_lock(handle), data, ctypes.sizeof(data))
+        address = handle and _lock(handle)
+        if not address:
+            if handle:
+                _free(handle)
+            raise OSError("no memory for the clipboard")
+        ctypes.memmove(address, data, ctypes.sizeof(data))
         _unlock(handle)
-        _clipboard_open()
+        # what is written needs a window to own it: with none, Windows may refuse after the old text is gone
+        window = _create_window(0, "Static", None, 0, 0, 0, 0, 0, w.HWND(-3), None, None, None)
+        taken = False  # once the clipboard has it, the memory is Windows' to free
         try:
-            _empty_clipboard()
-            if not _set_clipboard(13, handle):
-                raise ctypes.WinError(ctypes.get_last_error())
+            _clipboard_open(window)
+            try:
+                if not (_empty_clipboard() and _set_clipboard(13, handle)):
+                    raise ctypes.WinError(ctypes.get_last_error())
+                taken = True
+            finally:
+                _close_clipboard()
         finally:
-            _close_clipboard()
+            if not taken:
+                _free(handle)
+            if window:
+                _destroy_window(window)
 
     def recycle(self, path: Path) -> None:
         if str(path).startswith("\\\\") or _drive_type(path.anchor) != 3:  # not a fixed drive: no Recycle Bin
@@ -439,6 +472,8 @@ class Desktop:
     ) -> tuple[int | None, str]:
         """(exit code, output). The code is None if it was stopped, with everything it had started."""
         job = _create_job(None, None)
+        if not job:
+            raise OSError("no job to keep the program in")
         try:
             process = subprocess.Popen(  # noqa: S603 (an argument list, never a shell string)
                 argv,
@@ -448,36 +483,48 @@ class Desktop:
                 stderr=subprocess.STDOUT,
                 creationflags=0x08000000 | 0x4,  # no console window; suspended until it is in the job
             )
-            _assign_job(job, int(process._handle))
-            _resume(int(process._handle))
-            end = time.monotonic() + seconds
-            stopped = False
-            while True:
-                try:
-                    out, _ = process.communicate(timeout=0.1)
+            handle = int(process._handle)
+            if not _assign_job(job, handle) or _resume(handle) < 0:  # outside the job it could not be stopped
+                process.kill()
+                process.wait(5)
+                raise OSError("the program could not be fenced in")
+            tail = bytearray()  # only the end is kept, however much it prints
+
+            def drain() -> None:
+                while chunk := process.stdout.read1(65536):
+                    tail.extend(chunk)
+                    del tail[: -4 * MAX_OUTPUT]  # a character is at most 4 bytes
+
+            reader = threading.Thread(target=drain, daemon=True)
+            reader.start()
+            end, give_up = time.monotonic() + seconds, None
+            while reader.is_alive() or process.poll() is None:
+                if give_up is None and (stop.is_set() or time.monotonic() > end):
+                    _end_job(job, 1)
+                    give_up = time.monotonic() + 5
+                elif give_up is not None and time.monotonic() > give_up:  # the job would not end
+                    process.kill()
                     break
-                except subprocess.TimeoutExpired:
-                    if stop.is_set() or time.monotonic() > end:
-                        _end_job(job, 1)
-                        stopped = True
-            return None if stopped else process.returncode, out.decode("utf-8", errors="replace")[
-                -MAX_OUTPUT:
-            ]
+                time.sleep(0.05)
+            code = None if give_up else process.returncode
+            return code, bytes(tail).decode("utf-8", errors="replace")[-MAX_OUTPUT:]
         finally:
             _close_handle(job)
 
     # ---- real input --------------------------------------------------------------------------------------
 
     def watch(self, on_input):
-        """Call on_input when the owner touches the mouse or keyboard, until the returned function is run."""
+        """Call on_input("mouse"/"keyboard") when the owner touches one, until the returned function is run.
+        OSError if Windows will not say: a task the owner cannot interrupt must not start."""
         ready, ids = threading.Event(), []
         thread = threading.Thread(target=_watch, args=(on_input, ready, ids), daemon=True)
         thread.start()
         ready.wait(2)
+        if not ids:
+            raise OSError("Windows will not report the mouse and keyboard")
 
         def stop() -> None:
-            if ids:
-                _thread_message(ids[0], 0x0012, 0, 0)  # WM_QUIT
+            _thread_message(ids[0], 0x0012, 0, 0)  # WM_QUIT
 
         return stop
 

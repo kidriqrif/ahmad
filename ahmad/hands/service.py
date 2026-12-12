@@ -35,6 +35,7 @@ SECONDS = {"act.shell": 70}  # how long a request may take before its worker is 
 OWNER_STOPPED = {
     "halted": "I stopped.",
     "interrupted": "You touched the mouse or keyboard, so I stopped.",
+    "unwatched": "I can't watch your mouse and keyboard, so I won't start.",
 }
 
 
@@ -95,8 +96,16 @@ class Hands:
                     await self._send(writer, {"id": mid, "ok": True})
                 elif op == "hello":
                     if msg.get("watch") and unwatch is None:
-                        unwatch = self.desktop.watch(lambda: loop.call_soon_threadsafe(end, "interrupted"))
-                    await self._send(writer, {"id": mid, "ok": True})
+                        try:
+                            unwatch = self.desktop.watch(
+                                lambda *_: loop.call_soon_threadsafe(end, "interrupted")
+                            )
+                        except OSError:  # never carry on unwatched: this connection is over
+                            end("unwatched")
+                    reply = {"ok": True}
+                    if stopped.is_set():
+                        reply = {"ok": False, "error": why[0], "why": OWNER_STOPPED[why[0]]}
+                    await self._send(writer, {"id": mid, **reply})
                 elif job is not None and not job.done():
                     busy = {"id": mid, "ok": False, "error": "busy", "why": "My hands are busy."}
                     await self._send(writer, busy)
@@ -147,6 +156,8 @@ class Hands:
         elif work not in done:
             self._abandon()
             reply = {"ok": False, "error": "failed", "why": "That program isn't answering."}
+        elif work.cancelled():  # it was queued behind a stuck call when those threads were thrown away
+            reply = {"ok": False, "error": "failed", "why": "I was still busy. Ask me again."}
         else:
             try:
                 reply = {"ok": True, **work.result()}
@@ -161,6 +172,8 @@ class Hands:
     def _abandon(self) -> None:
         self.pool.shutdown(wait=False, cancel_futures=True)
         self.pool = self._new_pool()
+        # the stuck thread may yet wake and hand out refs: let it write them where nobody reads
+        self.kinds = Kinds(self.desktop)
         self.hung += 1
         if self.hung >= HUNG_LIMIT:
             self.restart()

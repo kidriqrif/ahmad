@@ -6,6 +6,7 @@ from __future__ import annotations
 import os
 import shutil
 import threading
+from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -18,6 +19,7 @@ MAX_TEXT = 16000  # characters of a file, the clipboard or a program's output
 MAX_ENTRIES = 200
 DOCUMENT = 2000  # characters shown of a document's text; other values are cut at 200
 CLICKS = ("invoke", "toggle", "select", "expand")
+PROGRAMS = (".exe", ".lnk", ".cmd", ".bat", ".appref-ms")
 ADDRESS_BARS = {"address and search bar", "address field", "search or enter address"}
 
 
@@ -48,6 +50,14 @@ def full_path(said: object) -> Path:
     return path
 
 
+def _discard(part: Path) -> None:
+    """Remove a half-made copy of our own."""
+    if part.is_dir():
+        shutil.rmtree(part, ignore_errors=True)
+    else:
+        part.unlink(missing_ok=True)
+
+
 def _string(args: dict, key: str) -> str:
     value = args.get(key)
     if not isinstance(value, str):
@@ -59,7 +69,7 @@ class Kinds:
     def __init__(self, desktop):
         self.desktop = desktop
         self.window_refs: dict[str, int] = {}  # "w1" -> window handle
-        self.element_refs: dict[str, tuple] = {}  # "e1" -> (handle, role, name, automation id, nth)
+        self.element_refs: dict[str, tuple] = {}  # "e1" -> (handle, role, name, automation id, nth, of)
 
     def identify(self, kind: str, args: dict) -> Target:
         method = getattr(self, kind.replace(".", "_"), None) if kind.startswith(("see.", "act.")) else None
@@ -111,6 +121,7 @@ class Kinds:
         def run(stop: threading.Event) -> str:
             elements, address = self._contents(window)
             self.element_refs = {}
+            alike = Counter((e.role, e.name, e.auto_id) for e in elements)
             seen: dict[tuple, int] = {}
             lines = [f"Window: {window.title} [{rules.file_name(window.program)}]"]
             if address:
@@ -130,7 +141,7 @@ class Kinds:
                 if not e.can and not value:
                     continue
                 ref = f"e{len(self.element_refs) + 1}"
-                self.element_refs[ref] = (window.handle, e.role, e.name, e.auto_id, nth)
+                self.element_refs[ref] = (window.handle, e.role, e.name, e.auto_id, nth, alike[key])
                 label = " ".join(e.name.split())[:120]
                 lines.append(f"{ref} {e.role} '{label}'" + (f" = '{value}'" if value else ""))
             return cap("\n".join(lines), MAX_SCREEN)
@@ -143,7 +154,7 @@ class Kinds:
         known = self.element_refs.get(args.get("element"))
         if known is None:
             raise Refused("unidentifiable", "I don't know that control. Read the window again.")
-        handle, role, name, auto_id, nth = known
+        handle, role, name, auto_id, nth, of = known
         window = next((w for w in self.desktop.windows() if w.handle == handle), None)
         if window is None:
             raise Refused("unidentifiable", "That window has gone.")
@@ -151,8 +162,8 @@ class Kinds:
             raise Refused("refused", f"I'm not touching that: {why}.")
         elements, address = self._contents(window)
         matches = [e for e in elements if (e.role, e.name, e.auto_id) == (role, name, auto_id)]
-        if len(matches) <= nth:
-            raise Refused("unidentifiable", "That control has gone. Read the window again.")
+        if len(matches) != of:  # controls that look alike are told apart only by their order
+            raise Refused("unidentifiable", "That window has changed. Read it again.")
         element = matches[nth]
         identity = {
             "program": window.program,
@@ -216,7 +227,9 @@ class Kinds:
         if found is None:
             raise Refused("unidentifiable", f"I can't find anything called {said}.")
         target, spoken = found
-        if why := rules.never_touch(address=target):
+        # a password manager found by name is a program here, not an address
+        program = target if rules.file_name(target).endswith(PROGRAMS) else ""
+        if why := rules.never_touch(program=program, address=target):
             raise Refused("refused", f"I'm not opening that: {why}.")
 
         def run(stop: threading.Event) -> str:
@@ -260,12 +273,25 @@ class Kinds:
 
         return Target(f"read {path.name}", {"path": str(path)}, run)
 
-    def _make_room(self, path: Path) -> None:
-        """Nothing is overwritten for good: what was there goes to the Recycle Bin first."""
-        if path.is_dir():
-            raise Refused("unidentifiable", f"{path.name} is a folder.")
-        if path.exists():
-            self.desktop.recycle(path)
+    def _put(self, to: Path, make: Callable[[Path], object], undo: Callable[[Path], object]) -> None:
+        """Make a new thing at `to`. Nothing is overwritten for good: what was there goes to the Recycle Bin,
+        and only once the new one is ready beside it, so a failure leaves the old one where it was."""
+        if to.is_dir():
+            raise Refused("unidentifiable", f"{to.name} is a folder.")
+        to.parent.mkdir(parents=True, exist_ok=True)
+        if not to.exists():
+            make(to)
+            return
+        part = to.with_name(f"~{to.name}.ahmad-new")
+        if part.exists():
+            raise Refused("unidentifiable", f"{part.name} is in the way.")
+        try:
+            make(part)
+            self.desktop.recycle(to)
+            part.replace(to)
+        except BaseException:
+            undo(part)
+            raise
 
     def act_file(self, args: dict) -> Target:
         op = args.get("op")
@@ -276,27 +302,33 @@ class Kinds:
             text = _string(args, "text")
 
             def write(stop: threading.Event) -> str:
-                self._make_room(path)
-                path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_text(text, encoding="utf-8")
+                self._put(path, lambda p: p.write_text(text, encoding="utf-8"), _discard)
                 return f"Wrote {path}."
 
             return Target(f"write {path.name}", {"op": op, "path": str(path)}, write)
         to = full_path(args.get("to"))
         if to.is_dir():
             to = to / path.name
-        if not path.exists() or to == path:
+        # into itself too: a folder copied inside itself would copy its own copy, without end
+        if not path.exists() or to.is_relative_to(path):
             raise Refused("unidentifiable", f"I can't {op} {path.name} there.")
 
-        def transfer(stop: threading.Event) -> str:
-            self._make_room(to)
-            to.parent.mkdir(parents=True, exist_ok=True)
+        def make(new: Path) -> None:
             if op == "move":
-                shutil.move(path, to)
+                shutil.move(path, new)
             elif path.is_dir():
-                shutil.copytree(path, to)
+                shutil.copytree(path, new)
             else:
-                shutil.copy2(path, to)
+                shutil.copy2(path, new)
+
+        def undo(new: Path) -> None:
+            if op != "move":
+                _discard(new)
+            elif not path.exists():  # if any of the source is left, the new one may be the only whole copy
+                shutil.move(new, path)
+
+        def transfer(stop: threading.Event) -> str:
+            self._put(to, make, undo)
             return f"{'Moved' if op == 'move' else 'Copied'} {path.name} to {to}."
 
         return Target(f"{op} {path.name}", {"op": op, "path": str(path), "to": str(to)}, transfer)

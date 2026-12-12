@@ -43,9 +43,13 @@ class FakeDesktop:
         self.log: list[tuple] = []
         self.clipboard = "copied text"
         self.watching = None
+        self.watched = 0
+        self.unwatchable = False
         self.output = (0, "ok")
         self.run_blocks = False
         self.started = threading.Event()
+        self.ended = threading.Event()  # a blocked run() came back
+        self.saw_stop = False
         self.threads = 0
 
     # the worker thread
@@ -53,6 +57,9 @@ class FakeDesktop:
         self.threads += 1
 
     def watch(self, on_input):
+        if self.unwatchable:
+            raise OSError("no raw input")
+        self.watched += 1
         self.watching = on_input
         return lambda: None
 
@@ -96,11 +103,14 @@ class FakeDesktop:
 
     def recycle(self, path: Path):
         self.log.append(("recycle", str(path)))
+        if path.exists():  # moved aside, as the real one does: it is no longer where it was
+            path.rename(path.with_name(f"{path.name}.recycled{len(self.log)}"))
 
     def run(self, argv, cwd, seconds, stop):
         self.log.append(("run", argv))
         self.started.set()
         if self.run_blocks:
-            stop.wait(5)
+            self.saw_stop = stop.wait(5)
+            self.ended.set()
             return None, ""
         return self.output

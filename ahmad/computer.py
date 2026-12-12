@@ -172,7 +172,7 @@ class Computer:
         return self.lock.locked()
 
     @contextlib.asynccontextmanager
-    async def _session(self, watch: bool):
+    async def _session(self):
         if self.lock.locked():
             raise Stop(BUSY)
         async with self.lock:
@@ -188,7 +188,10 @@ class Computer:
                 raise Stop(NO_HANDS) from e
             self.hands = Hands(reader, writer)
             try:
-                await self.hands.call("hello", watch=watch)
+                try:
+                    await self.hands.call("hello", watch=True)  # the owner's own hand ends any task
+                except HandsError as e:
+                    raise Stop(str(e)) from e
                 yield
             finally:
                 self.hands.close()
@@ -261,7 +264,7 @@ class Computer:
         if not opening and not _WHATS_OPEN.fullmatch(said):
             return None
         try:
-            async with self._session(watch=False):
+            async with self._session():
                 if opening:
                     # never into a remote brain's history: nothing has labelled what was asked for
                     return Result(await self._step("act.open", {"target": opening[1]}), True, True)
@@ -289,7 +292,7 @@ class Computer:
         cleared: set[str] = set()  # lines the on-laptop label has already passed in this task
         retried = False
         try:
-            async with asyncio.timeout(TASK_SECONDS), self._session(watch=True):
+            async with asyncio.timeout(TASK_SECONDS), self._session():
                 for step in range(1, MAX_STEPS + 1):
                     if is_halted(self.a.conn):
                         raise Stop(HALTED)

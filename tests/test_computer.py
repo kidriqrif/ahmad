@@ -333,6 +333,18 @@ def test_only_the_whole_question_asks_about_the_windows(said, about_the_laptop):
 # ---- stopping -------------------------------------------------------------------------------------------
 
 
+@pytest.mark.parametrize("request_", ["open notepad", "click save on my screen"])
+async def test_every_task_is_watched_and_none_starts_unwatched(settings, conn, brains, laptop, request_):
+    d, _ = laptop
+    brains["claude"] = Script('{"say": "done"}')
+    a = assistant(settings, conn, brains)
+    await say(a, request_)
+    assert d.watched == 1  # the short ones too
+    d.unwatchable, d.log[:] = True, []
+    out = await say(a, request_)
+    assert out[-1] == "I can't watch your mouse and keyboard, so I won't start." and d.log == []
+
+
 async def _start_blocked_task(a, d, request="run the command git log"):
     d.run_blocks = True
     a.brains["claude"] = Script(act("act.shell", argv=["git", "log"]), '{"say": "unreached"}')

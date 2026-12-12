@@ -202,6 +202,85 @@ def test_writing_over_a_file_recycles_the_old_one_first(tmp_path):
     f.write_text("old", encoding="utf-8")
     see(k, "act.file", {"op": "write", "path": str(f), "text": "new"})
     assert d.log == [("recycle", str(f))] and f.read_text(encoding="utf-8") == "new"
+    [binned] = tmp_path.glob("n.txt.recycled*")
+    assert binned.read_text(encoding="utf-8") == "old"
+
+
+@pytest.mark.parametrize("op", ["write", "copy", "move"])
+def test_the_old_file_stays_when_the_new_one_cannot_be_made(tmp_path, monkeypatch, op):
+    d = FakeDesktop()
+    k = Kinds(d)
+    old, source = tmp_path / "old.txt", tmp_path / "source.txt"
+    old.write_text("old", encoding="utf-8")
+    source.write_text("new", encoding="utf-8")
+
+    def fails(*args, **kw):
+        raise OSError("disk full")
+
+    if op == "write":
+        monkeypatch.setattr(Path, "write_text", fails)
+        args = {"op": op, "path": str(old), "text": "new"}
+    else:
+        monkeypatch.setattr("shutil.move" if op == "move" else "shutil.copy2", fails)
+        args = {"op": op, "path": str(source), "to": str(old)}
+    with pytest.raises(OSError):
+        see(k, "act.file", args)
+    assert old.read_text(encoding="utf-8") == "old" and source.exists() and d.log == []
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["old.txt", "source.txt"]
+
+
+@pytest.mark.parametrize("op", ["copy", "move"])
+def test_a_file_is_put_over_another_or_put_back(tmp_path, op):
+    d = FakeDesktop()
+    k = Kinds(d)
+    old, source = tmp_path / "old.txt", tmp_path / "source.txt"
+    old.write_text("old", encoding="utf-8")
+    source.write_text("new", encoding="utf-8")
+    d.recycle = lambda path: (_ for _ in ()).throw(OSError("no bin"))
+    with pytest.raises(OSError):
+        see(k, "act.file", {"op": op, "path": str(source), "to": str(old)})
+    assert old.read_text(encoding="utf-8") == "old" and source.read_text(encoding="utf-8") == "new"
+    del d.recycle
+    see(k, "act.file", {"op": op, "path": str(source), "to": str(old)})
+    assert old.read_text(encoding="utf-8") == "new" and source.exists() is (op == "copy")
+    [binned] = tmp_path.glob("old.txt.recycled*")
+    assert binned.read_text(encoding="utf-8") == "old"
+
+
+@pytest.mark.parametrize("op", ["copy", "move"])
+def test_a_folder_is_never_put_inside_itself(tmp_path, op):
+    k = Kinds(FakeDesktop())
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "a.txt").write_text("x", encoding="utf-8")
+    with pytest.raises(Refused):
+        k.identify(
+            "act.file", {"op": op, "path": str(tmp_path / "src"), "to": str(tmp_path / "src" / "p" / "d")}
+        )
+    assert [p.name for p in (tmp_path / "src").iterdir()] == ["a.txt"]
+
+
+@pytest.mark.parametrize(
+    "found",
+    [r"C:\Program Files\Bitwarden\Bitwarden.exe", r"C:\ProgramData\Start Menu\KeePassXC.lnk"],
+)
+def test_a_password_manager_found_by_name_is_not_opened(found):
+    d = FakeDesktop()
+    d.known["vault"] = (found, "vault")
+    with pytest.raises(Refused) as e:
+        Kinds(d).identify("act.open", {"target": "vault"})
+    assert e.value.code == "refused"
+
+
+def test_a_control_among_lookalikes_is_refused_once_their_number_changes():
+    d = FakeDesktop()
+    d.screen[1] = [Element("button", "Remove", can=("invoke",)) for _ in range(3)]
+    k = Kinds(d)
+    see(k, "see.window", {"window": None})
+    assert see(k, "act.click", {"element": "e2"}) == "Clicked Remove."
+    del d.screen[1][0]  # e1's row goes: "the second Remove" is now what was the third
+    with pytest.raises(Refused) as e:
+        k.identify("act.click", {"element": "e2"})
+    assert e.value.code == "unidentifiable"
 
 
 def test_delete_goes_to_the_recycle_bin_and_never_a_whole_drive(tmp_path):
@@ -210,7 +289,7 @@ def test_delete_goes_to_the_recycle_bin_and_never_a_whole_drive(tmp_path):
     f = tmp_path / "gone.txt"
     f.write_text("x", encoding="utf-8")
     assert see(k, "act.delete", {"path": str(f)}) == "Moved gone.txt to the Recycle Bin."
-    assert d.log == [("recycle", str(f))]
+    assert d.log == [("recycle", str(f))] and not f.exists()
     with pytest.raises(Refused):
         k.identify("act.delete", {"path": str(Path.home())})
     with pytest.raises(Refused):
@@ -372,10 +451,44 @@ async def test_halt_stops_a_running_program(settings, monkeypatch):
             + b"\n"
         )
         await w.drain()
-        await asyncio.get_running_loop().run_in_executor(None, d.started.wait, 5)
+        loop = asyncio.get_running_loop()
+        assert await loop.run_in_executor(None, d.started.wait, 5)
         w.write(b'{"id":4,"op":"halt"}\n')
         await w.drain()
         replies = [json.loads(await asyncio.wait_for(r.readline(), 5)) for _ in range(2)]
         assert {m["id"] for m in replies} == {3, 4}
         assert next(m for m in replies if m["id"] == 3)["error"] == "halted"
+        assert await loop.run_in_executor(None, d.ended.wait, 5) and d.saw_stop  # the worker did stop
+        w.close()
+
+
+async def test_a_task_that_cannot_be_watched_does_not_start(settings):
+    d = FakeDesktop()
+    d.unwatchable = True
+    h = Hands(d, {ME})
+    async with await pipes.serve(settings.ahmad_hands_pipe, h.on_client, allow=ME, limit=64 * 1024):
+        r, w = await _connect(settings.ahmad_hands_pipe)
+        hello = await _ask(r, w, id=1, op="hello", watch=True)
+        assert hello["ok"] is False and hello["error"] == "unwatched"
+        seen = await _ask(r, w, id=2, op="identify", kind="see.windows", args={})
+        assert seen["error"] == "unwatched"  # and nothing else is served on that connection
+        w.close()
+
+
+async def test_work_dropped_with_stuck_threads_still_gets_a_reply(settings):
+    d = FakeDesktop()
+    h = Hands(d, {ME})
+    gate = threading.Event()
+    h.pool.submit(gate.wait, 5)  # the only worker is busy, so the next request queues behind it
+    async with await pipes.serve(settings.ahmad_hands_pipe, h.on_client, allow=ME, limit=64 * 1024):
+        r, w = await _connect(settings.ahmad_hands_pipe)
+        w.write(b'{"id":1,"op":"identify","kind":"see.windows","args":{}}\n')
+        await w.drain()
+        await asyncio.sleep(0.2)
+        before = h.kinds
+        h._abandon()
+        reply = json.loads(await asyncio.wait_for(r.readline(), 5))
+        assert reply["id"] == 1 and reply["error"] == "failed"
+        assert h.kinds is not before  # whatever the stuck thread writes later is not read
+        gate.set()
         w.close()
