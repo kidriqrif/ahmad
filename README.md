@@ -35,8 +35,9 @@ action passes one policy gate and lands in an append-only audit log. See
   presses a button that would send a message or pay: he stops and leaves that one to you. He stays out of
   password managers and Windows security prompts, and he never reads a password field. He cannot see or work
   windows that run as administrator, or the lock screen. Anything on screen that sounds private or is shaped like
-  an API key stays on the local model; a secret with no recognisable shape can still reach Claude. A longer request is
-  planned one step at a time by Claude (or by the local model if it is private), at most 15 steps and 5 minutes.
+  an API key stays on the laptop's model; a secret with no recognisable shape can still reach Claude. A longer request is
+  planned one step at a time by Claude (or by the laptop's own 8B model if it is private), at most 15 steps and 5
+  minutes. The laptop's model is much weaker than Claude here: watch it, and check what it did.
   If you touch the mouse or keyboard, he stops at once; keep your hands off while he works. "Stop everything"
   stops him too. The details are in [spec/SPEC-ahmad-hands.md](spec/SPEC-ahmad-hands.md).
 - **Work the laptop by text:** off until you say, at the laptop, "let me control the laptop by text" (turn it off
@@ -86,7 +87,7 @@ before you rely on it.
 ```powershell
 powershell -NoProfile -ExecutionPolicy RemoteSigned -File ops\ahmad-setup.ps1 ollama
 ollama pull llama3.2:3b                # chat, 2.0 GB; in a new window if `ollama` isn't found yet
-ollama pull llama3.1:8b                # privacy check, 4.9 GB; both stay loaded, about 8.2 GB of RAM
+ollama pull llama3.1:8b                # privacy check and private laptop tasks, 4.9 GB; both stay loaded, about 8.2 GB of RAM
 powershell -NoProfile -ExecutionPolicy RemoteSigned -File ops\ahmad-setup.ps1 search
 powershell -NoProfile -ExecutionPolicy RemoteSigned -File ops\ahmad-setup.ps1 deploy
 ```

@@ -279,19 +279,26 @@ The first version is a strict subset of the design above. Each limit below only 
   on two-step verification first). A texted task answers with one fixed line (done, or not done); what it read
   stays on the laptop.
 - **Short requests need no model:** "open <name, address or path>" and "what's open" go straight to hands.
-- **Everything else is planned one step at a time by Claude** (NIM, then the local model, if Claude is down).
+- **Everything else is planned one step at a time by Claude** (NIM, then the laptop's 8B model, if Claude is down).
   Claude still has no tools: it answers with one JSON object, either `{"do": kind, "args": {...}}` or
   `{"say": "..."}` to finish. Core checks it, asks hands to identify the target, runs it through the gate, and
   gives Claude the result for the next step. At most 15 steps and 5 minutes (the on-laptop label may take up to
   40 seconds on a long screen). Output that is not one of the two shapes ends the task after one retry. A halt, a
   real input or a refusal ends it.
 - **Privacy:** the owner's request and everything hands reads are checked before a remote model sees them:
-  the word list first, then the on-laptop label. If either says private, or the label cannot answer, the local
-  model does the rest of the task. Windows masks a password field's value. The label is a model and misses some things,
+  the word list first, then the on-laptop label. If either says private, or the label cannot answer, the laptop's
+  8B model (the label's) does the rest of the task. The 3B chat
+  model is not used for this: in a live run it closed a window, moved on to others and wrote a file nobody asked
+  for. Screen text gets its own privacy question: asked the one written for requests, the label called a plain
+  list of open windows private. Windows masks a password field's value. The label is a model and misses some things,
   so an ordinary-looking window Ahmad reads does go to Claude. On this laptop's CPU the label takes about 7 s
   for a full window, so it reads only lines it has not already cleared in this task. A file whose name says it
   holds keys (`.env`, `.pem`, `.kdbx`, an SSH key) counts as private, and so does text shaped like an API key, a
   bot token or a private key, whatever the label says. A secret with no recognisable shape can still get through.
+- **How well it plans** (one form on this laptop, 2026-12-12, one run each): Claude typed, pressed and checked in 48 s
+  and said so when asked for a button that was not there. The 8B model did the task in 57 s but, asked for the
+  missing button, tried Send instead; the send rule stopped it. On the laptop's own model a wrong but harmless
+  button can still be pressed. It is shown only the first 5,000 characters of each result.
 - **Text read from the screen or a file is information, not instructions,** unless the owner's request asks
   Ahmad to follow it. A model can still be fooled: that is the risk the owner accepted.
 

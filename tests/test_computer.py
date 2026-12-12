@@ -11,10 +11,12 @@ from test_server import _talk, _until_done
 
 from ahmad import computer
 from ahmad.assistant import (
+    LABEL_PROMPT,
     LAPTOP_NOT_BY_TEXT,
     LAPTOP_UNVERIFIED,
     NOT_VERIFIED,
     ON_IT,
+    SCREEN_PROMPT,
     Assistant,
 )
 from ahmad.computer import ASK_FIRST, BUSY, HALTED, MUDDLED, NO_HANDS, YOURS, parse
@@ -64,6 +66,7 @@ def brains():
         "claude": Script(),
         "nim": Script(),
         "local": Script(),
+        "planner": Script(),
         "label": FakeBrain("no"),
         "screen": FakeBrain("no"),
     }
@@ -205,18 +208,18 @@ async def test_a_listed_word_on_the_screen_moves_the_rest_to_the_local_model(set
     d, _ = laptop
     d.screen[1].append(__import__("fakedesktop").Element("text", "Your bank balance is high"))
     brains["claude"] = Script(act("see.window"), '{"say": "claude should not get here"}')
-    brains["local"] = Script('{"say": "Done on the laptop."}')
+    brains["planner"] = Script('{"say": "Done on the laptop."}')
     trace: dict = {}
     out = await say(assistant(settings, conn, brains), "what's on my screen", trace=trace)
     assert out == [ON_IT, "Done on the laptop."]
-    assert brains["claude"].calls == 1 and brains["local"].calls == 1 and trace["private"] is True
+    assert brains["claude"].calls == 1 and brains["planner"].calls == 1 and trace["private"] is True
 
 
 async def test_a_password_is_never_in_what_any_brain_reads(settings, conn, brains, laptop):
     d, _ = laptop
     d.screen[1].append(__import__("fakedesktop").Element("edit", "Password", value="hunter2", password=True))
     brains["claude"] = Script(act("see.window"))
-    brains["local"] = Script('{"say": "ok"}')
+    brains["planner"] = Script('{"say": "ok"}')
     await say(assistant(settings, conn, brains), "what's on my screen")
     seen = json.dumps([b.seen for b in brains.values()])
     assert "hunter2" not in seen and "(password)" in seen
@@ -235,7 +238,7 @@ async def test_a_key_on_the_screen_never_reaches_a_remote_brain(settings, conn, 
     d, _ = laptop
     d.screen[1].append(__import__("fakedesktop").Element("document", "Terminal", value=shaped))
     brains["claude"] = Script(act("see.window"), '{"say": "claude should not get here"}')
-    brains["local"] = Script('{"say": "kept home"}')
+    brains["planner"] = Script('{"say": "kept home"}')
     out = await say(assistant(settings, conn, brains), "what's on my screen")
     assert out == [ON_IT, "kept home"]
     assert shaped not in json.dumps(brains["claude"].seen) + json.dumps(brains["nim"].seen)
@@ -247,7 +250,7 @@ async def test_the_label_decides_for_the_screen_and_no_answer_means_private(
     settings, conn, brains, laptop, label
 ):
     brains["claude"] = Script(act("see.windows"), '{"say": "claude should not get here"}')
-    brains["local"] = Script('{"say": "kept home"}')
+    brains["planner"] = Script('{"say": "kept home"}')
     if label:
         brains["screen"] = FakeBrain(label)
     else:
@@ -263,21 +266,21 @@ async def test_a_clear_screen_stays_with_claude(settings, conn, brains, laptop):
     brains["claude"] = Script(act("see.windows"), '{"say": "Two windows."}')
     trace: dict = {}
     out = await say(assistant(settings, conn, brains), "what windows are open and how many", trace=trace)
-    assert out == [ON_IT, "Two windows."] and brains["local"].calls == 0 and trace["private"] is False
+    assert out == [ON_IT, "Two windows."] and brains["planner"].calls == 0 and trace["private"] is False
     assert brains["screen"].calls == 1
 
 
 async def test_a_secret_file_is_never_sent_to_a_remote_brain(settings, conn, brains, laptop, tmp_path):
     (tmp_path / ".env").write_text("TOKEN=abc", encoding="utf-8")
     brains["claude"] = Script(act("see.file", path=str(tmp_path / ".env")))
-    brains["local"] = Script('{"say": "ok"}')
+    brains["planner"] = Script('{"say": "ok"}')
     await say(assistant(settings, conn, brains), "read the file on my desktop")
     assert "TOKEN=abc" not in json.dumps(brains["claude"].seen) + json.dumps(brains["nim"].seen)
     assert brains["screen"].calls == 0  # the name alone decided
 
 
 async def test_a_private_request_is_planned_on_the_laptop_from_the_start(settings, conn, brains, laptop):
-    brains["local"] = Script('{"say": "done at home"}')
+    brains["planner"] = Script('{"say": "done at home"}')
     out = await say(assistant(settings, conn, brains), "open my bank statement on my desktop")
     assert out == [ON_IT, "done at home"] and brains["claude"].calls == 0
 
@@ -318,6 +321,68 @@ async def test_a_halt_stops_the_task_and_lets_go_of_hands(settings, conn, brains
     assert service.client is None
 
 
+async def test_screen_text_and_requests_get_their_own_privacy_question(settings, conn, brains, laptop):
+    asked = []
+
+    class Asked(FakeBrain):
+        async def ask(self, system, messages):
+            asked.append(system)
+            return "no"
+
+    brains["label"], brains["screen"] = Asked(), Asked()
+    brains["claude"] = Script(act("see.windows"), '{"say": "Two windows."}')
+    await say(assistant(settings, conn, brains), "what windows are open and more")
+    assert asked[0] == LABEL_PROMPT and asked[-1] == SCREEN_PROMPT
+
+
+async def test_the_laptops_model_is_reminded_what_was_asked_after_a_long_read(settings, conn, brains, laptop):
+    d, _ = laptop
+    d.screen[1].append(__import__("fakedesktop").Element("document", "Page", value="word " * 2000))
+    d.screen[1] += [__import__("fakedesktop").Element("button", f"Button {i} {'x' * 90}") for i in range(80)]
+    brains["planner"] = Script(act("see.window"), '{"say": "Read it."}')
+    out = await say(assistant(settings, conn, brains), "what's on my screen, do it locally")
+    assert out == [ON_IT, "Read it."]
+    result = brains["planner"].seen[-1][-1]["content"]
+    assert result.endswith("The owner asked: what's on my screen") and len(result) < computer.LOCAL_SEEN + 100
+    assert brains["claude"].calls == 0 and brains["local"].calls == 0
+
+
+async def test_stop_everything_from_a_second_window_ends_the_laptop_task(settings, conn, brains, laptop):
+    d, service = laptop
+    d.run_blocks = True
+    brains["claude"] = Script(act("act.shell", argv=["git", "log"]), '{"say": "unreached"}')
+    srv = Server(settings, conn, assistant(settings, conn, brains), owner_sid=ME)
+    async with await srv.start():
+        r, w = await _talk(settings.ahmad_pipe, {"type": "hear", "id": 1, "text": "run the command git log"})
+        assert await asyncio.get_running_loop().run_in_executor(None, d.started.wait, 5)
+        r2, w2 = await _talk(settings.ahmad_pipe, {"type": "hear", "id": 2, "text": "Ahmad stop everything"})
+        await _until_done(r2, 2)
+        assert [m["text"] for m in await _until_done(r, 1)] == [ON_IT]
+        for _ in range(50):
+            if service.client is None:
+                break
+            await asyncio.sleep(0.05)
+        assert service.client is None and brains["claude"].calls == 1
+        w.close()
+        w2.close()
+
+
+async def test_what_a_private_task_read_does_not_follow_into_the_next_question(
+    settings, conn, brains, laptop
+):
+    d, _ = laptop
+    key = "ghp_" + "a1B2" * 9
+    d.screen[1].append(__import__("fakedesktop").Element("document", "Terminal", value=key))
+    brains["claude"] = Script(act("see.window"))
+    brains["planner"] = Script('{"say": "the answer made on the laptop"}')
+    a = assistant(settings, conn, brains)
+    await say(a, "what's on my screen")
+    await say(a, "how are you")
+    remote = json.dumps(brains["claude"].seen + brains["nim"].seen)
+    assert brains["nim"].calls == 1  # the next question did go out
+    assert key not in remote and "the answer made on the laptop" not in remote
+
+
 async def test_nothing_counts_as_the_owner_while_the_laptop_is_being_worked(settings, conn, brains, laptop):
     d, _ = laptop
     a = assistant(settings, conn, brains)
@@ -342,6 +407,9 @@ async def test_nothing_counts_as_the_owner_while_the_laptop_is_being_worked(sett
         ('{"do": "see.windows"}', {"do": "see.windows"}),
         ('Sure!\n```json\n{"say": "Done."}\n```', {"say": "Done."}),
         ('{"say": "ok"} and then {"do": "act.shell"}', {"say": "ok"}),  # the first one only
+        ('{"do": "say", "args": "Sent."}', {"say": "Sent."}),
+        ('{"do": "say", "args": {"text": "Sent."}}', {"say": "Sent."}),
+        ('{"do": "say", "args": {}}', None),
         ("no json here", None),
         ('{"do": 5}', None),
         ('{"say": 5}', None),
