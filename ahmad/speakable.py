@@ -24,6 +24,15 @@ def sentences(text: str) -> list[str]:
     return out
 
 
+# account, card and phone numbers: five or more digits, or digit groups. Not dates, times or decimals.
+_LONG_NUMBER = re.compile(r"(?<!\d)(?<!\d\.)(?:\d{3,}(?:[ -]\d{3,})+|\d{5,})(?!\d|\.\d)")
+
+
+def without_long_numbers(text: str) -> str:
+    """For what was read off the screen: a window title can hold the owner's account number."""
+    return _LONG_NUMBER.sub("a number", text)
+
+
 def speakable(text: str) -> str:
     t = re.sub(r"```.*?```", " I've got some code for that. ", text, flags=re.S)
     t = re.sub(r"<think>.*?</think>", " ", t, flags=re.S)

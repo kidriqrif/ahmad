@@ -1,7 +1,9 @@
 from datetime import datetime
 
+import pytest
+
 from ahmad.skills import _spoken_clock
-from ahmad.speakable import sentences, speakable
+from ahmad.speakable import sentences, speakable, without_long_numbers
 
 
 def test_markdown_and_links_become_speech():
@@ -36,3 +38,21 @@ def test_clock():
         "7:30 p.m.",
         "7 a.m.",
     ]
+
+
+@pytest.mark.parametrize(
+    "shown, said",
+    [
+        ("5551234 - Demo-Server: Demo Account", "a number - Demo-Server: Demo Account"),
+        ("card 4111 1111 1111 1111", "card a number"),
+        ("call 012-345 6789 now", "call a number now"),
+        ("Account no.5551234.", "Account no.a number."),
+    ],
+)
+def test_long_numbers_are_not_said(shown, said):
+    assert without_long_numbers(shown) == said
+
+
+def test_short_numbers_and_decimals_stay():
+    text = "EURUSD,H1; Document 3; 2026-12-13 12:30; 4096 rows; 1.08452; 100000.50"
+    assert without_long_numbers(text) == text

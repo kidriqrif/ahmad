@@ -284,6 +284,9 @@ The first version is a strict subset of the design above. Each limit below only 
   on two-step verification first). A texted task answers with one fixed line (done, or not done); what it read
   stays on the laptop.
 - **Short requests need no model:** "open <name, address or path>" and "what's open" go straight to hands.
+- **Long numbers are not said.** In a laptop reply, five or more digits in a row, or grouped digits such as a card
+  number, are replaced by "a number": a window title can hold an account number. This changes the reply only, not
+  what the planner reads.
 - **Everything else is planned one step at a time by Claude** (NIM, then the laptop's 8B model, if Claude is down).
   Claude still has no tools: it answers with one JSON object, either `{"do": kind, "args": {...}}` or
   `{"say": "..."}` to finish. Core checks it, asks hands to identify the target, runs it through the gate, and
