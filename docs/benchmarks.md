@@ -156,7 +156,8 @@ not. The examples in the prompt were chosen while looking at the misses, so this
 
 | Asked how | llama3.2:3b | llama3.1:8b |
 |---|---|---|
-| Chat model told to answer with a marker (20 and 32 sentences) | 13/20; claimed it had done some | not tried |
+| Chat model told to answer with a marker (20 sentences) | 13/20; claimed it had done some | not tried |
+| The marker, with examples as earlier turns (32 sentences, two runs) | 31/32, 30/32; then repeated an example as something the owner had said, so rejected | not tried |
 | Yes/no question with examples | 24/40 | 35/40 |
 | The same, plus examples of how-to and advice questions | not tried | 37/40, median 1.0 s |
 

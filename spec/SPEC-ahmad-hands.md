@@ -286,8 +286,9 @@ The first version is a strict subset of the design above. Each limit below only 
 - **No special wording.** A request that starts with a laptop word ("open", "click", "type") or names the screen goes
   to the laptop as it is. Any other request that is not a command, a reminder or a note is put to the laptop's 8B model
   as one yes/no question: does it need the laptop? Yes sends it to the planner, under the same checks on who may ask.
-  No answer in time means no. The model misjudges some: a how-to question can start a task, which the planner then
-  just answers, and a real task can get only talk.
+  No answer in time means no. The model misjudges some: a how-to question can start a task, where the planner may
+  answer or may act, under the gate's usual rules, and a real task can get only talk. A misheard or overheard sentence
+  can start a task too.
 - **Short requests need no model:** "open <name, address or path>" and "what's open" go straight to hands.
 - **Long numbers are not said.** In a laptop reply, five or more digits in a row, or grouped digits such as a card
   number, are replaced by "a number": a window title can hold an account number. This changes the reply only, not
