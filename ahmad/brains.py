@@ -156,6 +156,21 @@ class Labeller(Local):
         return True
 
 
+class ScreenLabel(Labeller):
+    """The same question about what is on the screen. That is far longer text, so it gets longer."""
+
+    timeout = 40.0  # 100 lines took 16 s on this CPU
+
+
+class Planner(Labeller):
+    """Plans the laptop steps that have to stay on the laptop. The 3B chat model wandered off the task and
+    made actions up, so this is the label's 8B model, given room to write a whole step."""
+
+    name = "local"
+    timeout = 90.0  # a first step took 21 s on this CPU
+    num_predict = 300
+
+
 # what a Windows program needs to find itself, its profile and a temp folder. Nothing that holds a key.
 CHILD_ENV = (
     "PATH", "PATHEXT", "SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "COMSPEC", "USERPROFILE", "HOMEDRIVE",

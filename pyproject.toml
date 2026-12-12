@@ -23,6 +23,7 @@ ahmad-voice = "ahmad.voice.cli:app"
 [project.gui-scripts]
 ahmad-voicew = "ahmad.voice.cli:app"
 ahmad-window = "ahmad.window:main"
+ahmad-handsw = "ahmad.hands.service:main"
 
 [project.optional-dependencies]
 voice = [

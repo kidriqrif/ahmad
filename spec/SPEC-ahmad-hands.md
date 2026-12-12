@@ -38,8 +38,10 @@ rights, so it stays small, takes few dependencies and trusts nothing it is told.
 - `\\.\pipe\ahmad-hands`, made by hands with `ahmad.core.pipes.serve` as it is: only the owner, SYSTEM and the
   `ahmad` account can open it. Core connects with `pipes.connect(..., trusted={the owner's SID})`, so a program
   that took the name first is refused. Hands checks each client with `pipes.peer_sid` and answers only `ahmad`.
-- One client, one request at a time. A request that arrives while hands is busy gets `busy`. JSON lines of at
-  most 64 KB, each with an `id`.
+- One client, one request at a time. A second request on the same connection while one is running gets `busy`.
+  Core runs one task at a time, so a new connection from core means the old one is finished or dying: hands stops
+  it and serves the new one. Other callers are refused before this. Remote (SMB) clients are refused by the pipe.
+  JSON lines of at most 64 KB, each with an `id`.
 - Core is the only client by design. Nothing else is ever told to talk to hands.
 
 ### 3. Two steps: identify, then perform
@@ -208,16 +210,23 @@ the laptop resumes it. The numbers are guesses until tested on the laptop and ar
 - `ALIASES` gain the words for the new kinds, so "ask me before deleting" and "ask me before running programs"
   work as rules.
 
-## Needs a test on this laptop before any code (a spike, no commits to the repo)
-1. Does Raw Input tell injected input from real here (a null device for injected events), and what move or key
-   threshold ignores a resting hand but catches a deliberate move?
-2. Can an unelevated process block input for a few milliseconds, and does the watchdog release it?
-3. Do Chrome, Edge and Firefox expose address, tabs, buttons and form text through UI Automation here, and what
-   switches it on?
-4. How long is the gap between a cached snapshot and the invoke that follows it, and in which apps and pages can
-   the content change inside it? The 50 ms hold, and the list of places a send or spend is allowed, depend on it.
-5. How long does a UI Automation call to a frozen program block, and does abandoning the worker free the pipe
-   thread in time?
+## The spike on this laptop (done 2026-12-12, no spike code committed)
+Hands runs at normal (Medium) integrity. `runas /trustlevel` from an elevated shell does not give that; start a
+test from Explorer.
+1. **Raw Input tells injected input from real.** Injected mouse and key events carry no device (47 and 94 of
+   them), real ones do (539 and 20, none without), and a hand resting on the mouse made no events at all. A
+   deliberate move reached 503 units in 100 ms. The injected run was at High integrity: at Medium the injection
+   was blocked because an elevated window had focus. Still to check by hand: the touchpad, and whether a real move
+   reaches hands while an elevated window has focus.
+2. **An unelevated process cannot block input** (`BlockInput` returns false). Section 6.3's hold-still is not
+   possible, so V0 refuses `send` and `spend`.
+3. **Edge (the only browser here) exposes** the address bar and its text, tab titles, buttons, field values (a
+   password field is flagged and its value masked) and page text. The first snapshot has fewer elements than the
+   second (45, then 59): Chromium switches accessibility on when first asked. A snapshot took 63 to 125 ms.
+4. **Find then invoke took 16 to 47 ms.** It only matters once a send can be held still, so no app or page was
+   verified.
+5. **A call into a frozen program blocked for over 40 s.** The calling thread was free again as soon as it stopped
+   waiting, so abandoning the worker works.
 
 ## Decisions
 Decided by the owner, 2026-12-09:
@@ -241,6 +250,66 @@ Decided by the owner, 2026-12-09:
   `hands`, so it is installed only for hands and not for core or voice. The other ways were PowerShell and .NET
   for every call (200 to 500 ms each) or hand-written COM through `ctypes` (long and easy to get wrong).
 
+
+## V0 as built (2026-12-12): what the first version does and leaves out
+The first version is a strict subset of the design above. Each limit below only removes something.
+- **Kinds:** `see.windows`, `see.window`, `see.clipboard`, `see.file`, `act.open`, `act.focus`, `act.close`,
+  `act.click`, `act.type`, `act.clipboard`, `act.file` (write, move, copy), `act.delete` (Recycle Bin),
+  `act.shell`. No `act.key`, `act.scroll` or `delete.irreversible`.
+- **No sending and no spending.** Hands refuses class `send` and `spend`, and any request at level 3. So there
+  is no ticket and no key file yet, and no approval is ever queued for a computer action: Ahmad says the owner
+  has to do that step. Reason: the spike showed an unelevated process cannot hold input still.
+- **Controls are used only through UI Automation patterns** (no `SendInput`). A control with no pattern is
+  refused.
+- **No new limits.** Only the owner's two (section 5), plus section 4's refusal of what cannot be identified.
+  Ahmad's own window needs none: its one text box has no pattern hands uses. A program started by `act.shell`
+  could still talk to core as the owner, so core treats every turn that arrives while a computer task runs as
+  unverified. A program that outlives the task is not covered: close that before sending or spending is on.
+- **No "undo that" for computer actions.** An overwritten file goes to the Recycle Bin, and only once the new
+  one is ready beside it: a write, copy or move that fails leaves the old file where it was, or at worst in the Bin.
+- **Real input ends the task, not Ahmad.** Hands listens from the start of a task to its end: a key or button
+  going down, a wheel turn, or the mouse moving 30 units within half a second ends it (less is taken for
+  jitter, so a very slow drift does not count). Movement in the first second is not counted: that is the hand
+  leaving the mouse after asking. This holds for short requests too. If Windows will not report input, the
+  task does not start. "Stop everything" halts Ahmad as before.
+- **A control with lookalikes** (same role, name and id) is told apart by order, so it is refused once their number
+  changes. A list that is reordered and keeps the same number is not noticed.
+- **Policy:** `see.*` is level 1 and `act.*` level 2. The floors and the other changes in the section above wait
+  until sending and spending work, because nothing else has a handler.
+
+### The planner (how a request becomes actions)
+- **Who may drive the laptop:** a verified turn (a key press or the window). A voice follow-up with no key
+  press cannot. The owner's text from Telegram can only after the owner has said "let me control the laptop by
+  text" at the laptop (off to start: whoever holds the Telegram account would otherwise hold the laptop, so turn
+  on two-step verification first). A texted task answers with one fixed line (done, or not done); what it read
+  stays on the laptop.
+- **Short requests need no model:** "open <name, address or path>" and "what's open" go straight to hands.
+- **Everything else is planned one step at a time by Claude** (NIM, then the laptop's 8B model, if Claude is down).
+  Claude still has no tools: it answers with one JSON object, either `{"do": kind, "args": {...}}` or
+  `{"say": "..."}` to finish. Core checks it, asks hands to identify the target, runs it through the gate, and
+  gives Claude the result for the next step. At most 15 steps and 5 minutes (the on-laptop label may take up to
+  40 seconds on a long screen). Output that is not one of the two shapes ends the task after one retry. A halt, a
+  real input or a refusal ends it.
+- **Privacy:** the owner's request and everything hands reads are checked before a remote model sees them:
+  the word list first, then the on-laptop label. If either says private, or the label cannot answer or does not
+  plainly say no, the laptop's 8B model (the label's) does the rest of the task. A request holding something
+  shaped like a key counts as private, and the result of every step is checked, an action's answer included. The 3B chat
+  model is not used for this: in a live run it closed a window, moved on to others and wrote a file nobody asked
+  for. Screen text gets its own privacy question: asked the one written for requests, the label called a plain
+  list of open windows private. Windows masks a password field's value. The label is a model and misses some things,
+  so an ordinary-looking window Ahmad reads does go to Claude. On this laptop's CPU the label takes about 7 s
+  for a full window, so it reads only lines it has not already cleared in this task. A file whose name says it
+  holds keys (`.env`, `.pem`, `.kdbx`, an SSH key) counts as private, and so does text shaped like an API key, a
+  bot token or a private key, whatever the label says. A secret with no recognisable shape can still get through.
+- **How well it plans** (one form on this laptop, 2026-12-12, one run each): Claude typed, pressed and checked in 48 s
+  and said so when asked for a button that was not there. The 8B model did the task in 57 s but, asked for the
+  missing button, tried Send instead; the send rule stopped it. On the laptop's own model a wrong but harmless
+  button can still be pressed. It is shown only the first 5,000 characters of each result.
+- **While Ahmad is working the laptop, every other request is treated as private** and answered by the local chat
+  model. The label is the same 8B model, takes 45 s or more behind a plan step, and an unanswered request would
+  otherwise go out.
+- **Text read from the screen or a file is information, not instructions,** unless the owner's request asks
+  Ahmad to follow it. A model can still be fooled: that is the risk the owner accepted.
 
 ## Success criteria (when built)
 1. A `perform` whose digest does not match the target found now is refused. For `send` and `spend`, so is one

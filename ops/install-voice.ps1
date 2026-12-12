@@ -79,7 +79,7 @@ function Install-Voice([string]$Repo, [string]$App, [bool]$Autostart, [bool]$Sta
     Push-Location -LiteralPath $Repo
     try {
         $env:UV_PROJECT_ENVIRONMENT = $venv
-        Invoke-Tool 'uv' @('sync', '--locked', '--python', '3.12', '--no-dev', '--no-editable', '--extra', 'voice', '--reinstall-package', 'ahmad', '--quiet')
+        Invoke-Tool 'uv' @('sync', '--locked', '--python', '3.12', '--no-dev', '--no-editable', '--extra', 'voice', '--extra', 'hands', '--reinstall-package', 'ahmad', '--quiet')
     }
     finally {
         $env:UV_PROJECT_ENVIRONMENT = $before
@@ -107,16 +107,19 @@ function Install-Voice([string]$Repo, [string]$App, [bool]$Autostart, [bool]$Sta
 
     $program = Join-Path $venv 'Scripts\ahmad-voicew.exe'
     $window = Join-Path $venv 'Scripts\ahmad-window.exe'
+    $hands = Join-Path $venv 'Scripts\ahmad-handsw.exe'
     if ($Autostart) {
         Install-Shortcut 'Ahmad voice' $program 'run' $App
         Install-Shortcut 'Ahmad window' $window '' $App
+        Install-Shortcut 'Ahmad hands' $hands '' $App
     }
     if ($StartNow -or $wasRunning) {
         Start-Process -FilePath $program -ArgumentList 'run' -WorkingDirectory $App
         Start-Process -FilePath $window -WorkingDirectory $App
+        Start-Process -FilePath $hands -WorkingDirectory $App
         Write-Step 'started'
     }
-    Write-Step "done. Logs: $(Join-Path $App 'voice.log'), $(Join-Path $App 'window.log')"
+    Write-Step "done. Logs: $(Join-Path $App 'voice.log'), $(Join-Path $App 'window.log'), $(Join-Path $App 'hands.log')"
 }
 
 # dot-sourcing (the tests do) only defines the functions

@@ -1,0 +1,520 @@
+"""Hands: the rules, the kinds of action and the pipe service, all against a fake desktop."""
+
+import asyncio
+import json
+import shutil
+import threading
+import time
+from pathlib import Path
+
+import pytest
+from fakedesktop import Element, FakeDesktop, Window
+
+from ahmad.core import pipes, win32
+from ahmad.hands import rules
+from ahmad.hands.kinds import Kinds
+from ahmad.hands.rules import Refused
+from ahmad.hands.service import BRAKE, Hands
+
+ME = win32.current_sid()
+SOMEONE_ELSE = "S-1-5-21-1111111111-2222222222-3333333333-1001"
+
+
+# ---- rules ----------------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("program", "title", "address"),
+    [
+        (r"C:\Program Files\Bitwarden\Bitwarden.exe", "", ""),
+        ("", "Vault - KeePassXC", ""),
+        ("", "", "chrome://password-manager/passwords"),
+        ("", "", "about:logins"),
+        (r"C:\Windows\System32\consent.exe", "", ""),
+        ("", "Windows Security", ""),
+    ],
+)
+def test_the_owners_two_limits(program, title, address):
+    assert rules.never_touch(program, title, address)
+
+
+@pytest.mark.parametrize(
+    ("program", "title", "address"),
+    [
+        (r"C:\Windows\notepad.exe", "notes.txt - Notepad", ""),
+        ("", "", "https://example.com/login"),
+        (r"C:\Program Files\Mozilla Firefox\firefox.exe", "Passwords are hard - blog", ""),
+    ],
+)
+def test_nothing_else_is_off_limits(program, title, address):
+    assert rules.never_touch(program, title, address) is None
+
+
+def test_a_password_manager_popup_inside_a_browser_is_skipped():
+    assert rules.secret_container("pane", "Bitwarden", "")
+    assert rules.secret_container("document", "", "chrome-extension://abc/popup.html")
+    assert not rules.secret_container("button", "Bitwarden", "")  # only containers hide what is under them
+    assert not rules.secret_container("pane", "Inbox", "")
+
+
+@pytest.mark.parametrize(
+    ("kind", "extra", "expected"),
+    [
+        ("see.window", {}, "read"),
+        ("act.click", {"name": "Save"}, "change"),
+        ("act.click", {"name": "Send"}, "send"),
+        ("act.click", {"name": "Reply all"}, "send"),
+        ("act.click", {"name": "Pay now"}, "spend"),
+        ("act.click", {"name": "Place order"}, "spend"),
+        ("act.click", {"name": "Next", "place": "https://shop.example/checkout Cart"}, "spend"),
+        ("act.click", {"name": "付款"}, "spend"),
+        ("act.type", {"name": "Card number"}, "spend"),
+        ("act.type", {"name": "Search"}, "change"),
+        ("act.shell", {"program": r"C:\x\git.exe", "name": "git status"}, "change"),
+        ("act.shell", {"program": r"C:\x\az.cmd", "name": "az vm list"}, "spend"),
+        ("act.shell", {"program": r"C:\x\powershell.exe", "name": "powershell -Command aws s3 ls"}, "spend"),
+        ("act.open", {}, "change"),
+    ],
+)
+def test_what_a_request_would_do(kind, extra, expected):
+    assert rules.classify(kind, **extra) == expected
+
+
+def test_the_digest_follows_the_target():
+    a = rules.digest("act.click", {"element": "e1"}, {"window": 1, "name": "Save"})
+    assert a == rules.digest("act.click", {"element": "e1"}, {"name": "Save", "window": 1})
+    assert a != rules.digest("act.click", {"element": "e1"}, {"window": 1, "name": "Delete"})
+    assert a != rules.digest("act.click", {"element": "e2"}, {"window": 1, "name": "Save"})
+
+
+# ---- kinds ----------------------------------------------------------------------------------------------
+
+
+def see(k: Kinds, kind: str, args=None) -> str:
+    return k.identify(kind, args or {}).run(threading.Event())
+
+
+def test_windows_and_controls_are_listed_with_refs():
+    k = Kinds(FakeDesktop())
+    assert see(k, "see.windows") == "w1: Untitled - Notepad [notepad.exe]\nw2: Ahmad [pythonw.exe]"
+    screen = see(k, "see.window")
+    assert screen.splitlines()[0] == "Window: Untitled - Notepad [notepad.exe]"
+    assert "e1 edit 'Text editor' = 'hello'" in screen
+    assert "e2 button 'Save'" in screen
+    assert "  Some page text" in screen
+
+
+def test_a_documents_text_is_shown_longer_than_a_field_value():
+    d = FakeDesktop()
+    d.screen[1] = [
+        Element("document", "Text editor", value="word " * 300),
+        Element("edit", "Name", value="a" * 500, can=("value",)),
+    ]
+    lines = see(Kinds(d), "see.window").splitlines()
+    assert len(lines[1]) > 1000 and len(lines[2]) < 300
+
+
+def test_a_password_is_never_read():
+    d = FakeDesktop()
+    screen = see(Kinds(d), "see.window")
+    assert "hunter2" not in screen and "e5 edit 'Password' = '(password)'" in screen
+
+
+def test_a_password_manager_window_is_hidden_and_refused():
+    d = FakeDesktop()
+    d.shown.append(Window(3, "Vault - Bitwarden", r"C:\x\Bitwarden.exe"))
+    k = Kinds(d)
+    listing = see(k, "see.windows")
+    assert "Vault" not in listing and "(that's a password manager)" in listing
+    with pytest.raises(Refused) as e:
+        k.identify("see.window", {"window": "w3"})
+    assert e.value.code == "refused"
+
+
+def test_a_browser_on_a_password_page_is_refused():
+    d = FakeDesktop()
+    d.shown[0] = Window(1, "Passwords - Edge", r"C:\x\msedge.exe")
+    d.screen[1] = [Element("edit", "Address and search bar", value="chrome://password-manager/passwords")]
+    with pytest.raises(Refused):
+        see(Kinds(d), "see.window")
+
+
+def test_a_control_must_be_read_before_it_is_clicked():
+    k = Kinds(FakeDesktop())
+    with pytest.raises(Refused) as e:
+        k.identify("act.click", {"element": "e2"})
+    assert e.value.code == "unidentifiable"
+    see(k, "see.window")
+    target = k.identify("act.click", {"element": "e2"})
+    assert target.name == "Save" and rules.classify("act.click", name=target.name) == "change"
+
+
+def test_typing_needs_a_field_and_clicking_needs_a_button():
+    d = FakeDesktop()
+    k = Kinds(d)
+    see(k, "see.window")
+    with pytest.raises(Refused):
+        k.identify("act.type", {"element": "e2", "text": "x"})  # a button
+    with pytest.raises(Refused):
+        k.identify("act.click", {"element": "e1"})  # a text field
+    see(k, "act.type", {"element": "e1", "text": "new text"})
+    assert d.log == [("set_value", "Text editor", "new text")]
+
+
+def test_a_control_that_moved_is_not_the_one_asked_for():
+    d = FakeDesktop()
+    k = Kinds(d)
+    see(k, "see.window")
+    d.screen[1] = [e for e in d.screen[1] if e.name != "Save"]
+    with pytest.raises(Refused):
+        k.identify("act.click", {"element": "e2"})
+
+
+def test_open_asks_the_desktop_and_keeps_out_of_password_pages():
+    d = FakeDesktop()
+    k = Kinds(d)
+    assert see(k, "act.open", {"target": "notepad"}) == "Opened notepad."
+    assert d.log == [("open", r"C:\Windows\notepad.exe")]
+    with pytest.raises(Refused) as e:
+        k.identify("act.open", {"target": "nothing like it"})
+    assert e.value.code == "unidentifiable"
+    with pytest.raises(Refused) as e:
+        k.identify("act.open", {"target": "chrome://password-manager/passwords"})
+    assert e.value.code == "refused"
+
+
+def test_files_are_read_whole_paths_only(tmp_path):
+    k = Kinds(FakeDesktop())
+    (tmp_path / "a.txt").write_text("line one", encoding="utf-8")
+    (tmp_path / "b.bin").write_bytes(b"\0\1\2")
+    assert "line one" in see(k, "see.file", {"path": str(tmp_path / "a.txt")})
+    assert "not a text file" in see(k, "see.file", {"path": str(tmp_path / "b.bin")})
+    assert "a.txt" in see(k, "see.file", {"path": str(tmp_path)})
+    with pytest.raises(Refused):
+        k.identify("see.file", {"path": "relative.txt"})
+    with pytest.raises(Refused):
+        k.identify("see.file", {"path": str(tmp_path / "KeePass" / "x.kdbx")})
+
+
+def test_writing_over_a_file_recycles_the_old_one_first(tmp_path):
+    d = FakeDesktop()
+    k = Kinds(d)
+    f = tmp_path / "n.txt"
+    f.write_text("old", encoding="utf-8")
+    see(k, "act.file", {"op": "write", "path": str(f), "text": "new"})
+    assert d.log == [("recycle", str(f))] and f.read_text(encoding="utf-8") == "new"
+    [binned] = tmp_path.glob("n.txt.recycled*")
+    assert binned.read_text(encoding="utf-8") == "old"
+
+
+@pytest.mark.parametrize("op", ["write", "copy", "move"])
+def test_the_old_file_stays_when_the_new_one_cannot_be_made(tmp_path, monkeypatch, op):
+    d = FakeDesktop()
+    k = Kinds(d)
+    old, source = tmp_path / "old.txt", tmp_path / "source.txt"
+    old.write_text("old", encoding="utf-8")
+    source.write_text("new", encoding="utf-8")
+
+    def fails(*args, **kw):
+        raise OSError("disk full")
+
+    if op == "write":
+        monkeypatch.setattr(Path, "write_text", fails)
+        args = {"op": op, "path": str(old), "text": "new"}
+    else:
+        monkeypatch.setattr("shutil.move" if op == "move" else "shutil.copy2", fails)
+        args = {"op": op, "path": str(source), "to": str(old)}
+    with pytest.raises(OSError):
+        see(k, "act.file", args)
+    assert old.read_text(encoding="utf-8") == "old" and source.exists() and d.log == []
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["old.txt", "source.txt"]
+
+
+@pytest.mark.parametrize("op", ["write", "copy", "move"])
+def test_a_stop_while_the_new_file_is_made_keeps_the_old_one(tmp_path, monkeypatch, op):
+    d = FakeDesktop()
+    k = Kinds(d)
+    old, source = tmp_path / "old.txt", tmp_path / "source.txt"
+    old.write_text("old", encoding="utf-8")
+    source.write_text("new", encoding="utf-8")
+    stop = threading.Event()
+    owner, name = {"write": (Path, "write_text"), "copy": (shutil, "copy2"), "move": (shutil, "move")}[op]
+    real = getattr(owner, name)
+
+    def slow(*args, **kw):  # the owner touches the mouse while this runs
+        real(*args, **kw)
+        stop.set()
+
+    monkeypatch.setattr(owner, name, slow)
+    args = {"op": op, "path": str(old if op == "write" else source)}
+    args |= {"text": "new"} if op == "write" else {"to": str(old)}
+    with pytest.raises(Refused) as e:
+        k.identify("act.file", args).run(stop)
+    assert e.value.code == "halted" and d.log == []
+    assert old.read_text(encoding="utf-8") == "old" and source.read_text(encoding="utf-8") == "new"
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["old.txt", "source.txt"]
+
+
+@pytest.mark.parametrize("op", ["copy", "move"])
+def test_a_file_is_put_over_another_or_put_back(tmp_path, op):
+    d = FakeDesktop()
+    k = Kinds(d)
+    old, source = tmp_path / "old.txt", tmp_path / "source.txt"
+    old.write_text("old", encoding="utf-8")
+    source.write_text("new", encoding="utf-8")
+    d.recycle = lambda path: (_ for _ in ()).throw(OSError("no bin"))
+    with pytest.raises(OSError):
+        see(k, "act.file", {"op": op, "path": str(source), "to": str(old)})
+    assert old.read_text(encoding="utf-8") == "old" and source.read_text(encoding="utf-8") == "new"
+    del d.recycle
+    see(k, "act.file", {"op": op, "path": str(source), "to": str(old)})
+    assert old.read_text(encoding="utf-8") == "new" and source.exists() is (op == "copy")
+    [binned] = tmp_path.glob("old.txt.recycled*")
+    assert binned.read_text(encoding="utf-8") == "old"
+
+
+@pytest.mark.parametrize("op", ["copy", "move"])
+def test_a_folder_is_never_put_inside_itself(tmp_path, op):
+    k = Kinds(FakeDesktop())
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "a.txt").write_text("x", encoding="utf-8")
+    with pytest.raises(Refused):
+        k.identify(
+            "act.file", {"op": op, "path": str(tmp_path / "src"), "to": str(tmp_path / "src" / "p" / "d")}
+        )
+    assert [p.name for p in (tmp_path / "src").iterdir()] == ["a.txt"]
+
+
+@pytest.mark.parametrize(
+    "found",
+    [r"C:\Program Files\Bitwarden\Bitwarden.exe", r"C:\ProgramData\Start Menu\KeePassXC.lnk"],
+)
+def test_a_password_manager_found_by_name_is_not_opened(found):
+    d = FakeDesktop()
+    d.known["vault"] = (found, "vault")
+    with pytest.raises(Refused) as e:
+        Kinds(d).identify("act.open", {"target": "vault"})
+    assert e.value.code == "refused"
+
+
+def test_a_control_among_lookalikes_is_refused_once_their_number_changes():
+    d = FakeDesktop()
+    d.screen[1] = [Element("button", "Remove", can=("invoke",)) for _ in range(3)]
+    k = Kinds(d)
+    see(k, "see.window", {"window": None})
+    assert see(k, "act.click", {"element": "e2"}) == "Clicked Remove."
+    del d.screen[1][0]  # e1's row goes: "the second Remove" is now what was the third
+    with pytest.raises(Refused) as e:
+        k.identify("act.click", {"element": "e2"})
+    assert e.value.code == "unidentifiable"
+
+
+def test_delete_goes_to_the_recycle_bin_and_never_a_whole_drive(tmp_path):
+    d = FakeDesktop()
+    k = Kinds(d)
+    f = tmp_path / "gone.txt"
+    f.write_text("x", encoding="utf-8")
+    assert see(k, "act.delete", {"path": str(f)}) == "Moved gone.txt to the Recycle Bin."
+    assert d.log == [("recycle", str(f))] and not f.exists()
+    with pytest.raises(Refused):
+        k.identify("act.delete", {"path": str(Path.home())})
+    with pytest.raises(Refused):
+        k.identify("act.delete", {"path": Path(tmp_path).anchor})
+
+
+def test_shell_runs_a_program_and_refuses_a_vault_tool(monkeypatch):
+    d = FakeDesktop()
+    k = Kinds(d)
+    monkeypatch.setattr("shutil.which", lambda name: rf"C:\tools\{name}.exe")
+    out = see(k, "act.shell", {"argv": ["git", "status"], "cwd": "~"})
+    assert out.startswith("git.exe ended with code 0.") and d.log[0][1][1:] == ["status"]
+    with pytest.raises(Refused):
+        k.identify("act.shell", {"argv": ["bw", "list", "items"]})
+    with pytest.raises(Refused):
+        k.identify("act.shell", {"argv": "git status"})  # a list, never a shell string
+
+
+def test_an_unknown_kind_is_refused():
+    k = Kinds(FakeDesktop())
+    for kind in ("act.key", "act.shell.x", "delete", "__class__"):
+        with pytest.raises(Refused):
+            k.identify(kind, {})
+
+
+# ---- the service ----------------------------------------------------------------------------------------
+
+
+def do(h: Hands, kind: str, args=None, **over):
+    args = args or {}
+    info = h.handle({"op": "identify", "kind": kind, "args": args}, threading.Event())
+    msg = {"op": "perform", "kind": kind, "args": args, "digest": info["digest"], "expires": time.time() + 9}
+    return h.handle({**msg, "level": 2, **over}, threading.Event())
+
+
+def test_perform_needs_the_digest_identify_gave():
+    h = Hands(FakeDesktop(), {ME})
+    assert do(h, "see.windows")["class"] == "read"
+    with pytest.raises(Refused) as e:
+        do(h, "see.windows", digest="0" * 64)
+    assert e.value.code == "mismatch"
+
+
+def test_perform_expires_and_cannot_be_dated_far_ahead():
+    h = Hands(FakeDesktop(), {ME})
+    for when in (time.time() - 1, time.time() + 60, "soon", None):
+        with pytest.raises(Refused) as e:
+            do(h, "see.windows", expires=when)
+        assert e.value.code == "expired"
+
+
+def test_level_three_and_odd_levels_are_refused_and_nothing_runs():
+    d = FakeDesktop()
+    h = Hands(d, {ME})
+    for level in (3, 4, "1", None, True):
+        with pytest.raises(Refused):
+            do(h, "act.clipboard", {"text": "x"}, level=level)
+    assert d.log == []
+
+
+def test_send_and_spend_are_refused_in_v0():
+    d = FakeDesktop()
+    h = Hands(d, {ME})
+    do(h, "see.window")
+    for element, cls in (("e3", "send"), ("e4", "spend")):
+        asked = {"op": "identify", "kind": "act.click", "args": {"element": element}}
+        assert h.handle(asked, threading.Event())["class"] == cls
+        with pytest.raises(Refused) as e:
+            do(h, "act.click", {"element": element})
+        assert e.value.code == cls
+    assert d.log == []
+
+
+def test_a_stopped_task_does_nothing_more():
+    h = Hands(FakeDesktop(), {ME})
+    stop = threading.Event()
+    stop.set()
+    info = h.handle({"op": "identify", "kind": "see.windows", "args": {}}, stop)
+    msg = {"op": "perform", "kind": "see.windows", "args": {}, "digest": info["digest"], "level": 1}
+    with pytest.raises(Refused) as e:
+        h.handle({**msg, "expires": time.time() + 5}, stop)
+    assert e.value.code == "halted"
+
+
+def test_a_runaway_loop_of_changes_is_braked():
+    h = Hands(FakeDesktop(), {ME})
+    for _ in range(BRAKE):
+        do(h, "act.clipboard", {"text": "x"})
+    with pytest.raises(Refused) as e:
+        do(h, "act.clipboard", {"text": "x"})
+    assert e.value.code == "brake"
+    assert do(h, "see.windows")["class"] == "read"  # reading is not braked
+
+
+async def _connect(address):
+    return await pipes.connect(address, limit=256 * 1024)
+
+
+async def _ask(r, w, **msg):
+    w.write(json.dumps(msg).encode() + b"\n")
+    await w.drain()
+    return json.loads(await asyncio.wait_for(r.readline(), 5))
+
+
+async def test_the_pipe_serves_core_and_a_new_connection_replaces_the_old(settings):
+    d = FakeDesktop()
+    h = Hands(d, {ME})
+    async with await pipes.serve(settings.ahmad_hands_pipe, h.on_client, allow=ME, limit=64 * 1024):
+        r, w = await _connect(settings.ahmad_hands_pipe)
+        assert (await _ask(r, w, id=1, op="hello", watch=True))["ok"] is True
+        assert d.watching is not None
+        info = await _ask(r, w, id=2, op="identify", kind="act.clipboard", args={"text": "zebra"})
+        assert info["ok"] and info["class"] == "change" and "zebra" not in json.dumps(info)
+        done = await _ask(
+            r, w, id=3, op="perform", kind="act.clipboard", args={"text": "zebra"},
+            digest=info["digest"], expires=time.time() + 9, level=2,
+        )  # fmt: skip
+        assert done["ok"] and d.clipboard == "zebra"
+        # a new connection from core replaces the old one, which is stopped and closed
+        r2, w2 = await _connect(settings.ahmad_hands_pipe)
+        assert (await _ask(r2, w2, id=1, op="hello"))["ok"] is True
+        assert await asyncio.wait_for(r.readline(), 5) == b""
+        w2.close()
+        w.close()
+
+
+async def test_a_client_that_is_not_core_gets_nothing(settings):
+    h = Hands(FakeDesktop(), {SOMEONE_ELSE})
+    async with await pipes.serve(settings.ahmad_hands_pipe, h.on_client, allow=ME, limit=64 * 1024):
+        r, w = await _connect(settings.ahmad_hands_pipe)
+        w.write(b'{"id":1,"op":"identify","kind":"see.windows","args":{}}\n')
+        await w.drain()
+        assert await asyncio.wait_for(r.readline(), 5) == b""
+        w.close()
+
+
+async def test_halt_stops_a_running_program(settings, monkeypatch):
+    monkeypatch.setattr("shutil.which", lambda name: rf"C:\tools\{name}.exe")
+    d = FakeDesktop()
+    d.run_blocks = True
+    h = Hands(d, {ME})
+    async with await pipes.serve(settings.ahmad_hands_pipe, h.on_client, allow=ME, limit=64 * 1024):
+        r, w = await _connect(settings.ahmad_hands_pipe)
+        await _ask(r, w, id=1, op="hello")
+        args = {"argv": ["git", "log"]}
+        info = await _ask(r, w, id=2, op="identify", kind="act.shell", args=args)
+        w.write(
+            json.dumps(
+                {
+                    "id": 3,
+                    "op": "perform",
+                    "kind": "act.shell",
+                    "args": args,
+                    "digest": info["digest"],
+                    "expires": time.time() + 9,
+                    "level": 2,
+                }  # fmt: skip
+            ).encode()
+            + b"\n"
+        )
+        await w.drain()
+        loop = asyncio.get_running_loop()
+        assert await loop.run_in_executor(None, d.started.wait, 5)
+        w.write(b'{"id":4,"op":"halt"}\n')
+        await w.drain()
+        replies = [json.loads(await asyncio.wait_for(r.readline(), 5)) for _ in range(2)]
+        assert {m["id"] for m in replies} == {3, 4}
+        assert next(m for m in replies if m["id"] == 3)["error"] == "halted"
+        assert await loop.run_in_executor(None, d.ended.wait, 5) and d.saw_stop  # the worker did stop
+        w.close()
+
+
+async def test_a_task_that_cannot_be_watched_does_not_start(settings):
+    d = FakeDesktop()
+    d.unwatchable = True
+    h = Hands(d, {ME})
+    async with await pipes.serve(settings.ahmad_hands_pipe, h.on_client, allow=ME, limit=64 * 1024):
+        r, w = await _connect(settings.ahmad_hands_pipe)
+        hello = await _ask(r, w, id=1, op="hello", watch=True)
+        assert hello["ok"] is False and hello["error"] == "unwatched"
+        seen = await _ask(r, w, id=2, op="identify", kind="see.windows", args={})
+        assert seen["error"] == "unwatched"  # and nothing else is served on that connection
+        w.close()
+
+
+async def test_work_dropped_with_stuck_threads_still_gets_a_reply(settings):
+    d = FakeDesktop()
+    h = Hands(d, {ME})
+    gate = threading.Event()
+    h.pool.submit(gate.wait, 5)  # the only worker is busy, so the next request queues behind it
+    async with await pipes.serve(settings.ahmad_hands_pipe, h.on_client, allow=ME, limit=64 * 1024):
+        r, w = await _connect(settings.ahmad_hands_pipe)
+        w.write(b'{"id":1,"op":"identify","kind":"see.windows","args":{}}\n')
+        await w.drain()
+        await asyncio.sleep(0.2)
+        before = h.kinds
+        h._abandon()
+        reply = json.loads(await asyncio.wait_for(r.readline(), 5))
+        assert reply["id"] == 1 and reply["error"] == "failed"
+        assert h.kinds is not before  # whatever the stuck thread writes later is not read
+        gate.set()
+        w.close()

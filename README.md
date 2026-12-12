@@ -27,15 +27,36 @@ action passes one policy gate and lands in an append-only audit log. See
   goes unread; reminders, notes and web searches never reach it; and the `ahmad_ollama_url` setting has to stay on this laptop
   (the default) for anything to stay local.
 
+- **Work the laptop:** by voice (with the hotkey, so Ahmad is sure it is you) or in the chat window, say "open
+  notepad", "open my downloads", "what's open" or "what's on my screen", or ask for something longer, such as
+  "click save in notepad" or "delete the old notes file". Ahmad can read windows and files, open programs, files
+  and web addresses, click and type into controls, copy to the clipboard, write, copy and move files, delete to
+  the Recycle Bin and run programs. Deleting and overwriting always go to the Recycle Bin first. He never
+  presses a button that would send a message or pay: he stops and leaves that one to you. He stays out of
+  password managers and Windows security prompts, and he never reads a password field. He cannot see or work
+  windows that run as administrator, or the lock screen. Anything on screen that sounds private or is shaped like
+  an API key stays on the laptop's model; a secret with no recognisable shape can still reach Claude. A longer request is
+  planned one step at a time by Claude (or by the laptop's own 8B model if it is private), at most 15 steps and 5
+  minutes. The laptop's model is much weaker than Claude here: watch it, and check what it did. While Ahmad works
+  the laptop, your other questions are answered by the laptop's chat model, which is slower and weaker.
+  If you touch the mouse or keyboard, he stops at once; keep your hands off while he works. "Stop everything"
+  stops him too. The details are in [spec/SPEC-ahmad-hands.md](spec/SPEC-ahmad-hands.md).
+- **Work the laptop by text:** off until you say, at the laptop, "let me control the laptop by text" (turn it off
+  with "stop controlling the laptop by text"). Then a text can do the same, and Telegram only hears "Done." or "I
+  couldn't do that."; what Ahmad saw stays on the laptop. Turn on Telegram's two-step verification first.
+
 ## Where things run
 | Piece | Runs as | Started by | Log |
 |---|---|---|---|
 | Core: policy, brains, skills, reminders | `ahmad`, a standard user | the scheduled task `Ahmad core`, with Windows | the `logs` step of `ops\ahmad-setup.ps1` |
 | Voice: hotkey, mic, speech, speaker | you | the `Ahmad voice` shortcut in your Startup folder | `%LOCALAPPDATA%\Ahmad\voice.log` |
 | Chat window: type to Ahmad, reminders pop up | you | the `Ahmad window` shortcut in your Startup folder | `%LOCALAPPDATA%\Ahmad\window.log` |
+| Hands: reads the screen and works the laptop for core | you | the `Ahmad hands` shortcut in your Startup folder | `%LOCALAPPDATA%\Ahmad\hands.log` |
 
-They talk only through the named pipe `\\.\pipe\ahmad-core`. Core answers only your account, and the voice
-frontend checks that core's account made the pipe before it sends anything. The mic is open only while you're in a
+They talk only through named pipes. Core answers only your account, and the voice frontend checks that core's
+account made `\\.\pipe\ahmad-core` before it sends anything. Hands, which runs as you, answers only core's
+account on `\\.\pipe\ahmad-hands`, and core checks that you made that pipe. Hands logs which kinds of action ran
+and how they ended, never what was typed or read. The mic is open only while you're in a
 turn. Notes and to-dos live in `%ProgramData%\Ahmad\work`, which you and `ahmad` share. Ollama and Docker Desktop
 run in your session, so the local model and web search work once you've signed in.
 
@@ -67,7 +88,7 @@ before you rely on it.
 ```powershell
 powershell -NoProfile -ExecutionPolicy RemoteSigned -File ops\ahmad-setup.ps1 ollama
 ollama pull llama3.2:3b                # chat, 2.0 GB; in a new window if `ollama` isn't found yet
-ollama pull llama3.1:8b                # privacy check, 4.9 GB; both stay loaded, about 8.2 GB of RAM
+ollama pull llama3.1:8b                # privacy check and private laptop tasks, 4.9 GB; both stay loaded, about 8.2 GB of RAM
 powershell -NoProfile -ExecutionPolicy RemoteSigned -File ops\ahmad-setup.ps1 search
 powershell -NoProfile -ExecutionPolicy RemoteSigned -File ops\ahmad-setup.ps1 deploy
 ```
@@ -149,8 +170,13 @@ modifier, like `win+alt+a`, except `home`, which works alone but then does nothi
   Move-Item -Force "$ahmad\ahmad-setup.new.ps1" "$ahmad\ahmad-setup.ps1"
   ```
 
-**To stop it running:** `svc disable` and `svc stop` (elevated), and delete `Ahmad voice` and `Ahmad window` from your
-Startup folder (`shell:startup`; `Ollama` is there too, if you want the local model off as well). Also close the Ahmad chat window if it is open: deleting the shortcut does not
+**To stop it running:** `svc disable` and `svc stop` (elevated), and delete `Ahmad voice`, `Ahmad window` and
+`Ahmad hands` from your Startup folder (`shell:startup`; `Ollama` is there too, if you want the local model off as
+well). To close hands that is already running (it may have restarted itself under Python):
+```powershell
+Get-CimInstance Win32_Process | Where-Object { $_.Name -match '^(ahmad-handsw|pythonw?)\.exe$' -and
+    $_.CommandLine -match 'ahmad-handsw|-m ahmad\.hands\b' } | ForEach-Object { Stop-Process -Id $_.ProcessId -ErrorAction SilentlyContinue }
+``` Also close the Ahmad chat window if it is open: deleting the shortcut does not
 close it, and it keeps retrying core every 5 seconds until you do.
 
 ## Development

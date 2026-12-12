@@ -45,7 +45,7 @@ def test_commands_need_the_whole_utterance():
 
 def test_loosening_commands_are_marked():
     loosening = {n for n, (loose, _) in COMMANDS.items() if loose}
-    assert loosening == {"resume", "resume_autonomy"}
+    assert loosening == {"resume", "resume_autonomy", "text_control_on"}
 
 
 @pytest.mark.parametrize(

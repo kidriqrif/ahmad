@@ -80,7 +80,9 @@ class Server:
                     await self.send(writer, {"type": "say", "id": mid, "text": self.a.halt()})
                     await self.send(writer, {"type": "done", "id": mid})
                     continue
-                verified = msg.get("verified") is not False  # the frontend can only lower it
+                # the frontend can only lower it; while Ahmad is working the laptop, what arrives may be its
+                # own typing or clicking, so nothing counts as the owner then
+                verified = msg.get("verified") is not False and not self.a.computer.busy
                 task = asyncio.create_task(self.respond(writer, mid, text, verified))
                 # done comes only from here, once, whether the request finished, failed or was cancelled
                 task.add_done_callback(lambda t, mid=mid: self._send_done(writer, mid))
