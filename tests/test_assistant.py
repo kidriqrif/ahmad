@@ -157,6 +157,33 @@ async def test_a_failing_or_hanging_local_model_changes_nothing(settings, conn, 
     assert [r[0] for r in conn.execute("SELECT decision FROM audit WHERE kind = 'brain.label'")] == ["failed"]
 
 
+async def test_a_failed_label_loads_the_model_so_the_next_request_is_checked(settings, conn, brains):
+    brains["label"] = label = FakeBrain("yes", fail=True)  # a cold model: no answer in time
+    label.loadable = True
+    a = Assistant(settings, conn, brains)
+    assert await say(a, "tell me a joke") == ["from nim"]
+    await a.loading
+    label.fail = False
+    assert await say(a, "my therapist said to stop") == ["from local"]  # checked at once, no 60 s pause
+    assert label.loads == 1 and label.calls == 2
+
+
+@pytest.mark.parametrize(("status", "loaded"), [(200, True), (500, False)])
+async def test_loading_the_label_model_names_the_model_and_asks_nothing(
+    settings, monkeypatch, status, loaded
+):
+    seen = []
+
+    def handler(req):
+        seen.append((req.url.path, json.loads(req.content)))
+        return httpx.Response(status, json={})
+
+    real = httpx.AsyncClient
+    monkeypatch.setattr(httpx, "AsyncClient", lambda: real(transport=httpx.MockTransport(handler)))
+    assert await Labeller(settings).load() is loaded
+    assert seen == [("/api/generate", {"model": settings.ahmad_label_model, "keep_alive": "24h"})]
+
+
 def test_the_real_assistant_has_the_labeller_with_a_short_wait(settings, conn):
     label = Assistant(settings, conn).brains["label"]
     assert isinstance(label, Labeller) and label.timeout < 5 and label.num_predict < 10

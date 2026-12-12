@@ -22,7 +22,12 @@ class FakeBrain:
     def __init__(self, reply="fine", fail=False, hang=False):
         self.reply, self.fail, self.hang = reply, fail, hang
         self.calls = 0
+        self.loads, self.loadable = 0, False  # for the label model, which core can also ask to load
         self.seen: list[list[dict]] = []  # the messages of every call
+
+    async def load(self):
+        self.loads += 1
+        return self.loadable
 
     async def ask(self, system, messages):
         self.calls += 1

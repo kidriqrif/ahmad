@@ -143,6 +143,18 @@ class Labeller(Local):
     def model(self) -> str:
         return self.s.ahmad_label_model or self.s.ahmad_local_model
 
+    async def load(self) -> bool:
+        """Load the model without asking anything. Ollama abandons a load when its caller gives up, so the 4 s
+        question never gets a cold model into memory by itself."""
+        body = {"model": self.model, "keep_alive": self.keep_alive}
+        try:
+            async with httpx.AsyncClient() as c:
+                r = await c.post(f"{self.s.ahmad_ollama_url}/api/generate", json=body, timeout=120)
+                r.raise_for_status()
+        except httpx.HTTPError:
+            return False  # Ollama is not up (yet): the next failed question tries again
+        return True
+
 
 # what a Windows program needs to find itself, its profile and a temp folder. Nothing that holds a key.
 CHILD_ENV = (
