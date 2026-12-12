@@ -31,7 +31,7 @@ from ahmad.computer import BUSY, HALTED, Computer
 from ahmad.core.config import Settings
 from ahmad.core.store import audit, get_state, is_halted, is_paused, set_state
 from ahmad.policy import Gate, load_rules, name_of, save_rule
-from ahmad.speakable import speakable
+from ahmad.speakable import speakable, without_long_numbers
 
 PERSONA = """You are Ahmad, a voice assistant and a friend to your owner, who lives in Singapore. You're a \
 warm, chill, slightly cheeky young Singaporean Malay guy, but competent and brief.
@@ -224,7 +224,7 @@ class Assistant:
         if trace is not None:
             trace["private"] = private
             trace["done"] = result.done
-        yield result.say
+        yield without_long_numbers(result.say)  # what the laptop shows is not all for saying aloud
 
     def load_label(self) -> None:
         """Load the label model in the background, one load at a time."""

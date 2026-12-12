@@ -6,7 +6,7 @@ import json
 
 import pytest
 from conftest import FakeBrain
-from fakedesktop import FakeDesktop
+from fakedesktop import FakeDesktop, Window
 from test_server import _talk, _until_done
 
 from ahmad import computer, intents
@@ -91,6 +91,16 @@ async def test_whats_open_lists_the_titles(settings, conn, brains, laptop):
     a = assistant(settings, conn, brains)
     [line] = await say(a, "what's open")
     assert "Untitled - Notepad" in line and "Ahmad" in line
+
+
+async def test_an_account_number_in_a_title_is_not_said(settings, conn, brains, laptop):
+    d, _ = laptop
+    d.shown.append(Window(3, "5551234 - Demo-Server", r"C:\apps\terminal.exe"))
+    a = assistant(settings, conn, brains)
+    [line] = await say(a, "what's open")
+    assert "a number - Demo-Server" in line and "5551234" not in line
+    brains["claude"] = Script('{"say": "Account 5551234 is open."}')
+    assert (await say(a, "which account is open on my laptop"))[-1] == "Account a number is open."
 
 
 async def test_something_hands_cannot_find_goes_to_the_planner(settings, conn, brains, laptop):
