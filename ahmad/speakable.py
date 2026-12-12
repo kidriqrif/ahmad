@@ -25,7 +25,8 @@ def sentences(text: str) -> list[str]:
 
 
 # account, card and phone numbers: five or more digits, or digit groups. Not dates, times or decimals.
-_LONG_NUMBER = re.compile(r"(?<!\d)(?<!\d\.)(?:\d{3,}(?:[ -]\d{3,})+|\d{5,})(?!\d|\.\d)")
+# (?>...) keeps "123 456 789.01" whole: no shorter part of it is replaced instead. \s takes no-break spaces.
+_LONG_NUMBER = re.compile(r"(?<!\d)(?<!\d\.)(?>\d{3,}(?:[\s-]\d{3,})+|\d{5,})(?!\d|\.\d)")
 
 
 def without_long_numbers(text: str) -> str:

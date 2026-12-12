@@ -47,6 +47,7 @@ def test_clock():
         ("card 4111 1111 1111 1111", "card a number"),
         ("call 012-345 6789 now", "call a number now"),
         ("Account no.5551234.", "Account no.a number."),
+        ("card 4111\u00a01111\u00a01111\u00a01111", "card a number"),
     ],
 )
 def test_long_numbers_are_not_said(shown, said):
@@ -54,5 +55,5 @@ def test_long_numbers_are_not_said(shown, said):
 
 
 def test_short_numbers_and_decimals_stay():
-    text = "EURUSD,H1; Document 3; 2026-12-13 12:30; 4096 rows; 1.08452; 100000.50"
+    text = "EURUSD,H1; Document 3; 2026-12-13 12:30; 4096 rows; 1.08452; 100000.50; 123 456 789.01"
     assert without_long_numbers(text) == text
