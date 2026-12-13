@@ -184,7 +184,7 @@ Code: `ahmad/texting.py`, started by `ahmad/server.py` whenever the bot token an
   Ahmad after a stop. Telegram gets its own wording for these refusals, not "press the key".
 - "Stop everything" by text halts Ahmad and every running turn at once, even while a slow answer is being made.
   Resuming needs the owner at the laptop.
-- Turns are answered in the order they arrived. A slow Claude job sends "Sure, give me a moment." first.
+- Turns are answered in the order they arrived. A slow job asked by text sends "Sure, give me a moment." first; at the laptop only the answer is spoken.
 - **Private answers stay off Telegram.** A reply goes to Telegram only if the turn was judged free of private
   details. For a question that goes to a brain, that is the same check that keeps a request off Claude and NIM
   (the word list, the local label model, history that was private). For a skill it is the word list on the

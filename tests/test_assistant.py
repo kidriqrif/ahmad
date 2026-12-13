@@ -67,7 +67,7 @@ async def test_fallback_footer_and_history(settings, conn, brains):
 
 async def test_claude_says_on_it_first(settings, conn, brains):
     a = Assistant(settings, conn, brains)
-    assert await say(a, "use claude for this, how are you") == [ON_IT, "from claude"]
+    assert await say(a, "use claude for this, how are you") == ["from claude"]
     assert brains["claude"].calls == 1 and brains["nim"].calls == 0
 
 
@@ -125,7 +125,7 @@ async def test_naming_a_remote_brain_does_not_skip_the_local_model(settings, con
     assert await say(a, "use claude for this, how are you") == [f"from local {KEPT_HOME}"]
     assert brains["claude"].calls == 0 and brains["nim"].calls == 0 and brains["label"].calls == 1
     brains["label"].reply = "no"  # when it sees nothing private, the named brain is used as before
-    assert await say(a, "use claude for this, how are you") == [ON_IT, "from claude"]
+    assert await say(a, "use claude for this, how are you") == ["from claude"]
 
 
 async def test_naming_a_remote_brain_does_not_send_a_private_word_out(settings, conn, brains):
@@ -316,7 +316,7 @@ async def test_start_fresh_beats_a_skill_in_flight(settings, conn, brains, monke
 
 async def test_start_fresh_while_on_it_is_still_being_sent(settings, conn, brains):
     a = Assistant(settings, conn, brains)
-    turn = a.hear("use claude for this, how are you", verified=False)
+    turn = a.hear("use claude for this, how are you", verified=False, texted=True)
     assert await anext(turn) == ON_IT
     await say(a, "start fresh")
     assert [line async for line in turn] == ["from claude"]

@@ -24,6 +24,7 @@ from ahmad.core import pipes, win32
 from ahmad.core.store import set_state
 from ahmad.hands.service import Hands
 from ahmad.server import Server
+from ahmad.speakable import sentences
 
 ME = win32.current_sid()
 TOUCHED = "You touched the mouse or keyboard, so I stopped."
@@ -92,6 +93,15 @@ async def test_whats_open_lists_the_titles(settings, conn, brains, laptop):
     a = assistant(settings, conn, brains)
     [line] = await say(a, "what's open")
     assert "Untitled - Notepad" in line and "Ahmad" in line
+    assert len(sentences(line)) == 2  # one a title, so the voice can start on the first
+
+
+async def test_only_a_texted_task_says_it_is_working_first(settings, conn, brains, laptop):
+    set_state(conn, "computer.by_text", "1")
+    brains["nim_planner"] = Script('{"say": "Done."}', '{"say": "Done."}')
+    a = assistant(settings, conn, brains)
+    assert await say(a, "click the save button", verified=False, texted=True) == [ON_IT, "Done."]
+    assert await say(a, "click the save button") == ["Done."]
 
 
 async def test_an_account_number_in_a_title_is_not_said(settings, conn, brains, laptop):
@@ -107,10 +117,7 @@ async def test_an_account_number_in_a_title_is_not_said(settings, conn, brains, 
 async def test_a_request_needs_no_special_wording(settings, conn, brains, laptop):
     brains["judge"] = FakeBrain("yes")
     brains["claude"] = Script('{"say": "Your charts are up."}')
-    assert await say(assistant(settings, conn, brains), "let me see my charts") == [
-        ON_IT,
-        "Your charts are up.",
-    ]
+    assert await say(assistant(settings, conn, brains), "let me see my charts") == ["Your charts are up."]
     assert brains["judge"].seen[0][-1] == {"role": "user", "content": "let me see my charts"}
     assert brains["nim"].calls == 0
 
@@ -164,14 +171,14 @@ async def test_a_judge_that_stalls_is_not_asked_again_at_once(settings, conn, br
 async def test_a_simple_task_is_planned_by_the_fast_free_model(settings, conn, brains, laptop):
     brains["nim_planner"] = Script('{"say": "Done."}')
     a = assistant(settings, conn, brains)
-    assert await say(a, "click the save button") == [ON_IT, "Done."]
+    assert await say(a, "click the save button") == ["Done."]
     assert brains["nim_planner"].calls == 1 and brains["claude"].calls == 0 and brains["nim"].calls == 0
 
 
 async def test_a_complex_task_is_planned_by_claude(settings, conn, brains, laptop):
     brains["nim_planner"], brains["claude"] = Script(), Script('{"say": "Written."}')
     a = assistant(settings, conn, brains)
-    assert await say(a, "open notepad and write a plan for my week") == [ON_IT, "Written."]
+    assert await say(a, "open notepad and write a plan for my week") == ["Written."]
     assert brains["claude"].calls == 1 and brains["nim_planner"].calls == 0
 
 
@@ -182,7 +189,7 @@ async def test_claude_takes_over_from_nim_for_the_rest_of_a_task(settings, conn,
     brains["nim_planner"] = bad
     brains["claude"] = Script(act("see.windows"), '{"say": "Two windows."}')
     a = assistant(settings, conn, brains)
-    assert await say(a, "click the save button") == [ON_IT, "Two windows."]
+    assert await say(a, "click the save button") == ["Two windows."]
     assert bad.calls == 1 and brains["claude"].calls == 2  # NIM is not waited on again
 
 
@@ -190,7 +197,7 @@ async def test_claude_never_sees_nims_unreadable_reply_and_keeps_its_retry(setti
     brains["nim_planner"] = Script("Sure, I clicked it!")
     brains["claude"] = Script("Right away.", '{"say": "Done."}')
     a = assistant(settings, conn, brains)
-    assert await say(a, "click the save button") == [ON_IT, "Done."]
+    assert await say(a, "click the save button") == ["Done."]
     assert all("I clicked it" not in m["content"] for m in brains["claude"].seen[0])
 
 
@@ -198,14 +205,14 @@ async def test_nim_is_not_asked_again_if_claude_fails_after_it(settings, conn, b
     brains["nim_planner"] = Script("Sure, I clicked it!")
     brains["claude"], brains["planner"] = FakeBrain(fail=True), Script('{"say": "done at home"}')
     a = assistant(settings, conn, brains)
-    assert await say(a, "click the save button") == [ON_IT, "done at home"]
+    assert await say(a, "click the save button") == ["done at home"]
     assert brains["nim_planner"].calls == 1
 
 
 async def test_a_private_task_never_reaches_nim(settings, conn, brains, laptop):
     brains["nim_planner"], brains["planner"] = Script(), Script('{"say": "kept home"}')
     a = assistant(settings, conn, brains)
-    assert await say(a, "click my bank statement") == [ON_IT, "kept home"]
+    assert await say(a, "click my bank statement") == ["kept home"]
     assert brains["nim_planner"].calls == 0 and brains["claude"].calls == 0
 
 
@@ -223,7 +230,7 @@ def test_the_real_assistant_has_the_judge(settings, conn):
 async def test_something_hands_cannot_find_goes_to_the_planner(settings, conn, brains, laptop):
     brains["claude"] = Script('{"say": "I could not find that."}')
     a = assistant(settings, conn, brains)
-    assert await say(a, "open the thing nobody has heard of") == [ON_IT, "I could not find that."]
+    assert await say(a, "open the thing nobody has heard of") == ["I could not find that."]
 
 
 async def test_an_unsure_voice_cannot_work_the_laptop(settings, conn, brains, laptop):
@@ -282,7 +289,7 @@ async def test_the_planner_reads_then_clicks_then_says(settings, conn, brains, l
     d, _ = laptop
     brains["claude"] = Script(act("see.window"), act("act.click", element="e2"), '{"say": "Saved it."}')
     a = assistant(settings, conn, brains)
-    assert await say(a, "click save in notepad") == [ON_IT, "Saved it."]
+    assert await say(a, "click save in notepad") == ["Saved it."]
     assert d.log == [("click", "Save")]
     # what the computer showed is quoted, line by line, as data
     result = brains["claude"].seen[1][-1]["content"]
@@ -305,13 +312,13 @@ async def test_a_press_that_would_send_or_pay_is_left_to_the_owner(settings, con
     d, _ = laptop
     for element in ("e3", "e4"):
         brains["claude"] = Script(act("see.window"), act("act.click", element=element))
-        assert await say(assistant(settings, conn, brains), "click it on my screen") == [ON_IT, YOURS]
+        assert await say(assistant(settings, conn, brains), "click it on my screen") == [YOURS]
     assert d.log == []
 
 
 async def test_a_muddled_planner_gets_one_more_try_then_stops(settings, conn, brains, laptop):
     brains["claude"] = Script("I think you should", "still no json", "never reached")
-    assert await say(assistant(settings, conn, brains), "click save on my screen") == [ON_IT, MUDDLED]
+    assert await say(assistant(settings, conn, brains), "click save on my screen") == [MUDDLED]
     assert brains["claude"].calls == 2
 
 
@@ -324,7 +331,7 @@ async def test_a_planner_that_never_finishes_is_stopped(settings, conn, brains, 
 async def test_a_step_that_fails_goes_back_to_the_planner(settings, conn, brains, laptop):
     brains["claude"] = Script(act("act.click", element="e9"), '{"say": "That control is not there."}')
     out = await say(assistant(settings, conn, brains), "click that on my screen")
-    assert out == [ON_IT, "That control is not there."]
+    assert out == ["That control is not there."]
     assert "Failed:" in brains["claude"].seen[1][-1]["content"]
 
 
@@ -338,7 +345,7 @@ async def test_a_listed_word_on_the_screen_moves_the_rest_to_the_local_model(set
     brains["planner"] = Script('{"say": "Done on the laptop."}')
     trace: dict = {}
     out = await say(assistant(settings, conn, brains), "what's on my screen", trace=trace)
-    assert out == [ON_IT, "Done on the laptop."]
+    assert out == ["Done on the laptop."]
     assert brains["claude"].calls == 1 and brains["planner"].calls == 1 and trace["private"] is True
 
 
@@ -367,7 +374,7 @@ async def test_a_key_on_the_screen_never_reaches_a_remote_brain(settings, conn, 
     brains["claude"] = Script(act("see.window"), '{"say": "claude should not get here"}')
     brains["planner"] = Script('{"say": "kept home"}')
     out = await say(assistant(settings, conn, brains), "what's on my screen")
-    assert out == [ON_IT, "kept home"]
+    assert out == ["kept home"]
     assert shaped not in json.dumps(brains["claude"].seen) + json.dumps(brains["nim"].seen)
     assert brains["screen"].calls == 0  # the shape alone decided
 
@@ -382,10 +389,7 @@ async def test_the_label_decides_for_the_screen_and_no_answer_means_private(
         brains["screen"] = FakeBrain(label)
     else:
         del brains["screen"]  # no label model at all
-    assert await say(assistant(settings, conn, brains), "what windows are open on my laptop") == [
-        ON_IT,
-        "kept home",
-    ]
+    assert await say(assistant(settings, conn, brains), "what windows are open on my laptop") == ["kept home"]
     assert brains["claude"].calls == 1
 
 
@@ -393,7 +397,7 @@ async def test_a_clear_screen_stays_with_claude(settings, conn, brains, laptop):
     brains["claude"] = Script(act("see.windows"), '{"say": "Two windows."}')
     trace: dict = {}
     out = await say(assistant(settings, conn, brains), "how many windows are open on my laptop", trace=trace)
-    assert out == [ON_IT, "Two windows."] and brains["planner"].calls == 0 and trace["private"] is False
+    assert out == ["Two windows."] and brains["planner"].calls == 0 and trace["private"] is False
     assert brains["screen"].calls == 1
 
 
@@ -409,7 +413,7 @@ async def test_a_secret_file_is_never_sent_to_a_remote_brain(settings, conn, bra
 async def test_a_private_request_is_planned_on_the_laptop_from_the_start(settings, conn, brains, laptop):
     brains["planner"] = Script('{"say": "done at home"}')
     out = await say(assistant(settings, conn, brains), "open my bank statement on my desktop")
-    assert out == [ON_IT, "done at home"] and brains["claude"].calls == 0
+    assert out == ["done at home"] and brains["claude"].calls == 0
 
 
 @pytest.mark.parametrize("label", ["yes", "hard to say", None])
@@ -422,13 +426,13 @@ async def test_a_laptop_request_the_label_cannot_clear_is_planned_on_the_laptop(
     else:
         del brains["label"]
     out = await say(assistant(settings, conn, brains), "click save on my screen")
-    assert out == [ON_IT, "kept home"] and brains["claude"].calls == 0 and brains["nim"].calls == 0
+    assert out == ["kept home"] and brains["claude"].calls == 0 and brains["nim"].calls == 0
 
 
 async def test_a_key_in_the_request_never_reaches_a_remote_brain(settings, conn, brains, laptop):
     brains["planner"] = Script('{"say": "kept home"}')
     request = f"type sk-{'A' * 24} into the text editor on my laptop"
-    assert await say(assistant(settings, conn, brains), request) == [ON_IT, "kept home"]
+    assert await say(assistant(settings, conn, brains), request) == ["kept home"]
     assert brains["claude"].calls == 0 and brains["nim"].calls == 0
 
 
@@ -439,7 +443,7 @@ async def test_what_an_action_answers_is_checked_too(settings, conn, brains, lap
     brains["claude"] = Script(act("act.close"), '{"say": "claude should not get here"}')
     brains["planner"] = Script('{"say": "kept home"}')
     out = await say(assistant(settings, conn, brains), "close it on my laptop, the front one")
-    assert out == [ON_IT, "kept home"] and d.log == [("close", 1)]
+    assert out == ["kept home"] and d.log == [("close", 1)]
     assert key not in json.dumps(brains["claude"].seen) + json.dumps(brains["nim"].seen)
 
 
@@ -515,7 +519,7 @@ async def test_touching_the_mouse_ends_the_task_and_a_second_request_waits(setti
     task = await _start_blocked_task(a, d)
     assert a.computer.busy and await say(a, "open notepad") == [BUSY]
     d.watching()  # a real mouse or key, as hands' watcher would report it
-    assert await asyncio.wait_for(task, 5) == [ON_IT, TOUCHED]
+    assert await asyncio.wait_for(task, 5) == [TOUCHED]
     assert not a.computer.busy
 
 
@@ -553,7 +557,7 @@ async def test_the_laptops_model_is_reminded_what_was_asked_after_a_long_read(se
     d.screen[1] += [__import__("fakedesktop").Element("button", f"Button {i} {'x' * 90}") for i in range(80)]
     brains["planner"] = Script(act("see.window"), '{"say": "Read it."}')
     out = await say(assistant(settings, conn, brains), "what's on my screen, do it locally")
-    assert out == [ON_IT, "Read it."]
+    assert out == ["Read it."]
     result = brains["planner"].seen[-1][-1]["content"]
     assert result.endswith("The owner asked: what's on my screen") and len(result) < computer.LOCAL_SEEN + 100
     assert brains["claude"].calls == 0 and brains["local"].calls == 0
@@ -589,7 +593,7 @@ async def test_stop_everything_from_a_second_window_ends_the_laptop_task(setting
         assert await asyncio.get_running_loop().run_in_executor(None, d.started.wait, 5)
         r2, w2 = await _talk(settings.ahmad_pipe, {"type": "hear", "id": 2, "text": "Ahmad stop everything"})
         await _until_done(r2, 2)
-        assert [m["text"] for m in await _until_done(r, 1)] == [ON_IT]
+        assert [m["text"] for m in await _until_done(r, 1)] == []  # nothing is said for a stopped task
         for _ in range(50):
             if service.client is None:
                 break
