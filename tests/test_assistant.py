@@ -148,6 +148,15 @@ async def test_a_key_in_what_was_told_is_neither_kept_nor_shown(settings, conn, 
     nim.ask = ask
     assert [line async for line in a.hear("how are you", True)]
     assert key not in system[0] and "[key hidden]" in system[0]
+    # a key passes for a name, and the persona is a file anyone can paste into
+    assert [line async for line in a.hear("my name is nvapi-qrstuvwxyzabcdef", True)]
+    set_state(conn, "owner.facts", "[]")
+    settings.ahmad_home.mkdir(parents=True, exist_ok=True)
+    assert [line async for line in a.hear("how are you now", True)]
+    assert "nvapi-qrstuvwxyz" not in system[-1] and "[key hidden]" in system[-1]
+    (settings.ahmad_home / "persona.md").write_text(f"Use {key}.", encoding="utf-8")
+    assert [line async for line in a.hear("and now", True)]
+    assert key not in system[-1]
 
 
 @pytest.mark.parametrize(

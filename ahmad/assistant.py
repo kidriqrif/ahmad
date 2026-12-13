@@ -187,7 +187,7 @@ class Assistant:
 
     def system_prompt(self) -> str:
         p = self.s.ahmad_home / "persona.md"
-        persona = p.read_text(encoding="utf-8-sig") if p.is_file() else PERSONA
+        persona = hide_keys(p.read_text(encoding="utf-8-sig") if p.is_file() else PERSONA)
         t = datetime.now().astimezone()
         return f"{persona}\n\nIt is now {t:%A %d %B %Y, %I:%M %p} in {self.s.ahmad_place}.{self.facts()}"
 
@@ -198,7 +198,7 @@ class Assistant:
     def owner_line(self) -> str:
         """Empty until the owner has said their name."""
         name = get_state(self.conn, "owner.name")
-        return f"\nThe owner's name is {name}." if name else ""
+        return f"\nThe owner's name is {hide_keys(name)}." if name else ""  # a key passes for a name
 
     async def hear(
         self, text: str, verified: bool, trace: dict | None = None, texted: bool = False

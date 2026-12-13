@@ -106,7 +106,7 @@ KEY_FILE_SEEN = "Done. What it returned is not shown: it looks like it holds key
 _SECRET_FILE = re.compile(r"\.(env|pem|key|pfx|p12|kdbx)\b|id_rsa|id_ed25519|[\\/]\.ssh\b", re.I)
 # a key file read some other way (a wildcard, a script) still shows lines like these
 _SECRET_LINE = re.compile(
-    r"^\s*(?:export\s+)?[A-Z0-9_]*(?:KEY|TOKEN|SECRET|PASSWORD|PASS|PWD)[A-Z0-9_]*\s*=\s*\S", re.M
+    r"[\s\ufeff]*(?:export\s+)?[A-Z0-9_]*(?:KEY|TOKEN|SECRET|PASSWORD|PASS|PWD)[A-Z0-9_]*\s*=\s*\S"
 )
 
 
@@ -139,7 +139,7 @@ def new_file(said: str) -> tuple[str, str] | None:
     if _MORE_TO_DO.search(text):
         return None
     # an ending with a letter in it is an extension: "report.markdown" keeps it, "notes 2.0" gets .txt
-    return (name if re.search(r"\.(?=\d*[a-z])[a-z0-9]{1,10}$", name, re.I) else f"{name}.txt"), text
+    return (name if re.search(r"\.\d*[a-z][a-z0-9]*$", name, re.I) else f"{name}.txt"), text
 
 
 class Hands:
@@ -368,9 +368,9 @@ class Computer:
                         kind = command["do"]
                         try:
                             seen = await self._step(kind, args)
-                            if _SECRET_FILE.search(json.dumps(args, default=str)) or _SECRET_LINE.search(
-                                seen
-                            ):
+                            # split as the quoting below splits, so a lone \r starts a line too
+                            keys = any(map(_SECRET_LINE.match, seen.splitlines()))
+                            if keys or _SECRET_FILE.search(json.dumps(args, default=str)):
                                 seen, private = KEY_FILE_SEEN, True
                         except HandsError as e:
                             seen = f"Failed: {e}"

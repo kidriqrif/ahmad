@@ -444,9 +444,12 @@ async def test_what_a_key_file_holds_is_never_sent_to_a_brain(settings, conn, br
     assert computer.KEY_FILE_SEEN in brains["claude"].seen[-1][-1]["content"]
 
 
-async def test_keys_a_command_prints_are_never_sent_to_a_brain(settings, conn, brains, laptop):
+@pytest.mark.parametrize(
+    "printed", ["HOST=x\r\nDB_PASSWORD=abc\r\n", "HOST=x\rDB_PASSWORD=abc\r", "\ufeffDB_PASSWORD=abc"]
+)
+async def test_keys_a_command_prints_are_never_sent_to_a_brain(settings, conn, brains, laptop, printed):
     d, _ = laptop
-    d.run = lambda *a, **kw: (0, "HOST=x\r\nDB_PASSWORD=abc\r\n")  # a key file read by a wildcard
+    d.run = lambda *a, **kw: (0, printed)  # a key file read by a wildcard
     brains["claude"] = Script(act("act.shell", argv=["git", "log"]), '{"say": "ok"}')
     trace: dict = {}
     out = await say(assistant(settings, conn, brains), "read the file on my desktop", trace=trace)
@@ -480,6 +483,7 @@ def desktop(tmp_path, monkeypatch):
         ("make a file on my desktop called test please", "test.txt", ""),
         ("make a file on my desktop called report.markdown that says hello", "report.markdown", "hello"),
         ("make a file on my desktop called notes 2.0 that says hello", "notes 2.0.txt", "hello"),
+        ("make a file on my desktop called m.safetensors that says hello", "m.safetensors", "hello"),
     ],
 )
 async def test_a_new_file_on_the_desktop_needs_no_model(
