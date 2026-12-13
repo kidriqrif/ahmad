@@ -1,7 +1,8 @@
 """Whose voice is this? WeSpeaker ResNet34 (CC BY 4.0), run on the laptop.
 
-It learns from your first few hotkey turns and then answers only that voice on the mic left open after a
-reply. It only filters: a voice that matches is still not a verified one, and a recording of you passes.
+It learns from your first few hotkey turns and then answers only that voice, with the hotkey or on the mic
+left open after a reply. It only filters: a voice that matches is still not a verified one, and a
+recording of you passes.
 """
 
 from __future__ import annotations
@@ -17,7 +18,7 @@ MODEL = "voxceleb_resnet34_LM.onnx"
 PRINT = "owner.npy"  # your voice as 256 numbers; no audio is kept. Delete it and it is learnt afresh
 PARTIAL = "owner-partial.npy"  # the same numbers, one row per turn, while still learning
 MATCH = 0.35  # cosine. Same speaker is usually far above, another far below; scores are logged, to tune
-SHORTEST = 1.0  # seconds of speech below which a score means little
+SHORTEST = 1.0  # seconds of speech below which the open mic is not answered: a score means less
 PADDING = 0.5  # the quiet Ears.capture leaves around the speech
 LEARN = 6  # hotkey turns to learn from
 
@@ -74,7 +75,7 @@ class Voiceprint:
         return unit(self.session.run(["embs"], {"feats": fbank(audio)[None].astype(np.float32)})[0][0])
 
     def __call__(self, audio: np.ndarray, verified: bool) -> bool:
-        """Answer this turn? A hotkey turn always: the filter is for the mic left open afterwards."""
+        """Answer this turn? Once it has learnt you, only your voice. `verified`: the hotkey was pressed."""
         enrolled = (self.folder / PRINT).exists()
         long_enough = len(audio) >= (SHORTEST + PADDING) * MIC_RATE
         try:
@@ -82,12 +83,13 @@ class Voiceprint:
                 if verified and long_enough:
                     self.learn(audio)
                 return True
-            if not long_enough:
+            # after a key press even a short clip is scored: "yes" is how you answer him
+            if not long_enough and not verified:
                 self.log("voice: too short to tell")
-                return verified
+                return False
             score = float(self.embed(audio) @ np.load(self.folder / PRINT, allow_pickle=False))
-            self.log(f"voice: {score:.2f}")
-            return verified or score >= MATCH
+            self.log(f"voice: {score:.2f} ({'key' if verified else 'open mic'})")
+            return score >= MATCH
         except Exception as e:  # a missing or broken model must never stop the hotkey working
             self.log(f"voice check failed: {e!r}")
             return verified or not enrolled
@@ -103,7 +105,7 @@ class Voiceprint:
             if len(kept) >= LEARN - 1:
                 np.save(self.folder / PRINT, unit(sum(kept)).astype(np.float32), allow_pickle=False)
                 partial.unlink(missing_ok=True)
-                self.log("voice: learnt; the open mic now answers only this voice")
+                self.log("voice: learnt; only this voice is answered now")
                 return
             del prints[int(np.argmin(scores))]  # too mixed to trust: drop the odd one out and go on
         np.save(partial, np.stack(prints), allow_pickle=False)

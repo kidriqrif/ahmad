@@ -324,6 +324,20 @@ async def test_a_follow_up_in_another_voice_closes_the_mic():
     assert v.ears.timeouts == [daemon.FIRST_WORDS, daemon.FOLLOW_UP]  # and no further window
 
 
+async def test_another_voice_with_the_key_is_told_no():
+    core, heard = FakeCore(), []
+    v = voice(ears=FakeEars("what's open", "and the date"), core=core)
+    v.mine, v.on_heard = lambda audio, verified: False, heard.append
+    await v.conversation()
+    assert core.asked == [] and heard == []  # nothing of theirs reaches core or the screen
+    assert v.mouth.said == [daemon.NOT_YOU]
+    assert v.ears.timeouts == [daemon.FIRST_WORDS]  # and no follow-up window
+    stopper = voice(ears=FakeEars("stop everything"), core=core)
+    stopper.mine = v.mine
+    await stopper.conversation()
+    assert core.asked == [("stop everything", True)]
+
+
 async def test_anyone_may_say_stop():
     core = FakeCore()
     v = voice(ears=FakeEars("what time is it", "stop everything"), core=core)
@@ -361,7 +375,9 @@ def test_it_learns_the_voice_from_key_presses_and_then_tells_them_apart(tmp_path
     assert check(clip(1), False)
     assert not check(clip(2), False), "another voice on the open mic"
     assert not check(clip(1, 1.2), False), "too short to judge without the key"
-    assert check(clip(2), True), "the key always works"
+    assert not check(clip(2), True), "another voice with the key"
+    assert check(clip(1, 0.4), True), "your short yes is scored, not refused for being short"
+    assert not check(clip(2, 0.4), True), "and someone else's short word is refused"
 
 
 def test_a_voice_learnt_from_two_people_is_not_trusted(tmp_path):

@@ -3,7 +3,7 @@
 The daemon holds a system-wide Windows hotkey. It is press-to-start, and Silero VAD decides when you've
 finished. The mic is open only inside a turn. After Ahmad answers, the mic
 stays open for a short follow-up window; those turns are sent as unverified, so they can never loosen
-anything. Once it has learnt your voice (see voiceprint.py), the follow-up window answers only you.
+anything. Once it has learnt your voice (see voiceprint.py), only you are answered, key or no key.
 Pressing the hotkey while Ahmad is talking cuts him off and listens again.
 """
 
@@ -26,6 +26,7 @@ from ahmad.voice.speech import Ears, Mouth
 FIRST_WORDS = 6.0  # after a key press, how long to wait for you to start talking
 FOLLOW_UP = 8.0
 CANT_REACH = "I can't reach my core right now. Try again in a minute."
+NOT_YOU = "Sorry, I only answer my owner."
 
 
 def log(msg: str) -> None:
@@ -86,7 +87,11 @@ class Voice:
                 await self.earcon("nothing", wait=True)
             return False
         if not mine and not is_kill(text):  # anyone may stop him. Returning False closes the mic
-            await self.earcon("nothing", wait=True)
+            if verified:  # after a key press say why: a tone alone sounds like a mic that heard nothing
+                await self.sink.play(await self.speak(NOT_YOU))
+                await self.sink.done()
+            else:
+                await self.earcon("nothing", wait=True)
             return False
         self.on_heard(text)
         if is_kill(text):  # core holds reminders while halted; drop the ones held back here too

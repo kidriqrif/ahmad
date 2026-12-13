@@ -23,7 +23,8 @@ answers in plain English.
   - Until the wake-word speaker check exists, a turn started with the hotkey is verified (someone is physically at
     the laptop), and so is a message typed in the chat window (owner decision, 2026-12-07). A turn heard in the
     follow-up window is not. The `ahmad hear` harness takes `--verified`. The speaker check that exists now
-  (`ahmad/voice/voiceprint.py`) only filters: it drops other voices in the follow-up window and verifies nobody.
+  (`ahmad/voice/voiceprint.py`) only filters: once it has learnt the owner's voice it drops other voices, after a hotkey press too (owner
+  decision, 2026-12-13), and verifies nobody. "Stop" is never filtered.
 
 | Command | Phrasings | Loosens |
 |---|---|---|
