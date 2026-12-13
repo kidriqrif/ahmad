@@ -24,8 +24,8 @@ def sentences(text: str) -> list[str]:
     return out
 
 
-# where a voice can breathe: after , ; : and at a spaced dash. Not inside 10:30 or 1,000.
-_PAUSE = re.compile(r"(?<=[,;:])\s+|(?<=\s-)\s+")
+# where a voice can breathe: after , ; : (not inside 10:30 or 1,000). Not at a dash: titles have them.
+_PAUSE = re.compile(r"(?<=[,;:])\s+")
 
 
 def chunks(text: str, long: int = 80, short: int = 25) -> list[str]:

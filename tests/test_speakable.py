@@ -24,9 +24,8 @@ def test_a_long_sentence_is_cut_at_its_pauses_for_the_voice():
         "You have these open: Charts - Trading Terminal; Inbox - Mail; Downloads - File Explorer; Music."
     )
     assert chunks(windows) == [
-        "You have these open: Charts -",
-        "Trading Terminal; Inbox -",
-        "Mail; Downloads - File Explorer; Music.",
+        "You have these open: Charts - Trading Terminal;",
+        "Inbox - Mail; Downloads - File Explorer; Music.",
     ]
 
 
