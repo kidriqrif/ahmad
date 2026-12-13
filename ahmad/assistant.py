@@ -95,7 +95,8 @@ LABEL_PAUSE = 60  # seconds without asking after a failure: a missing Ollama cos
 
 NOTES = {"self.note", "read.notes", "organise.notes"}  # the owner's notes never reach a remote brain
 KEPT_HOME = "That looked private, so I kept it on this laptop."
-ON_IT = "Sure, give me a moment."  # not "On it.": too short for the voice, which slurred it
+# texts only: a text shows no other sign of life, and at the laptop the line only delayed the answer
+ON_IT = "Sure, give me a moment."
 # skills that read stored things back, and commands whose answer is not a fixed sentence: another channel
 # (see texting.py) must not get these, because a held answer or an old reminder can sit in what they say
 STORED = {"read.reminders", "organise.reminders"}
@@ -219,7 +220,7 @@ class Assistant:
         # the owner named a remote brain and did not get it
         refused = override in ("claude", "nim") and chain == CHAINS["local"]
         audit(self.conn, "core", "brain.route", "routed", chain=chain, reason=reason)
-        if chain[0] == "claude":
+        if texted and chain[0] == "claude":
             yield ON_IT  # Claude takes a few seconds; say something first
         msgs = [*self.history, {"role": "user", "content": rest}]
         answer, used = await self.think(chain, msgs)
@@ -257,7 +258,8 @@ class Assistant:
             return
         result = await self.computer.direct(request)
         if result is None:
-            yield ON_IT
+            if texted:
+                yield ON_IT
             result = await self.computer.plan(request, override)
         private = result.private or is_private(request) or is_private(result.say)
         self._remember(epoch, request, result.say, private)

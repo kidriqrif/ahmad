@@ -108,6 +108,19 @@ async def test_a_late_sentence_is_counted_as_a_break_in_the_speech():
     assert len(v.dry) == 1 and 0.15 < v.dry[0] < 1.0
 
 
+async def test_a_long_reply_is_made_a_piece_at_a_time():
+    class LongCore(FakeCore):
+        async def ask(self, text, verified=True):
+            yield (
+                "You have a chart window, a mail inbox, an untitled note, "
+                "the downloads folder and a music player."
+            )
+
+    v = voice(core=LongCore())
+    await v.reply("hello", True)
+    assert len(v.mouth.said) == 2
+
+
 async def test_nothing_heard_plays_the_nothing_cue():
     v = voice(ears=FakeEars())
     v.ears.heard = []
