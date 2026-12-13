@@ -53,7 +53,7 @@ answers in plain English.
   and added to the chat and planner system prompts, so the name goes to whichever model answers, NIM and Claude
   included. The audit log records only that it was saved or forgotten. Forgetting also starts a fresh chat.
 - **Facts about the owner.** Kept in the core's state, at most 30 of 160 characters; passwords, PINs and long numbers
-  are refused. They are added to the chat prompt of the local model only: never to NIM, Claude or the planners. A
+  are refused, and something to be done ("I have to ...", "tomorrow") is pointed to reminders instead. They are added to the chat prompt of the local model only: never to NIM, Claude or the planners. A
   reply written with them is private, and with facts kept, a question about "my" or "do I" goes to the local model
   unless the owner named another. The audit log records only saved, cleared or refused.
 - **Brain override** is removed from the utterance and passed to the router with the rest.

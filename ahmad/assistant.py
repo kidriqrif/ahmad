@@ -145,6 +145,7 @@ FACT_SECRET = "I don't keep passwords, PINs or long numbers."  # noqa: S105  (wh
 FACT_TOO_LONG = "That's a bit long to keep. Say it in one short sentence."
 FACT_FULL = "I'm keeping all I can. Say forget everything about me to start again."
 FACTS_FORGOTTEN = "Okay, I've forgotten what you told me about yourself."
+FACT_IS_TASK = "That sounds like a reminder. Say remind me, then when and what, and I'll ping you."
 NO_FACTS = "Nothing yet. Say remember that, and then something about you."
 # they all go into the local model's prompt, which has room for about 4000 tokens
 MAX_FACTS, MAX_FACT = 30, 160
@@ -606,6 +607,8 @@ class Assistant:
             self.history.clear()  # or an earlier reply still carries them
             self.epoch += 1
             return FACTS_FORGOTTEN
+        if what == "task":
+            return FACT_IS_TASK
         if _SECRET_FACT.search(fact):
             audit(self.conn, "owner", "owner.facts", "refused_secret")
             return FACT_SECRET

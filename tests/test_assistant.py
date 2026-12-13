@@ -12,6 +12,7 @@ from pydantic import SecretStr
 from ahmad import brains, laptop, skills
 from ahmad.assistant import (
     FACT_FULL,
+    FACT_IS_TASK,
     FACT_SAVED,
     FACT_SECRET,
     FACT_TOO_LONG,
@@ -485,6 +486,9 @@ async def test_the_laptop_answers_for_itself_and_is_no_secret(settings, conn, br
         ("What do you know about me?", ("list", "")),
         ("forget everything about me", ("clear", "")),
         ("remember to call mum", None),
+        ("remember I have to call mum at 5", ("task", "")),
+        ("remember we've got a meeting tomorrow", ("task", "")),
+        ("remember that I work nights", ("add", "I work nights")),
         ("remember my birthday?", None),
         ("do you remember that I like coffee", None),
         ("forget my name", None),
@@ -543,6 +547,7 @@ async def test_facts_are_kept_read_back_and_forgotten(settings, conn, brains):
     assert await say(a, "remember my password is hunter2", True) == [FACT_SECRET]
     assert await say(a, "remember my card is 4111 1111 1111 1111", True) == [FACT_SECRET]
     assert await say(a, "remember that I " + "really " * 30 + "like tea", True) == [FACT_TOO_LONG]
+    assert await say(a, "remember I have to call mum at 5", True) == [FACT_IS_TASK]
     assert not a.told()
     await say(a, "remember that I like iced coffee", True)
     await say(a, "remember that I like Iced Coffee", True)

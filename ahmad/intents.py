@@ -226,12 +226,18 @@ _CLEAR_FACTS = {
     "forget what you know about me",
     "forget what i told you",
 }
+# something to be done or turned up for: kept as a fact, it would never ring
+_TASK = re.compile(
+    r"\b(?:have to|has to|need to|got to|gotta|must|today|tonight|tomorrow|later|next week)\b"
+    r"|\b(?:got|have) (?:a|an) (?:meeting|appointment|call|class|exam|flight)\b",
+    re.I,
+)
 # a question that turns on who the owner is, unlike "tell me a joke" or "how do I fry rice"
 _ABOUT_ME = re.compile(r"\b(?:my|mine|about me|im)\b|(?<!how )\b(?:do|am|did|have|should) i\b|\bi am\b")
 
 
 def match_fact(text: str) -> tuple[str, str] | None:
-    """('add', the fact), ('list', '') or ('clear', '') for what the owner tells Ahmad about themselves."""
+    """('add', fact), ('list', ''), ('clear', '') or ('task', '') for what the owner says about themselves."""
     n = _plain(text)
     if n in _LIST_FACTS:
         return "list", ""
@@ -239,7 +245,8 @@ def match_fact(text: str) -> tuple[str, str] | None:
         return "clear", ""
     said = text.strip()
     if not said.endswith("?") and (m := _FACT.fullmatch(said)):
-        return "add", m["fact"].rstrip(" .!")
+        fact = m["fact"].rstrip(" .!")
+        return ("task", "") if _TASK.search(fact) else ("add", fact)
     return None
 
 
