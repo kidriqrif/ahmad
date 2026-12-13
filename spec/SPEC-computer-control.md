@@ -228,5 +228,5 @@ Code: `ahmad/texting.py`, started by `ahmad/server.py` whenever the bot token an
 
 ## Out of scope for this draft
 - The wake word, and a speaker check strong enough for spoken turns to count as verified away from the keyboard
-  (the one in `voiceprint.py` only drops other voices from the follow-up window).
+  (the one in `voiceprint.py` only drops other voices).
 - Running on a second machine.

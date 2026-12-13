@@ -13,9 +13,11 @@ action passes one policy gate and lands in an append-only audit log. See
 - **Talk:** press <kbd>Win</kbd>+<kbd>Alt</kbd>+<kbd>A</kbd>, wait for the two-note chime, and speak. Ahmad
   answers, then listens for 8 more seconds for a follow-up. Press the hotkey while he's talking to cut him off.
 - **Only your voice:** Ahmad learns it from your first six hotkey requests (say a full sentence; nothing to set
-  up, and no audio is kept). From then on the 8-second follow-up answers only you, so short replies like "yes"
-  need the hotkey. The hotkey itself works for whoever presses it, and "stop" works for anyone. To learn afresh,
-  delete `%LOCALAPPDATA%\Ahmad\voice\owner.npy`. It is a filter, not a lock: a recording of you passes.
+  up, and no audio is kept). From then on he answers only you: anyone else who presses the hotkey is told
+  "Sorry, I only answer my owner.", and "stop" still works for anyone. In the 8-second follow-up, very short
+  replies like "yes" need the hotkey. If he stops recognising you (a cold, a new microphone), type in the chat
+  window, or delete `%LOCALAPPDATA%\Ahmad\voice\owner.npy` to have him learn again. It is a filter, not a
+  lock: a recording of you passes, and if the check itself breaks, the hotkey answers whoever presses it.
 - **Stop:** say "stop everything". He only hears you during a turn, so if he isn't listening, press the hotkey
   first (that also cuts him off mid-sentence). He stays stopped, even across restarts, until you press the hotkey
   and say "carry on".
