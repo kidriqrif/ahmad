@@ -148,3 +148,18 @@ Before the move to Windows, against the deployed core:
   starts, so it stays at 0.8 s until the owner has tried it with a real voice. To try a shorter one, set
   `AHMAD_END_SILENCE=0.6` in `%LOCALAPPDATA%\Ahmad\voice.env` and run
   `powershell -NoProfile -ExecutionPolicy RemoteSigned -File ops\install-voice.ps1 -Start`.
+
+## Does a request need the laptop? (2026-12-13)
+
+One yes/no question per request, on this laptop's CPU, models warm. 40 made-up sentences, 20 for the laptop and 20
+not. The examples in the prompt were chosen while looking at the misses, so this is not a blind test.
+
+| Asked how | llama3.2:3b | llama3.1:8b |
+|---|---|---|
+| Chat model told to answer with a marker (20 sentences) | 13/20; claimed it had done some | not tried |
+| The marker, with examples as earlier turns (32 sentences, two runs) | 31/32, 30/32; then repeated an example as something the owner had said, so rejected | not tried |
+| Yes/no question with examples | 24/40 | 35/40 |
+| The same, plus examples of how-to and advice questions | not tried | 37/40, median 1.0 s |
+
+The privacy label, the same 8B model, still answered in 1.0 s median when asked right after it.
+

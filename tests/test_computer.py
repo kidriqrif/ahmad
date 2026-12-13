@@ -103,6 +103,67 @@ async def test_an_account_number_in_a_title_is_not_said(settings, conn, brains, 
     assert (await say(a, "which account is open on my laptop"))[-1] == "Account a number is open."
 
 
+async def test_a_request_needs_no_special_wording(settings, conn, brains, laptop):
+    brains["judge"] = FakeBrain("yes")
+    brains["claude"] = Script('{"say": "Your charts are up."}')
+    assert await say(assistant(settings, conn, brains), "let me see my charts") == [
+        ON_IT,
+        "Your charts are up.",
+    ]
+    assert brains["judge"].seen[0][-1] == {"role": "user", "content": "let me see my charts"}
+    assert brains["nim"].calls == 0
+
+
+@pytest.mark.parametrize("judge", [FakeBrain("no"), FakeBrain(fail=True)], ids=["talk", "no answer"])
+async def test_a_request_not_for_the_laptop_is_talked_about(settings, conn, brains, laptop, judge):
+    d, _ = laptop
+    brains["judge"], brains["nim"] = judge, Script("Sure, Tokyo.")
+    assert await say(assistant(settings, conn, brains), "what is the capital of japan") == ["Sure, Tokyo."]
+    assert brains["claude"].calls == 0 and d.log == []
+
+
+async def test_who_may_not_use_the_laptop_is_only_talked_to(settings, conn, brains, laptop):
+    brains["judge"], brains["nim"] = FakeBrain("yes"), Script("Sure.", "Sure.")
+    a = assistant(settings, conn, brains)
+    for kw in ({"verified": False}, {"verified": False, "texted": True}):
+        assert await say(a, "let me see my charts", **kw) == ["Sure."]
+    assert brains["judge"].calls == 0 and brains["claude"].calls == 0
+
+
+@pytest.mark.parametrize("answer", ["no", "yes"])
+async def test_start_fresh_beats_a_turn_waiting_on_the_judge(settings, conn, brains, laptop, answer):
+    class Slow:
+        def __init__(self):
+            self.go = asyncio.Event()
+
+        async def ask(self, system, messages):
+            await self.go.wait()
+            return answer
+
+    brains["judge"] = Slow()
+    a = assistant(settings, conn, brains)
+    slow = asyncio.create_task(say(a, "let me see my charts"))
+    await asyncio.sleep(0.01)
+    await say(a, "start fresh")
+    brains["judge"].go.set()
+    await slow
+    assert not a.history  # the old turn didn't write into the fresh conversation
+
+
+async def test_a_judge_that_stalls_is_not_asked_again_at_once(settings, conn, brains, laptop):
+    brains["judge"], brains["label"] = FakeBrain(fail=True), FakeBrain("No")
+    a = assistant(settings, conn, brains)
+    for _ in range(2):
+        await say(a, "let me see my charts")
+    await a.loading
+    assert brains["judge"].calls == 1 and brains["label"].loads == 1
+    assert brains["label"].calls == 2  # the privacy check is not paused with it
+
+
+def test_the_real_assistant_has_the_judge(settings, conn):
+    assert "judge" in Assistant(settings, conn).brains
+
+
 async def test_something_hands_cannot_find_goes_to_the_planner(settings, conn, brains, laptop):
     brains["claude"] = Script('{"say": "I could not find that."}')
     a = assistant(settings, conn, brains)
