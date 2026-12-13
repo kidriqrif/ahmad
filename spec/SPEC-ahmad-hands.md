@@ -289,7 +289,7 @@ The first version is a strict subset of the design above. Each limit below only 
   may ask. No answer in time means no, and it is not asked again for a minute. The model misjudges some: a how-to
   question can start a task, where the planner may answer or may act, under the gate's usual rules, and a real task
   can get only talk. A misheard or overheard sentence can start a task too.
-- **Short requests need no model:** "open <name, address or path>" and "what's open" go straight to hands.
+- **Short requests need no model:** "open <name, address or path>" and "what's open" (also "... on my laptop" or "what do I have open") go straight to hands. If the fast free planner answers before it has looked at anything, it is shown the open windows first.
 - **Long numbers are not said.** In a laptop reply, five or more digits in a row, or grouped digits such as a card
   number, are replaced by "a number": a window title can hold an account number. This changes the reply only, not
   what the planner reads.

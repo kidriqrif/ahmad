@@ -78,7 +78,11 @@ _LEAD = re.compile(
 )
 _TAIL = re.compile(r"(?:\s+please)?[\s.!?]*$", re.I)
 _OPEN = re.compile(r"open (?:up )?(.+)", re.I)
-_WHATS_OPEN = re.compile(r"(?:what(?:'s|s| is)|what windows are) open", re.I)
+_WHATS_OPEN = re.compile(
+    r"what(?:(?:'s|s| is| (?:windows|apps) are) open|(?: (?:windows|apps))? do i have open)"
+    r"(?: on (?:my |the )?(?:laptop|computer|screen))?(?: (?:right )?now)?",
+    re.I,
+)
 _SECRET_FILE = re.compile(r"\.(env|pem|key|pfx|p12|kdbx)\b|id_rsa|id_ed25519|[\\/]\.ssh\b", re.I)
 _REF = re.compile(r"^e\d+ \w+ ")
 # Keys and tokens are not "private words", and a screen or a terminal is where they show up. The label is
@@ -309,6 +313,10 @@ class Computer:
                         chain = TAKEOVER
                         if used == "nim":
                             continue  # the same turn again: Claude must not read NIM's reply as its own
+                    if step == 1 and used == "nim" and command and "say" in command:
+                        # it answered before looking at anything, as seen in use: show it the windows first
+                        command = {"do": "see.windows", "args": {}}
+                        answer = json.dumps(command)
                     if command is None:
                         if retried:
                             return Result(MUDDLED, False, private)
