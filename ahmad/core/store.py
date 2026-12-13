@@ -61,7 +61,7 @@ MIGRATIONS = [
     """,
 ]
 VERSION = len(MIGRATIONS)
-ACTORS = {"owner", "core", "claude", "nim", "local", "ahmadctl"}
+ACTORS = {"owner", "core", "claude", "nim", "haiku", "ahmadctl"}
 
 
 def now(after: timedelta = timedelta(0)) -> str:

@@ -285,9 +285,9 @@ The first version is a strict subset of the design above. Each limit below only 
   on two-step verification first). A texted task answers with one fixed line (done, or not done); what it read
   is not sent to Telegram.
 - **No special wording.** A request that starts with a laptop word ("open", "click", "type") or names the screen goes
-  to the laptop as it is. Any other request that is not a command, a reminder or a note is put to NIM
-  as one yes/no question: does it need the laptop? Yes sends it to the planner, under the same checks on who
-  may ask. No answer in time means no, and it is not asked again for a minute. After Ahmad's last line asked a
+  to the laptop as it is. Any other request that is not a command, a reminder or a note is put to NIM, or
+  to Claude's Haiku model while NIM is down (owner, 2026-12-14), as one yes/no question: does it need the laptop? Yes sends it to the planner, under the same checks on who
+  may ask. If neither answers in time it means no; a NIM that failed is not asked again for a minute. After Ahmad's last line asked a
   question, it is first asked whether the reply is an answer or a request: an answer is only talked about,
   and is kept off the phone if the question came from a private turn. The model misjudges some: a how-to
   question can start a task, where the planner may answer or may act, under the gate's usual rules, and a real task

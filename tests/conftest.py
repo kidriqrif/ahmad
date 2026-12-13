@@ -59,4 +59,5 @@ def brains():
     return {
         "claude": FakeBrain("from claude"),
         "nim": FakeBrain("from nim"),
+        "haiku": FakeBrain("from haiku"),
     }

@@ -66,6 +66,7 @@ def brains():
     return {
         "claude": Script(),
         "nim": Script(),
+        "haiku": FakeBrain("no"),
         "nim_planner": FakeBrain(fail=True),  # so Claude takes over, unless a test gives NIM a plan
     }
 
@@ -203,12 +204,18 @@ async def test_start_fresh_beats_a_turn_waiting_on_the_judge(settings, conn, bra
     assert not a.history  # the old turn didn't write into the fresh conversation
 
 
+async def test_haiku_judges_while_nim_is_down(settings, conn, brains, laptop):
+    brains["judge"], brains["haiku"] = FakeBrain(fail=True), FakeBrain("yes")
+    brains["nim_planner"] = FakeBrain('{"say": "Done."}')
+    assert await say(assistant(settings, conn, brains), "let me see my charts") == ["Done."]
+
+
 async def test_a_judge_that_fails_is_not_asked_again_at_once(settings, conn, brains, laptop):
     brains["judge"] = FakeBrain(fail=True)
     a = assistant(settings, conn, brains)
     for _ in range(2):
         await say(a, "let me see my charts")
-    assert brains["judge"].calls == 1 and brains["nim"].calls == 2
+    assert brains["judge"].calls == 1 and brains["haiku"].calls == 2 and brains["nim"].calls == 2
 
 
 async def test_a_simple_task_is_planned_by_the_fast_free_model(settings, conn, brains, laptop):

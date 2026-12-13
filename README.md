@@ -38,8 +38,9 @@ action passes one policy gate and lands in an append-only audit log. See
   2026-12-14 at the owner's word, to free memory and disk), so what you ask goes to NVIDIA or Claude, including what
   sounds private (passwords, bank, medical). "Do it locally" is refused and nothing is sent. Anything shaped like an
   API key or a private key is never sent: a request holding one is refused, and one Ahmad reads on screen or in a file
-  is hidden first. A key of a shape he does not know goes through. A question that counts as simple is answered by NIM
-  only, so if NIM is down he says he can't answer (decided 2026-12-07: simple questions never go to Claude).
+  is hidden first. A key of a shape he does not know goes through. A question that counts as simple goes to NIM, and to
+  Claude's small Haiku model while NIM is down (decided 2026-12-14). Haiku also stands in for the "does this need the
+  laptop?" check. It is slower, by several seconds, and counts against your Claude plan.
 
 - **Work the laptop:** by voice (with the hotkey, so Ahmad is sure it is you) or in the chat window, say "open
   notepad", "open my downloads", "what's open", "what's on my screen" or "make a file on my desktop called test that
@@ -112,7 +113,7 @@ powershell -NoProfile -ExecutionPolicy RemoteSigned -File ops\ahmad-setup.ps1 de
 refused). Then run the `import-env` step the same way. It merges them into `ahmad`'s own `ahmad.env` and deletes the
 staging file. A line it can't parse stops the import, and both files stay as they were. Core reads the keys when it
 starts, so if it is already running, run `svc restart` from the elevated copy.
-`NVIDIA_API_KEY` (free) is needed: simple questions are answered by NIM only.
+`NVIDIA_API_KEY` (free) keeps simple questions off your Claude plan: without it, Claude's Haiku answers them.
 
 **Phone alerts (free).** An approval marked urgent alerts your phone, and one that can wait stays on the laptop
 until you ask "what's waiting". Alerts come from a Telegram bot of your own:

@@ -19,6 +19,7 @@ from ahmad.brains import (
     CHAINS,
     BrainError,
     Claude,
+    Haiku,
     Nim,
     NimJudge,
     NimPlanner,
@@ -156,6 +157,7 @@ class Assistant:
             "nim": nim,
             "nim_planner": NimPlanner(s, nim.bucket),  # NVIDIA's limit is per key, not per object
             "judge": NimJudge(s, nim.bucket),
+            "haiku": Haiku(s),
         }
         self.judge_paused_until = 0.0
         self.gate = Gate(conn, s.ahmad_home / "autonomy.yaml")
@@ -319,25 +321,34 @@ class Assistant:
             trace["done"] = result.done
         yield without_long_numbers(result.say)  # what the laptop shows is not all for saying aloud
 
+    async def _judge(self, prompt: str, messages: list[dict]) -> tuple[str, str] | None:
+        """One word from NIM, or from Haiku while NIM is down, and who said it. None: neither answered."""
+        for name, brain in (("nim", "judge"), ("haiku", "haiku")):
+            if name == "nim" and time.monotonic() < self.judge_paused_until:
+                continue
+            try:
+                return await self.brains[brain].ask(prompt, messages), name
+            except BrainError:
+                if name == "nim":  # one wait a minute, not one a turn
+                    self.judge_paused_until = time.monotonic() + JUDGE_PAUSE
+                audit(self.conn, name, "brain.laptop", "failed")
+        return None
+
     async def _needs_laptop(self, text: str, replying: bool) -> bool:
         """Ask the judge. No answer means no, and the request is only talked about."""
-        judge = self.brains.get("judge")
-        if judge is None or time.monotonic() < self.judge_paused_until:
+        if self.brains.get("judge") is None:
             return False
-        try:
-            said = {"role": "user", "content": text}
-            if replying:
-                kind = await judge.ask(REPLY_PROMPT, [*REPLY_EXAMPLES, said])
-                if kind.strip().lower().startswith("answer"):
-                    audit(self.conn, "nim", "brain.laptop", "answer")
-                    return False
-            answer = await judge.ask(LAPTOP_PROMPT, [*LAPTOP_EXAMPLES, said])
-        except BrainError:
-            self.judge_paused_until = time.monotonic() + JUDGE_PAUSE  # one wait a minute, not one a turn
-            audit(self.conn, "nim", "brain.laptop", "failed")
+        said = {"role": "user", "content": text}
+        if replying:
+            if (got := await self._judge(REPLY_PROMPT, [*REPLY_EXAMPLES, said])) is None:
+                return False
+            if got[0].strip().lower().startswith("answer"):
+                audit(self.conn, got[1], "brain.laptop", "answer")
+                return False
+        if (got := await self._judge(LAPTOP_PROMPT, [*LAPTOP_EXAMPLES, said])) is None:
             return False
-        needed = answer.strip().lower().startswith("yes")
-        audit(self.conn, "nim", "brain.laptop", "laptop" if needed else "talk")
+        needed = got[0].strip().lower().startswith("yes")
+        audit(self.conn, got[1], "brain.laptop", "laptop" if needed else "talk")
         return needed
 
     async def think(

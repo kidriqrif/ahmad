@@ -25,7 +25,7 @@ from ahmad.assistant import (
     ON_IT,
     Assistant,
 )
-from ahmad.brains import Claude, NimJudge, NimPlanner, footer, hide_keys, is_private, route
+from ahmad.brains import Claude, Haiku, NimJudge, NimPlanner, footer, hide_keys, is_private, route
 from ahmad.core.store import is_halted, is_paused, set_state
 from ahmad.intents import is_about_me, match_fact, match_name, normalise
 
@@ -78,10 +78,11 @@ async def test_fallback_footer_and_history(settings, conn, brains):
     assert not a.history
 
 
-async def test_a_simple_question_never_falls_back_to_claude(settings, conn, brains):
-    brains["nim"].fail = True
+async def test_haiku_answers_a_simple_question_only_while_nim_is_down(settings, conn, brains):
     a = Assistant(settings, conn, brains)
-    assert (await say(a, "how are you"))[0].startswith("Sorry, none of my brains")
+    assert await say(a, "how are you") == ["from nim"] and brains["haiku"].calls == 0
+    brains["nim"].fail = True
+    assert await say(a, "how are you") == ["from haiku NIM didn't answer, so Haiku did."]
     assert brains["claude"].calls == 0
 
 
@@ -170,12 +171,19 @@ async def test_the_planner_asks_nim_for_a_long_exact_reply(settings, monkeypatch
     assert seen[0]["max_tokens"] == 2000 and seen[0]["temperature"] == 0
 
 
-def test_the_real_assistant_has_only_online_brains_and_a_short_exact_judge(settings, conn):
+def test_the_real_assistant_has_only_online_brains_and_a_short_exact_judge(settings, conn, monkeypatch):
     real = Assistant(settings, conn).brains
     judge = real["judge"]
-    assert set(real) == {"claude", "nim", "nim_planner", "judge"}
+    assert set(real) == {"claude", "nim", "nim_planner", "judge", "haiku"}
     assert isinstance(judge, NimJudge) and judge.max_tokens < 10 and judge.temperature == 0
     assert judge.bucket is real["nim"].bucket
+    monkeypatch.setattr("ahmad.brains.find_claude", lambda: "claude.exe")
+    models = {name: real[name].command("x") for name in ("claude", "haiku")}
+    models = {name: cmd[cmd.index("--model") + 1] for name, cmd in models.items()}
+    assert isinstance(real["haiku"], Haiku) and models == {
+        "claude": settings.ahmad_claude_model,
+        "haiku": "haiku",
+    }
 
 
 def test_a_private_search_is_searched_like_any_other():
@@ -235,12 +243,13 @@ async def test_start_fresh_while_on_it_is_still_being_sent(settings, conn, brain
 
 
 def test_router():
-    assert route("tell me a joke") == (["nim"], "simple")  # a simple request never reaches Claude
+    assert route("tell me a joke") == (["nim", "haiku"], "simple")  # never the big Claude model
     assert route("help me plan my week")[0] == ["claude", "nim"]
     assert route("how are you", "claude")[0] == ["claude", "nim"]
-    assert route("what is my bank pin")[0] == ["nim"]  # private or not, the brains are online
-    assert route("anything", "nim")[0] == ["nim"]
+    assert route("what is my bank pin")[0] == ["nim", "haiku"]  # private or not, the brains are online
+    assert route("anything", "nim")[0] == ["nim", "haiku"]
     assert footer(["claude", "nim"], "claude") == ""
+    assert footer(["nim", "haiku"], "haiku") == "NIM didn't answer, so Haiku did."
 
 
 def stand_in(monkeypatch, tmp_path, code: str) -> None:

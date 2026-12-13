@@ -1,4 +1,4 @@
-"""The two brains (Claude CLI and NVIDIA NIM), both online, and the router that picks between them."""
+"""The brains (Claude CLI and NVIDIA NIM), all online, and the router that picks between them."""
 
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ import httpx
 from ahmad.core.config import Settings
 
 Messages = list[dict[str, str]]
-NAMES = {"claude": "Claude", "nim": "NIM"}
+NAMES = {"claude": "Claude", "nim": "NIM", "haiku": "Haiku"}
 
 
 class BrainError(Exception):
@@ -135,6 +135,7 @@ def find_claude() -> str | None:
 class Claude:
     name = "claude"
     timeout = 120.0
+    model: str | None = None  # None: ahmad_claude_model
 
     def __init__(self, s: Settings):
         self.s = s
@@ -156,7 +157,7 @@ class Claude:
             "--strict-mcp-config",
             "--no-session-persistence",
             "--model",
-            self.s.ahmad_claude_model,
+            self.model or self.s.ahmad_claude_model,
             "--system-prompt",
             system,
         ]
@@ -196,6 +197,14 @@ class Claude:
         return res["result"]
 
 
+class Haiku(Claude):
+    """Stands in for NIM while NVIDIA is down."""
+
+    name = "haiku"
+    timeout = 30.0
+    model = "haiku"
+
+
 _COMPLEX = re.compile(
     r"\b(plan|write|draft|explain|compare|analy[sz]e|summari[sz]e|help me|how do i|how should|code|debug|"
     r"email|essay|step by step|decide|should i|research|pros and cons)\b"
@@ -204,8 +213,9 @@ _PRIVATE = re.compile(  # the s also catches "bank's", which normalising turns i
     r"\b(password|pin|bank|medical|health|diary|private|secret|salary|nric|passport)s?\b"
 )
 
-# Owner decision, 2026-12-07: simple requests never fall back to Claude, which is kept for the heavy jobs.
-CHAINS = {"claude": ["claude", "nim"], "nim": ["nim"]}
+# Simple requests stay off Claude, which is kept for the heavy jobs (owner, 2026-12-07), except that Haiku
+# answers them while NIM is down (owner, 2026-12-14).
+CHAINS = {"claude": ["claude", "nim"], "nim": ["nim", "haiku"]}
 # Owner decision, 2026-12-13: a simple laptop task goes to the fast free model first. Unlike a chat reply,
 # Claude does take over if it fails.
 SIMPLE_TASK = ["nim", "claude"]
