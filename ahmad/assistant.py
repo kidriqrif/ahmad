@@ -25,6 +25,7 @@ from ahmad.brains import (
     NimPlanner,
     Planner,
     ScreenLabel,
+    TaskLabel,
     footer,
     is_private,
     route,
@@ -172,6 +173,7 @@ class Assistant:
             "local": Local(s),
             "label": Labeller(s),
             "screen": ScreenLabel(s),
+            "task": TaskLabel(s),
             "judge": Labeller(s),
             "planner": Planner(s),
         }
@@ -388,7 +390,8 @@ class Assistant:
             # answered in time, and an unanswered request goes out. Keep it on the laptop instead.
             return True
         label = self.brains.get(brain)
-        if label is None or time.monotonic() < self.label_paused_until:
+        # the pause spares chat turns a wait each; a laptop task is better off waiting than planned here
+        if label is None or (brain != "task" and time.monotonic() < self.label_paused_until):
             return unsure
         try:
             async with asyncio.timeout(getattr(label, "timeout", Labeller.timeout)):
@@ -399,6 +402,7 @@ class Assistant:
             audit(self.conn, "local", "brain.label", "failed")
             self.load_label()
             return unsure
+        self.label_paused_until = 0.0  # it answers, so the screen check in the same task may ask it too
         said = answer.strip().lower()
         yes = said.startswith("yes") or (unsure and not re.match(r"no\b", said))  # "not sure" is no "no"
         audit(self.conn, "local", "brain.label", "private" if yes else "clear")

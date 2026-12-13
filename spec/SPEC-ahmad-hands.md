@@ -307,7 +307,9 @@ The first version is a strict subset of the design above. Each limit below only 
   input or a refusal ends it.
 - **Privacy:** the owner's request and everything hands reads are checked before a remote model sees them:
   the word list first, then the on-laptop label. If either says private, or the label cannot answer or does not
-  plainly say no, the laptop's 8B model (the label's) does the rest of the task. A request holding something
+  plainly say no, the laptop's 8B model (the label's) does the rest of the task. For the owner's request the label is
+  given 30 seconds, and is asked even while chat labelling is paused after a failure: 4 seconds is not enough for a
+  model Windows has paged out, and the 8B then planned a task it got wrong. A request holding something
   shaped like a key counts as private, and the result of every step is checked, an action's answer included. The 3B chat
   model is not used for this: in a live run it closed a window, moved on to others and wrote a file nobody asked
   for. Screen text gets its own privacy question: asked the one written for requests, the label called a plain

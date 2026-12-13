@@ -3,6 +3,7 @@ over a test pipe, on a fake desktop."""
 
 import asyncio
 import json
+import time
 
 import pytest
 from conftest import FakeBrain
@@ -20,6 +21,7 @@ from ahmad.assistant import (
     SCREEN_PROMPT,
     Assistant,
 )
+from ahmad.brains import TaskLabel
 from ahmad.computer import ASK_FIRST, BUSY, HALTED, MUDDLED, NO_HANDS, YOURS, parse
 from ahmad.core import pipes, win32
 from ahmad.core.store import set_state
@@ -71,6 +73,7 @@ def brains():
         "nim_planner": FakeBrain(fail=True),  # so Claude takes over, unless a test gives NIM a plan
         "label": FakeBrain("no"),
         "screen": FakeBrain("no"),
+        "task": FakeBrain("no"),
     }
 
 
@@ -474,11 +477,26 @@ async def test_a_laptop_request_the_label_cannot_clear_is_planned_on_the_laptop(
 ):
     brains["planner"] = Script('{"say": "kept home"}')
     if label:
-        brains["label"] = FakeBrain(label)
+        brains["task"] = FakeBrain(label)
     else:
-        del brains["label"]
+        del brains["task"]
     out = await say(assistant(settings, conn, brains), "click save on my screen")
     assert out == ["kept home"] and brains["claude"].calls == 0 and brains["nim"].calls == 0
+
+
+async def test_a_laptop_task_asks_even_while_the_label_is_paused(settings, conn, brains, laptop):
+    brains["claude"] = Script('{"say": "planned outside"}')
+    a = assistant(settings, conn, brains)
+    a.label_paused_until = time.monotonic() + 60  # a chat label just failed
+    assert await say(a, "click save on my screen") == ["planned outside"]
+    assert brains["task"].calls == 1 and not brains["planner"].seen
+    assert a.label_paused_until == 0  # it answered, so the screen check asks it too
+
+
+def test_the_real_task_label_outwaits_a_paged_out_model(settings, conn):
+    task = Assistant(settings, conn).brains["task"]
+    assert isinstance(task, TaskLabel) and task.timeout >= 30  # one number for both the wait and httpx
+    assert task.options == {"temperature": 0} and task.model == settings.ahmad_label_model
 
 
 async def test_a_key_in_the_request_never_reaches_a_remote_brain(settings, conn, brains, laptop):
@@ -598,7 +616,7 @@ async def test_screen_text_and_requests_get_their_own_privacy_question(settings,
             asked.append(system)
             return "no"
 
-    brains["label"], brains["screen"] = Asked(), Asked()
+    brains["task"], brains["screen"] = Asked(), Asked()
     brains["claude"] = Script(act("see.windows"), '{"say": "Two windows."}')
     await say(assistant(settings, conn, brains), "which window is newest on my laptop")
     assert asked[0] == LABEL_PROMPT and asked[-1] == SCREEN_PROMPT
