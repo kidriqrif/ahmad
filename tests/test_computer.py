@@ -67,6 +67,7 @@ def brains():
         "nim": Script(),
         "local": Script(),
         "planner": Script(),
+        "nim_planner": FakeBrain(fail=True),  # so Claude takes over, unless a test gives NIM a plan
         "label": FakeBrain("no"),
         "screen": FakeBrain("no"),
     }
@@ -158,6 +159,45 @@ async def test_a_judge_that_stalls_is_not_asked_again_at_once(settings, conn, br
     await a.loading
     assert brains["judge"].calls == 1 and brains["label"].loads == 1
     assert brains["label"].calls == 2  # the privacy check is not paused with it
+
+
+async def test_a_simple_task_is_planned_by_the_fast_free_model(settings, conn, brains, laptop):
+    brains["nim_planner"] = Script('{"say": "Done."}')
+    a = assistant(settings, conn, brains)
+    assert await say(a, "click the save button") == [ON_IT, "Done."]
+    assert brains["nim_planner"].calls == 1 and brains["claude"].calls == 0 and brains["nim"].calls == 0
+
+
+async def test_a_complex_task_is_planned_by_claude(settings, conn, brains, laptop):
+    brains["nim_planner"], brains["claude"] = Script(), Script('{"say": "Written."}')
+    a = assistant(settings, conn, brains)
+    assert await say(a, "open notepad and write a plan for my week") == [ON_IT, "Written."]
+    assert brains["claude"].calls == 1 and brains["nim_planner"].calls == 0
+
+
+@pytest.mark.parametrize(
+    "bad", [FakeBrain(fail=True), Script("Sure, I clicked it!")], ids=["down", "muddled"]
+)
+async def test_claude_takes_over_from_nim_for_the_rest_of_a_task(settings, conn, brains, laptop, bad):
+    brains["nim_planner"] = bad
+    brains["claude"] = Script(act("see.windows"), '{"say": "Two windows."}')
+    a = assistant(settings, conn, brains)
+    assert await say(a, "click the save button") == [ON_IT, "Two windows."]
+    assert bad.calls == 1 and brains["claude"].calls == 2  # NIM is not waited on again
+
+
+async def test_a_private_task_never_reaches_nim(settings, conn, brains, laptop):
+    brains["nim_planner"], brains["planner"] = Script(), Script('{"say": "kept home"}')
+    a = assistant(settings, conn, brains)
+    assert await say(a, "click my bank statement") == [ON_IT, "kept home"]
+    assert brains["nim_planner"].calls == 0 and brains["claude"].calls == 0
+
+
+def test_the_planner_gets_room_on_the_same_nim_limit(settings, conn):
+    a = Assistant(settings, conn)
+    chat, plan = a.brains["nim"], a.brains["nim_planner"]
+    assert plan.bucket is chat.bucket
+    assert plan.max_tokens >= 2000 > chat.max_tokens and plan.temperature == 0
 
 
 def test_the_real_assistant_has_the_judge(settings, conn):
