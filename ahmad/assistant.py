@@ -6,6 +6,7 @@ Used by `ahmad run` (over the pipe) and by the `ahmad hear` test harness.
 from __future__ import annotations
 
 import asyncio
+import json
 import re
 import sqlite3
 import time
@@ -41,7 +42,8 @@ Everything you say is read aloud. Answer first, in one to three short sentences.
 or links. Say numbers the way a person would.
 Never guess a fact about your owner, such as their name: if you haven't been told it, say you don't know. \
 You keep their name for next time only when they press the key and say "my name is" and then the name, so \
-if they want it remembered, tell them to say that.
+if they want it remembered, tell them to say that. Other things \
+about themselves that they want kept, they say as "remember that I" and the rest.
 You can't send messages or pay for anything. Work on the owner's laptop is done apart from this chat, so \
 never say here that you opened, found or changed anything on it. Reminders, notes and to-dos work only when \
 asked the usual way, such as "remind me in ten minutes to stretch", "note that..." or "add milk to my to-do \
@@ -137,6 +139,21 @@ NOT_VERIFIED = "I can only do that when I'm sure it's you, so I've left things a
 YES_UNVERIFIED = "I can only take a yes when I'm sure it's you. Press the key and say yes."
 NAME_UNVERIFIED = "I can only keep your name when I'm sure it's you. Press the key and say it again."
 NAME_FORGOTTEN = "Okay, I've forgotten your name."
+FACT_UNVERIFIED = "I only go into things about you when I'm sure it's you. Press the key and say it again."
+FACT_SAVED = "Okay, I'll remember that. It stays on this laptop."
+FACT_SECRET = "I don't keep passwords, PINs or long numbers."  # noqa: S105  (what he says, not one)
+FACT_TOO_LONG = "That's a bit long to keep. Say it in one short sentence."
+FACT_FULL = "I'm keeping all I can. Say forget everything about me to start again."
+FACTS_FORGOTTEN = "Okay, I've forgotten what you told me about yourself."
+NO_FACTS = "Nothing yet. Say remember that, and then something about you."
+# they all go into the local model's prompt, which has room for about 4000 tokens
+MAX_FACTS, MAX_FACT = 30, 160
+_SECRET_FACT = re.compile(
+    r"\b(?:passwords?|passcode|passphrase|pin|otp|cvv|card number|api key|secret key)\b|\d(?:[ -]?\d){6,}",
+    re.I,
+)
+_ASKING = ("what ", "whats ", "who ", "whos ", "when ", "where ", "which ", "how old ")
+_SMALL_WORDS = {"what", "whats", "when", "where", "which", "have", "with", "that", "this", "does", "mine"}
 LAPTOP_UNVERIFIED = "I only work the laptop when I'm sure it's you. Press the key and ask again."
 LAPTOP_NOT_BY_TEXT = (
     "I don't work the laptop from texts yet. At the laptop, say: let me control the laptop by text."
@@ -227,6 +244,9 @@ class Assistant:
         if (name := intents.match_name(text)) is not None:
             yield self._name(name, verified)
             return
+        if fact := intents.match_fact(text):
+            yield self._fact(*fact, verified)
+            return
         if (rule := intents.match_rule(text)) and (reply := self._rule(*rule, n, verified)):
             yield reply
             return
@@ -254,7 +274,9 @@ class Assistant:
         asked = self.history[-1] if self.history and "?" in self.history[-1]["content"] else None
         # asked only of someone who may use the laptop: anyone else is answered, not refused over a guess
         if intents.is_computer(rest) or (
-            self._may_laptop(verified, texted) and await self._needs_laptop(rest, bool(asked))
+            self._may_laptop(verified, texted)
+            and not self._was_told(rest)
+            and await self._needs_laptop(rest, bool(asked))
         ):
             async for line in self._laptop(rest, override, verified, texted, trace, epoch):
                 yield line
@@ -263,6 +285,9 @@ class Assistant:
         if chain != CHAINS["local"] and asked and asked["local"]:
             # a remote brain is not shown the private question, so it could not follow the answer
             chain, reason = CHAINS["local"], "private (answers a private question)"
+        elif chain != CHAINS["local"] and not override and self.told() and intents.is_about_me(rest):
+            # only the local model is told about the owner, so anyone else would not know the answer
+            chain, reason = CHAINS["local"], "private (about the owner)"
         elif chain != CHAINS["local"] and await self._looks_private(rest):
             chain, reason = CHAINS["local"], "private (local model)"
         # the owner named a remote brain and did not get it
@@ -277,8 +302,8 @@ class Assistant:
             reply = f"{reply} {footer(chain, used)}".strip()
         if refused:
             reply = f"{reply} {KEPT_HOME}"
-        # a reply the local model built from private turns is private too
-        saw_private = used == "local" and any(m.get("local") for m in msgs)
+        # a reply the local model built from private turns, or from what it was told, is private too
+        saw_private = used == "local" and (bool(self.told()) or any(m.get("local") for m in msgs))
         private = chain == CHAINS["local"] or is_private(rest) or saw_private
         self._remember(epoch, rest, reply, private)
         if trace is not None:
@@ -381,6 +406,11 @@ class Assistant:
     async def think(
         self, chain: list[str], messages: list[dict], system: str | None = None, planning: bool = False
     ) -> tuple[str, str | None]:
+        # what the owner told him about themselves: only for chat, and only for the laptop's own model
+        told = self.told() if system is None else []
+        mine = "".join(f"\n- {fact}" for fact in told)
+        if mine:
+            mine = f'\nWhat your owner told you, in their words ("I" is the owner):{mine}'
         system = system or self.system_prompt()
         stand_ins = {"local": "planner", "nim": "nim_planner"} if planning else {}
         for name in chain:
@@ -390,7 +420,8 @@ class Assistant:
                 if name == "local" or not m.get("local")
             ]
             try:
-                answer = await self.brains[stand_ins.get(name, name)].ask(system, msgs)
+                brain = self.brains[stand_ins.get(name, name)]
+                answer = await brain.ask(system + mine if name == "local" else system, msgs)
                 audit(self.conn, name, "brain.answer", "answered")
                 return answer, name
             except BrainError as e:
@@ -547,6 +578,45 @@ class Assistant:
         self.history.clear()  # or an earlier reply still carries it
         self.epoch += 1
         return NAME_FORGOTTEN
+
+    def told(self) -> list[str]:
+        """What the owner has asked Ahmad to remember about themselves."""
+        return json.loads(get_state(self.conn, "owner.facts") or "[]")
+
+    def _was_told(self, text: str) -> bool:
+        """A question the owner's own facts speak to ("where do I work"), so no job for the laptop."""
+        n = intents.normalise(text)
+        if not (n.startswith(_ASKING) and intents.is_about_me(n)):
+            return False
+        words = {w for w in n.split() if len(w) > 3} - _SMALL_WORDS
+        return any(words & set(intents.normalise(fact).split()) for fact in self.told())
+
+    def _fact(self, what: str, fact: str, verified: bool) -> str:
+        """Keep, read back or forget those facts. They never go into the audit log."""
+        if what != "clear" and not verified:  # reading them back is private too
+            audit(self.conn, "owner", "owner.facts", "refused_unverified")
+            return FACT_UNVERIFIED
+        kept = self.told()
+        if what == "list":
+            said = " ".join(f"{f}." for f in kept)
+            return f"Here's what you told me. {said}" if kept else NO_FACTS
+        if what == "clear":
+            set_state(self.conn, "owner.facts", "[]")
+            audit(self.conn, "owner", "owner.facts", "cleared")
+            self.history.clear()  # or an earlier reply still carries them
+            self.epoch += 1
+            return FACTS_FORGOTTEN
+        if _SECRET_FACT.search(fact):
+            audit(self.conn, "owner", "owner.facts", "refused_secret")
+            return FACT_SECRET
+        if len(fact) > MAX_FACT:
+            return FACT_TOO_LONG
+        if fact.casefold() not in (f.casefold() for f in kept):
+            if len(kept) >= MAX_FACTS:
+                return FACT_FULL
+            set_state(self.conn, "owner.facts", json.dumps([*kept, fact]))
+            audit(self.conn, "owner", "owner.facts", "saved")
+        return FACT_SAVED
 
     async def _command(self, cmd: intents.Command, verified: bool) -> str:
         if cmd.loosens and not verified:

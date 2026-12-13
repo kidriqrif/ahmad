@@ -21,6 +21,8 @@ import httpx
 
 from ahmad import intents
 from ahmad.assistant import (
+    FACT_UNVERIFIED,
+    FACTS_FORGOTTEN,
     LAPTOP_NOT_BY_TEXT,
     NAME_FORGOTTEN,
     NAME_UNVERIFIED,
@@ -59,6 +61,8 @@ FIXED = {
     YES_UNVERIFIED: "A yes only counts at the laptop. I've left the question open.",
     NAME_UNVERIFIED: "I only take your name at the laptop, so I haven't saved it.",
     NAME_FORGOTTEN: NAME_FORGOTTEN,
+    FACT_UNVERIFIED: "Things about you only work at the laptop, so I've left them as they are.",
+    FACTS_FORGOTTEN: FACTS_FORGOTTEN,
     LAPTOP_NOT_BY_TEXT: LAPTOP_NOT_BY_TEXT,
     BUSY: BUSY,
 }

@@ -13,6 +13,8 @@ from pydantic import SecretStr
 
 from ahmad import texting
 from ahmad.assistant import (
+    FACT_UNVERIFIED,
+    FACTS_FORGOTTEN,
     LAPTOP_NOT_BY_TEXT,
     NAME_FORGOTTEN,
     NAME_UNVERIFIED,
@@ -360,3 +362,9 @@ async def test_a_texted_laptop_task_that_fails_says_only_that_it_failed(tx, conn
     set_state(conn, "computer.by_text", "1")
     await feed(tx, msg("open notepad"))  # hands is not running
     assert tx.sent == [texting.NOT_DONE]
+
+
+async def test_facts_by_text_are_not_taken_but_can_be_dropped(tx):
+    await feed(tx, msg("remember that I like tea"))
+    await feed(tx, msg("forget everything about me"))
+    assert tx.sent == [FIXED[FACT_UNVERIFIED], FIXED[FACTS_FORGOTTEN]]

@@ -208,6 +208,45 @@ def match_name(text: str) -> str | None:
     return " ".join(w if w in ("bin", "binti", "binte") else w[0].upper() + w[1:] for w in words)
 
 
+# "remember that I ..." is something the owner wants kept about themselves; only the laptop's own model is
+# ever shown it (assistant.py). "remember to ..." is a task, not one of these.
+_FACT = re.compile(
+    r"(?:(?:hey|ok|okay|eh|oi|yo|ahmad|ahmed|please|can you|could you)\b[ ,.]*)*"
+    r"remember(?:[ ,]+that)?[ ,]+(?P<fact>(?:i|im|ive|my|we|our)\b.+)",
+    re.I,
+)
+_LIST_FACTS = {
+    "what do you know about me",
+    "what do you remember about me",
+    "what have you remembered about me",
+}
+_CLEAR_FACTS = {
+    "forget everything about me",
+    "forget everything you know about me",
+    "forget what you know about me",
+    "forget what i told you",
+}
+# a question that turns on who the owner is, unlike "tell me a joke" or "how do I fry rice"
+_ABOUT_ME = re.compile(r"\b(?:my|mine|about me|im)\b|(?<!how )\b(?:do|am|did|have|should) i\b|\bi am\b")
+
+
+def match_fact(text: str) -> tuple[str, str] | None:
+    """('add', the fact), ('list', '') or ('clear', '') for what the owner tells Ahmad about themselves."""
+    n = _plain(text)
+    if n in _LIST_FACTS:
+        return "list", ""
+    if n in _CLEAR_FACTS:
+        return "clear", ""
+    said = text.strip()
+    if not said.endswith("?") and (m := _FACT.fullmatch(said)):
+        return "add", m["fact"].rstrip(" .!")
+    return None
+
+
+def is_about_me(text: str) -> bool:
+    return bool(_ABOUT_ME.search(normalise(text)))
+
+
 def split_override(text: str) -> tuple[str | None, str]:
     """('claude', 'rest of the request') if the owner forced a brain, else (None, text)."""
     low = text.lower()

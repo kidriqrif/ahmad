@@ -26,6 +26,10 @@ action passes one policy gate and lands in an append-only audit log. See
 - **Your name:** press the hotkey and say "my name is …". He reads it back, so say it again if he heard it wrong.
   He keeps it across restarts, and it goes with your requests to whichever model answers, online ones included.
   "Forget my name" removes it and starts a fresh chat.
+- **About you:** press the hotkey and say "remember that I …" or "remember my …". He keeps it across restarts.
+  Only the laptop's own model is ever shown it, so a question about yourself is answered on the laptop, more
+  slowly and more simply. "What do you know about me" reads it back, and "forget everything about me" clears it
+  and starts a fresh chat. He won't keep passwords, PINs or long numbers.
 - **Stop:** say "stop everything". He only hears you during a turn, so if he isn't listening, press the hotkey
   first (that also cuts him off mid-sentence). He stays stopped, even across restarts, until you press the hotkey
   and say "carry on".

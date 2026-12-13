@@ -10,10 +10,22 @@ from conftest import FIND_CLAUDE, FakeBrain
 from pydantic import SecretStr
 
 from ahmad import brains, laptop, skills
-from ahmad.assistant import KEPT_HOME, NAME_UNVERIFIED, NOT_VERIFIED, ON_IT, Assistant
+from ahmad.assistant import (
+    FACT_FULL,
+    FACT_SAVED,
+    FACT_SECRET,
+    FACT_TOO_LONG,
+    FACT_UNVERIFIED,
+    FACTS_FORGOTTEN,
+    KEPT_HOME,
+    NAME_UNVERIFIED,
+    NOT_VERIFIED,
+    ON_IT,
+    Assistant,
+)
 from ahmad.brains import Claude, Labeller, Local, NimPlanner, footer, is_private, route
 from ahmad.core.store import is_halted, is_paused, set_state
-from ahmad.intents import match_name, normalise
+from ahmad.intents import is_about_me, match_fact, match_name, normalise
 
 
 async def say(a, text, verified=False):
@@ -462,3 +474,94 @@ async def test_the_laptop_answers_for_itself_and_is_no_secret(settings, conn, br
     assert "gigabytes are free" in out[0] and trace["private"] is False
     assert all(b.calls == 0 for b in brains.values())
     assert laptop.about() in a.system_prompt()
+
+
+@pytest.mark.parametrize(
+    ("said", "want"),
+    [
+        ("Remember that I like iced coffee.", ("add", "I like iced coffee")),
+        ("hey ahmad, remember my sister is Ann", ("add", "my sister is Ann")),
+        ("remember I'm allergic to peanuts", ("add", "I'm allergic to peanuts")),
+        ("What do you know about me?", ("list", "")),
+        ("forget everything about me", ("clear", "")),
+        ("remember to call mum", None),
+        ("remember my birthday?", None),
+        ("do you remember that I like coffee", None),
+        ("forget my name", None),
+    ],
+)
+def test_what_counts_as_something_to_keep(said, want):
+    assert match_fact(said) == want
+
+
+@pytest.mark.parametrize(
+    ("said", "about"),
+    [
+        ("what do I like to drink", True),
+        ("what's my sister's name", True),
+        ("what should I cook tonight", True),
+        ("how old am I", True),
+        ("tell me a joke", False),
+        ("how do I make fried rice", False),
+    ],
+)
+def test_which_questions_are_about_the_owner(said, about):
+    assert is_about_me(said) is about
+
+
+class Told(FakeBrain):
+    async def ask(self, system, messages):
+        self.system = system
+        return await super().ask(system, messages)
+
+
+async def test_what_the_owner_told_him_stays_with_the_local_model(settings, conn, brains):
+    brains["nim"], brains["local"] = Told("from nim"), Told("You like iced coffee.")
+    a = Assistant(settings, conn, brains)
+    assert await say(a, "remember that I like iced coffee", verified=True) == [FACT_SAVED]
+    await say(a, "tell me a joke")
+    assert "iced coffee" not in brains["nim"].system
+    await say(a, "what do I like to drink")
+    assert "- I like iced coffee" in brains["local"].system
+    await say(a, "tell me another joke")
+    assert "iced coffee" not in json.dumps(brains["nim"].seen) and "iced coffee" not in brains["nim"].system
+
+
+async def test_a_reply_written_with_the_facts_is_private_when_nim_only_failed(settings, conn, brains):
+    brains["nim"].fail = True
+    a = Assistant(settings, conn, brains)
+    await say(a, "remember that I like iced coffee", verified=True)
+    trace = {}
+    assert [line async for line in a.hear("how are you", False, trace)]
+    assert trace["private"] is True and all(m["local"] for m in a.history)
+
+
+async def test_facts_are_kept_read_back_and_forgotten(settings, conn, brains):
+    a = Assistant(settings, conn, brains)
+    assert await say(a, "remember that I like iced coffee") == [FACT_UNVERIFIED]
+    assert await say(a, "what do you know about me") == [FACT_UNVERIFIED]
+    assert await say(a, "remember my password is hunter2", True) == [FACT_SECRET]
+    assert await say(a, "remember my card is 4111 1111 1111 1111", True) == [FACT_SECRET]
+    assert await say(a, "remember that I " + "really " * 30 + "like tea", True) == [FACT_TOO_LONG]
+    assert not a.told()
+    await say(a, "remember that I like iced coffee", True)
+    await say(a, "remember that I like Iced Coffee", True)
+    assert Assistant(settings, conn, brains).told() == ["I like iced coffee"]  # outlasts a restart, kept once
+    assert await say(a, "what do you know about me", True) == ["Here's what you told me. I like iced coffee."]
+    assert "coffee" not in json.dumps([tuple(r) for r in conn.execute("SELECT * FROM audit")])
+    for i in range(29):
+        await say(a, f"remember my number {i} thing", True)
+    assert await say(a, "remember that I like tea", True) == [FACT_FULL]
+    a.history.append({"role": "user", "content": "x", "local": True})
+    assert await say(a, "forget everything about me") == [FACTS_FORGOTTEN]
+    assert not a.told() and not a.history
+
+
+async def test_a_question_he_was_told_the_answer_to_is_no_laptop_task(settings, conn, brains):
+    brains["judge"] = FakeBrain("yes")  # as the real one said of "where do I work"
+    a = Assistant(settings, conn, brains)
+    await say(a, "remember that I work at Acme", True)
+    assert await say(a, "where do I work", True) == ["from local"]
+    assert brains["judge"].calls == 0
+    await say(a, "where is my resume", True)  # nothing told about that: still asked
+    assert brains["judge"].calls == 1
