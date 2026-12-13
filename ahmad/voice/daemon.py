@@ -3,7 +3,8 @@
 The daemon holds a system-wide Windows hotkey. It is press-to-start, and Silero VAD decides when you've
 finished. The mic is open only inside a turn. After Ahmad answers, the mic
 stays open for a short follow-up window; those turns are sent as unverified, so they can never loosen
-anything. Pressing the hotkey while Ahmad is talking cuts him off and listens again.
+anything. Once it has learnt your voice (see voiceprint.py), the follow-up window answers only you.
+Pressing the hotkey while Ahmad is talking cuts him off and listens again.
 """
 
 from __future__ import annotations
@@ -40,8 +41,10 @@ class Voice:
         core: CoreClient,
         source: Callable[[], AsyncIterator[np.ndarray]] = mic_source,
         end_silence: float = 0.8,
+        mine: Callable[[np.ndarray, bool], bool] = lambda audio, verified: True,  # the speaker check
     ):
         self.ears, self.mouth, self.sink, self.core, self.source = ears, mouth, sink, core, source
+        self.mine = mine
         self.end_silence = end_silence  # seconds of quiet that end a turn
         self.current: asyncio.Task | None = None
         self.switching = asyncio.Lock()  # one conversation at a time, even if the hotkey is mashed
@@ -73,11 +76,17 @@ class Voice:
                 await self.earcon("nothing", wait=True)
             return False
         await self.earcon("heard")
-        text = await asyncio.to_thread(self.ears.transcribe, audio, verified)
+        mine, text = await asyncio.gather(  # side by side, so the check adds no wait
+            asyncio.to_thread(self.mine, audio, verified),
+            asyncio.to_thread(self.ears.transcribe, audio, verified),
+        )
         self.marks["transcribed"] = time.monotonic()
         if not text:
             if verified:
                 await self.earcon("nothing", wait=True)
+            return False
+        if not mine and not is_kill(text):  # anyone may stop him. Returning False closes the mic
+            await self.earcon("nothing", wait=True)
             return False
         self.on_heard(text)
         if is_kill(text):  # core holds reminders while halted; drop the ones held back here too

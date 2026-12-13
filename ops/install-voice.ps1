@@ -1,7 +1,7 @@
 <#
 .SYNOPSIS
 Installs or updates the voice frontend and the chat window for the current user: their own venv, the Kokoro
-voice files, the speech-to-text model and shortcuts that start both at sign-in. Runs as you, never elevated.
+voice files, the speaker model, the speech-to-text model and shortcuts that start both at sign-in. Runs as you, never elevated.
 Run it again after pulling to update.
 
 .PARAMETER Start
@@ -24,6 +24,10 @@ $VoiceFiles = @{
     'kokoro-v1.0.int8.onnx' = '6e742170d309016e5891a994e1ce1559c702a2ccd0075e67ef7157974f6406cb'
     'voices-v1.0.bin'       = 'bca610b8308e8d99f32e6fe4197e7ec01679264efed0cac9140fe9c29f1fbf7d'
 }
+# Who is speaking: WeSpeaker ResNet34 (CC BY 4.0), pinned to one commit.
+$SpeakerUrl = 'https://huggingface.co/Wespeaker/wespeaker-voxceleb-resnet34-LM/resolve/f0c48c298fd835726c27956a5d617bad7115627e'
+$SpeakerModel = 'voxceleb_resnet34_LM.onnx'
+$SpeakerSha256 = '7bb2f06e9df17cdf1ef14ee8a15ab08ed28e8d0ef5054ee135741560df2ec068'
 
 function Write-Step([string]$Message) { Write-Information "[ahmad-voice] $Message" -InformationAction Continue }
 
@@ -41,14 +45,14 @@ function Exit-Voice([string]$Venv) {
     return [bool]$running.Count
 }
 
-function Get-VoiceFile([string]$Folder, [string]$Name, [string]$Sha256) {
+function Get-VoiceFile([string]$Folder, [string]$Name, [string]$Sha256, [string]$From = $Kokoro) {
     # A file is only ever left in place if it matches the pinned hash.
     $path = Join-Path $Folder $Name
     if ((Test-Path -LiteralPath $path) -and (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -eq $Sha256) { return }
     Write-Step "downloading $Name"
     $part = "$path.part"
     [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-    Invoke-WebRequest -UseBasicParsing -Uri "$Kokoro/$Name" -OutFile $part
+    Invoke-WebRequest -UseBasicParsing -Uri "$From/$Name" -OutFile $part
     if ((Get-FileHash -LiteralPath $part -Algorithm SHA256).Hash -ne $Sha256) {
         Remove-Item -LiteralPath $part
         throw "$Name does not match its pinned hash"
@@ -87,6 +91,7 @@ function Install-Voice([string]$Repo, [string]$App, [bool]$Autostart, [bool]$Sta
     }
 
     foreach ($name in $VoiceFiles.Keys) { Get-VoiceFile $voice $name $VoiceFiles[$name] }
+    Get-VoiceFile $voice $SpeakerModel $SpeakerSha256 $SpeakerUrl
 
     Write-Step 'speech-to-text model'
     Invoke-Tool (Join-Path $venv 'Scripts\ahmad-voice.exe') @('fetch')  # the one voice.env names
