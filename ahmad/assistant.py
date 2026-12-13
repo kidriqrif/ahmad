@@ -123,6 +123,7 @@ class Assistant:
             "planner": Planner(s),
         }
         self.label_paused_until = 0.0
+        self.judge_paused_until = 0.0  # its own: pausing the label would send chat out unchecked
         self.gate = Gate(conn, s.ahmad_home / "autonomy.yaml")
         self.skills = skills.Skills(s, conn, self._summarise)
         self.skills.register(self.gate)
@@ -278,12 +279,15 @@ class Assistant:
         """Ask the local model. No answer means no, and the request is only talked about."""
         judge = self.brains.get("judge")
         # one 8B model answers for all: busy with a task, or just failed to label, it cannot answer in time
-        if judge is None or self.computer.busy or time.monotonic() < self.label_paused_until:
+        paused = max(self.label_paused_until, self.judge_paused_until)
+        if judge is None or self.computer.busy or time.monotonic() < paused:
             return False
         try:
             async with asyncio.timeout(getattr(judge, "timeout", Labeller.timeout)):
                 answer = await judge.ask(LAPTOP_PROMPT, [*LAPTOP_EXAMPLES, {"role": "user", "content": text}])
         except (BrainError, TimeoutError):
+            self.judge_paused_until = time.monotonic() + LABEL_PAUSE  # one wait a minute, not one a turn
+            self.load_label()  # the judge is the same model
             audit(self.conn, "local", "brain.laptop", "failed")
             return False
         needed = answer.strip().lower().startswith("yes")

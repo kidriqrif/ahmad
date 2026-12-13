@@ -150,6 +150,16 @@ async def test_start_fresh_beats_a_turn_waiting_on_the_judge(settings, conn, bra
     assert not a.history  # the old turn didn't write into the fresh conversation
 
 
+async def test_a_judge_that_stalls_is_not_asked_again_at_once(settings, conn, brains, laptop):
+    brains["judge"], brains["label"] = FakeBrain(fail=True), FakeBrain("No")
+    a = assistant(settings, conn, brains)
+    for _ in range(2):
+        await say(a, "let me see my charts")
+    await a.loading
+    assert brains["judge"].calls == 1 and brains["label"].loads == 1
+    assert brains["label"].calls == 2  # the privacy check is not paused with it
+
+
 def test_the_real_assistant_has_the_judge(settings, conn):
     assert "judge" in Assistant(settings, conn).brains
 
