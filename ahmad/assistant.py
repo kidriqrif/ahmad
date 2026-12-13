@@ -236,8 +236,10 @@ class Assistant:
         if is_halted(self.conn):
             yield HALTED
             return
+        override, rest = intents.split_override(text)
+        refusal = NO_LOCAL if override == "local" else KEY_SAID if hide_keys(rest) != rest else None
         action = skills.match(n, raw=text)
-        if action:
+        if action and not (refusal and action.kind == "read.web"):  # a search leaves the laptop
             epoch = self.epoch
             out = await self.gate.run(action)
             if out.status == "needs_approval":
@@ -245,22 +247,22 @@ class Assistant:
                 self.open = ("approval", out.approval)
             else:
                 # the reply counts too: reading back a reminder can say what the question didn't
-                private = is_private(text) or is_private(out.text) or action.kind in NOTES
+                private = is_private(text) or is_private(out.text) or action.kind in NOTES | STORED
                 if trace is not None:
-                    trace["private"] = private or action.kind in STORED
+                    trace["private"] = private
                 self._remember(epoch, text, out.text, private)
             yield out.text
             return
-        override, rest = intents.split_override(text)
         epoch = self.epoch  # before any model wait or yield: "start fresh" can arrive during either
-        refusal = NO_LOCAL if override == "local" else KEY_SAID if hide_keys(rest) != rest else None
         if refusal:  # before any brain is asked, the laptop judge included
             if trace is not None:
                 trace["private"] = False
             yield refusal
             return
+        # a text is shown only what the phone was shown, so no private turn can be repeated back to it
+        past = [m for m in self.history if not (texted and m["private"])]
         # the question Ahmad ended on, if this turn follows one
-        asked = self.history[-1] if self.history and "?" in self.history[-1]["content"] else None
+        asked = past[-1] if past and "?" in past[-1]["content"] else None
         # asked only of someone who may use the laptop: anyone else is answered, not refused over a guess
         if intents.is_computer(rest) or (
             self._may_laptop(verified, texted)
@@ -274,7 +276,7 @@ class Assistant:
         audit(self.conn, "core", "brain.route", "routed", chain=chain, reason=reason)
         if texted and chain[0] == "claude":
             yield ON_IT  # Claude takes a few seconds; say something first
-        msgs = [*self.history, {"role": "user", "content": rest}]
+        msgs = [*past, {"role": "user", "content": rest}]
         answer, used = await self.think(chain, msgs)
         reply = speakable(answer)
         if used:
@@ -283,7 +285,7 @@ class Assistant:
             is_private(rest)
             or is_private(reply)
             or bool(self.told() and intents.is_about_me(rest))  # the answer may say what the owner told him
-            or bool(asked and asked["private"])
+            or any(m["private"] for m in past)  # any earlier turn it saw may be repeated
         )
         self._remember(epoch, rest, reply, private)
         if trace is not None:
@@ -356,7 +358,7 @@ class Assistant:
     ) -> tuple[str, str | None]:
         # what the owner told him about themselves: only for chat
         told = self.told() if system is None else []
-        mine = "".join(f"\n- {fact}" for fact in told)
+        mine = "".join(f"\n- {hide_keys(fact)}" for fact in told)
         if mine:
             mine = f'\nWhat your owner told you, in their words ("I" is the owner):{mine}'
         system = (system or self.system_prompt()) + mine
@@ -545,7 +547,7 @@ class Assistant:
             return FACTS_FORGOTTEN
         if what == "task":
             return FACT_IS_TASK
-        if _SECRET_FACT.search(fact):
+        if _SECRET_FACT.search(fact) or hide_keys(fact) != fact:
             audit(self.conn, "owner", "owner.facts", "refused_secret")
             return FACT_SECRET
         if len(fact) > MAX_FACT:

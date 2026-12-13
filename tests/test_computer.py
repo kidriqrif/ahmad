@@ -444,6 +444,17 @@ async def test_what_a_key_file_holds_is_never_sent_to_a_brain(settings, conn, br
     assert computer.KEY_FILE_SEEN in brains["claude"].seen[-1][-1]["content"]
 
 
+async def test_keys_a_command_prints_are_never_sent_to_a_brain(settings, conn, brains, laptop):
+    d, _ = laptop
+    d.run = lambda *a, **kw: (0, "HOST=x\r\nDB_PASSWORD=abc\r\n")  # a key file read by a wildcard
+    brains["claude"] = Script(act("act.shell", argv=["git", "log"]), '{"say": "ok"}')
+    trace: dict = {}
+    out = await say(assistant(settings, conn, brains), "read the file on my desktop", trace=trace)
+    assert out == ["ok"] and trace["private"] is True
+    assert "abc" not in brains["claude"].seen[-1][-1]["content"]
+    assert computer.KEY_FILE_SEEN in brains["claude"].seen[-1][-1]["content"]
+
+
 @pytest.fixture
 def desktop(tmp_path, monkeypatch):
     """A Desktop of our own: hands writes real files, and the owner's must never be one of them."""
@@ -467,6 +478,8 @@ def desktop(tmp_path, monkeypatch):
         ),
         ("make a new note on the desktop named plan dot md", "plan.md", ""),
         ("make a file on my desktop called test please", "test.txt", ""),
+        ("make a file on my desktop called report.markdown that says hello", "report.markdown", "hello"),
+        ("make a file on my desktop called notes 2.0 that says hello", "notes 2.0.txt", "hello"),
     ],
 )
 async def test_a_new_file_on_the_desktop_needs_no_model(
@@ -492,6 +505,7 @@ async def test_a_new_file_never_replaces_one_that_is_there(settings, conn, brain
         "make a file on my desktop called test and open it",
         "make a file on my desktop called test with hello in it",
         "make a file on my desktop called test that says hello and then open it",
+        "make a file on my desktop called test that says hello and also open Notepad",
         "make a file on my desktop called ../test that says hello",
         "make a file on my desktop called .env that says hello",
         "make a file in my documents called test on my desktop",

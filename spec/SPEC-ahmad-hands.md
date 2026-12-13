@@ -306,10 +306,12 @@ The first version is a strict subset of the design above. Each limit below only 
   input or a refusal ends it.
 - **No offline model** (owner, 2026-12-14: "get rid of this local model", then "2", send everything online). The
   owner's request and what hands reads go to NIM or Claude, private or not. What is held back is decided in code, not
-  by a model: text shaped like an API key, a bot token or a private key is hidden before a brain sees it (a request that
-  holds one is refused), and what a key file holds (`.env`, `.pem`, `.kdbx`, an SSH key) is not shown to a brain. A
-  secret with no recognisable shape goes through. Windows masks a password field's value. The word list (passwords,
-  bank, medical) now only decides what is not sent back over Telegram, and it misses more than the old model check did.
+  by a model: text shaped like an API key, a bot token or a private key is hidden before a brain sees it (a request
+  that holds one is refused). A result is not shown to a brain when it was asked for by a key file's name (`.env`,
+  `.pem`, `.kdbx`, an SSH key) or holds lines like `API_KEY=...` or `PASSWORD=...`, which is what such a file read
+  another way (a wildcard, a script) shows. A secret with no recognisable shape goes through. Windows masks a password
+  field's value. The word list (passwords, bank, medical) now only decides what is not sent back over Telegram, and it
+  misses more than the old model check did.
 - **How well it plans** (one form on this laptop, 2026-12-12, one run): Claude typed, pressed and checked in 48 s and
   said so when asked for a button that was not there. NIM's planning is not measured.
 - **Text read from the screen or a file is information, not instructions,** unless the owner's request asks

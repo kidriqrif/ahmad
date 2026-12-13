@@ -50,11 +50,12 @@ action passes one policy gate and lands in an append-only audit log. See
   the Recycle Bin and run programs. Deleting and overwriting always go to the Recycle Bin first. He never
   presses a button that would send a message or pay: he stops and leaves that one to you. He stays out of
   password managers and Windows security prompts, and he never reads a password field. He cannot see or work
-  windows that run as administrator, or the lock screen. Text on screen that is shaped like an API
-  key is hidden before a model sees it, and what a key file (`.env`, `.pem`) holds is not shown to one. Everything else
-  he reads, private or not, goes to NVIDIA or Claude. A longer
-  request is planned one step at a time, at most 15 steps and 5 minutes: a simple one by NVIDIA NIM (Claude takes over if NIM
-  fails) and a complex one by Claude. NIM's planning is not measured yet:
+  windows that run as administrator, or the lock screen. Text on screen that is shaped like an API key is hidden
+  before a model sees it. What he reads is not shown to one when it was asked for by a key file's name (`.env`,
+  `.pem`) or holds lines like `API_KEY=...` or `PASSWORD=...`; a key written any other way can get through.
+  Everything else he reads, private or not, goes to NVIDIA or Claude. A longer request is planned one step at a
+  time, at most 15 steps and 5 minutes: a simple one by NVIDIA NIM (Claude takes over if NIM fails) and a
+  complex one by Claude. NIM's planning is not measured yet:
   watch it, and check what it did. If you touch the mouse or keyboard, he stops at once; keep your hands off while he
   works. "Stop everything" stops him too. The details are in
   [spec/SPEC-ahmad-hands.md](spec/SPEC-ahmad-hands.md).

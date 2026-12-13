@@ -104,13 +104,60 @@ async def test_what_sounds_private_is_answered_online_and_kept_off_the_phone(set
     assert await private("what's my bank password") is True
     brains["nim"].reply = "Okay."
     assert await private("the blue one") is True  # answers a private question
-    assert await private("thanks") is False
+    assert await private("thanks") is True  # the earlier turns are still there to be repeated
+    a.history.clear()
     brains["nim"].reply = "Your bank is closed."
     assert await private("is it open") is True  # the reply says it, not the question
 
 
+async def test_a_text_is_shown_no_private_turn(settings, conn, brains):
+    a = Assistant(settings, conn, brains)
+    a._remember(a.epoch, "read my to-do list", "Buy the ring.", True)
+
+    async def texted(text):
+        trace: dict = {}
+        assert [line async for line in a.hear(text, False, trace, texted=True)]
+        return trace["private"]
+
+    assert await texted("repeat what you just said") is False
+    assert "ring" not in str(brains["nim"].seen)
+    # said at the laptop, the reply can repeat it, so it is kept from the next text too
+    assert [line async for line in a.hear("say that again", True)]
+    assert await texted("and once more") is False
+    assert "say that again" not in str(brains["nim"].seen[-1])
+
+
+async def test_a_reminder_read_back_is_kept_as_private(settings, conn, brains):
+    a = Assistant(settings, conn, brains)
+    assert [line async for line in a.hear("what are my reminders", True)]
+    assert [m["private"] for m in a.history] == [True, True]
+
+
+async def test_a_key_in_what_was_told_is_neither_kept_nor_shown(settings, conn, brains):
+    a = Assistant(settings, conn, brains)
+    key = "nvapi-abcdefghijklmnop"
+    assert [line async for line in a.hear(f"remember that my token is {key}", True)] == [FACT_SECRET]
+    set_state(conn, "owner.facts", json.dumps([f"my token is {key}"]))  # kept before this rule
+    system = []
+    nim = brains["nim"]
+
+    async def ask(prompt, messages):
+        system.append(prompt)
+        return "ok"
+
+    nim.ask = ask
+    assert [line async for line in a.hear("how are you", True)]
+    assert key not in system[0] and "[key hidden]" in system[0]
+
+
 @pytest.mark.parametrize(
-    "said", ["do it locally, how are you", "how are you, keep it local", "open notepad, use the local model"]
+    "said",
+    [
+        "do it locally, how are you",
+        "how are you, keep it local",
+        "open notepad, use the local model",
+        "search for my lupus diagnosis, do it locally",  # a search would send the words out
+    ],
 )
 async def test_asking_to_stay_local_sends_nothing(settings, conn, brains, said):
     brains["judge"] = FakeBrain("yes")

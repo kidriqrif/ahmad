@@ -98,10 +98,16 @@ _NEW_FILE = re.compile(
 _FILE_NAME = re.compile(r"\w[\w .'-]{0,60}")
 _NOT_A_NAME = re.compile(r"\b(and|then|with|that|which|containing|in|on)\b|\. ", re.I)
 _MORE_TO_DO = re.compile(
-    r"\b(?:and|then) (?:then )?(?:open|show|close|send|email|print|read|move|copy|delete)\b", re.I
+    r"\b(?:and|then|also)\b(?:[, ]+(?:also|then|please|now|can you))*[, ]+"
+    r"(?:open|show|close|send|email|print|read|move|copy|delete)\b",
+    re.I,
 )
-KEY_FILE_SEEN = "Done. What it returned is not shown: it is a key file."
+KEY_FILE_SEEN = "Done. What it returned is not shown: it looks like it holds keys."
 _SECRET_FILE = re.compile(r"\.(env|pem|key|pfx|p12|kdbx)\b|id_rsa|id_ed25519|[\\/]\.ssh\b", re.I)
+# a key file read some other way (a wildcard, a script) still shows lines like these
+_SECRET_LINE = re.compile(
+    r"^\s*(?:export\s+)?[A-Z0-9_]*(?:KEY|TOKEN|SECRET|PASSWORD|PASS|PWD)[A-Z0-9_]*\s*=\s*\S", re.M
+)
 
 
 @dataclass
@@ -132,7 +138,8 @@ def new_file(said: str) -> tuple[str, str] | None:
         return None
     if _MORE_TO_DO.search(text):
         return None
-    return (name if re.search(r"\.[a-z0-9]{1,5}$", name, re.I) else f"{name}.txt"), text
+    # an ending with a letter in it is an extension: "report.markdown" keeps it, "notes 2.0" gets .txt
+    return (name if re.search(r"\.(?=\d*[a-z])[a-z0-9]{1,10}$", name, re.I) else f"{name}.txt"), text
 
 
 class Hands:
@@ -361,7 +368,9 @@ class Computer:
                         kind = command["do"]
                         try:
                             seen = await self._step(kind, args)
-                            if _SECRET_FILE.search(json.dumps(args, default=str)):
+                            if _SECRET_FILE.search(json.dumps(args, default=str)) or _SECRET_LINE.search(
+                                seen
+                            ):
                                 seen, private = KEY_FILE_SEEN, True
                         except HandsError as e:
                             seen = f"Failed: {e}"
