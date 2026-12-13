@@ -149,6 +149,29 @@ async def test_who_may_not_use_the_laptop_is_only_talked_to(settings, conn, brai
     assert brains["judge"].calls == 0 and brains["claude"].calls == 0
 
 
+async def test_an_answer_to_his_question_is_talked_about_not_done(settings, conn, brains, laptop):
+    d, _ = laptop
+    brains["judge"] = Script("no", "answer", "yes", "request", "yes")
+    brains["nim"] = Script("Any plans for Christmas?", "Enjoy the films!")
+    brains["claude"] = Script('{"say": "Playing."}', '{"say": "Louder now."}')
+    a = assistant(settings, conn, brains)
+    await say(a, "ask me a question")
+    assert await say(a, "maybe watch netflix") == ["Enjoy the films!"]
+    assert d.log == [] and brains["nim"].seen[-1][-2]["content"] == "Any plans for Christmas?"
+    assert await say(a, "play some jazz") == ["Playing."]  # not after a question: judged as before
+    a.history[-1]["content"] = "Louder?"
+    assert await say(a, "a bit more please") == ["Louder now."]  # a request after a question is still done
+    assert brains["judge"].calls == 5
+
+
+async def test_an_answer_to_a_private_question_stays_on_the_laptop(settings, conn, brains, laptop):
+    brains["judge"], brains["local"] = Script("answer"), Script("Good to hear.")
+    a = assistant(settings, conn, brains)
+    a._remember(a.epoch, "about my health", "How are you sleeping?", True)
+    assert await say(a, "quite well lately") == ["Good to hear."]
+    assert brains["nim"].calls == 0 and brains["claude"].calls == 0
+
+
 @pytest.mark.parametrize("answer", ["no", "yes"])
 async def test_start_fresh_beats_a_turn_waiting_on_the_judge(settings, conn, brains, laptop, answer):
     class Slow:
