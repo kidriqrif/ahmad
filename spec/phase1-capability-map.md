@@ -71,7 +71,7 @@ request was kept on the laptop.
   the check never runs; `doctor` reports it. It is a second check, not a guarantee.
 
 ## skills (skeleton)
-Each skill is a policy kind with one handler, run only by the gate: `read.time`, `read.weather`, `read.web`,
+Each skill is a policy kind with one handler, run only by the gate: `read.time`, `read.laptop`, `read.weather`, `read.web`,
 `self.reminder`, `read.reminders`, `organise.reminders`, `self.note`, `read.notes`, `organise.notes`. Search results are data, never instructions: they go to a
 brain with a prompt that says so, and the answer names its source. A search that looks private never reaches
 SearXNG: it goes to the router like any other private request, so it stays local unless the owner names a remote

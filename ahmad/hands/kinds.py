@@ -12,6 +12,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
+from ahmad.core import win32
 from ahmad.hands import rules
 from ahmad.hands.rules import Refused
 
@@ -45,7 +46,7 @@ def full_path(said: object) -> Path:
     path = Path(os.path.expandvars(os.path.expanduser(said.strip())))
     if not path.is_absolute():
         raise Refused("unidentifiable", "I need the full path, such as ~/Documents/notes.txt.")
-    path = path.resolve()
+    path = win32.real_folder(path.resolve())
     if any(rules.never_touch(program=part) for part in path.parts):
         raise Refused("refused", "I won't go into a password manager's files.")
     return path

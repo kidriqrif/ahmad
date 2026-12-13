@@ -43,7 +43,19 @@ answers in plain English.
 | approval reply: yes | yes, yeah, yep, yup, okay, ok, sure, yes/yeah/okay do it, (just) do it, go ahead, confirm | yes |
 | approval reply: no | no, nope, no thanks, don't, don't do it, no don't, leave it, not now, cancel that, cancel it | no |
 | force a brain | use Claude (for this), ask Claude, use NIM, do it locally, keep it local (anywhere in the request) | no |
+| owner's name | my name is X, my name's X, remember (that) my name is X | needs a verified speaker |
+| forget the name | forget my name | no |
+| keep a fact about the owner | remember (that) I …, remember (that) my … | needs a verified speaker |
+| read the facts back | what do you know about me | needs a verified speaker |
+| forget the facts | forget everything about me, forget what I told you | no |
 
+- **The owner's name** (owner decision, 2026-12-13): one to five words of letters, 40 characters at most, are kept in core's database
+  and added to the chat and planner system prompts, so the name goes to whichever model answers, NIM and Claude
+  included. The audit log records only that it was saved or forgotten. Forgetting also starts a fresh chat.
+- **Facts about the owner.** Kept in the core's state, at most 30 of 160 characters; passwords, PINs and long numbers
+  are refused, and something to be done ("I have to ...", "tomorrow") is pointed to reminders instead. They are added to the chat prompt of the local model only: never to NIM, Claude or the planners. A
+  reply written with them is private, and with facts kept, a question about "my" or "do I" goes to the local model
+  unless the owner named another. The audit log records only saved, cleared or refused.
 - **Brain override** is removed from the utterance and passed to the router with the rest.
 - **Approval replies** count only while Ahmad has just asked something: an approval (inline, or from "what's
   waiting") or a learning offer. Any other turn closes the question. Elsewhere "yes" and "no" pass through to

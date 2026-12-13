@@ -12,6 +12,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from ahmad.core import win32
 from ahmad.hands import desktop
 
 
@@ -179,3 +180,18 @@ def test_the_input_check_tells_an_administrator_program_from_the_rest():
         "NOT SEEN",
         "NOT TESTED",
     ]
+
+
+def test_opening_my_desktop_opens_the_one_windows_shows(tmp_path, monkeypatch):
+    home, shown = tmp_path / "home", tmp_path / "home" / "OneDrive" / "Desktop"
+    shown.mkdir(parents=True)
+    (shown / "a.txt").write_text("x")
+    monkeypatch.setenv("USERPROFILE", str(home))
+    monkeypatch.setattr(win32, "known_folder", lambda name: shown if name == "Desktop" else None)
+    resolve = desktop.Desktop.resolve
+    assert resolve(None, "my desktop folder") == (str(shown.resolve()), "your Desktop folder")
+    assert resolve(None, "~/Desktop/a.txt") == (str(shown.resolve() / "a.txt"), "a.txt")
+
+
+def test_windows_says_where_the_documents_are():  # the real call, not the stand-in
+    assert win32.known_folder("Documents").is_absolute()

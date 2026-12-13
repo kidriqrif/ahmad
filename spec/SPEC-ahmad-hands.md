@@ -74,7 +74,8 @@ The gate needs the target before it can pick a level, and the action must still 
 The report says what is about to be touched: the program (file path, product name, publisher if signed), the
 window (class and title), the control (role, name, automation id and state), for
 a browser the page address and the tab title, the label of the form or dialog around the control, and for a file
-kind the full path after resolving `..`, links and junctions. The class is the effect:
+kind the full path after resolving `..`, links and junctions, with `~/Desktop`, `~/Documents` and the
+other known folders taken to where Windows shows them (OneDrive moves some). The class is the effect:
 - `read`: reads the screen or a file and changes nothing.
 - `change`: changes something on the laptop (click, type, save, move, delete, install, setting).
 - `send`: reaches a person or a service as a message or post: a control labelled Send, Post, Reply, Share or

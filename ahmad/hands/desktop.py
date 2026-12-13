@@ -16,6 +16,8 @@ import winreg
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from ahmad.core import win32
+
 user32 = ctypes.WinDLL("user32", use_last_error=True)
 kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
 shell32 = ctypes.WinDLL("shell32", use_last_error=True)
@@ -397,11 +399,13 @@ class Desktop:
             return said, said
         expanded = os.path.expandvars(os.path.expanduser(said))
         if os.path.isabs(expanded):
-            return (str(Path(expanded).resolve()), Path(expanded).name) if os.path.exists(expanded) else None
+            found = win32.real_folder(Path(expanded).resolve())
+            return (str(found), found.name) if found.exists() else None
         low = said.lower().removeprefix("the ").removeprefix("my ").removesuffix(" app").strip()
         folder = low.removesuffix(" folder").strip()
         if folder in FOLDERS:
-            return str(Path.home() / folder.title()), f"your {folder.title()} folder"
+            there = win32.real_folder((Path.home() / folder.title()).resolve())
+            return str(there), f"your {folder.title()} folder"
         name = NAMES.get(low, low)
         if name.endswith(":"):
             return name, low

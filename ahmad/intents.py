@@ -176,6 +176,84 @@ def is_computer(text: str) -> bool:
     return bool(_COMPUTER.search(_plain(text)))
 
 
+# "my name is X" is kept and goes into every system prompt, so only a few plain words of letters pass. Read
+# from the raw text: normalise() strips the accents and apostrophes a name can have.
+_NAMING = re.compile(
+    r"(?:(?:hey|ok|okay|eh|oi|yo|ahmad|ahmed|please|remember|that)\b[ ,.]*)*"
+    r"my name(?: is|['’]?s)[ ,]+(?P<name>.+?)(?:[ ,]+(?:lah|ok|okay|please))*[ .!]*",
+    re.I,
+)
+_NAME_WORD = re.compile(r"[^\W\d_]+(?:['’-][^\W\d_]+)*")
+# how a remark about a name starts ("my name is not Mat", "my name is on the list"). "an" is left out: An is a
+# name. The second set is no part of a name wherever it stands.
+_REMARK_STARTS = set(
+    "a at correct for from here in it its my no of on or right spelled spelt there to what who with "
+    "wrong".split()
+)
+_NEVER_IN_A_NAME = {"and", "are", "but", "is", "not", "the"}
+
+
+def match_name(text: str) -> str | None:
+    """The name the owner is giving, "" to forget it, or None for an ordinary request."""
+    if _plain(text) == "forget my name":
+        return ""
+    # length first: _NAMING backtracks badly on a long run of spaces, and this runs on the event loop
+    if len(text) > 120 or not (m := _NAMING.fullmatch(text.strip())) or len(m["name"]) > 40:
+        return None
+    words = m["name"].split()
+    if not 1 <= len(words) <= 5 or words[0].lower() in _REMARK_STARTS:  # none left would read as "forget"
+        return None
+    if any(w.lower() in _NEVER_IN_A_NAME or not _NAME_WORD.fullmatch(w) for w in words):
+        return None
+    return " ".join(w if w in ("bin", "binti", "binte") else w[0].upper() + w[1:] for w in words)
+
+
+# "remember that I ..." is something the owner wants kept about themselves; only the laptop's own model is
+# ever shown it (assistant.py). "remember to ..." is a task, not one of these.
+_FACT = re.compile(
+    r"(?:(?:hey|ok|okay|eh|oi|yo|ahmad|ahmed|please|can you|could you)\b[ ,.]*)*"
+    r"remember(?:[ ,]+that)?[ ,]+(?P<fact>(?:i|im|ive|my|we|our)\b.+)",
+    re.I,
+)
+_LIST_FACTS = {
+    "what do you know about me",
+    "what do you remember about me",
+    "what have you remembered about me",
+}
+_CLEAR_FACTS = {
+    "forget everything about me",
+    "forget everything you know about me",
+    "forget what you know about me",
+    "forget what i told you",
+}
+# something to be done or turned up for: kept as a fact, it would never ring
+_TASK = re.compile(
+    r"\b(?:have to|has to|need to|got to|gotta|must|today|tonight|tomorrow|later|next week)\b"
+    r"|\b(?:got|have) (?:a|an) (?:meeting|appointment|call|class|exam|flight)\b",
+    re.I,
+)
+# a question that turns on who the owner is, unlike "tell me a joke" or "how do I fry rice"
+_ABOUT_ME = re.compile(r"\b(?:my|mine|about me|im)\b|(?<!how )\b(?:do|am|did|have|should) i\b|\bi am\b")
+
+
+def match_fact(text: str) -> tuple[str, str] | None:
+    """('add', fact), ('list', ''), ('clear', '') or ('task', '') for what the owner says about themselves."""
+    n = _plain(text)
+    if n in _LIST_FACTS:
+        return "list", ""
+    if n in _CLEAR_FACTS:
+        return "clear", ""
+    said = text.strip()
+    if not said.endswith("?") and (m := _FACT.fullmatch(said)):
+        fact = m["fact"].rstrip(" .!")
+        return ("task", "") if _TASK.search(fact) else ("add", fact)
+    return None
+
+
+def is_about_me(text: str) -> bool:
+    return bool(_ABOUT_ME.search(normalise(text)))
+
+
 def split_override(text: str) -> tuple[str | None, str]:
     """('claude', 'rest of the request') if the owner forced a brain, else (None, text)."""
     low = text.lower()

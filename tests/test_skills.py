@@ -2,7 +2,7 @@ from datetime import datetime, timedelta
 
 import pytest
 
-from ahmad import skills
+from ahmad import laptop, skills
 from ahmad.core import store
 from ahmad.intents import normalise
 from ahmad.policy import Gate
@@ -124,3 +124,52 @@ async def test_reminder_lifecycle(settings, conn):
     assert b"I missed this one earlier. Reminder: stretch." in sent[0]
     assert await srv.deliver_due() == 0  # delivered once
     assert (await gate.run(skills.match("cancel my reminders"))).text == "Okay, cancelled 1."
+
+
+@pytest.mark.parametrize(
+    ("said", "what"),
+    [
+        ("How much battery does my laptop have left?", "battery"),
+        ("hey ahmad, what's my battery at", "battery"),
+        ("am I plugged in", "battery"),
+        ("how much RAM is free", "memory"),
+        ("how much disk space do I have left on my laptop", "disk"),
+        ("how long has my laptop been on", "uptime"),
+        ("what are my laptop specs", "specs"),
+        ("which version of Windows am I on", "specs"),
+        ("how's my laptop doing", "status"),
+        ("how do I save battery", None),
+        ("how much memory does an elephant have", None),
+        ("what laptop should I buy", None),
+        ("how much space is there between the planets", None),
+        ("what's my CPU temperature", None),
+    ],
+)
+def test_questions_about_the_laptop(said, what):
+    a = m(said)
+    assert (a.details["what"] if a and a.kind == "read.laptop" else None) == what
+    assert what or a is None  # the rest go to a brain, not to another skill
+
+
+@pytest.mark.parametrize(
+    ("ac", "flag", "percent", "seconds", "said"),
+    [
+        (1, 1, 99, 0xFFFFFFFF, "Battery's at 99 percent, and you're plugged in."),
+        (0, 0, 45, 7800, "Battery's at 45 percent, with about 2 hours and 10 minutes left."),
+        (0, 0, 45, 0xFFFFFFFF, "Battery's at 45 percent, and you're not plugged in."),
+        (1, 128, 255, 0xFFFFFFFF, "This computer has no battery."),
+        (255, 255, 255, 0xFFFFFFFF, "I can't read the battery right now."),
+        (0, 0, 255, 0xFFFFFFFF, "I can't read the battery right now."),
+    ],
+)
+def test_battery_answers(monkeypatch, ac, flag, percent, seconds, said):
+    monkeypatch.setattr(laptop, "_power", lambda: laptop._Power(ac, flag, percent, 0, seconds, 0))
+    assert laptop.read("battery") == said
+
+
+def test_windows_answers_about_this_machine():  # the real calls, not stand-ins
+    assert "gigabytes of memory is in use" in laptop.read("memory")
+    assert "gigabytes are free out of" in laptop.read("disk")
+    assert laptop.read("uptime").startswith("Windows has been running for ")
+    assert " running Windows 1" in laptop.read("specs") and "(R)" not in laptop.read("specs")
+    assert laptop.read("status").count(".") >= 4

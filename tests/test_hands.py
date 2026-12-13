@@ -12,7 +12,7 @@ from fakedesktop import Element, FakeDesktop, Window
 
 from ahmad.core import pipes, win32
 from ahmad.hands import rules
-from ahmad.hands.kinds import Kinds
+from ahmad.hands.kinds import Kinds, full_path
 from ahmad.hands.rules import Refused
 from ahmad.hands.service import BRAKE, Hands
 
@@ -518,3 +518,14 @@ async def test_work_dropped_with_stuck_threads_still_gets_a_reply(settings):
         assert h.kinds is not before  # whatever the stuck thread writes later is not read
         gate.set()
         w.close()
+
+
+def test_desktop_means_the_one_windows_shows(tmp_path, monkeypatch):
+    home, shown = tmp_path / "home", tmp_path / "home" / "OneDrive" / "Desktop"
+    monkeypatch.setenv("USERPROFILE", str(home))
+    monkeypatch.setattr(win32, "known_folder", lambda name: shown if name == "Desktop" else None)
+    for said in ("~/Desktop/a.txt", r"%USERPROFILE%\desktop\a.txt", str(home / "Desktop" / "a.txt")):
+        assert full_path(said) == shown.resolve() / "a.txt", said
+    assert full_path("~/Desktop") == shown.resolve()
+    assert full_path("~/notes.txt") == (home / "notes.txt").resolve()
+    assert full_path("~/Documents/a.txt") == (home / "Documents" / "a.txt").resolve()  # not moved
