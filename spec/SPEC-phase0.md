@@ -1,5 +1,8 @@
 # Spec: Ahmad Phase 0 (setup) — V3
 
+> **2026-12-14, owner decision:** the local (Ollama) models are removed and every brain is online. What this
+> file says about a local model or the on-laptop privacy check is history. See `README.md`.
+
 Status: implemented on `agent-staging` for Windows 11 (owner decision, 2026-12-06: Windows only). The steps that
 need administrator rights or the `ahmad` account have not been verified on the machine yet.
 

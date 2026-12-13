@@ -27,13 +27,7 @@ class Settings(BaseSettings):
     # ahmad.env, and `ahmad run` refuses to start without it.
     ahmad_owner: str = ""
 
-    ahmad_ollama_url: str = "http://127.0.0.1:11434"
     ahmad_searxng_url: str = "http://127.0.0.1:8888"
-    ahmad_local_model: str = "llama3.2:3b"
-    # the model that reads each request for private details, on the same Ollama server so it stays on the
-    # laptop. Bigger than the chat model on purpose: the 3B one caught 5 of 20 private requests, this one 18
-    # (docs/benchmarks.md). Empty means use the chat model above.
-    ahmad_label_model: str = "llama3.1:8b"
     # phone alerts for urgent approvals go through a Telegram bot (free). Without a token and the owner's chat
     # id there are no alerts.
     ahmad_telegram_url: str = "https://api.telegram.org"

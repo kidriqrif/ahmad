@@ -1,5 +1,8 @@
 # Capability Map: Ahmad Phase 1 (core, safety, laptop voice)
 
+> **2026-12-14, owner decision:** the local (Ollama) models are removed and every brain is online. What this
+> file says about a local model or the on-laptop privacy check is history. See `README.md`.
+
 Status: walking skeleton implemented on `agent-staging` (2026-11-30), for Windows 11 only since 2026-12-06. Plan
 approved by the owner on 2026-11-29.
 

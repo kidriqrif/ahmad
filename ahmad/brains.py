@@ -1,4 +1,4 @@
-"""The three brains (Claude CLI, NVIDIA NIM, local Ollama) and the router that picks between them."""
+"""The two brains (Claude CLI and NVIDIA NIM), both online, and the router that picks between them."""
 
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ import httpx
 from ahmad.core.config import Settings
 
 Messages = list[dict[str, str]]
-NAMES = {"claude": "Claude", "nim": "NIM", "local": "my local model"}
+NAMES = {"claude": "Claude", "nim": "NIM"}
 
 
 class BrainError(Exception):
@@ -103,89 +103,11 @@ class NimPlanner(Nim):
     temperature = 0.0
 
 
-class Local:
-    name = "local"
-    timeout = 45.0
-    num_predict = 250
-    keep_alive = "30m"
-    options: dict[str, float] = {}  # sampling settings sent to Ollama on top of num_predict
+class NimJudge(Nim):
+    """Says in one word whether a request needs the laptop."""
 
-    def __init__(self, s: Settings):
-        self.s = s
-
-    @property
-    def model(self) -> str:
-        return self.s.ahmad_local_model
-
-    async def ask(self, system: str, messages: Messages) -> str:
-        body = {
-            "model": self.model,
-            "messages": [{"role": "system", "content": system}, *messages],
-            "stream": False,
-            "think": False,
-            "keep_alive": self.keep_alive,
-            "options": {"num_predict": self.num_predict, **self.options},
-        }
-        try:
-            async with httpx.AsyncClient() as c:
-                r = await c.post(f"{self.s.ahmad_ollama_url}/api/chat", json=body, timeout=self.timeout)
-                r.raise_for_status()
-                content = r.json()["message"]["content"]
-        except (httpx.HTTPError, KeyError, ValueError) as e:
-            raise BrainError(_why(e)) from e
-        if not content.strip():
-            raise BrainError("empty reply")
-        return content
-
-
-class Labeller(Local):
-    """A local model (`ahmad_label_model`, else the chat model) asked one yes/no question: a short answer."""
-
-    name = "label"
-    # measured with llama3.1:8b on this CPU: warm answers 1.8 s median, 2.5 s at worst (docs/benchmarks.md).
-    # Past this it fails open: the request carries on and labelling pauses for a minute.
-    timeout = 4.0
-    num_predict = 3
-    options = {"temperature": 0}  # the same request should get the same label every time
-    keep_alive = "24h"  # a cold 8B load takes about 19 s, so a turn after a quiet spell would go unlabelled
-
-    @property
-    def model(self) -> str:
-        return self.s.ahmad_label_model or self.s.ahmad_local_model
-
-    async def load(self) -> bool:
-        """Load the model without asking anything. Ollama abandons a load when its caller gives up, so the 4 s
-        question never gets a cold model into memory by itself."""
-        body = {"model": self.model, "keep_alive": self.keep_alive}
-        try:
-            async with httpx.AsyncClient() as c:
-                r = await c.post(f"{self.s.ahmad_ollama_url}/api/generate", json=body, timeout=120)
-                r.raise_for_status()
-        except httpx.HTTPError:
-            return False  # Ollama is not up (yet): the next failed question tries again
-        return True
-
-
-class TaskLabel(Labeller):
-    """The same question about a laptop task. No answer hands the whole task to the small local planner, which
-    gets steps wrong, so this waits out a model that Windows has paged out."""
-
-    timeout = 30.0
-
-
-class ScreenLabel(Labeller):
-    """The same question about what is on the screen. That is far longer text, so it gets longer."""
-
-    timeout = 40.0  # 100 lines took 16 s on this CPU
-
-
-class Planner(Labeller):
-    """Plans the laptop steps that have to stay on the laptop. The 3B chat model wandered off the task and
-    made actions up, so this is the label's 8B model, given room to write a whole step."""
-
-    name = "local"
-    timeout = 90.0  # a first step took 21 s on this CPU
-    num_predict = 300
+    max_tokens = 5
+    temperature = 0.0
 
 
 # what a Windows program needs to find itself, its profile and a temp folder. Nothing that holds a key.
@@ -283,25 +205,39 @@ _PRIVATE = re.compile(  # the s also catches "bank's", which normalising turns i
 )
 
 # Owner decision, 2026-12-07: simple requests never fall back to Claude, which is kept for the heavy jobs.
-CHAINS = {"claude": ["claude", "nim", "local"], "nim": ["nim", "local"], "local": ["local"]}
+CHAINS = {"claude": ["claude", "nim"], "nim": ["nim"]}
 # Owner decision, 2026-12-13: a simple laptop task goes to the fast free model first. Unlike a chat reply,
 # Claude does take over if it fails.
-SIMPLE_TASK = ["nim", "claude", "local"]
-TAKEOVER = ["claude", "local"]  # the rest of a task NIM failed: it is not asked again
+SIMPLE_TASK = ["nim", "claude"]
+TAKEOVER = ["claude"]  # the rest of a task NIM failed: it is not asked again
+
+# Keys and tokens open accounts, so no brain is shown one. A screen or a terminal is where they turn up.
+_KEY_SHAPED = re.compile(
+    r"nvapi-[\w-]{12,}|\bsk-[\w-]{16,}|\b\d{8,10}:[\w-]{30,}|\bgh[pousr]_\w{20,}|github_pat_\w{20,}"
+    r"|\bAKIA[0-9A-Z]{16}\b|\bAIza[\w-]{30,}|\bxox[abprs]-[\w-]{10,}"
+    r"|\beyJ[\w-]{8,}\.[\w-]{8,}\.[\w-]{8,}"
+    r"|(?:api[_-]?key|secret|token|passwd)['\"]?\s*[:=]\s*['\"]?[\w./+-]{12,}",
+    re.I,
+)
+# only the first line of a private key can be matched, so the whole text goes
+_PRIVATE_KEY = re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY", re.I)
+
+
+def hide_keys(text: str) -> str:
+    """`text` as a brain may see it."""
+    if _PRIVATE_KEY.search(text):
+        return "[private key hidden]"
+    return _KEY_SHAPED.sub("[key hidden]", text)
 
 
 def is_private(text: str) -> bool:
-    """Anything that sounds private stays on the laptop: the local model only."""
+    """Sounds private, so a reply about it is not sent on to the phone (see texting.py)."""
     return bool(_PRIVATE.search(text.lower()))
 
 
 def route(text: str, override: str | None = None) -> tuple[list[str], str]:
-    """Pick a fallback chain. Private requests never leave the laptop, even on fallback and even when the
-    owner named a remote brain: a spoken "use Claude" is not verified, and it would be the one way to send a
-    private request out. "Do it locally" always works, because it can only keep a request at home."""
+    """Pick a fallback chain: the one the owner named, else by how hard the request looks."""
     low = text.lower()
-    if is_private(low):
-        return CHAINS["local"], f"private (owner asked for {override})" if override else "private"
     if override:
         return CHAINS[override], f"owner asked for {override}"
     if _COMPLEX.search(low) or len(low.split()) > 25:

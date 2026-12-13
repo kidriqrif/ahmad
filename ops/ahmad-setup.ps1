@@ -18,7 +18,7 @@ Keep this file ASCII: Windows PowerShell reads a script without a byte order mar
 [CmdletBinding()]
 param(
     [Parameter(Position = 0)]
-    [ValidateSet('help', 'deps', 'user', 'svc', 'ollama', 'search', 'deploy', 'import-env', 'logs', 'doctor')]
+    [ValidateSet('help', 'deps', 'user', 'svc', 'search', 'deploy', 'import-env', 'logs', 'doctor')]
     [string]$Step = 'help',
     [Parameter(Position = 1)]
     [ValidateSet('install', 'start', 'stop', 'restart', 'enable', 'disable', 'status')]
@@ -38,8 +38,6 @@ $SystemDir = [Environment]::SystemDirectory
 $PowerShellExe = Join-Path $SystemDir 'WindowsPowerShell\v1.0\powershell.exe'
 
 $UvVersion = '0.13.10'       # builds every release; bump only after review
-$OllamaVersion = '0.40.19'   # winget checks the installer against its manifest
-$OllamaPort = 11434
 $SearxImage = 'docker.io/searxng/searxng:2026.11.28-d96f0ec9b@sha256:cf1291dbfb8f21585ebbaeb2665d5ecd10431c62cbbcf6503301f362a9c3f6db'
 $SearxPort = 8888
 
@@ -87,11 +85,6 @@ function Get-ReviewProblem([string]$Path) {
         if ($others.Count) { return "$Path can be changed by $($others -join ', ')" }
         $Path = Split-Path -Parent $Path
     }
-}
-
-function Test-LoopbackOnly([string[]]$Addresses) {
-    $beyond = @($Addresses | Where-Object { $_ -notin '127.0.0.1', '::1' })
-    return (@($Addresses).Count -gt 0) -and ($beyond.Count -eq 0)
 }
 
 function Get-FedShellArgument {
@@ -336,48 +329,6 @@ function Invoke-Service([string]$Verb) {
 
 # --- verbs that run as you ------------------------------------------------------------------------------
 
-function Install-OllamaStartup([string]$Folder, [string]$Program) {
-    # Nothing else starts Ollama after a restart: the Ollama installer's own Startup entry was missing on
-    # the dedicated laptop, and without Ollama the local model and the privacy check are down. The link
-    # is the same kind that install-voice.ps1 makes for the voice frontend.
-    $link = Join-Path $Folder 'Ollama.lnk'
-    $shortcut = (New-Object -ComObject WScript.Shell).CreateShortcut($link)
-    $shortcut.TargetPath = $Program
-    $shortcut.WorkingDirectory = Split-Path -Parent $Program
-    $shortcut.WindowStyle = 7  # minimised: it is a tray program
-    $shortcut.Save()
-    Write-Step "ollama starts at sign-in: $link"
-}
-
-function Install-Ollama {
-    $exe = Join-Path $env:LOCALAPPDATA 'Programs\Ollama\ollama.exe'
-    if (-not (Test-Path -LiteralPath $exe) -or ((& $exe --version) -notmatch [regex]::Escape($OllamaVersion))) {
-        Write-Step "installing Ollama $OllamaVersion"
-        Invoke-Tool 'winget' @('install', '--id', 'Ollama.Ollama', '--exact', '--version', $OllamaVersion, '--force', '--accept-package-agreements', '--accept-source-agreements')
-    }
-    $settings = @{
-        OLLAMA_HOST = "127.0.0.1:$OllamaPort"; OLLAMA_NUM_PARALLEL = '1'
-        OLLAMA_MAX_LOADED_MODELS = '2'; OLLAMA_KEEP_ALIVE = '30m'
-    }
-    foreach ($name in $settings.Keys) {
-        [Environment]::SetEnvironmentVariable($name, $settings[$name], 'User')
-        Set-Item -Path "env:$name" -Value $settings[$name]
-    }
-    # restart: a running Ollama keeps the listener it already has
-    Get-Process -Name 'ollama app', 'ollama' -ErrorAction SilentlyContinue | Stop-Process -Force
-    Start-Process -FilePath (Join-Path (Split-Path -Parent $exe) 'ollama app.exe') -WindowStyle Hidden
-    # the first start takes about 50 s (GPU discovery), so 20 s reported a failure while the server was fine
-    $deadline = (Get-Date).AddSeconds(90)
-    do {
-        Start-Sleep -Seconds 1
-        $listen = @(Get-NetTCPConnection -State Listen -LocalPort $OllamaPort -ErrorAction SilentlyContinue | ForEach-Object { $_.LocalAddress })
-    } while (-not $listen.Count -and (Get-Date) -lt $deadline)
-    if (-not $listen.Count) { throw "ollama: nothing listening on $OllamaPort after 90s" }
-    if (-not (Test-LoopbackOnly $listen)) { throw "ollama: listening beyond this PC: $($listen -join ' ')" }
-    Write-Step "ollama: running, this PC only ($($listen -join ' '))"
-    Install-OllamaStartup ([Environment]::GetFolderPath('Startup')) (Join-Path (Split-Path -Parent $exe) 'ollama app.exe')
-}
-
 function Install-Search {
     # SearXNG has no Windows build: it runs as a container under Docker Desktop, published to this PC only.
     if (-not (Get-Command docker -ErrorAction SilentlyContinue)) { throw 'install Docker Desktop first, and start it' }
@@ -478,7 +429,6 @@ elevated, from the reviewed copy in Program Files:
   svc         <install|start|stop|restart|enable|disable|status> the '$TaskName' task
 
 as yourself, from the repository:
-  ollama      install Ollama $OllamaVersion, listening on this PC only
   search      run SearXNG (pinned image) in Docker Desktop on 127.0.0.1:$SearxPort
   deploy      build the committed HEAD as a new release for $AhmadUser, then switch to it
   import-env  move keys from ~\.ahmad-staging\ahmad.env into $AhmadUser's ahmad.env, then destroy it
@@ -501,7 +451,6 @@ function Invoke-Step([string]$Name, [string]$Verb) {
         'deps' { Install-Dependency }
         'user' { Install-User }
         'svc' { Invoke-Service $Verb }
-        'ollama' { Install-Ollama }
         'search' { Install-Search }
         'deploy' { Publish-Release }
         'import-env' {

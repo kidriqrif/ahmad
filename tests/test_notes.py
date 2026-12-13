@@ -148,11 +148,11 @@ async def test_tick_off_matches_despite_punctuation(ahmad, settings):
     assert await say(ahmad, "tick off Sam's mum") == "Okay, ticked off call Sam's mum."
 
 
-async def test_notes_never_reach_a_remote_brain(ahmad, brains):
+async def test_what_the_notes_say_stays_off_the_phone(ahmad):
     await say(ahmad, "Note that the gate code is 4471.")
-    await say(ahmad, "what's on my to-do list")
-    await say(ahmad, "what's a good name for a cat")
-    assert brains["nim"].calls == 1 and "4471" not in str(brains["nim"].seen)
+    trace: dict = {}
+    out = [line async for line in ahmad.hear("what's on my to-do list", False, trace)]
+    assert out and trace["private"] is True
 
 
 async def test_tick_off_something_not_there(ahmad):

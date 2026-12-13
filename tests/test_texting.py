@@ -81,26 +81,24 @@ async def test_a_plain_question_is_answered_on_telegram(tx):
 
 
 async def test_a_private_answer_stays_off_telegram(tx, conn):
-    tx.a.brains["local"].reply = "LOCAL-ANSWER-ABOUT-THE-PIN"
+    tx.a.brains["nim"].reply = "HELD-ANSWER-ABOUT-THE-PIN"
     await feed(tx, msg("what is my bank pin hint"))
     assert tx.sent == [texting.WAITING]
-    assert [r for r in reminders(conn) if "LOCAL-ANSWER-ABOUT-THE-PIN" in r]  # kept for the laptop
-    assert not any("LOCAL-ANSWER" in x for x in tx.sent)
+    assert [r for r in reminders(conn) if "HELD-ANSWER-ABOUT-THE-PIN" in r]  # kept for the laptop
+    assert not any("HELD-ANSWER" in x for x in tx.sent)
 
 
 async def test_a_held_answer_cannot_leak_back_out_through_the_reminders(tx, conn):
     """With no frontend connected the held answer sits in the reminders, and reading them back by text must
     not send it to Telegram."""
-    tx.a.brains[
-        "local"
-    ].reply = "LOCAL-ANSWER-XYZ"  # no word from the private list, so only the kind guards it
+    tx.a.brains["nim"].reply = "HELD-ANSWER-XYZ"  # no word from the private list, so only the kind guards it
     await feed(tx, msg("what is my bank pin hint", 1))
     tx.sent.clear()
     await feed(tx, msg("what reminders do I have", 2))
     assert tx.sent == [texting.WAITING]
-    assert not any("LOCAL-ANSWER" in x for x in tx.sent)
+    assert not any("HELD-ANSWER" in x for x in tx.sent)
     await feed(tx, msg("cancel my reminders", 3))
-    assert not any("LOCAL-ANSWER" in x for x in tx.sent)
+    assert not any("HELD-ANSWER" in x for x in tx.sent)
 
 
 async def test_what_is_waiting_is_not_sent_to_telegram(tx):
@@ -180,7 +178,6 @@ async def test_stop_by_text_halts_and_cancels_a_running_turn(tx, conn):
 
 async def test_a_bad_request_gets_an_apology_not_a_crash(tx):
     tx.a.brains["nim"] = FakeBrain(fail=True)
-    tx.a.brains["local"] = FakeBrain(fail=True)
     await feed(tx, msg("what is the capital of France"))
     assert len(tx.sent) == 1  # the brains' own fallback line, or the apology: one reply either way
 

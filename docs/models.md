@@ -1,5 +1,8 @@
 # Model choices
 
+> **2026-12-14, owner decision:** the local (Ollama) models are removed and every brain is online. What this
+> file says about a local model or the on-laptop privacy check is history. See `README.md`.
+
 ## NVIDIA NIM (checked 2026-11-29 against `GET /v1/models` with the free key)
 
 | Role  | Model                                    | Notes |

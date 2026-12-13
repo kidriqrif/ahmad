@@ -1,5 +1,8 @@
 # Spec: computer control and reaching the owner — V0, approved 2026-12-09
 
+> **2026-12-14, owner decision:** the local (Ollama) models are removed and every brain is online. What this
+> file says about a local model or the on-laptop privacy check is history. See `README.md`.
+
 Status: **approved by the owner on 2026-12-09 (full access, asked first only before spending). Nothing here is
 built, and nothing gives Claude any tool until the executor, specified in `spec/SPEC-ahmad-hands.md` (approved
 2026-12-09), is built.** Written 2026-12-07, revised 2026-12-09 (see Access), after the owner described the goal: an

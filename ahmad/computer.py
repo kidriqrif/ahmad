@@ -16,7 +16,7 @@ import time
 from dataclasses import dataclass
 
 from ahmad import policy
-from ahmad.brains import CHAINS, SIMPLE_TASK, TAKEOVER, is_private, route
+from ahmad.brains import CHAINS, SIMPLE_TASK, TAKEOVER, hide_keys, is_private, route
 from ahmad.core import pipes, win32
 from ahmad.core.store import audit, is_halted, is_paused
 from ahmad.speakable import speakable
@@ -27,7 +27,6 @@ KINDS = (
 )  # fmt: skip
 MAX_STEPS = 15
 TASK_SECONDS = 300
-LOCAL_SEEN = 5000  # characters of one result the laptop's own model is shown
 MAX_REQUEST = 60_000  # bytes: hands reads lines of 64 KB
 MAX_REPLY = 256 * 1024
 
@@ -101,24 +100,15 @@ _NOT_A_NAME = re.compile(r"\b(and|then|with|that|which|containing|in|on)\b|\. ",
 _MORE_TO_DO = re.compile(
     r"\b(?:and|then) (?:then )?(?:open|show|close|send|email|print|read|move|copy|delete)\b", re.I
 )
+KEY_FILE_SEEN = "Done. What it returned is not shown: it is a key file."
 _SECRET_FILE = re.compile(r"\.(env|pem|key|pfx|p12|kdbx)\b|id_rsa|id_ed25519|[\\/]\.ssh\b", re.I)
-_REF = re.compile(r"^e\d+ \w+ ")
-# Keys and tokens are not "private words", and a screen or a terminal is where they show up. The label is
-# not trusted with them: anything shaped like one stays on the laptop.
-_KEY_SHAPED = re.compile(
-    r"nvapi-[\w-]{12,}|\bsk-[\w-]{16,}|\b\d{8,10}:[\w-]{30,}|\bgh[pousr]_\w{20,}|github_pat_\w{20,}"
-    r"|\bAKIA[0-9A-Z]{16}\b|\bAIza[\w-]{30,}|\bxox[abprs]-[\w-]{10,}|-----BEGIN [A-Z ]*PRIVATE KEY"
-    r"|\beyJ[\w-]{8,}\.[\w-]{8,}\.[\w-]{8,}"
-    r"|(?:api[_-]?key|secret|token|passwd)['\"]?\s*[:=]\s*['\"]?[\w./+-]{12,}",
-    re.I,
-)
 
 
 @dataclass
 class Result:
     say: str
     done: bool
-    private: bool  # never to go into what a remote brain reads
+    private: bool  # not to be sent on to the phone
 
 
 class Stop(Exception):
@@ -305,17 +295,16 @@ class Computer:
                 if new:
                     return await self._new_file(*new)
                 if opening:
-                    # never into a remote brain's history: nothing has labelled what was asked for
                     return Result(await self._step("act.open", {"target": opening[1]}), True, True)
                 listed = (await self._step("see.windows", {})).splitlines()
-        # private even when it failed: nothing has labelled what was asked for, so no remote brain reads it
+        # private even when it failed: what was asked for is not for the phone
         except Stop as e:
             return Result(str(e), False, True)
         except HandsError as e:
             return None if e.code == "unidentifiable" else Result(str(e), False, True)
         titles = [line.split(": ", 1)[-1].rsplit(" [", 1)[0] for line in listed]
         more = f", and {len(titles) - 8} more" if len(titles) > 8 else ""
-        # window titles can say anything, so they stay out of what a remote brain reads later
+        # window titles can say anything, so they are not sent on to the phone
         return Result(f"You have these open: {'; '.join(titles[:8])}{more}.", True, True)
 
     async def _new_file(self, name: str, text: str) -> Result:
@@ -334,18 +323,11 @@ class Computer:
     # ---- everything else ---------------------------------------------------------------------------------
 
     async def plan(self, request: str, override: str | None = None) -> Result:
-        private = (
-            override == "local"
-            or is_private(request)
-            or bool(_KEY_SHAPED.search(request))
-            or await self.a._looks_private(request, "task", unsure=True)
-        )
-        # the chat split decides what is simple; a simple task goes to the fast free model
-        chain = CHAINS["local"] if private else route(request, override)[0]
-        if chain == CHAINS["nim"]:
+        private = is_private(request)
+        chain = route(request, override)[0]
+        if chain == CHAINS["nim"]:  # the chat split decides what is simple; that goes to the fast free model
             chain = SIMPLE_TASK
-        msgs = [{"role": "user", "content": f"The owner asks: {request}", "local": private}]
-        cleared: set[str] = set()  # lines the on-laptop label has already passed in this task
+        msgs = [{"role": "user", "content": f"The owner asks: {request}"}]
         retried = False
         try:
             async with asyncio.timeout(TASK_SECONDS), self._session():
@@ -379,32 +361,17 @@ class Computer:
                         kind = command["do"]
                         try:
                             seen = await self._step(kind, args)
+                            if _SECRET_FILE.search(json.dumps(args, default=str)):
+                                seen, private = KEY_FILE_SEEN, True
                         except HandsError as e:
                             seen = f"Failed: {e}"
-                        # an action's reply too: it can name a window or a file that was never read
-                        if chain != CHAINS["local"] and not await self._clear(args, seen, cleared):
-                            chain, private = CHAINS["local"], True  # the laptop's own model does the rest
-                            audit(self.a.conn, "core", "brain.route", "routed", reason="private on screen")
+                        private = private or is_private(seen) or hide_keys(seen) != seen
                         quoted = "\n".join(f"| {line}" for line in seen.splitlines())
                         seen = f"Result of step {step}:\n{quoted}"
-                        if chain == CHAINS["local"]:
-                            # about 4000 tokens fit, and the oldest turn, the request, is what gets dropped
-                            seen = f"{seen[:LOCAL_SEEN]}\nThe owner asked: {request}"
-                    msgs.append({"role": "assistant", "content": answer[:20_000], "local": private})
-                    msgs.append({"role": "user", "content": seen, "local": private})
+                    msgs.append({"role": "assistant", "content": answer[:20_000]})
+                    msgs.append({"role": "user", "content": seen})
                 return Result(TOO_MANY, False, private)
         except Stop as e:
             return Result(str(e), False, private)
         except TimeoutError:
             return Result(TOO_SLOW, False, private)
-
-    async def _clear(self, args: dict, seen: str, cleared: set[str]) -> bool:
-        """True if a remote model may read this: no listed word or key, and a clear "no" from the label."""
-        if _SECRET_FILE.search(json.dumps(args, default=str)) or is_private(seen) or _KEY_SHAPED.search(seen):
-            return False
-        lines = [_REF.sub("", line) for line in seen.splitlines()]
-        new = [line for line in lines if line not in cleared]
-        if new and await self.a._looks_private("\n".join(new), "screen", unsure=True):
-            return False
-        cleared.update(new)
-        return True

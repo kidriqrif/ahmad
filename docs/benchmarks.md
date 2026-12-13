@@ -1,5 +1,8 @@
 # Benchmarks (Phase 1)
 
+> **2026-12-14, owner decision:** the local (Ollama) models are removed and every brain is online. What this
+> file says about a local model or the on-laptop privacy check is history. See `README.md`.
+
 Measured on 2026-11-30 on the laptop: i7-1165G7, 4 cores, 16 GB RAM, CPU only. Scripts ran from the dev venv.
 The numbers pick the defaults below. **They were taken before the move to Windows**, so use them to compare models,
 not as the speed to expect now. Rerun them after a model, system or hardware change.
