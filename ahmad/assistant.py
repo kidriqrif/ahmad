@@ -13,7 +13,7 @@ from collections import deque
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime
 
-from ahmad import intents, policy, skills
+from ahmad import intents, laptop, policy, skills
 from ahmad.brains import (
     CHAINS,
     BrainError,
@@ -189,10 +189,14 @@ class Assistant:
         p = self.s.ahmad_home / "persona.md"
         persona = p.read_text(encoding="utf-8-sig") if p.is_file() else PERSONA
         t = datetime.now().astimezone()
-        return f"{persona}\n\nIt is now {t:%A %d %B %Y, %I:%M %p} in {self.s.ahmad_place}.{self.owner_line()}"
+        return f"{persona}\n\nIt is now {t:%A %d %B %Y, %I:%M %p} in {self.s.ahmad_place}.{self.facts()}"
+
+    def facts(self) -> str:
+        """What chat and planner prompts are told for certain: the laptop, and the owner's name once said."""
+        return f"\n{laptop.about()}{self.owner_line()}"
 
     def owner_line(self) -> str:
-        """For the chat and planner prompts. Empty until the owner has said their name."""
+        """Empty until the owner has said their name."""
         name = get_state(self.conn, "owner.name")
         return f"\nThe owner's name is {name}." if name else ""
 

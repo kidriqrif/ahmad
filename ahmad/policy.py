@@ -73,6 +73,7 @@ ALIASES: dict[str, list[str]] = {
     "read.web": ["searches", "web searches", "searching", "searching the web", "search"],
     "read.weather": ["the weather", "weather"],
     "read.time": ["the time", "time"],
+    "read.laptop": ["checking the laptop", "laptop details"],
     "organise.newsletter": ["newsletters"],
     "self.note": ["notes", "to dos", "todos", "my to do list", "notes and to dos"],
     "self.calendar": ["my own calendar", "my calendar"],

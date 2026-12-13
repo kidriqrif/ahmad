@@ -9,7 +9,7 @@ import pytest
 from conftest import FIND_CLAUDE, FakeBrain
 from pydantic import SecretStr
 
-from ahmad import brains, skills
+from ahmad import brains, laptop, skills
 from ahmad.assistant import KEPT_HOME, NAME_UNVERIFIED, NOT_VERIFIED, ON_IT, Assistant
 from ahmad.brains import Claude, Labeller, Local, NimPlanner, footer, is_private, route
 from ahmad.core.store import is_halted, is_paused, set_state
@@ -453,3 +453,12 @@ async def test_the_owners_name_outlasts_a_restart_until_forgotten(settings, conn
     await say(again, "tell me a joke")
     assert "Testa" not in brains["nim"].system
     assert "Testa" not in str([tuple(row) for row in conn.execute("SELECT * FROM audit")])
+
+
+async def test_the_laptop_answers_for_itself_and_is_no_secret(settings, conn, brains):
+    a = Assistant(settings, conn, brains)
+    trace = {}
+    out = [line async for line in a.hear("how much disk space is left", False, trace)]
+    assert "gigabytes are free" in out[0] and trace["private"] is False
+    assert all(b.calls == 0 for b in brains.values())
+    assert laptop.about() in a.system_prompt()

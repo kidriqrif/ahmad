@@ -1,4 +1,4 @@
-"""Built-in skills: time and date, weather, web search, reminders and timers.
+"""Built-in skills: time and date, the laptop itself, weather, web search, reminders and timers.
 
 Each skill is a policy kind with one handler; the gate runs it. `match()` maps a normalised
 transcript to an Action, or None so the request goes to the brains.
@@ -16,6 +16,7 @@ from urllib.parse import urlparse
 
 import httpx
 
+from ahmad import laptop
 from ahmad.brains import is_private
 from ahmad.core.config import Settings
 from ahmad.core.store import now
@@ -59,6 +60,49 @@ _DATE = re.compile(
     r"^(?:what(?:s| is) (?:the date|todays date|the day)(?: today)?|what day is (?:it|today)|"
     r"whats today)$"
 )
+_THIS = r"(?:(?:my|the|this) )?(?:laptop|computer|pc)"
+# Questions Windows itself answers (laptop.py). Whole sentences only: "how do I save battery" is for a brain.
+_LAPTOP = [
+    (what, re.compile(rf"^(?:(?:tell me|check) )?(?:{asked})(?: (?:right )?now)?$"))
+    for what, asked in (
+        (
+            "battery",
+            rf"how much battery(?: life| power)?(?: (?:do i have|does {_THIS} have|is))?(?: left)?"
+            rf"(?: (?:on|in) {_THIS})?"
+            rf"|(?:(?:whats|what is|hows|how is) )?(?:my |the )?(?:{_THIS}s? )?"
+            r"battery(?: level| percent| percentage| status| life)?(?: at| like)?"
+            rf"|am i (?:plugged in|charging)|is {_THIS} (?:plugged in|charging)",
+        ),
+        (
+            "memory",
+            rf"how much (?:ram|memory)(?: (?:do i have|does {_THIS} have|is))?"
+            rf"(?: (?:free|left|in use|being used))?(?: (?:on|in) {_THIS})?"
+            r"|(?:(?:whats|what is) )?(?:my |the )?(?:ram|memory) usage",
+        ),
+        (
+            "disk",
+            r"how much (?:(?:disk|hard disk|drive|storage) )?(?:space|storage)"
+            rf"(?: (?:do i have|does {_THIS} have|is(?: there)?))?(?: (?:free|left))?"
+            rf"(?: (?:on|in) (?:{_THIS}|(?:my |the )?(?:disk|drive|c drive)))?"
+            rf"|how full is (?:{_THIS}|(?:my |the )?(?:disk|drive|storage))",
+        ),
+        (
+            "uptime",
+            rf"how long has {_THIS} been (?:on|running|up)(?: for)?"
+            r"|(?:(?:whats|what is) )?(?:my |the )?uptime",
+        ),
+        (
+            "specs",
+            r"what (?:laptop|computer|pc) (?:is this|do i have|am i (?:using|on))"
+            r"|(?:(?:what are|whats) )?(?:my|this|the) (?:laptop|computer|pc)s? specs"
+            r"|(?:tell me )?about (?:this|my) (?:laptop|computer|pc)"
+            rf"|what (?:processor|cpu|graphics card|gpu) (?:do i have|is this|does {_THIS} have)"
+            r"|(?:what|which) (?:version of )?windows (?:version )?"
+            r"(?:do i have|is this|am i (?:on|using|running))",
+        ),
+        ("status", rf"how(?:s| is) {_THIS} doing|(?:my |the )?(?:laptop|computer|pc) status"),
+    )
+]
 _WEATHER = re.compile(r"\b(weather|going to rain|will it rain|is it raining|how hot|temperature)\b")
 _SEARCH = re.compile(r"^(?:search (?:the web |online )?for|search|look up|google) (.+)$")
 _TIMER = re.compile(rf"^(?:set |start )?(?:a |an )?(?:timer (?:for )?{DUR}|{DUR} timer)$")
@@ -180,6 +224,9 @@ def match(n: str, base: datetime | None = None, raw: str = "") -> Action | None:
         return Action("read.time", details={"what": "time"}, summary="tell you the time")
     if _DATE.match(n):
         return Action("read.time", details={"what": "date"}, summary="tell you the date")
+    for what, asked in _LAPTOP:
+        if asked.match(n):
+            return Action("read.laptop", details={"what": what}, summary="check the laptop")
     if m := _TIMER.match(n):
         sec = _seconds(m[1], m[2]) if m[1] else _seconds(m[3], m[4]) if m[3] else 1800  # else half an hour
         return Action(
@@ -259,6 +306,7 @@ class Skills:
 
     def register(self, gate: Gate) -> None:
         gate.register("read.time", self.time)
+        gate.register("read.laptop", self.check_laptop)
         gate.register("read.weather", self.weather)
         gate.register("read.web", self.search)
         gate.register("self.reminder", self.add_reminder)
@@ -273,6 +321,9 @@ class Skills:
         if a.details.get("what") == "date":
             return f"It's {t:%A}, {t.day} {t:%B}."
         return _dot(f"It's {_spoken_clock(t)}")
+
+    async def check_laptop(self, a: Action) -> str:
+        return laptop.read(a.details["what"])
 
     async def weather(self, a: Action) -> str:
         params = {

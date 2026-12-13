@@ -18,6 +18,11 @@ action passes one policy gate and lands in an append-only audit log. See
   replies like "yes" need the hotkey. If he stops recognising you (a cold, a new microphone), type in the chat
   window, or delete `%LOCALAPPDATA%\Ahmad\voice\owner.npy` to have him learn again. It is a filter, not a
   lock: a recording of you passes, and if the check itself breaks, the hotkey answers whoever presses it.
+- **This laptop:** ask "how much battery do I have", "how much RAM is free", "how much disk space is left",
+  "how long has my laptop been on", "what are my laptop specs" or "how's my laptop doing". Windows answers at
+  once, with no model and no internet. Deeper questions (installed programs, what is using memory) he looks up
+  on the laptop. The make, processor, memory, disk size and Windows version also go with requests to whichever
+  model answers.
 - **Your name:** press the hotkey and say "my name is …". He reads it back, so say it again if he heard it wrong.
   He keeps it across restarts, and it goes with your requests to whichever model answers, online ones included.
   "Forget my name" removes it and starts a fresh chat.
