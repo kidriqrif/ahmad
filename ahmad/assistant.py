@@ -136,6 +136,7 @@ PLAIN_COMMANDS = {
 NOT_VERIFIED = "I can only do that when I'm sure it's you, so I've left things as they are."
 YES_UNVERIFIED = "I can only take a yes when I'm sure it's you. Press the key and say yes."
 NAME_UNVERIFIED = "I can only keep your name when I'm sure it's you. Press the key and say it again."
+NAME_FORGOTTEN = "Okay, I've forgotten your name."
 LAPTOP_UNVERIFIED = "I only work the laptop when I'm sure it's you. Press the key and ask again."
 LAPTOP_NOT_BY_TEXT = (
     "I don't work the laptop from texts yet. At the laptop, say: let me control the laptop by text."
@@ -541,7 +542,7 @@ class Assistant:
             return f"Okay, I'll call you {name}."
         self.history.clear()  # or an earlier reply still carries it
         self.epoch += 1
-        return "Okay, I've forgotten your name."
+        return NAME_FORGOTTEN
 
     async def _command(self, cmd: intents.Command, verified: bool) -> str:
         if cmd.loosens and not verified:

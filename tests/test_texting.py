@@ -14,6 +14,7 @@ from pydantic import SecretStr
 from ahmad import texting
 from ahmad.assistant import (
     LAPTOP_NOT_BY_TEXT,
+    NAME_FORGOTTEN,
     NAME_UNVERIFIED,
     NOT_VERIFIED,
     YES_UNVERIFIED,
@@ -150,6 +151,11 @@ async def test_carry_on_by_text_does_not_resume(tx, conn):
 async def test_a_name_by_text_is_not_saved(tx):
     await feed(tx, msg("my name is Testa"))
     assert tx.sent == [FIXED[NAME_UNVERIFIED]]
+
+
+async def test_forgetting_the_name_by_text_is_confirmed(tx):
+    await feed(tx, msg("forget my name"))
+    assert tx.sent == [FIXED[NAME_FORGOTTEN]]
 
 
 async def test_a_halted_ahmad_says_so_in_phone_words(tx):
