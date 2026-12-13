@@ -21,6 +21,7 @@ from ahmad.brains import (
     Labeller,
     Local,
     Nim,
+    NimPlanner,
     Planner,
     ScreenLabel,
     footer,
@@ -94,7 +95,7 @@ LABEL_PAUSE = 60  # seconds without asking after a failure: a missing Ollama cos
 
 NOTES = {"self.note", "read.notes", "organise.notes"}  # the owner's notes never reach a remote brain
 KEPT_HOME = "That looked private, so I kept it on this laptop."
-ON_IT = "On it."
+ON_IT = "Sure, give me a moment."  # not "On it.": too short for the voice, which slurred it
 # skills that read stored things back, and commands whose answer is not a fixed sentence: another channel
 # (see texting.py) must not get these, because a held answer or an old reminder can sit in what they say
 STORED = {"read.reminders", "organise.reminders"}
@@ -113,9 +114,11 @@ LAPTOP_NOT_BY_TEXT = (
 class Assistant:
     def __init__(self, s: Settings, conn: sqlite3.Connection, brains: dict | None = None):
         self.s, self.conn = s, conn
+        nim = Nim(s)
         self.brains = brains or {
             "claude": Claude(s),
-            "nim": Nim(s),
+            "nim": nim,
+            "nim_planner": NimPlanner(s, nim.bucket),  # NVIDIA's limit is per key, not per object
             "local": Local(s),
             "label": Labeller(s),
             "screen": ScreenLabel(s),
@@ -255,7 +258,7 @@ class Assistant:
         result = await self.computer.direct(request)
         if result is None:
             yield ON_IT
-            result = await self.computer.plan(request, local=override == "local")
+            result = await self.computer.plan(request, override)
         private = result.private or is_private(request) or is_private(result.say)
         self._remember(epoch, request, result.say, private)
         if trace is not None:
@@ -320,9 +323,10 @@ class Assistant:
         return yes
 
     async def think(
-        self, chain: list[str], messages: list[dict], system: str | None = None, on_laptop: str = "local"
+        self, chain: list[str], messages: list[dict], system: str | None = None, planning: bool = False
     ) -> tuple[str, str | None]:
         system = system or self.system_prompt()
+        stand_ins = {"local": "planner", "nim": "nim_planner"} if planning else {}
         for name in chain:
             msgs = [
                 {"role": m["role"], "content": m["content"]}
@@ -330,7 +334,7 @@ class Assistant:
                 if name == "local" or not m.get("local")
             ]
             try:
-                answer = await self.brains[on_laptop if name == "local" else name].ask(system, msgs)
+                answer = await self.brains[stand_ins.get(name, name)].ask(system, msgs)
                 audit(self.conn, name, "brain.answer", "answered")
                 return answer, name
             except BrainError as e:

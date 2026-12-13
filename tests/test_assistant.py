@@ -7,10 +7,11 @@ import time
 import httpx
 import pytest
 from conftest import FIND_CLAUDE, FakeBrain
+from pydantic import SecretStr
 
 from ahmad import brains, skills
-from ahmad.assistant import KEPT_HOME, NOT_VERIFIED, Assistant
-from ahmad.brains import Claude, Labeller, Local, footer, is_private, route
+from ahmad.assistant import KEPT_HOME, NOT_VERIFIED, ON_IT, Assistant
+from ahmad.brains import Claude, Labeller, Local, NimPlanner, footer, is_private, route
 from ahmad.core.store import is_halted, is_paused, set_state
 from ahmad.intents import normalise
 
@@ -66,7 +67,7 @@ async def test_fallback_footer_and_history(settings, conn, brains):
 
 async def test_claude_says_on_it_first(settings, conn, brains):
     a = Assistant(settings, conn, brains)
-    assert await say(a, "use claude for this, how are you") == ["On it.", "from claude"]
+    assert await say(a, "use claude for this, how are you") == [ON_IT, "from claude"]
     assert brains["claude"].calls == 1 and brains["nim"].calls == 0
 
 
@@ -124,7 +125,7 @@ async def test_naming_a_remote_brain_does_not_skip_the_local_model(settings, con
     assert await say(a, "use claude for this, how are you") == [f"from local {KEPT_HOME}"]
     assert brains["claude"].calls == 0 and brains["nim"].calls == 0 and brains["label"].calls == 1
     brains["label"].reply = "no"  # when it sees nothing private, the named brain is used as before
-    assert await say(a, "use claude for this, how are you") == ["On it.", "from claude"]
+    assert await say(a, "use claude for this, how are you") == [ON_IT, "from claude"]
 
 
 async def test_naming_a_remote_brain_does_not_send_a_private_word_out(settings, conn, brains):
@@ -182,6 +183,20 @@ async def test_loading_the_label_model_names_the_model_and_asks_nothing(
     monkeypatch.setattr(httpx, "AsyncClient", lambda: real(transport=httpx.MockTransport(handler)))
     assert await Labeller(settings).load() is loaded
     assert seen == [("/api/generate", {"model": settings.ahmad_label_model, "keep_alive": "24h"})]
+
+
+async def test_the_planner_asks_nim_for_a_long_exact_reply(settings, monkeypatch):
+    seen = []
+
+    def handler(request):
+        seen.append(json.loads(request.content))
+        return httpx.Response(200, json={"choices": [{"message": {"content": "{}"}}]})
+
+    real = httpx.AsyncClient
+    monkeypatch.setattr(httpx, "AsyncClient", lambda: real(transport=httpx.MockTransport(handler)))
+    settings.nvidia_api_key = SecretStr("test-key")
+    await NimPlanner(settings).ask("plan", [{"role": "user", "content": "hi"}])
+    assert seen[0]["max_tokens"] == 2000 and seen[0]["temperature"] == 0
 
 
 def test_the_real_assistant_has_the_labeller_with_a_short_wait(settings, conn):
@@ -302,7 +317,7 @@ async def test_start_fresh_beats_a_skill_in_flight(settings, conn, brains, monke
 async def test_start_fresh_while_on_it_is_still_being_sent(settings, conn, brains):
     a = Assistant(settings, conn, brains)
     turn = a.hear("use claude for this, how are you", verified=False)
-    assert await anext(turn) == "On it."
+    assert await anext(turn) == ON_IT
     await say(a, "start fresh")
     assert [line async for line in turn] == ["from claude"]
     assert not a.history

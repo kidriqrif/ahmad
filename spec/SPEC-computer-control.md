@@ -81,9 +81,10 @@ and until they do nothing acts.
    like any other site, but paying or transferring there is spending and needs a verified "yes".
 5. **Kill switch.** "Stop everything" halts the gate and tells the executor to drop its queue and release the
    mouse and keyboard. Moving the real mouse also stops it.
-6. **Models.** Planning and the heavy work go to Claude; simple chat goes to NIM, then the local model; anything
-   private stays on the local model (`brains`). `brains` does not give the guarantee that computer actions need
-   today, so these changes come first, each with its own test:
+6. **Models.** Heavy work and complex laptop planning go to Claude; simple chat goes to NIM, then the local model; a
+   simple laptop task goes to NIM, then Claude (owner, 2026-12-13); anything private stays on the local model
+   (`brains`). `brains` does not give the guarantee that computer actions need today, so these changes come first,
+   each with its own test:
    - The private check wins over a spoken override. **Done for chat (2026-12-07), still open for computer
      actions:** "use Claude for this" no longer skips the word list or the local label; Ahmad answers locally and
      says so. A request that holds both a remote phrase and "do it locally" stays local. Still open: the local
@@ -183,7 +184,7 @@ Code: `ahmad/texting.py`, started by `ahmad/server.py` whenever the bot token an
   Ahmad after a stop. Telegram gets its own wording for these refusals, not "press the key".
 - "Stop everything" by text halts Ahmad and every running turn at once, even while a slow answer is being made.
   Resuming needs the owner at the laptop.
-- Turns are answered in the order they arrived. A slow Claude job sends "On it." first.
+- Turns are answered in the order they arrived. A slow Claude job sends "Sure, give me a moment." first.
 - **Private answers stay off Telegram.** A reply goes to Telegram only if the turn was judged free of private
   details. For a question that goes to a brain, that is the same check that keeps a request off Claude and NIM
   (the word list, the local label model, history that was private). For a skill it is the word list on the

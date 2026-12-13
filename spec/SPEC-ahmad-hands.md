@@ -293,12 +293,15 @@ The first version is a strict subset of the design above. Each limit below only 
 - **Long numbers are not said.** In a laptop reply, five or more digits in a row, or grouped digits such as a card
   number, are replaced by "a number": a window title can hold an account number. This changes the reply only, not
   what the planner reads.
-- **Everything else is planned one step at a time by Claude** (NIM, then the laptop's 8B model, if Claude is down).
-  Claude still has no tools: it answers with one JSON object, either `{"do": kind, "args": {...}}` or
-  `{"say": "..."}` to finish. Core checks it, asks hands to identify the target, runs it through the gate, and
-  gives Claude the result for the next step. At most 15 steps and 5 minutes (the on-laptop label may take up to
-  40 seconds on a long screen). Output that is not one of the two shapes ends the task after one retry. A halt, a
-  real input or a refusal ends it.
+- **Everything else is planned one step at a time.** A simple task goes to NIM first, the fast free model, and Claude
+  takes over for the rest of the task if NIM fails or writes something unreadable. A complex one (the chat split's
+  words, or over 25 words) goes to Claude first. Owner, 2026-12-13; how well NIM plans is not measured yet. The
+  laptop's 8B model stands behind both. The planning model has no tools: it answers with one JSON object, either
+  `{"do": kind, "args": {...}}` or `{"say": "..."}` to finish. Core checks it, asks hands to identify the target,
+  runs it through the gate, and gives the model the result for the next step. At most 15 steps and 5 minutes (the
+  on-laptop label may take up to 40 seconds on a long screen). Output that is not one of the two shapes ends the task
+  after one retry; NIM's is not retried: Claude answers the same turn instead, without seeing it. A halt, a real
+  input or a refusal ends it.
 - **Privacy:** the owner's request and everything hands reads are checked before a remote model sees them:
   the word list first, then the on-laptop label. If either says private, or the label cannot answer or does not
   plainly say no, the laptop's 8B model (the label's) does the rest of the task. A request holding something
@@ -306,7 +309,7 @@ The first version is a strict subset of the design above. Each limit below only 
   model is not used for this: in a live run it closed a window, moved on to others and wrote a file nobody asked
   for. Screen text gets its own privacy question: asked the one written for requests, the label called a plain
   list of open windows private. Windows masks a password field's value. The label is a model and misses some things,
-  so an ordinary-looking window Ahmad reads does go to Claude. On this laptop's CPU the label takes about 7 s
+  so an ordinary-looking window Ahmad reads does go to NIM or Claude. On this laptop's CPU the label takes about 7 s
   for a full window, so it reads only lines it has not already cleared in this task. A file whose name says it
   holds keys (`.env`, `.pem`, `.kdbx`, an SSH key) counts as private, and so does text shaped like an API key, a
   bot token or a private key, whatever the label says. A secret with no recognisable shape can still get through.

@@ -52,10 +52,12 @@ class TokenBucket:
 class Nim:
     name = "nim"
     timeout = 6.0  # free tier is fast but not guaranteed; past this, fall back
+    max_tokens = 400
+    temperature = 0.5
 
-    def __init__(self, s: Settings):
+    def __init__(self, s: Settings, bucket: TokenBucket | None = None):
         self.s = s
-        self.bucket = TokenBucket()
+        self.bucket = bucket or TokenBucket()
 
     async def ask(self, system: str, messages: Messages) -> str:
         if self.s.nvidia_api_key is None:
@@ -65,8 +67,8 @@ class Nim:
         body = {
             "model": self.s.ahmad_nim_model,
             "messages": [{"role": "system", "content": system}, *messages],
-            "max_tokens": 400,
-            "temperature": 0.5,
+            "max_tokens": self.max_tokens,
+            "temperature": self.temperature,
             # the 3.5 models think by default and return no content with a small max_tokens
             "chat_template_kwargs": {"enable_thinking": False},
         }
@@ -91,6 +93,14 @@ class Nim:
         except (httpx.HTTPError, TimeoutError, KeyError, ValueError) as e:
             raise BrainError(_why(e)) from e
         raise BrainError("no reply")
+
+
+class NimPlanner(Nim):
+    """Plans a simple laptop task. A step can be a whole story to type, and must come out as exact JSON."""
+
+    timeout = 12.0
+    max_tokens = 2000
+    temperature = 0.0
 
 
 class Local:
@@ -267,6 +277,10 @@ _PRIVATE = re.compile(  # the s also catches "bank's", which normalising turns i
 
 # Owner decision, 2026-12-07: simple requests never fall back to Claude, which is kept for the heavy jobs.
 CHAINS = {"claude": ["claude", "nim", "local"], "nim": ["nim", "local"], "local": ["local"]}
+# Owner decision, 2026-12-13: a simple laptop task goes to the fast free model first. Unlike a chat reply,
+# Claude does take over if it fails.
+SIMPLE_TASK = ["nim", "claude", "local"]
+TAKEOVER = ["claude", "local"]  # the rest of a task NIM failed: it is not asked again
 
 
 def is_private(text: str) -> bool:

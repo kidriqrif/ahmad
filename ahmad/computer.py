@@ -16,7 +16,7 @@ import time
 from dataclasses import dataclass
 
 from ahmad import policy
-from ahmad.brains import CHAINS, is_private
+from ahmad.brains import CHAINS, SIMPLE_TASK, TAKEOVER, is_private, route
 from ahmad.core import pipes, win32
 from ahmad.core.store import audit, is_halted, is_paused
 from ahmad.speakable import speakable
@@ -281,14 +281,17 @@ class Computer:
 
     # ---- everything else ---------------------------------------------------------------------------------
 
-    async def plan(self, request: str, local: bool = False) -> Result:
+    async def plan(self, request: str, override: str | None = None) -> Result:
         private = (
-            local
+            override == "local"
             or is_private(request)
             or bool(_KEY_SHAPED.search(request))
             or await self.a._looks_private(request, unsure=True)
         )
-        chain = CHAINS["local"] if private else CHAINS["claude"]
+        # the chat split decides what is simple; a simple task goes to the fast free model
+        chain = CHAINS["local"] if private else route(request, override)[0]
+        if chain == CHAINS["nim"]:
+            chain = SIMPLE_TASK
         msgs = [{"role": "user", "content": f"The owner asks: {request}", "local": private}]
         cleared: set[str] = set()  # lines the on-laptop label has already passed in this task
         retried = False
@@ -297,10 +300,15 @@ class Computer:
                 for step in range(1, MAX_STEPS + 1):
                     if is_halted(self.a.conn):
                         raise Stop(HALTED)
-                    answer, used = await self.a.think(chain, msgs, system=PLAN_PROMPT, on_laptop="planner")
+                    answer, used = await self.a.think(chain, msgs, system=PLAN_PROMPT, planning=True)
                     if used is None:
                         return Result(speakable(answer), False, private)
                     command = parse(answer)
+                    # NIM failed or wrote something unreadable: Claude does the rest of the task
+                    if chain == SIMPLE_TASK and (used != "nim" or command is None):
+                        chain = TAKEOVER
+                        if used == "nim":
+                            continue  # the same turn again: Claude must not read NIM's reply as its own
                     if command is None:
                         if retried:
                             return Result(MUDDLED, False, private)
