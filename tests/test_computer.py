@@ -186,6 +186,14 @@ async def test_claude_takes_over_from_nim_for_the_rest_of_a_task(settings, conn,
     assert bad.calls == 1 and brains["claude"].calls == 2  # NIM is not waited on again
 
 
+async def test_claude_never_sees_nims_unreadable_reply_and_keeps_its_retry(settings, conn, brains, laptop):
+    brains["nim_planner"] = Script("Sure, I clicked it!")
+    brains["claude"] = Script("Right away.", '{"say": "Done."}')
+    a = assistant(settings, conn, brains)
+    assert await say(a, "click the save button") == [ON_IT, "Done."]
+    assert all("I clicked it" not in m["content"] for m in brains["claude"].seen[0])
+
+
 async def test_a_private_task_never_reaches_nim(settings, conn, brains, laptop):
     brains["nim_planner"], brains["planner"] = Script(), Script('{"say": "kept home"}')
     a = assistant(settings, conn, brains)

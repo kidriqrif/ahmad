@@ -307,6 +307,8 @@ class Computer:
                     # NIM failed or wrote something unreadable: Claude does the rest of the task
                     if chain == SIMPLE_TASK and (used != "nim" or command is None):
                         chain = CHAINS["claude"]
+                        if used == "nim":
+                            continue  # the same turn again: Claude must not read NIM's reply as its own
                     if command is None:
                         if retried:
                             return Result(MUDDLED, False, private)

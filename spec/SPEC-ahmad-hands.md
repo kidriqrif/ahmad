@@ -299,8 +299,9 @@ The first version is a strict subset of the design above. Each limit below only 
   laptop's 8B model stands behind both. The planning model has no tools: it answers with one JSON object, either
   `{"do": kind, "args": {...}}` or `{"say": "..."}` to finish. Core checks it, asks hands to identify the target,
   runs it through the gate, and gives the model the result for the next step. At most 15 steps and 5 minutes (the
-  on-laptop label may take up to 40 seconds on a long screen). Output that is not one of the two shapes is retried
-  once, by Claude if NIM wrote it, and then ends the task. A halt, a real input or a refusal ends it.
+  on-laptop label may take up to 40 seconds on a long screen). Output that is not one of the two shapes ends the task
+  after one retry; NIM's is not retried: Claude answers the same turn instead, without seeing it. A halt, a real
+  input or a refusal ends it.
 - **Privacy:** the owner's request and everything hands reads are checked before a remote model sees them:
   the word list first, then the on-laptop label. If either says private, or the label cannot answer or does not
   plainly say no, the laptop's 8B model (the label's) does the rest of the task. A request holding something
