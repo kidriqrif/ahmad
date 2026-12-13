@@ -280,6 +280,7 @@ CHAINS = {"claude": ["claude", "nim", "local"], "nim": ["nim", "local"], "local"
 # Owner decision, 2026-12-13: a simple laptop task goes to the fast free model first. Unlike a chat reply,
 # Claude does take over if it fails.
 SIMPLE_TASK = ["nim", "claude", "local"]
+TAKEOVER = ["claude", "local"]  # the rest of a task NIM failed: it is not asked again
 
 
 def is_private(text: str) -> bool:

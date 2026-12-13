@@ -194,6 +194,14 @@ async def test_claude_never_sees_nims_unreadable_reply_and_keeps_its_retry(setti
     assert all("I clicked it" not in m["content"] for m in brains["claude"].seen[0])
 
 
+async def test_nim_is_not_asked_again_if_claude_fails_after_it(settings, conn, brains, laptop):
+    brains["nim_planner"] = Script("Sure, I clicked it!")
+    brains["claude"], brains["planner"] = FakeBrain(fail=True), Script('{"say": "done at home"}')
+    a = assistant(settings, conn, brains)
+    assert await say(a, "click the save button") == [ON_IT, "done at home"]
+    assert brains["nim_planner"].calls == 1
+
+
 async def test_a_private_task_never_reaches_nim(settings, conn, brains, laptop):
     brains["nim_planner"], brains["planner"] = Script(), Script('{"say": "kept home"}')
     a = assistant(settings, conn, brains)

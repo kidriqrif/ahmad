@@ -16,7 +16,7 @@ import time
 from dataclasses import dataclass
 
 from ahmad import policy
-from ahmad.brains import CHAINS, SIMPLE_TASK, is_private, route
+from ahmad.brains import CHAINS, SIMPLE_TASK, TAKEOVER, is_private, route
 from ahmad.core import pipes, win32
 from ahmad.core.store import audit, is_halted, is_paused
 from ahmad.speakable import speakable
@@ -306,7 +306,7 @@ class Computer:
                     command = parse(answer)
                     # NIM failed or wrote something unreadable: Claude does the rest of the task
                     if chain == SIMPLE_TASK and (used != "nim" or command is None):
-                        chain = CHAINS["claude"]
+                        chain = TAKEOVER
                         if used == "nim":
                             continue  # the same turn again: Claude must not read NIM's reply as its own
                     if command is None:
