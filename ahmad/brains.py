@@ -166,6 +166,13 @@ class Labeller(Local):
         return True
 
 
+class TaskLabel(Labeller):
+    """The same question about a laptop task. No answer hands the whole task to the small local planner, which
+    gets steps wrong, so this waits out a model that Windows has paged out."""
+
+    timeout = 30.0
+
+
 class ScreenLabel(Labeller):
     """The same question about what is on the screen. That is far longer text, so it gets longer."""
 

@@ -294,7 +294,7 @@ class Computer:
             override == "local"
             or is_private(request)
             or bool(_KEY_SHAPED.search(request))
-            or await self.a._looks_private(request, unsure=True)
+            or await self.a._looks_private(request, "task", unsure=True)
         )
         # the chat split decides what is simple; a simple task goes to the fast free model
         chain = CHAINS["local"] if private else route(request, override)[0]
