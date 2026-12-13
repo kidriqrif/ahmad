@@ -142,11 +142,13 @@ async def test_reminder_lifecycle(settings, conn):
         ("how much memory does an elephant have", None),
         ("what laptop should I buy", None),
         ("how much space is there between the planets", None),
+        ("what's my CPU temperature", None),
     ],
 )
 def test_questions_about_the_laptop(said, what):
     a = m(said)
     assert (a.details["what"] if a and a.kind == "read.laptop" else None) == what
+    assert what or a is None  # the rest go to a brain, not to another skill
 
 
 @pytest.mark.parametrize(

@@ -104,6 +104,7 @@ _LAPTOP = [
     )
 ]
 _WEATHER = re.compile(r"\b(weather|going to rain|will it rain|is it raining|how hot|temperature)\b")
+_HARDWARE = re.compile(r"\b(cpu|processor|gpu|laptop|computer|pc|battery)\b")  # their heat is no weather
 _SEARCH = re.compile(r"^(?:search (?:the web |online )?for|search|look up|google) (.+)$")
 _TIMER = re.compile(rf"^(?:set |start )?(?:a |an )?(?:timer (?:for )?{DUR}|{DUR} timer)$")
 _IN = re.compile(rf"^remind me (?:in|after) {DUR} (?:to )?(.+)$")
@@ -277,7 +278,7 @@ def match(n: str, base: datetime | None = None, raw: str = "") -> Action | None:
         if is_private(n):  # a private-looking search goes to the local model, never to SearXNG
             return None
         return Action("read.web", target=m[1], summary=f"search the web for {m[1]}")
-    if _WEATHER.search(n) and len(n.split()) <= 12:
+    if _WEATHER.search(n) and not _HARDWARE.search(n) and len(n.split()) <= 12:
         return Action("read.weather", summary="check the weather")
     return None
 

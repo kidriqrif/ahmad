@@ -10,6 +10,7 @@ from fakedesktop import FakeDesktop, Window
 from test_server import _talk, _until_done
 
 from ahmad import computer, intents
+from ahmad import laptop as laptop_facts
 from ahmad.assistant import (
     LABEL_PROMPT,
     LAPTOP_NOT_BY_TEXT,
@@ -183,6 +184,7 @@ async def test_the_planner_is_told_the_owners_name(settings, conn, brains, lapto
     await say(a, "my name is Testa")
     await say(a, "click the save button")
     assert "The owner's name is Testa." in brains["claude"].system
+    assert laptop_facts.about() in brains["claude"].system  # `laptop` here is the fake desktop's fixture
 
 
 @pytest.mark.parametrize("answer", ["no", "yes"])
