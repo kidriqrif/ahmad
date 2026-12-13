@@ -22,7 +22,8 @@ answers in plain English.
     Ahmad refuses and says why, so a TV or another person can't loosen anything.
   - Until the wake-word speaker check exists, a turn started with the hotkey is verified (someone is physically at
     the laptop), and so is a message typed in the chat window (owner decision, 2026-12-07). A turn heard in the
-    follow-up window is not. The `ahmad hear` harness takes `--verified`.
+    follow-up window is not. The `ahmad hear` harness takes `--verified`. The speaker check that exists now
+  (`ahmad/voice/voiceprint.py`) only filters: it drops other voices in the follow-up window and verifies nobody.
 
 | Command | Phrasings | Loosens |
 |---|---|---|

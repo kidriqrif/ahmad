@@ -12,6 +12,10 @@ action passes one policy gate and lands in an append-only audit log. See
 ## Use it
 - **Talk:** press <kbd>Win</kbd>+<kbd>Alt</kbd>+<kbd>A</kbd>, wait for the two-note chime, and speak. Ahmad
   answers, then listens for 8 more seconds for a follow-up. Press the hotkey while he's talking to cut him off.
+- **Only your voice:** Ahmad learns it from your first six hotkey requests (say a full sentence; nothing to set
+  up, and no audio is kept). From then on the 8-second follow-up answers only you, so short replies like "yes"
+  need the hotkey. The hotkey itself works for whoever presses it, and "stop" works for anyone. To learn afresh,
+  delete `%LOCALAPPDATA%\Ahmad\voice\owner.npy`. It is a filter, not a lock: a recording of you passes.
 - **Stop:** say "stop everything". He only hears you during a turn, so if he isn't listening, press the hotkey
   first (that also cuts him off mid-sentence). He stays stopped, even across restarts, until you press the hotkey
   and say "carry on".
@@ -149,10 +153,13 @@ Assignment).
 ```powershell
 powershell -NoProfile -ExecutionPolicy RemoteSigned -File ops\install-voice.ps1 -Start
 ```
-It builds its own venv under `%LOCALAPPDATA%\Ahmad`, checks the Kokoro files against pinned hashes and adds the
+It builds its own venv under `%LOCALAPPDATA%\Ahmad`, checks the Kokoro files and the speaker model against pinned hashes and adds the
 Startup shortcut. Windows must allow desktop apps to use the microphone (Settings, Privacy & security,
 Microphone). If another program owns the hotkey, set `AHMAD_HOTKEY` in `%LOCALAPPDATA%\Ahmad\voice.env`. A key needs a
 modifier, like `win+alt+a`, except `home`, which works alone but then does nothing else in any program.
+
+The speaker model is [WeSpeaker ResNet34](https://huggingface.co/Wespeaker/wespeaker-voxceleb-resnet34-LM)
+(CC BY 4.0, WeSpeaker authors).
 
 **8. Check:** run the `doctor` step from the repository, as in step 3. It says what is broken and how to fix it.
 

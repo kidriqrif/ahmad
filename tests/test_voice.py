@@ -12,6 +12,7 @@ from ahmad.voice import audio, daemon  # noqa: E402
 from ahmad.voice import cli as voice_cli  # noqa: E402
 from ahmad.voice.audio import MIC_RATE, WavSink, read_wav, resample, write_wav  # noqa: E402
 from ahmad.voice.speech import Ears  # noqa: E402
+from ahmad.voice.voiceprint import Voiceprint  # noqa: E402
 
 VOICE_DIR = voice_cli.VOICE_DIR
 
@@ -312,3 +313,67 @@ async def test_hotkey_mashing_leaves_one_conversation():
     live = [t for t in asyncio.all_tasks() if t is not asyncio.current_task() and not t.done()]
     assert live == [v.current]
     v.current.cancel()
+
+
+async def test_a_follow_up_in_another_voice_closes_the_mic():
+    core = FakeCore()
+    v = voice(ears=FakeEars("what time is it", "buy this now", "and the date"), core=core)
+    v.mine = lambda audio, verified: verified  # the follow-up is somebody else
+    await v.conversation()
+    assert core.asked == [("what time is it", True)]
+    assert v.ears.timeouts == [daemon.FIRST_WORDS, daemon.FOLLOW_UP]  # and no further window
+
+
+async def test_anyone_may_say_stop():
+    core = FakeCore()
+    v = voice(ears=FakeEars("what time is it", "stop everything"), core=core)
+    v.mine = lambda audio, verified: verified
+    await v.conversation()
+    assert core.asked == [("what time is it", True), ("stop everything", False)]
+
+
+class FakePrint(Voiceprint):
+    """The model is replaced: a clip's first sample says which direction its voice points."""
+
+    def __init__(self, folder):
+        super().__init__(folder, lambda line: None)
+
+    def embed(self, audio):
+        v = np.zeros(8, np.float32)
+        v[int(audio[0])] = 1.0
+        return v
+
+
+def clip(who, seconds=2.0):
+    return np.full(int(seconds * MIC_RATE), who, np.float32)
+
+
+def test_it_learns_the_voice_from_key_presses_and_then_tells_them_apart(tmp_path):
+    check = FakePrint(tmp_path)
+    assert check(clip(1), True) and check(clip(2), True)  # someone else borrows the key once
+    assert check(clip(1, 0.4), True) and check(clip(2), False)  # too short; open mic: neither is learnt
+    assert len(np.load(tmp_path / "owner-partial.npy")) == 2
+    for _ in range(3):
+        check(clip(1), True)
+    assert check(clip(2), False), "not learnt yet: behaves as before"
+    check(clip(1), True)
+    assert (tmp_path / "owner.npy").exists() and not (tmp_path / "owner-partial.npy").exists()
+    assert check(clip(1), False)
+    assert not check(clip(2), False), "another voice on the open mic"
+    assert not check(clip(1, 1.2), False), "too short to judge without the key"
+    assert check(clip(2), True), "the key always works"
+
+
+def test_a_voice_learnt_from_two_people_is_not_trusted(tmp_path):
+    check = FakePrint(tmp_path)
+    for who in (1, 2, 3, 4, 5, 6):
+        check(clip(who), True)
+    assert not (tmp_path / "owner.npy").exists()
+
+
+def test_a_broken_model_never_blocks_the_key(tmp_path):
+    check = Voiceprint(tmp_path, lambda line: None)  # no model file in this folder
+    assert check(clip(0.1), True) and check(clip(0.1), False), "not learnt: as before"
+    np.save(tmp_path / "owner.npy", np.ones(256, np.float32) / 16)
+    assert check(clip(0.1), True)
+    assert not check(clip(0.1), False), "learnt, then broken: the open mic stays shut"

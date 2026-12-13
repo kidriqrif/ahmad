@@ -67,11 +67,13 @@ def run(
     os.environ.setdefault("HF_HUB_OFFLINE", "1")  # models are fetched at install time, never at startup
     from ahmad.voice.audio import Speaker
     from ahmad.voice.daemon import Voice, log
+    from ahmad.voice.voiceprint import Voiceprint
 
     t = time.monotonic()
     ears, mouth = _models(stt, voice, tts_model, voice_dir, speed)
     log(f"models loaded in {time.monotonic() - t:.1f}s (stt {stt}, voice {voice})")
-    asyncio.run(Voice(ears, mouth, Speaker(), CoreClient(), end_silence=end_silence).serve(hotkey))
+    v = Voice(ears, mouth, Speaker(), CoreClient(), end_silence=end_silence, mine=Voiceprint(voice_dir, log))
+    asyncio.run(v.serve(hotkey))
 
 
 @app.command()

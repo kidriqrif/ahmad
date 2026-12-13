@@ -227,5 +227,6 @@ Code: `ahmad/texting.py`, started by `ahmad/server.py` whenever the bot token an
    send a private-looking request to a remote brain or an outside service.
 
 ## Out of scope for this draft
-- The wake word and the speaker check, which would let spoken turns count as verified away from the keyboard.
+- The wake word, and a speaker check strong enough for spoken turns to count as verified away from the keyboard
+  (the one in `voiceprint.py` only drops other voices from the follow-up window).
 - Running on a second machine.

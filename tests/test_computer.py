@@ -88,15 +88,28 @@ async def test_open_goes_straight_to_hands_with_no_brain(settings, conn, brains,
     assert all(b.calls == 0 for b in brains.values())
 
 
-async def test_whats_open_lists_the_titles(settings, conn, brains, laptop):
-    a = assistant(settings, conn, brains)
-    [line] = await say(a, "what's open")
+@pytest.mark.parametrize(
+    "said",
+    ["what's open", "What's open on my laptop?", "What do I have open?", "what windows are open right now"],
+)
+async def test_whats_open_lists_the_titles(settings, conn, brains, laptop, said):
+    [line] = await say(assistant(settings, conn, brains), said)
     assert "Untitled - Notepad" in line and "Ahmad" in line
+    assert all(b.calls == 0 for name, b in brains.items() if name != "judge")  # no planner involved
+
+
+async def test_a_fast_answer_given_without_looking_is_shown_the_windows_first(settings, conn, brains, laptop):
+    brains["nim_planner"] = Script('{"say": "Nothing is open."}', '{"say": "Notepad is open."}')
+    a = assistant(settings, conn, brains)
+    assert await say(a, "which window is newest on my laptop") == ["Notepad is open."]
+    second = brains["nim_planner"].seen[1]
+    assert "Untitled - Notepad" in second[-1]["content"] and "Nothing is open." not in str(second)
+    assert brains["claude"].calls == 0
 
 
 async def test_only_a_texted_task_says_it_is_working_first(settings, conn, brains, laptop):
     set_state(conn, "computer.by_text", "1")
-    brains["nim_planner"] = Script('{"say": "Done."}', '{"say": "Done."}')
+    brains["nim_planner"] = FakeBrain('{"say": "Done."}')
     a = assistant(settings, conn, brains)
     assert await say(a, "click the save button", verified=False, texted=True) == [ON_IT, "Done."]
     assert await say(a, "click the save button") == ["Done."]
@@ -167,10 +180,11 @@ async def test_a_judge_that_stalls_is_not_asked_again_at_once(settings, conn, br
 
 
 async def test_a_simple_task_is_planned_by_the_fast_free_model(settings, conn, brains, laptop):
-    brains["nim_planner"] = Script('{"say": "Done."}')
+    brains["nim_planner"] = FakeBrain('{"say": "Done."}')
     a = assistant(settings, conn, brains)
     assert await say(a, "click the save button") == ["Done."]
-    assert brains["nim_planner"].calls == 1 and brains["claude"].calls == 0 and brains["nim"].calls == 0
+    # twice: a first answer given without looking is asked again, with the windows in front of it
+    assert brains["nim_planner"].calls == 2 and brains["claude"].calls == 0 and brains["nim"].calls == 0
 
 
 async def test_a_complex_task_is_planned_by_claude(settings, conn, brains, laptop):
@@ -322,7 +336,7 @@ async def test_a_muddled_planner_gets_one_more_try_then_stops(settings, conn, br
 
 async def test_a_planner_that_never_finishes_is_stopped(settings, conn, brains, laptop):
     brains["claude"] = Script(*[act("see.windows")] * 30)
-    out = await say(assistant(settings, conn, brains), "what windows are open on my laptop")
+    out = await say(assistant(settings, conn, brains), "which window is newest on my laptop")
     assert out[-1] == computer.TOO_MANY and brains["claude"].calls == computer.MAX_STEPS
 
 
@@ -387,7 +401,9 @@ async def test_the_label_decides_for_the_screen_and_no_answer_means_private(
         brains["screen"] = FakeBrain(label)
     else:
         del brains["screen"]  # no label model at all
-    assert await say(assistant(settings, conn, brains), "what windows are open on my laptop") == ["kept home"]
+    assert await say(assistant(settings, conn, brains), "which window is newest on my laptop") == [
+        "kept home"
+    ]
     assert brains["claude"].calls == 1
 
 
@@ -451,6 +467,7 @@ async def test_what_an_action_answers_is_checked_too(settings, conn, brains, lap
         ("what's open", True),
         ("What windows are open?", True),
         ("what is open right now", True),
+        ("what do I have open?", True),
         ("what is open source software", False),
         ("what's open on sunday", False),
     ],
@@ -463,7 +480,7 @@ def test_only_the_whole_question_asks_about_the_windows(said, about_the_laptop):
 async def test_a_plain_no_from_the_label_is_clear(settings, conn, brains, laptop, label):
     brains["claude"] = Script(act("see.windows"), '{"say": "claude read it"}')
     brains["screen"] = FakeBrain(label)
-    out = await say(assistant(settings, conn, brains), "what windows are open on my laptop")
+    out = await say(assistant(settings, conn, brains), "which window is newest on my laptop")
     assert out[-1] == "claude read it"
 
 
@@ -545,7 +562,7 @@ async def test_screen_text_and_requests_get_their_own_privacy_question(settings,
 
     brains["label"], brains["screen"] = Asked(), Asked()
     brains["claude"] = Script(act("see.windows"), '{"say": "Two windows."}')
-    await say(assistant(settings, conn, brains), "what windows are open on my laptop")
+    await say(assistant(settings, conn, brains), "which window is newest on my laptop")
     assert asked[0] == LABEL_PROMPT and asked[-1] == SCREEN_PROMPT
 
 

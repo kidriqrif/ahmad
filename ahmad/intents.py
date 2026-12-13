@@ -111,6 +111,7 @@ _COMPUTER = re.compile(
     r"|\b(?:on|using) (?:the|my) (?:laptop|computer|pc|screen)\b"
     r"|\bmy (?:screen|clipboard|downloads|desktop|documents)\b"
     r"|^(?:what(?:s| is)|what windows are) open(?: right)?(?: now)?$"
+    r"|^what(?: windows| apps)? do i have open(?: right)?(?: now)?$"
 )
 
 _LEAD = re.compile(r"^(?:(?:hey|ok|okay|eh|oi|yo)\s+)?(?:ahmad|ahmed)\b\s*")
