@@ -7,6 +7,7 @@ import ctypes
 import functools
 import os
 import re
+import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
 from ctypes import wintypes as wt
@@ -278,3 +279,39 @@ def client_sid(handle: int) -> str:
     finally:
         if not _revert():
             os._exit(70)  # never carry on while still wearing a client's identity
+
+
+# the folders OneDrive, or a folder's Location tab, can move out of the home folder
+_FOLDER_IDS = {
+    "Desktop": "B4BFCC3A-DB2C-424C-B029-7FE99A87C641",
+    "Documents": "FDD39AD0-238F-46AF-ADB4-6C85480369C7",
+    "Downloads": "374DE290-123F-4565-9164-39C4925E467B",
+    "Pictures": "33E28130-4E1E-4676-835A-98395C3BC3BB",
+    "Music": "4BD8D571-6D19-48D3-BE97-422220080E43",
+    "Videos": "18989B1D-99B5-455B-841C-AB7C74E4DDFB",
+}
+_folder_path = _fn(
+    ctypes.WinDLL("shell32"), "SHGetKnownFolderPath", ctypes.c_long, _V, wt.DWORD, wt.HANDLE, _P(_V)
+)
+_task_free = _fn(ctypes.WinDLL("ole32"), "CoTaskMemFree", None, _V)
+
+
+def known_folder(name: str) -> Path | None:
+    """Where Windows keeps this account's Desktop, Documents and so on now."""
+    guid = (ctypes.c_ubyte * 16).from_buffer_copy(uuid.UUID(_FOLDER_IDS[name]).bytes_le)
+    out = _V()
+    try:
+        failed = _folder_path(ctypes.byref(guid), 0, None, ctypes.byref(out))
+        return None if failed else Path(ctypes.wstring_at(out))
+    finally:
+        _task_free(out)
+
+
+def real_folder(path: Path) -> Path:
+    """`path` in the folder Windows really shows: what was said as ~/Desktop may live in OneDrive."""
+    home = Path.home().resolve()
+    for name in _FOLDER_IDS:
+        if path.is_relative_to(home / name):
+            moved = known_folder(name)
+            return moved / path.relative_to(home / name) if moved else path
+    return path
