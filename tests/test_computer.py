@@ -130,6 +130,26 @@ async def test_who_may_not_use_the_laptop_is_only_talked_to(settings, conn, brai
     assert brains["judge"].calls == 0 and brains["claude"].calls == 0
 
 
+@pytest.mark.parametrize("answer", ["no", "yes"])
+async def test_start_fresh_beats_a_turn_waiting_on_the_judge(settings, conn, brains, laptop, answer):
+    class Slow:
+        def __init__(self):
+            self.go = asyncio.Event()
+
+        async def ask(self, system, messages):
+            await self.go.wait()
+            return answer
+
+    brains["judge"] = Slow()
+    a = assistant(settings, conn, brains)
+    slow = asyncio.create_task(say(a, "let me see my charts"))
+    await asyncio.sleep(0.01)
+    await say(a, "start fresh")
+    brains["judge"].go.set()
+    await slow
+    assert not a.history  # the old turn didn't write into the fresh conversation
+
+
 def test_the_real_assistant_has_the_judge(settings, conn):
     assert "judge" in Assistant(settings, conn).brains
 

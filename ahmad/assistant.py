@@ -201,14 +201,14 @@ class Assistant:
             yield out.text
             return
         override, rest = intents.split_override(text)
+        epoch = self.epoch  # before any model wait or yield: "start fresh" can arrive during either
         # asked only of someone who may use the laptop: anyone else is answered, not refused over a guess
         if intents.is_computer(rest) or (
             self._may_laptop(verified, texted) and await self._needs_laptop(rest)
         ):
-            async for line in self._laptop(rest, override, verified, texted, trace):
+            async for line in self._laptop(rest, override, verified, texted, trace, epoch):
                 yield line
             return
-        epoch = self.epoch  # before the label and the first yield: "start fresh" can arrive during either
         chain, reason = route(rest, override)
         if chain != CHAINS["local"] and await self._looks_private(rest):
             chain, reason = CHAINS["local"], "private (local model)"
@@ -242,6 +242,7 @@ class Assistant:
         verified: bool,
         texted: bool,
         trace: dict | None,
+        epoch: int,
     ) -> AsyncIterator[str]:
         if self.computer.busy:
             yield BUSY
@@ -250,7 +251,6 @@ class Assistant:
             audit(self.conn, "owner", "computer.request", "refused_unverified", texted=texted)
             yield LAPTOP_NOT_BY_TEXT if texted else LAPTOP_UNVERIFIED
             return
-        epoch = self.epoch
         result = await self.computer.direct(request)
         if result is None:
             yield ON_IT
