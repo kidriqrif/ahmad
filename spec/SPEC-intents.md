@@ -43,7 +43,12 @@ answers in plain English.
 | approval reply: yes | yes, yeah, yep, yup, okay, ok, sure, yes/yeah/okay do it, (just) do it, go ahead, confirm | yes |
 | approval reply: no | no, nope, no thanks, don't, don't do it, no don't, leave it, not now, cancel that, cancel it | no |
 | force a brain | use Claude (for this), ask Claude, use NIM, do it locally, keep it local (anywhere in the request) | no |
+| owner's name | my name is X, my name's X, remember (that) my name is X | needs a verified speaker |
+| forget the name | forget my name | no |
 
+- **The owner's name** (owner decision, 2026-12-13): one to five words of letters, 40 characters at most, are kept in core's database
+  and added to the chat and planner system prompts, so the name goes to whichever model answers, NIM and Claude
+  included. The audit log records only that it was saved or forgotten. Forgetting also starts a fresh chat.
 - **Brain override** is removed from the utterance and passed to the router with the rest.
 - **Approval replies** count only while Ahmad has just asked something: an approval (inline, or from "what's
   waiting") or a learning offer. Any other turn closes the question. Elsewhere "yes" and "no" pass through to

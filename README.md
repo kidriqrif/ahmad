@@ -18,6 +18,9 @@ action passes one policy gate and lands in an append-only audit log. See
   replies like "yes" need the hotkey. If he stops recognising you (a cold, a new microphone), type in the chat
   window, or delete `%LOCALAPPDATA%\Ahmad\voice\owner.npy` to have him learn again. It is a filter, not a
   lock: a recording of you passes, and if the check itself breaks, the hotkey answers whoever presses it.
+- **Your name:** press the hotkey and say "my name is …". He reads it back, so say it again if he heard it wrong.
+  He keeps it across restarts, and it goes with your requests to whichever model answers, online ones included.
+  "Forget my name" removes it and starts a fresh chat.
 - **Stop:** say "stop everything". He only hears you during a turn, so if he isn't listening, press the hotkey
   first (that also cuts him off mid-sentence). He stays stopped, even across restarts, until you press the hotkey
   and say "carry on".

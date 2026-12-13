@@ -176,6 +176,33 @@ def is_computer(text: str) -> bool:
     return bool(_COMPUTER.search(_plain(text)))
 
 
+# "my name is X" is kept and goes into every system prompt, so only a few plain words of letters pass. Read
+# from the raw text: normalise() strips the accents and apostrophes a name can have.
+_NAMING = re.compile(
+    r"(?:(?:hey|ok|okay|eh|oi|yo|ahmad|ahmed|please|remember|that)\b[ ,.]*)*"
+    r"my name(?: is|['’]?s)[ ,]+(?P<name>.+?)(?:[ ,]+(?:lah|ok|okay|please))*[ .!]*",
+    re.I,
+)
+_NAME_WORD = re.compile(r"[^\W\d_]+(?:['’-][^\W\d_]+)*")
+# words that make it a remark about the name, not the name ("my name is not Mat", "my name is on the list")
+_NOT_NAMES = set(
+    "a an and are at but correct for from here in is it its my no not of on or right spelled spelt "
+    "the there to what who with wrong".split()
+)
+
+
+def match_name(text: str) -> str | None:
+    """The name the owner is giving, "" to forget it, or None for an ordinary request."""
+    if _plain(text) == "forget my name":
+        return ""
+    if not (m := _NAMING.fullmatch(text.strip())) or len(m["name"]) > 40:
+        return None
+    words = m["name"].split()
+    if len(words) > 5 or any(w.lower() in _NOT_NAMES or not _NAME_WORD.fullmatch(w) for w in words):
+        return None
+    return " ".join(w if w in ("bin", "binti", "binte") else w[0].upper() + w[1:] for w in words)
+
+
 def split_override(text: str) -> tuple[str | None, str]:
     """('claude', 'rest of the request') if the owner forced a brain, else (None, text)."""
     low = text.lower()

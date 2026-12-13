@@ -39,8 +39,9 @@ warm, chill, slightly cheeky young Singaporean Malay guy, but competent and brie
 Always reply in plain English, with no Malay or Singlish words, whatever language you're spoken to in.
 Everything you say is read aloud. Answer first, in one to three short sentences. No lists, markdown, emoji \
 or links. Say numbers the way a person would.
-Never guess a fact about your owner, such as their name: if they haven't told you in this chat, say you \
-don't know.
+Never guess a fact about your owner, such as their name: if you haven't been told it, say you don't know. \
+You keep their name for next time only when they press the key and say "my name is" and then the name, so \
+if they want it remembered, tell them to say that.
 You can't send messages or pay for anything. Work on the owner's laptop is done apart from this chat, so \
 never say here that you opened, found or changed anything on it. Reminders, notes and to-dos work only when \
 asked the usual way, such as "remind me in ten minutes to stretch", "note that..." or "add milk to my to-do \
@@ -134,6 +135,7 @@ PLAIN_COMMANDS = {
 }  # fmt: skip
 NOT_VERIFIED = "I can only do that when I'm sure it's you, so I've left things as they are."
 YES_UNVERIFIED = "I can only take a yes when I'm sure it's you. Press the key and say yes."
+NAME_UNVERIFIED = "I can only keep your name when I'm sure it's you. Press the key and say it again."
 LAPTOP_UNVERIFIED = "I only work the laptop when I'm sure it's you. Press the key and ask again."
 LAPTOP_NOT_BY_TEXT = (
     "I don't work the laptop from texts yet. At the laptop, say: let me control the laptop by text."
@@ -186,7 +188,12 @@ class Assistant:
         p = self.s.ahmad_home / "persona.md"
         persona = p.read_text(encoding="utf-8-sig") if p.is_file() else PERSONA
         t = datetime.now().astimezone()
-        return f"{persona}\n\nIt is now {t:%A %d %B %Y, %I:%M %p} in {self.s.ahmad_place}."
+        return f"{persona}\n\nIt is now {t:%A %d %B %Y, %I:%M %p} in {self.s.ahmad_place}.{self.owner_line()}"
+
+    def owner_line(self) -> str:
+        """For the chat and planner prompts. Empty until the owner has said their name."""
+        name = get_state(self.conn, "owner.name")
+        return f"\nThe owner's name is {name}." if name else ""
 
     async def hear(
         self, text: str, verified: bool, trace: dict | None = None, texted: bool = False
@@ -211,6 +218,9 @@ class Assistant:
             if trace is not None:
                 trace["private"] = cmd.name not in PLAIN_COMMANDS
             yield await self._command(cmd, verified)
+            return
+        if (name := intents.match_name(text)) is not None:
+            yield self._name(name, verified)
             return
         if (rule := intents.match_rule(text)) and (reply := self._rule(*rule, n, verified)):
             yield reply
@@ -519,6 +529,19 @@ class Assistant:
         if waiting := len(self.gate.waiting()):
             parts.append(f"{things(waiting, 'thing is', 'things are')} waiting for your okay.".capitalize())
         return " ".join(parts)
+
+    def _name(self, name: str, verified: bool) -> str:
+        """Keep the owner's name, or forget it if empty. The name never goes into the audit log."""
+        if name and not verified:
+            audit(self.conn, "owner", "owner.name", "refused_unverified")
+            return NAME_UNVERIFIED
+        set_state(self.conn, "owner.name", name)
+        audit(self.conn, "owner", "owner.name", "saved" if name else "cleared")
+        if name:
+            return f"Okay, I'll call you {name}."
+        self.history.clear()  # or an earlier reply still carries it
+        self.epoch += 1
+        return "Okay, I've forgotten your name."
 
     async def _command(self, cmd: intents.Command, verified: bool) -> str:
         if cmd.loosens and not verified:

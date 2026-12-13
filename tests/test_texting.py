@@ -12,7 +12,13 @@ from fakedesktop import FakeDesktop
 from pydantic import SecretStr
 
 from ahmad import texting
-from ahmad.assistant import LAPTOP_NOT_BY_TEXT, NOT_VERIFIED, YES_UNVERIFIED, Assistant
+from ahmad.assistant import (
+    LAPTOP_NOT_BY_TEXT,
+    NAME_UNVERIFIED,
+    NOT_VERIFIED,
+    YES_UNVERIFIED,
+    Assistant,
+)
 from ahmad.computer import HALTED
 from ahmad.core import notify, pipes, win32
 from ahmad.core.store import get_state, is_halted, set_state
@@ -139,6 +145,11 @@ async def test_carry_on_by_text_does_not_resume(tx, conn):
     await feed(tx, msg("carry on"))
     assert is_halted(conn)
     assert tx.sent == [FIXED[NOT_VERIFIED]]
+
+
+async def test_a_name_by_text_is_not_saved(tx):
+    await feed(tx, msg("my name is Testa"))
+    assert tx.sent == [FIXED[NAME_UNVERIFIED]]
 
 
 async def test_a_halted_ahmad_says_so_in_phone_words(tx):

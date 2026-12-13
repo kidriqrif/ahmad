@@ -172,6 +172,19 @@ async def test_an_answer_to_a_private_question_stays_on_the_laptop(settings, con
     assert brains["nim"].calls == 0 and brains["claude"].calls == 0
 
 
+async def test_the_planner_is_told_the_owners_name(settings, conn, brains, laptop):
+    class Listening(Script):
+        async def ask(self, system, messages):
+            self.system = system
+            return await super().ask(system, messages)
+
+    brains["claude"] = Listening('{"say": "done"}')
+    a = assistant(settings, conn, brains)
+    await say(a, "my name is Testa")
+    await say(a, "click the save button")
+    assert "The owner's name is Testa." in brains["claude"].system
+
+
 @pytest.mark.parametrize("answer", ["no", "yes"])
 async def test_start_fresh_beats_a_turn_waiting_on_the_judge(settings, conn, brains, laptop, answer):
     class Slow:
