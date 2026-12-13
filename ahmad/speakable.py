@@ -24,6 +24,31 @@ def sentences(text: str) -> list[str]:
     return out
 
 
+# where a voice can breathe: after , ; : and at a spaced dash. Not inside 10:30 or 1,000.
+_PAUSE = re.compile(r"(?<=[,;:])\s+|(?<=\s-)\s+")
+
+
+def chunks(text: str, long: int = 80, short: int = 25) -> list[str]:
+    """What the voice makes and plays one at a time. A piece is made whole before its first sound, so a long
+    sentence is cut at its pauses, into pieces of at least `short` characters."""
+    out: list[str] = []
+    for sentence in sentences(text):
+        if len(sentence) <= long:
+            out.append(sentence)
+            continue
+        piece, first = "", len(out)
+        for part in _PAUSE.split(sentence):
+            piece = f"{piece} {part}".strip()
+            if len(piece) >= short:
+                out.append(piece)
+                piece = ""
+        if piece and len(out) > first:
+            out[-1] += f" {piece}"  # a short tail alone comes out slurred
+        elif piece:
+            out.append(piece)
+    return out
+
+
 # account, card and phone numbers: five or more digits, or digit groups. Not dates, times or decimals.
 # (?>...) keeps "123 456 789.01" whole: no shorter part of it is replaced instead. \s takes no-break spaces.
 _LONG_NUMBER = re.compile(r"(?<!\d)(?<!\d\.)(?>\d{3,}(?:[\s-]\d{3,})+|\d{5,})(?!\d|\.\d)")

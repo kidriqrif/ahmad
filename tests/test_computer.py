@@ -24,7 +24,6 @@ from ahmad.core import pipes, win32
 from ahmad.core.store import set_state
 from ahmad.hands.service import Hands
 from ahmad.server import Server
-from ahmad.speakable import sentences
 
 ME = win32.current_sid()
 TOUCHED = "You touched the mouse or keyboard, so I stopped."
@@ -93,7 +92,6 @@ async def test_whats_open_lists_the_titles(settings, conn, brains, laptop):
     a = assistant(settings, conn, brains)
     [line] = await say(a, "what's open")
     assert "Untitled - Notepad" in line and "Ahmad" in line
-    assert len(sentences(line)) == 2  # one a title, so the voice can start on the first
 
 
 async def test_only_a_texted_task_says_it_is_working_first(settings, conn, brains, laptop):

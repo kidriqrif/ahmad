@@ -3,7 +3,7 @@ from datetime import datetime
 import pytest
 
 from ahmad.skills import _spoken_clock
-from ahmad.speakable import sentences, speakable, without_long_numbers
+from ahmad.speakable import chunks, sentences, speakable, without_long_numbers
 
 
 def test_markdown_and_links_become_speech():
@@ -13,6 +13,21 @@ def test_markdown_and_links_become_speech():
 
 def test_thinking_is_never_spoken():
     assert speakable("<think>secret plan</think>Sure.") == "Sure."
+
+
+def test_a_long_sentence_is_cut_at_its_pauses_for_the_voice():
+    long = "You have a chart window, a mail inbox, an untitled note, the downloads folder and a music player."
+    parts = chunks(long)
+    assert len(parts) == 2 and " ".join(parts) == long and len(parts[0]) < 50
+    assert chunks("Sure, done. It is 10:30 now.") == ["Sure, done.", "It is 10:30 now."]
+    windows = (
+        "You have these open: Charts - Trading Terminal; Inbox - Mail; Downloads - File Explorer; Music."
+    )
+    assert chunks(windows) == [
+        "You have these open: Charts -",
+        "Trading Terminal; Inbox -",
+        "Mail; Downloads - File Explorer; Music.",
+    ]
 
 
 def test_long_answers_are_cut_and_offer_more():

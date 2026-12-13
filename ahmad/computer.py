@@ -275,10 +275,9 @@ class Computer:
         except HandsError as e:
             return None if e.code == "unidentifiable" else Result(str(e), False, True)
         titles = [line.split(": ", 1)[-1].rsplit(" [", 1)[0] for line in listed]
-        more = f". And {len(titles) - 8} more" if len(titles) > 8 else ""
+        more = f", and {len(titles) - 8} more" if len(titles) > 8 else ""
         # window titles can say anything, so they stay out of what a remote brain reads later
-        # one sentence a title: the voice is made a sentence at a time, and one long one starts 3 s late
-        return Result(f"You have these open: {'. '.join(titles[:8])}{more}.", True, True)
+        return Result(f"You have these open: {'; '.join(titles[:8])}{more}.", True, True)
 
     # ---- everything else ---------------------------------------------------------------------------------
 

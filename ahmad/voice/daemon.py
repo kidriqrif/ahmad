@@ -16,7 +16,7 @@ from collections.abc import AsyncIterator, Callable
 import numpy as np
 
 from ahmad.intents import is_kill
-from ahmad.speakable import sentences
+from ahmad.speakable import chunks
 from ahmad.voice.audio import EARCONS, OUT_RATE, mic_source
 from ahmad.voice.client import CoreClient
 from ahmad.voice.hotkey import TALK_KEY, Hotkey, HotkeyTaken
@@ -97,7 +97,7 @@ class Voice:
                     return
                 async for line in self.core.ask(text, verified):
                     self.on_said(line)
-                    for s in sentences(line):
+                    for s in chunks(line):
                         await q.put(await self.speak(s))
             finally:
                 await q.put(None)
@@ -150,7 +150,7 @@ class Voice:
     async def announce(self, text: str) -> None:
         try:
             await self.earcon("alert")
-            for s in sentences(text):
+            for s in chunks(text):
                 await self.sink.play(await self.speak(s))
             await self.sink.done()
         except asyncio.CancelledError:
