@@ -87,6 +87,20 @@ _WHATS_OPEN = re.compile(
     r"(?: on (?:my |the )?(?:laptop|computer|screen))?(?: (?:right )?now)?",
     re.I,
 )
+# The free planner was asked for a file, looked at the Desktop, opened Notepad and wrote nothing.
+_NEW_FILE = re.compile(
+    r"(?:make|create) (?:me )?(?:(?:a|an) )?(?:new )?(?:text )?(?:file|note)"
+    r"(?P<before> on (?:my |the )?desktop)?,? (?:called|named) (?P<name>.+?)"
+    r"(?P<after>,? on (?:my |the )?desktop)?"
+    r"(?:[,.]? (?:that says|which says|saying|with the (?:text|words))[,:]? (?P<text>.+))?",
+    re.I,
+)
+# no slash and no leading dot, so it can only be a file on the Desktop itself
+_FILE_NAME = re.compile(r"\w[\w .'-]{0,60}")
+_NOT_A_NAME = re.compile(r"\b(and|then|with|that|which|containing|in|on)\b|\. ", re.I)
+_MORE_TO_DO = re.compile(
+    r"\b(?:and|then) (?:then )?(?:open|show|close|send|email|print|read|move|copy|delete)\b", re.I
+)
 _SECRET_FILE = re.compile(r"\.(env|pem|key|pfx|p12|kdbx)\b|id_rsa|id_ed25519|[\\/]\.ssh\b", re.I)
 _REF = re.compile(r"^e\d+ \w+ ")
 # Keys and tokens are not "private words", and a screen or a terminal is where they show up. The label is
@@ -115,6 +129,20 @@ class HandsError(Exception):
     def __init__(self, code: str, why: str):
         super().__init__(why)
         self.code = code
+
+
+def new_file(said: str) -> tuple[str, str] | None:
+    """(name, text) if the whole request is one new file on the Desktop, else None: the planner's job."""
+    m = _NEW_FILE.fullmatch(said)
+    if not m or not (m["before"] or m["after"]):
+        return None
+    name = re.sub(r" dot (?=\w{1,5}$)", ".", m["name"].strip(" ,'\"").rstrip("."), flags=re.I)
+    text = (m["text"] or "").strip(' "')
+    if not _FILE_NAME.fullmatch(name) or len(name.split()) > 4 or _NOT_A_NAME.search(name):
+        return None
+    if _MORE_TO_DO.search(text):
+        return None
+    return (name if re.search(r"\.[a-z0-9]{1,5}$", name, re.I) else f"{name}.txt"), text
 
 
 class Hands:
@@ -261,18 +289,21 @@ class Computer:
             raise policy.Failed(str(e)) from e
         return str(reply.get("text", ""))
 
-    # ---- the two short requests, with no model -----------------------------------------------------------
+    # ---- the short requests, with no model -----------------------------------------------------------
 
     async def direct(self, request: str) -> Result | None:
         """None if this needs the planner."""
         said = _TAIL.sub("", _LEAD.sub("", request))
+        new = new_file(said)
         opening = _OPEN.fullmatch(said)
         if opening and re.search(r"\b(and|then)\b", opening[1], re.I):
             opening = None
-        if not opening and not _WHATS_OPEN.fullmatch(said):
+        if not new and not opening and not _WHATS_OPEN.fullmatch(said):
             return None
         try:
             async with self._session():
+                if new:
+                    return await self._new_file(*new)
                 if opening:
                     # never into a remote brain's history: nothing has labelled what was asked for
                     return Result(await self._step("act.open", {"target": opening[1]}), True, True)
@@ -286,6 +317,19 @@ class Computer:
         more = f", and {len(titles) - 8} more" if len(titles) > 8 else ""
         # window titles can say anything, so they stay out of what a remote brain reads later
         return Result(f"You have these open: {'; '.join(titles[:8])}{more}.", True, True)
+
+    async def _new_file(self, name: str, text: str) -> Result:
+        """Never over a file that is there: hands would send the owner's one to the Recycle Bin."""
+        path = f"~/Desktop/{name}"
+        try:
+            await self._step("see.file", {"path": path})
+        except HandsError as e:
+            if e.code != "unidentifiable":  # what hands says when there is no such file
+                raise
+        else:
+            return Result(f"There's already a {name} on your desktop, so I left it alone.", True, True)
+        await self._step("act.file", {"op": "write", "path": path, "text": text})
+        return Result(f"Done. {name} is on your desktop.", True, True)
 
     # ---- everything else ---------------------------------------------------------------------------------
 

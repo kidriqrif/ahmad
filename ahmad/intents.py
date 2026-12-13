@@ -108,7 +108,7 @@ OVERRIDES = {
 _COMPUTER = re.compile(
     r"^(?:open|close|launch|click|type|go to|visit|delete|rename|install|uninstall|download) \S"
     r"|^(?:run|copy|move|save|create|make|write)\b.*\b(?:file|folder|program|command|clipboard|notepad)\b"
-    r"|\b(?:on|using) (?:the|my) (?:laptop|computer|pc|screen)\b"
+    r"|\b(?:on|using) (?:the|my) (?:laptop|computer|pc|screen|desktop)\b"
     r"|\bmy (?:screen|clipboard|downloads|desktop|documents)\b"
     r"|^(?:what(?:s| is)|what windows are) open(?: right)?(?: now)?$"
     r"|^what(?: windows| apps)? do i have open(?: right)?(?: now)?$"

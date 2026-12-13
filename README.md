@@ -46,7 +46,8 @@ action passes one policy gate and lands in an append-only audit log. See
   (the default) for anything to stay local.
 
 - **Work the laptop:** by voice (with the hotkey, so Ahmad is sure it is you) or in the chat window, say "open
-  notepad", "open my downloads", "what's open" or "what's on my screen", or ask for something longer, such as
+  notepad", "open my downloads", "what's open", "what's on my screen" or "make a file on my desktop called test that
+  says hello" (no model plans that one, and it never replaces a file), or ask for something longer, such as
   "click save in notepad" or "delete the old notes file". Ahmad can read windows and files, open programs, files
   and web addresses, click and type into controls, copy to the clipboard, write, copy and move files, delete to
   the Recycle Bin and run programs. Deleting and overwriting always go to the Recycle Bin first. He never

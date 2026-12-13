@@ -25,6 +25,7 @@ from ahmad.brains import TaskLabel
 from ahmad.computer import ASK_FIRST, BUSY, HALTED, MUDDLED, NO_HANDS, YOURS, parse
 from ahmad.core import pipes, win32
 from ahmad.core.store import set_state
+from ahmad.hands import kinds
 from ahmad.hands.service import Hands
 from ahmad.server import Server
 
@@ -497,6 +498,65 @@ def test_the_real_task_label_outwaits_a_paged_out_model(settings, conn):
     task = Assistant(settings, conn).brains["task"]
     assert isinstance(task, TaskLabel) and task.timeout >= 30  # one number for both the wait and httpx
     assert task.options == {"temperature": 0} and task.model == settings.ahmad_label_model
+
+
+@pytest.fixture
+def desktop(tmp_path, monkeypatch):
+    """A Desktop of our own: hands writes real files, and the owner's must never be one of them."""
+    shown = tmp_path / "OneDrive" / "Desktop"
+    shown.mkdir(parents=True)
+    monkeypatch.setenv("USERPROFILE", str(tmp_path / "home"))
+    monkeypatch.setattr(win32, "known_folder", lambda name: shown if name == "Desktop" else None)
+    assert kinds.full_path("~/Desktop/x.txt") == shown.resolve() / "x.txt"
+    return shown
+
+
+@pytest.mark.parametrize(
+    ("said", "name", "text"),
+    [
+        ("Make a file on my desktop called Test, that says hello.", "Test.txt", "hello"),
+        ("hey Ahmad, can you make a file on my desktop called test that says hello", "test.txt", "hello"),
+        (
+            "create a text file called shopping list on my desktop saying milk and eggs",
+            "shopping list.txt",
+            "milk and eggs",
+        ),
+        ("make a new note on the desktop named plan dot md", "plan.md", ""),
+        ("make a file on my desktop called test please", "test.txt", ""),
+    ],
+)
+async def test_a_new_file_on_the_desktop_needs_no_model(
+    settings, conn, brains, laptop, desktop, said, name, text
+):
+    assert await say(assistant(settings, conn, brains), said) == [f"Done. {name} is on your desktop."]
+    assert [p.name for p in desktop.iterdir()] == [name] and (desktop / name).read_text("utf-8") == text
+    assert not any(brains[b].seen for b in ("claude", "nim", "planner"))
+
+
+async def test_a_new_file_never_replaces_one_that_is_there(settings, conn, brains, laptop, desktop):
+    d, _ = laptop
+    (desktop / "test.txt").write_text("mine", encoding="utf-8")
+    out = await say(assistant(settings, conn, brains), "make a file on my desktop called test that says hi")
+    assert out == ["There's already a test.txt on your desktop, so I left it alone."]
+    assert (desktop / "test.txt").read_text("utf-8") == "mine" and not d.log
+
+
+@pytest.mark.parametrize(
+    "said",
+    [
+        "make a file called test that says hello",  # not said to be for the Desktop
+        "make a file on my desktop called test and open it",
+        "make a file on my desktop called test with hello in it",
+        "make a file on my desktop called test that says hello and then open it",
+        "make a file on my desktop called ../test that says hello",
+        "make a file on my desktop called .env that says hello",
+        "make a file in my documents called test on my desktop",
+        "make a folder on my desktop called test",
+        "don't make a file on my desktop called test",
+    ],
+)
+def test_anything_more_than_one_new_desktop_file_goes_to_the_planner(said):
+    assert computer.new_file(said) is None
 
 
 async def test_a_key_in_the_request_never_reaches_a_remote_brain(settings, conn, brains, laptop):
