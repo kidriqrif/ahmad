@@ -286,7 +286,9 @@ The first version is a strict subset of the design above. Each limit below only 
 - **No special wording.** A request that starts with a laptop word ("open", "click", "type") or names the screen goes
   to the laptop as it is. Any other request that is not a command, a reminder or a note is put to the laptop's 8B
   model as one yes/no question: does it need the laptop? Yes sends it to the planner, under the same checks on who
-  may ask. No answer in time means no, and it is not asked again for a minute. The model misjudges some: a how-to
+  may ask. No answer in time means no, and it is not asked again for a minute. After Ahmad's last line asked a
+  question, the same model is first asked whether the reply is an answer or a request: an answer is only talked about,
+  and stays on the laptop if the question came from a private turn. The model misjudges some: a how-to
   question can start a task, where the planner may answer or may act, under the gate's usual rules, and a real task
   can get only talk. A misheard or overheard sentence can start a task too.
 - **Short requests need no model:** "open <name, address or path>" and "what's open" (also "... on my laptop" or "what do I have open") go straight to hands. If the fast free planner answers before it has looked at anything, it is shown the open windows first.

@@ -163,3 +163,20 @@ not. The examples in the prompt were chosen while looking at the misses, so this
 
 The privacy label, the same 8B model, still answered in 1.0 s median when asked right after it.
 
+### A reply to Ahmad's own question (2026-12-13)
+
+In use, Ahmad asked about plans, the reply was judged a task, and he read out the open windows. The judge sees one
+sentence with nothing before it. 27 made-up replies after a question: 18 answers, 9 tasks.
+
+| llama3.1:8b asked how | Right |
+|---|---|
+| As above, with no context | 14/27: 13 answers taken as tasks |
+| The same prompt with Ahmad's question in front of the reply | 12/27 |
+| The same, plus 4 examples of replies | 19/27 |
+
+A separate first question, "answer or request?", was then tried on 31 replies: 29 right, the two misses being
+questions to Ahmad that count as requests ("what's on my screen", which goes to the laptop by its wording anyway,
+and "who painted the Mona Lisa?", which should only be talked about). Warm it takes 0.9 s median; the first call
+with this prompt took about 8 s once, past the 4 s limit, which means talk. It is asked only when Ahmad's last line
+had a question, before the question above. The examples were chosen after seeing the misses: not a blind test.
+
