@@ -88,10 +88,12 @@ _WHATS_OPEN = re.compile(
 )
 # The free planner was asked for a file, looked at the Desktop, opened Notepad and wrote nothing.
 _NEW_FILE = re.compile(
-    r"(?:make|create) (?:me )?(?:(?:a|an) )?(?:new )?(?:text )?(?:file|note)"
-    r"(?P<before> on (?:my |the )?desktop)?,? (?:called|named) (?P<name>.+?)"
-    r"(?P<after>,? on (?:my |the )?desktop)?"
-    r"(?:[,.]? (?:that says|which says|saying|with the (?:text|words))[,:]? (?P<text>.+))?",
+    r"(?:make|create) (?:me )?(?:(?:a|an) )?(?:new )?(?:(?:text|txt) )?(?:file|note)"
+    r"(?P<before> (?:on|in) (?:my |the )?desktop)?,? (?:and )?(?:called|named|call it|name it) (?P<name>.+?)"
+    r"(?P<after>,? (?:on|in) (?:my |the )?desktop)?"
+    # as people say it, and as speech to text hears it ("that say", a full stop before "It says")
+    r"(?:[,.]? (?:that says?|that said|which says?|it says|saying|with the (?:text|words)"
+    r"|(?:and )?(?:in|inside) (?:it|the (?:(?:text|txt) )?file),? (?:say|write|put)s?)[,:]? (?P<text>.+))?",
     re.I,
 )
 # no slash and no leading dot, so it can only be a file on the Desktop itself
