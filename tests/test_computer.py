@@ -484,6 +484,13 @@ def desktop(tmp_path, monkeypatch):
         ("make a file on my desktop called report.markdown that says hello", "report.markdown", "hello"),
         ("make a file on my desktop called notes 2.0 that says hello", "notes 2.0.txt", "hello"),
         ("make a file on my desktop called m.safetensors that says hello", "m.safetensors", "hello"),
+        ("Make a file on my desktop called test that say hello.", "test.txt", "hello"),
+        ("make a file in my desktop called test. It says hello", "test.txt", "hello"),
+        (
+            "make a txt file on my desktop and call it test and inside the txt file say hello",
+            "test.txt",
+            "hello",
+        ),
     ],
 )
 async def test_a_new_file_on_the_desktop_needs_no_model(
@@ -515,6 +522,9 @@ async def test_a_new_file_never_replaces_one_that_is_there(settings, conn, brain
         "make a file in my documents called test on my desktop",
         "make a folder on my desktop called test",
         "don't make a file on my desktop called test",
+        "make a note on my desktop call John tomorrow",
+        "make the file on my desktop called notes read only",  # a file that is already there
+        "make a file on my desktop called test and say done",
     ],
 )
 def test_anything_more_than_one_new_desktop_file_goes_to_the_planner(said):
