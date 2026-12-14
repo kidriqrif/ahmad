@@ -1,5 +1,8 @@
 # Spec: policy — V1
 
+> **2026-12-14, owner decision:** the local (Ollama) models are removed and every brain is online. What this
+> file says about a local model or the on-laptop privacy check is history. See `README.md`.
+
 Status: gate, levels, approval queue, learning offers, the undo journal and `ahmadctl request` implemented
 (Phase 1). Module map: `spec/phase1-capability-map.md`. Depends on `core`.
 

@@ -4,7 +4,7 @@ Always-on, voice-first personal assistant that runs on this laptop, on Windows 1
 `agent-staging`. The owner reviews and merges into `main`.
 
 Status: **Phase 1 walking skeleton.** Press a hotkey, ask in English, and Ahmad answers out loud: time, date,
-Singapore weather, web search, reminders and timers, or a chat with Claude, NVIDIA NIM or a local model. Every
+Singapore weather, web search, reminders and timers, or a chat with Claude or NVIDIA NIM. Every
 action passes one policy gate and lands in an append-only audit log. See
 [spec/phase1-capability-map.md](spec/phase1-capability-map.md), [docs/models.md](docs/models.md) and
 [docs/voices.md](docs/voices.md).
@@ -26,43 +26,42 @@ action passes one policy gate and lands in an append-only audit log. See
 - **Your name:** press the hotkey and say "my name is …". He reads it back, so say it again if he heard it wrong.
   He keeps it across restarts, and it goes with your requests to whichever model answers, online ones included.
   "Forget my name" removes it and starts a fresh chat.
-- **About you:** press the hotkey and say "remember that I …" or "remember my …". He keeps it across restarts.
-  Only the laptop's own model is ever shown it, so a question about yourself is answered on the laptop, more
-  slowly and more simply. "What do you know about me" reads it back, and "forget everything about me" clears it
-  and starts a fresh chat. He won't keep passwords, PINs or long numbers.
+- **About you:** press the hotkey and say "remember that I …" or "remember my …". He keeps it across restarts, and it
+  goes with every chat request to whichever model answers, online ones included. "What do you know about me" reads it
+  back, and "forget everything about me" clears it and starts a fresh chat. He won't keep passwords, PINs or long
+  numbers.
 - **Stop:** say "stop everything". He only hears you during a turn, so if he isn't listening, press the hotkey
   first (that also cuts him off mid-sentence). He stays stopped, even across restarts, until you press the hotkey
   and say "carry on".
 - **Type instead (developer tool):** `& "$env:LOCALAPPDATA\Ahmad\venv\Scripts\ahmad-voice.exe" send "what time is it"`.
-- **Pick a brain:** add "use Claude for this", "use NIM" or "do it locally". Anything that sounds private
-  (passwords, bank, medical) stays on the local model, even when you name a remote brain: Ahmad answers locally
-  and says it kept the request at home (decided 2026-12-07, because a spoken request is not verified and it
-  would otherwise be the one way to send private words out). As a second check, the local model reads each
-  request that would otherwise go to NIM or Claude, named or not, and keeps it on the laptop if it holds private
-  details. It is not a guarantee:
-  it needs Ollama running (`ollama` step below); a failed, unclear or "no" answer leaves the word list's choice,
-  and after a failure or a timeout the check is skipped for the next 60 seconds, so every request in that minute
-  goes unread; reminders, notes and web searches never reach it; and the `ahmad_ollama_url` setting has to stay on this laptop
-  (the default) for anything to stay local.
+- **Pick a brain:** add "use Claude for this" or "use NIM". Both are online. There is no offline model (removed
+  2026-12-14 at the owner's word, to free memory and disk), so what you ask goes to NVIDIA or Claude, including what
+  sounds private (passwords, bank, medical). "Do it locally" is refused and nothing is sent. Anything shaped like an
+  API key or a private key is never sent: a request holding one is refused, and one Ahmad reads on screen or in a file
+  is hidden first. A key of a shape he does not know goes through. A question that counts as simple goes to NIM, and to
+  Claude's small Haiku model while NIM is down (decided 2026-12-14). Haiku also stands in for the "does this need the
+  laptop?" check. It is slower, by several seconds, and counts against your Claude plan.
 
 - **Work the laptop:** by voice (with the hotkey, so Ahmad is sure it is you) or in the chat window, say "open
-  notepad", "open my downloads", "what's open" or "what's on my screen", or ask for something longer, such as
+  notepad", "open my downloads", "what's open", "what's on my screen" or "make a file on my desktop called test that
+  says hello" (no model plans that one, and it never replaces a file), or ask for something longer, such as
   "click save in notepad" or "delete the old notes file". Ahmad can read windows and files, open programs, files
   and web addresses, click and type into controls, copy to the clipboard, write, copy and move files, delete to
   the Recycle Bin and run programs. Deleting and overwriting always go to the Recycle Bin first. He never
   presses a button that would send a message or pay: he stops and leaves that one to you. He stays out of
   password managers and Windows security prompts, and he never reads a password field. He cannot see or work
-  windows that run as administrator, or the lock screen. Anything on screen that sounds private or is shaped like
-  an API key stays on the laptop's model; a secret with no recognisable shape can still reach NVIDIA or Claude. A longer
-  request is planned one step at a time, at most 15 steps and 5 minutes: a simple one by NVIDIA NIM (Claude takes over if NIM
-  fails), a complex one by Claude, and a private one by the laptop's own 8B model. The laptop's model is much weaker than
-  Claude here, and NIM's planning is not measured yet: watch it, and check what it did. While Ahmad works the laptop, your
-  other questions are answered by the laptop's chat model, which is slower and weaker. If you touch the mouse or keyboard, he
-  stops at once; keep your hands off while he works. "Stop everything" stops him too. The details are in
+  windows that run as administrator, or the lock screen. Text on screen that is shaped like an API key is hidden
+  before a model sees it. What he reads is not shown to one when it was asked for by a key file's name (`.env`,
+  `.pem`) or holds lines like `API_KEY=...` or `PASSWORD=...`; a key written any other way can get through.
+  Everything else he reads, private or not, goes to NVIDIA or Claude. A longer request is planned one step at a
+  time, at most 15 steps and 5 minutes: a simple one by NVIDIA NIM (Claude takes over if NIM fails) and a
+  complex one by Claude. NIM's planning is not measured yet:
+  watch it, and check what it did. If you touch the mouse or keyboard, he stops at once; keep your hands off while he
+  works. "Stop everything" stops him too. The details are in
   [spec/SPEC-ahmad-hands.md](spec/SPEC-ahmad-hands.md).
 - **Work the laptop by text:** off until you say, at the laptop, "let me control the laptop by text" (turn it off
   with "stop controlling the laptop by text"). Then a text can do the same, and Telegram only hears "Done." or "I
-  couldn't do that."; what Ahmad saw stays on the laptop. Turn on Telegram's two-step verification first.
+  couldn't do that."; what Ahmad saw is not sent to Telegram. Turn on Telegram's two-step verification first.
 
 ## Where things run
 | Piece | Runs as | Started by | Log |
@@ -76,8 +75,8 @@ They talk only through named pipes. Core answers only your account, and the voic
 account made `\\.\pipe\ahmad-core` before it sends anything. Hands, which runs as you, answers only core's
 account on `\\.\pipe\ahmad-hands`, and core checks that you made that pipe. Hands logs which kinds of action ran
 and how they ended, never what was typed or read. The mic is open only while you're in a
-turn. Notes and to-dos live in `%ProgramData%\Ahmad\work`, which you and `ahmad` share. Ollama and Docker Desktop
-run in your session, so the local model and web search work once you've signed in.
+turn. Notes and to-dos live in `%ProgramData%\Ahmad\work`, which you and `ahmad` share. Docker Desktop runs in your
+session, so web search works once you've signed in.
 
 ## Setup
 Every step is safe to run again. The commands are for Windows PowerShell. Web search needs Docker Desktop.
@@ -103,22 +102,19 @@ what inherits its permissions. The entry does not beat a permission that somethi
 `Users`, for example), and it does not reach items with inheritance switched off, so check your sensitive folders
 before you rely on it.
 
-**3. Local model, search and the first release**, in a normal PowerShell, in the repository:
+**3. Search and the first release**, in a normal PowerShell, in the repository:
 ```powershell
-powershell -NoProfile -ExecutionPolicy RemoteSigned -File ops\ahmad-setup.ps1 ollama
-ollama pull llama3.2:3b                # chat, 2.0 GB; in a new window if `ollama` isn't found yet
-ollama pull llama3.1:8b                # privacy check and private laptop tasks, 4.9 GB; both stay loaded, about 8.2 GB of RAM
 powershell -NoProfile -ExecutionPolicy RemoteSigned -File ops\ahmad-setup.ps1 search
 powershell -NoProfile -ExecutionPolicy RemoteSigned -File ops\ahmad-setup.ps1 deploy
 ```
-The `ollama` step also puts an `Ollama` shortcut in your Startup folder, so the local model comes back after a
-restart once you have signed in. `deploy` builds the committed `HEAD` as `ahmad`, so it asks for that account's password.
+`deploy` builds the committed `HEAD` as `ahmad`, so it asks for that account's password.
 
 **4. Keys.** Put `KEY=value` lines in `%USERPROFILE%\.ahmad-staging\ahmad.env`, using the keys in
 `ops/ahmad.env.example`, and save the file as UTF-8 (Notepad does; `>` in Windows PowerShell writes UTF-16, which is
 refused). Then run the `import-env` step the same way. It merges them into `ahmad`'s own `ahmad.env` and deletes the
 staging file. A line it can't parse stops the import, and both files stay as they were. Core reads the keys when it
 starts, so if it is already running, run `svc restart` from the elevated copy.
+`NVIDIA_API_KEY` (free) keeps simple questions off your Claude plan: without it, Claude's Haiku answers them.
 
 **Phone alerts (free).** An approval marked urgent alerts your phone, and one that can wait stays on the laptop
 until you ask "what's waiting". Alerts come from a Telegram bot of your own:
@@ -142,8 +138,9 @@ chat on the phone. Nothing creates an urgent approval yet; the first action that
 in the private chat counts; anything else is ignored without a reply, and a text older than 10 minutes when core
 reads it (core was off) is not acted on. You can ask for what Ahmad does when you ask by voice. You can say "no"
 or "stop everything" (that halts Ahmad at once). A "yes", "carry on" and rules that loosen something work only at
-the laptop, so a stolen phone or Telegram account cannot approve anything. If your request looks private, the
-answer is not sent to Telegram: the bot says it is waiting on the laptop, and the laptop speaks and shows it.
+the laptop, so a stolen phone or Telegram account cannot approve anything. If your request or the answer looks private (a
+list of words: passwords, bank, medical and the like), the answer is not sent to Telegram: the bot says it is waiting
+on the laptop, and the laptop speaks and shows it.
 Turn on Telegram's two-step verification, because whoever controls the account can text Ahmad. Core reads the
 bot keys when it starts, so run `svc restart` after `deploy` to turn texting on.
 
@@ -178,8 +175,6 @@ The speaker model is [WeSpeaker ResNet34](https://huggingface.co/Wespeaker/wespe
 **8. Check:** run the `doctor` step from the repository, as in step 3. It says what is broken and how to fix it.
 
 ## Updating
-- **Models:** if a release changes `ahmad_local_model` or `ahmad_label_model`, run `ollama pull <name>` for the new
-  one before `svc restart`. Without the label model the privacy check never runs; `doctor` reports it.
 - **Core:** commit, run `deploy`, then `svc restart` from the elevated copy.
 - **Voice:** run `powershell -NoProfile -ExecutionPolicy RemoteSigned -File ops\install-voice.ps1` again.
   It restarts a running frontend.
@@ -193,8 +188,8 @@ The speaker model is [WeSpeaker ResNet34](https://huggingface.co/Wespeaker/wespe
   ```
 
 **To stop it running:** `svc disable` and `svc stop` (elevated), and delete `Ahmad voice`, `Ahmad window` and
-`Ahmad hands` from your Startup folder (`shell:startup`; `Ollama` is there too, if you want the local model off as
-well). To close hands that is already running (it may have restarted itself under Python):
+`Ahmad hands` from your Startup folder (`shell:startup`). To close hands that is already running (it may have
+restarted itself under Python):
 ```powershell
 Get-CimInstance Win32_Process | Where-Object { $_.Name -match '^(ahmad-handsw|pythonw?)\.exe$' -and
     $_.CommandLine -match 'ahmad-handsw|-m ahmad\.hands\b' } | ForEach-Object { Stop-Process -Id $_.ProcessId -ErrorAction SilentlyContinue }

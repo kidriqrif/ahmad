@@ -96,9 +96,9 @@ RULES: dict[str, list[str]] = {
 _PRONOUN = {"it", "that", "this", "them", "those"}  # "just do it" is a reply, not a rule
 
 # Brain overrides: removed from the utterance; the rest goes to the router.
-# "local" is first: a request that names a remote brain and also asks to stay local stays local.
+# "local" is first and wins. There is no local model, so assistant.py turns such a request down unsent.
 OVERRIDES = {
-    "local": ["do it locally", "use local for this", "use the local model", "keep it local", "locally"],
+    "local": ["do it locally", "use local for this", "use the local model", "keep it local"],
     "claude": ["use claude for this", "ask claude", "use claude"],
     "nim": ["use nim for this", "use nim", "use nvidia"],
 }
@@ -108,7 +108,7 @@ OVERRIDES = {
 _COMPUTER = re.compile(
     r"^(?:open|close|launch|click|type|go to|visit|delete|rename|install|uninstall|download) \S"
     r"|^(?:run|copy|move|save|create|make|write)\b.*\b(?:file|folder|program|command|clipboard|notepad)\b"
-    r"|\b(?:on|using) (?:the|my) (?:laptop|computer|pc|screen)\b"
+    r"|\b(?:on|using) (?:the|my) (?:laptop|computer|pc|screen|desktop)\b"
     r"|\bmy (?:screen|clipboard|downloads|desktop|documents)\b"
     r"|^(?:what(?:s| is)|what windows are) open(?: right)?(?: now)?$"
     r"|^what(?: windows| apps)? do i have open(?: right)?(?: now)?$"
@@ -261,8 +261,6 @@ def split_override(text: str) -> tuple[str | None, str]:
         for p in phrases:
             m = _phrase_re(p).search(low)
             if m:
-                if p == "locally":  # may be part of the question ("a cafe locally"): keep the words
-                    return brain, text
                 rest = (text[: m.start()] + text[m.end() :]).strip(" ,.;:-")
                 return brain, " ".join(rest.split())
     return None, text

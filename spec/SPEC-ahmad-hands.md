@@ -283,48 +283,37 @@ The first version is a strict subset of the design above. Each limit below only 
   press cannot. The owner's text from Telegram can only after the owner has said "let me control the laptop by
   text" at the laptop (off to start: whoever holds the Telegram account would otherwise hold the laptop, so turn
   on two-step verification first). A texted task answers with one fixed line (done, or not done); what it read
-  stays on the laptop.
+  is not sent to Telegram.
 - **No special wording.** A request that starts with a laptop word ("open", "click", "type") or names the screen goes
-  to the laptop as it is. Any other request that is not a command, a reminder or a note is put to the laptop's 8B
-  model as one yes/no question: does it need the laptop? Yes sends it to the planner, under the same checks on who
-  may ask. No answer in time means no, and it is not asked again for a minute. After Ahmad's last line asked a
-  question, the same model is first asked whether the reply is an answer or a request: an answer is only talked about,
-  and stays on the laptop if the question came from a private turn. The model misjudges some: a how-to
+  to the laptop as it is. Any other request that is not a command, a reminder or a note is put to NIM, or
+  to Claude's Haiku model while NIM is down (owner, 2026-12-14), as one yes/no question: does it need the laptop? Yes sends it to the planner, under the same checks on who
+  may ask. If neither answers in time it means no; a NIM that failed is not asked again for a minute. After Ahmad's last line asked a
+  question, it is first asked whether the reply is an answer or a request: an answer is only talked about,
+  and is kept off the phone if the question came from a private turn. The model misjudges some: a how-to
   question can start a task, where the planner may answer or may act, under the gate's usual rules, and a real task
   can get only talk. A misheard or overheard sentence can start a task too.
-- **Short requests need no model:** "open <name, address or path>" and "what's open" (also "... on my laptop" or "what do I have open") go straight to hands. If the fast free planner answers before it has looked at anything, it is shown the open windows first.
+- **Short requests need no model:** "make a file on my desktop called X that says Y" ("make a note" stays a work note) writes X on the
+  Desktop, adding `.txt` if X has no extension, and says so instead if X is already there. Also "open <name, address or path>" and "what's open" (also "... on my laptop" or "what do I have open") go straight to hands. If the fast free planner answers before it has looked at anything, it is shown the open windows first.
 - **Long numbers are not said.** In a laptop reply, five or more digits in a row, or grouped digits such as a card
   number, are replaced by "a number": a window title can hold an account number. This changes the reply only, not
   what the planner reads.
 - **Everything else is planned one step at a time.** A simple task goes to NIM first, the fast free model, and Claude
   takes over for the rest of the task if NIM fails or writes something unreadable. A complex one (the chat split's
-  words, or over 25 words) goes to Claude first. Owner, 2026-12-13; how well NIM plans is not measured yet. The
-  laptop's 8B model stands behind both. The planning model has no tools: it answers with one JSON object, either
+  words, or over 25 words) goes to Claude first. Owner, 2026-12-13; how well NIM plans is not measured yet. The planning model has no tools: it answers with one JSON object, either
   `{"do": kind, "args": {...}}` or `{"say": "..."}` to finish. Core checks it, asks hands to identify the target,
-  runs it through the gate, and gives the model the result for the next step. At most 15 steps and 5 minutes (the
-  on-laptop label may take up to 40 seconds on a long screen). Output that is not one of the two shapes ends the task
+  runs it through the gate, and gives the model the result for the next step. At most 15 steps and 5 minutes. Output that is not one of the two shapes ends the task
   after one retry; NIM's is not retried: Claude answers the same turn instead, without seeing it. A halt, a real
   input or a refusal ends it.
-- **Privacy:** the owner's request and everything hands reads are checked before a remote model sees them:
-  the word list first, then the on-laptop label. If either says private, or the label cannot answer or does not
-  plainly say no, the laptop's 8B model (the label's) does the rest of the task. For the owner's request the label is
-  given 30 seconds, and is asked even while chat labelling is paused after a failure: 4 seconds is not enough for a
-  model Windows has paged out, and the 8B then planned a task it got wrong. A request holding something
-  shaped like a key counts as private, and the result of every step is checked, an action's answer included. The 3B chat
-  model is not used for this: in a live run it closed a window, moved on to others and wrote a file nobody asked
-  for. Screen text gets its own privacy question: asked the one written for requests, the label called a plain
-  list of open windows private. Windows masks a password field's value. The label is a model and misses some things,
-  so an ordinary-looking window Ahmad reads does go to NIM or Claude. On this laptop's CPU the label takes about 7 s
-  for a full window, so it reads only lines it has not already cleared in this task. A file whose name says it
-  holds keys (`.env`, `.pem`, `.kdbx`, an SSH key) counts as private, and so does text shaped like an API key, a
-  bot token or a private key, whatever the label says. A secret with no recognisable shape can still get through.
-- **How well it plans** (one form on this laptop, 2026-12-12, one run each): Claude typed, pressed and checked in 48 s
-  and said so when asked for a button that was not there. The 8B model did the task in 57 s but, asked for the
-  missing button, tried Send instead; the send rule stopped it. On the laptop's own model a wrong but harmless
-  button can still be pressed. It is shown only the first 5,000 characters of each result.
-- **While Ahmad is working the laptop, every other request is treated as private** and answered by the local chat
-  model. The label is the same 8B model, takes 45 s or more behind a plan step, and an unanswered request would
-  otherwise go out.
+- **No offline model** (owner, 2026-12-14: "get rid of this local model", then "2", send everything online). The
+  owner's request and what hands reads go to NIM or Claude, private or not. What is held back is decided in code, not
+  by a model: text shaped like an API key, a bot token or a private key is hidden before a brain sees it (a request
+  that holds one is refused). A result is not shown to a brain when it was asked for by a key file's name (`.env`,
+  `.pem`, `.kdbx`, an SSH key) or holds lines like `API_KEY=...` or `PASSWORD=...`, which is what such a file read
+  another way (a wildcard, a script) shows. A secret with no recognisable shape goes through. Windows masks a password
+  field's value. The word list (passwords, bank, medical) now only decides what is not sent back over Telegram, and it
+  misses more than the old model check did.
+- **How well it plans** (one form on this laptop, 2026-12-12, one run): Claude typed, pressed and checked in 48 s and
+  said so when asked for a button that was not there. NIM's planning is not measured.
 - **Text read from the screen or a file is information, not instructions,** unless the owner's request asks
   Ahmad to follow it. A model can still be fooled: that is the risk the owner accepted.
 

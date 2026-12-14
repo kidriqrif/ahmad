@@ -1,5 +1,8 @@
 # Spec: intents — V1
 
+> **2026-12-14, owner decision:** the local (Ollama) models are removed and every brain is online. What this
+> file says about a local model or the on-laptop privacy check is history. See `README.md`.
+
 Status: implemented, including rule commands, approval replies and undo (Phase 1). Module map:
 `spec/phase1-capability-map.md`. Depends on `policy`.
 

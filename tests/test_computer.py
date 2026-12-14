@@ -3,7 +3,6 @@ over a test pipe, on a fake desktop."""
 
 import asyncio
 import json
-import time
 
 import pytest
 from conftest import FakeBrain
@@ -13,18 +12,17 @@ from test_server import _talk, _until_done
 from ahmad import computer, intents
 from ahmad import laptop as laptop_facts
 from ahmad.assistant import (
-    LABEL_PROMPT,
+    KEY_SAID,
     LAPTOP_NOT_BY_TEXT,
     LAPTOP_UNVERIFIED,
     NOT_VERIFIED,
     ON_IT,
-    SCREEN_PROMPT,
     Assistant,
 )
-from ahmad.brains import TaskLabel
 from ahmad.computer import ASK_FIRST, BUSY, HALTED, MUDDLED, NO_HANDS, YOURS, parse
 from ahmad.core import pipes, win32
 from ahmad.core.store import set_state
+from ahmad.hands import kinds
 from ahmad.hands.service import Hands
 from ahmad.server import Server
 
@@ -68,12 +66,8 @@ def brains():
     return {
         "claude": Script(),
         "nim": Script(),
-        "local": Script(),
-        "planner": Script(),
+        "haiku": FakeBrain("no"),
         "nim_planner": FakeBrain(fail=True),  # so Claude takes over, unless a test gives NIM a plan
-        "label": FakeBrain("no"),
-        "screen": FakeBrain("no"),
-        "task": FakeBrain("no"),
     }
 
 
@@ -168,12 +162,12 @@ async def test_an_answer_to_his_question_is_talked_about_not_done(settings, conn
     assert brains["judge"].calls == 5
 
 
-async def test_an_answer_to_a_private_question_stays_on_the_laptop(settings, conn, brains, laptop):
-    brains["judge"], brains["local"] = Script("answer"), Script("Good to hear.")
+async def test_an_answer_to_a_private_question_stays_off_the_phone(settings, conn, brains, laptop):
+    brains["judge"], brains["nim"] = Script("answer"), Script("Good to hear.")
     a = assistant(settings, conn, brains)
     a._remember(a.epoch, "about my health", "How are you sleeping?", True)
-    assert await say(a, "quite well lately") == ["Good to hear."]
-    assert brains["nim"].calls == 0 and brains["claude"].calls == 0
+    trace: dict = {}
+    assert await say(a, "quite well lately", trace=trace) == ["Good to hear."] and trace["private"] is True
 
 
 async def test_the_planner_is_told_the_owners_name(settings, conn, brains, laptop):
@@ -210,14 +204,18 @@ async def test_start_fresh_beats_a_turn_waiting_on_the_judge(settings, conn, bra
     assert not a.history  # the old turn didn't write into the fresh conversation
 
 
-async def test_a_judge_that_stalls_is_not_asked_again_at_once(settings, conn, brains, laptop):
-    brains["judge"], brains["label"] = FakeBrain(fail=True), FakeBrain("No")
+async def test_haiku_judges_while_nim_is_down(settings, conn, brains, laptop):
+    brains["judge"], brains["haiku"] = FakeBrain(fail=True), FakeBrain("yes")
+    brains["nim_planner"] = FakeBrain('{"say": "Done."}')
+    assert await say(assistant(settings, conn, brains), "let me see my charts") == ["Done."]
+
+
+async def test_a_judge_that_fails_is_not_asked_again_at_once(settings, conn, brains, laptop):
+    brains["judge"] = FakeBrain(fail=True)
     a = assistant(settings, conn, brains)
     for _ in range(2):
         await say(a, "let me see my charts")
-    await a.loading
-    assert brains["judge"].calls == 1 and brains["label"].loads == 1
-    assert brains["label"].calls == 2  # the privacy check is not paused with it
+    assert brains["judge"].calls == 1 and brains["haiku"].calls == 2 and brains["nim"].calls == 2
 
 
 async def test_a_simple_task_is_planned_by_the_fast_free_model(settings, conn, brains, laptop):
@@ -256,17 +254,18 @@ async def test_claude_never_sees_nims_unreadable_reply_and_keeps_its_retry(setti
 
 async def test_nim_is_not_asked_again_if_claude_fails_after_it(settings, conn, brains, laptop):
     brains["nim_planner"] = Script("Sure, I clicked it!")
-    brains["claude"], brains["planner"] = FakeBrain(fail=True), Script('{"say": "done at home"}')
-    a = assistant(settings, conn, brains)
-    assert await say(a, "click the save button") == ["done at home"]
-    assert brains["nim_planner"].calls == 1
+    brains["claude"] = FakeBrain(fail=True)
+    [out] = await say(assistant(settings, conn, brains), "click the save button")
+    assert out.startswith("Sorry, none of my brains") and brains["nim_planner"].calls == 1
 
 
-async def test_a_private_task_never_reaches_nim(settings, conn, brains, laptop):
-    brains["nim_planner"], brains["planner"] = Script(), Script('{"say": "kept home"}')
-    a = assistant(settings, conn, brains)
-    assert await say(a, "click my bank statement") == ["kept home"]
-    assert brains["nim_planner"].calls == 0 and brains["claude"].calls == 0
+async def test_a_private_task_is_planned_like_any_other_and_kept_off_the_phone(
+    settings, conn, brains, laptop
+):
+    brains["nim_planner"] = FakeBrain('{"say": "Done."}')
+    trace: dict = {}
+    out = await say(assistant(settings, conn, brains), "click my bank statement", trace=trace)
+    assert out == ["Done."] and trace["private"] is True
 
 
 def test_the_planner_gets_room_on_the_same_nim_limit(settings, conn):
@@ -391,22 +390,19 @@ async def test_a_step_that_fails_goes_back_to_the_planner(settings, conn, brains
 # ---- privacy --------------------------------------------------------------------------------------------
 
 
-async def test_a_listed_word_on_the_screen_moves_the_rest_to_the_local_model(settings, conn, brains, laptop):
+async def test_a_listed_word_on_the_screen_keeps_the_answer_off_the_phone(settings, conn, brains, laptop):
     d, _ = laptop
     d.screen[1].append(__import__("fakedesktop").Element("text", "Your bank balance is high"))
-    brains["claude"] = Script(act("see.window"), '{"say": "claude should not get here"}')
-    brains["planner"] = Script('{"say": "Done on the laptop."}')
+    brains["claude"] = Script(act("see.window"), '{"say": "Read it."}')
     trace: dict = {}
     out = await say(assistant(settings, conn, brains), "what's on my screen", trace=trace)
-    assert out == ["Done on the laptop."]
-    assert brains["claude"].calls == 1 and brains["planner"].calls == 1 and trace["private"] is True
+    assert out == ["Read it."] and trace["private"] is True and brains["claude"].calls == 2
 
 
 async def test_a_password_is_never_in_what_any_brain_reads(settings, conn, brains, laptop):
     d, _ = laptop
     d.screen[1].append(__import__("fakedesktop").Element("edit", "Password", value="hunter2", password=True))
-    brains["claude"] = Script(act("see.window"))
-    brains["planner"] = Script('{"say": "ok"}')
+    brains["claude"] = Script(act("see.window"), '{"say": "ok"}')
     await say(assistant(settings, conn, brains), "what's on my screen")
     seen = json.dumps([b.seen for b in brains.values()])
     assert "hunter2" not in seen and "(password)" in seen
@@ -421,100 +417,124 @@ async def test_a_password_is_never_in_what_any_brain_reads(settings, conn, brain
         "-----BEGIN OPENSSH " + "PRIVATE KEY-----",
     ],
 )
-async def test_a_key_on_the_screen_never_reaches_a_remote_brain(settings, conn, brains, laptop, shaped):
+async def test_a_key_on_the_screen_never_reaches_a_brain(settings, conn, brains, laptop, shaped):
     d, _ = laptop
     d.screen[1].append(__import__("fakedesktop").Element("document", "Terminal", value=shaped))
-    brains["claude"] = Script(act("see.window"), '{"say": "claude should not get here"}')
-    brains["planner"] = Script('{"say": "kept home"}')
-    out = await say(assistant(settings, conn, brains), "what's on my screen")
-    assert out == ["kept home"]
-    assert shaped not in json.dumps(brains["claude"].seen) + json.dumps(brains["nim"].seen)
-    assert brains["screen"].calls == 0  # the shape alone decided
+    brains["claude"] = Script(act("see.window"), '{"say": "ok"}')
+    trace: dict = {}
+    assert await say(assistant(settings, conn, brains), "what's on my screen", trace=trace) == ["ok"]
+    assert shaped not in json.dumps(brains["claude"].seen) and trace["private"] is True
+    assert "hidden]" in brains["claude"].seen[-1][-1]["content"]
 
 
-@pytest.mark.parametrize("label", ["yes", "I am not sure", "Not sure", "Nope", "", None])
-async def test_the_label_decides_for_the_screen_and_no_answer_means_private(
-    settings, conn, brains, laptop, label
-):
-    brains["claude"] = Script(act("see.windows"), '{"say": "claude should not get here"}')
-    brains["planner"] = Script('{"say": "kept home"}')
-    if label is not None:
-        brains["screen"] = FakeBrain(label)
-    else:
-        del brains["screen"]  # no label model at all
-    assert await say(assistant(settings, conn, brains), "which window is newest on my laptop") == [
-        "kept home"
-    ]
-    assert brains["claude"].calls == 1
-
-
-async def test_a_clear_screen_stays_with_claude(settings, conn, brains, laptop):
+async def test_a_screen_with_nothing_private_may_go_to_the_phone(settings, conn, brains, laptop):
     brains["claude"] = Script(act("see.windows"), '{"say": "Two windows."}')
     trace: dict = {}
     out = await say(assistant(settings, conn, brains), "how many windows are open on my laptop", trace=trace)
-    assert out == ["Two windows."] and brains["planner"].calls == 0 and trace["private"] is False
-    assert brains["screen"].calls == 1
+    assert out == ["Two windows."] and trace["private"] is False
 
 
-async def test_a_secret_file_is_never_sent_to_a_remote_brain(settings, conn, brains, laptop, tmp_path):
-    (tmp_path / ".env").write_text("TOKEN=abc", encoding="utf-8")
-    brains["claude"] = Script(act("see.file", path=str(tmp_path / ".env")))
-    brains["planner"] = Script('{"say": "ok"}')
-    await say(assistant(settings, conn, brains), "read the file on my desktop")
-    assert "TOKEN=abc" not in json.dumps(brains["claude"].seen) + json.dumps(brains["nim"].seen)
-    assert brains["screen"].calls == 0  # the name alone decided
+async def test_what_a_key_file_holds_is_never_sent_to_a_brain(settings, conn, brains, laptop, tmp_path):
+    (tmp_path / ".env").write_text("TOKEN=abc", encoding="utf-8")  # too short to look like a key
+    brains["claude"] = Script(act("see.file", path=str(tmp_path / ".env")), '{"say": "ok"}')
+    trace: dict = {}
+    out = await say(assistant(settings, conn, brains), "read the file on my desktop", trace=trace)
+    assert out == ["ok"] and trace["private"] is True
+    assert "TOKEN=abc" not in json.dumps(brains["claude"].seen)
+    assert computer.KEY_FILE_SEEN in brains["claude"].seen[-1][-1]["content"]
 
 
-async def test_a_private_request_is_planned_on_the_laptop_from_the_start(settings, conn, brains, laptop):
-    brains["planner"] = Script('{"say": "done at home"}')
-    out = await say(assistant(settings, conn, brains), "open my bank statement on my desktop")
-    assert out == ["done at home"] and brains["claude"].calls == 0
+@pytest.mark.parametrize(
+    "printed", ["HOST=x\r\nDB_PASSWORD=abc\r\n", "HOST=x\rDB_PASSWORD=abc\r", "\ufeffDB_PASSWORD=abc"]
+)
+async def test_keys_a_command_prints_are_never_sent_to_a_brain(settings, conn, brains, laptop, printed):
+    d, _ = laptop
+    d.run = lambda *a, **kw: (0, printed)  # a key file read by a wildcard
+    brains["claude"] = Script(act("act.shell", argv=["git", "log"]), '{"say": "ok"}')
+    trace: dict = {}
+    out = await say(assistant(settings, conn, brains), "read the file on my desktop", trace=trace)
+    assert out == ["ok"] and trace["private"] is True
+    assert "abc" not in brains["claude"].seen[-1][-1]["content"]
+    assert computer.KEY_FILE_SEEN in brains["claude"].seen[-1][-1]["content"]
 
 
-@pytest.mark.parametrize("label", ["yes", "hard to say", None])
-async def test_a_laptop_request_the_label_cannot_clear_is_planned_on_the_laptop(
-    settings, conn, brains, laptop, label
+@pytest.fixture
+def desktop(tmp_path, monkeypatch):
+    """A Desktop of our own: hands writes real files, and the owner's must never be one of them."""
+    shown = tmp_path / "OneDrive" / "Desktop"
+    shown.mkdir(parents=True)
+    monkeypatch.setenv("USERPROFILE", str(tmp_path / "home"))
+    monkeypatch.setattr(win32, "known_folder", lambda name: shown if name == "Desktop" else None)
+    assert kinds.full_path("~/Desktop/x.txt") == shown.resolve() / "x.txt"
+    return shown
+
+
+@pytest.mark.parametrize(
+    ("said", "name", "text"),
+    [
+        ("Make a file on my desktop called Test, that says hello.", "Test.txt", "hello"),
+        ("hey Ahmad, can you make a file on my desktop called test that says hello", "test.txt", "hello"),
+        (
+            "create a text file called shopping list on my desktop saying milk and eggs",
+            "shopping list.txt",
+            "milk and eggs",
+        ),
+        ("make a new note on the desktop named plan dot md", "plan.md", ""),
+        ("make a file on my desktop called test please", "test.txt", ""),
+        ("make a file on my desktop called report.markdown that says hello", "report.markdown", "hello"),
+        ("make a file on my desktop called notes 2.0 that says hello", "notes 2.0.txt", "hello"),
+        ("make a file on my desktop called m.safetensors that says hello", "m.safetensors", "hello"),
+    ],
+)
+async def test_a_new_file_on_the_desktop_needs_no_model(
+    settings, conn, brains, laptop, desktop, said, name, text
 ):
-    brains["planner"] = Script('{"say": "kept home"}')
-    if label:
-        brains["task"] = FakeBrain(label)
-    else:
-        del brains["task"]
-    out = await say(assistant(settings, conn, brains), "click save on my screen")
-    assert out == ["kept home"] and brains["claude"].calls == 0 and brains["nim"].calls == 0
+    assert await say(assistant(settings, conn, brains), said) == [f"Done. {name} is on your desktop."]
+    assert [p.name for p in desktop.iterdir()] == [name] and (desktop / name).read_text("utf-8") == text
+    assert all(b.calls == 0 for b in brains.values())
 
 
-async def test_a_laptop_task_asks_even_while_the_label_is_paused(settings, conn, brains, laptop):
-    brains["claude"] = Script('{"say": "planned outside"}')
-    a = assistant(settings, conn, brains)
-    a.label_paused_until = time.monotonic() + 60  # a chat label just failed
-    assert await say(a, "click save on my screen") == ["planned outside"]
-    assert brains["task"].calls == 1 and not brains["planner"].seen
-    assert a.label_paused_until == 0  # it answered, so the screen check asks it too
+async def test_a_new_file_never_replaces_one_that_is_there(settings, conn, brains, laptop, desktop):
+    d, _ = laptop
+    (desktop / "test.txt").write_text("mine", encoding="utf-8")
+    out = await say(assistant(settings, conn, brains), "make a file on my desktop called test that says hi")
+    assert out == ["There's already a test.txt on your desktop, so I left it alone."]
+    assert (desktop / "test.txt").read_text("utf-8") == "mine" and not d.log
 
 
-def test_the_real_task_label_outwaits_a_paged_out_model(settings, conn):
-    task = Assistant(settings, conn).brains["task"]
-    assert isinstance(task, TaskLabel) and task.timeout >= 30  # one number for both the wait and httpx
-    assert task.options == {"temperature": 0} and task.model == settings.ahmad_label_model
+@pytest.mark.parametrize(
+    "said",
+    [
+        "make a file called test that says hello",  # not said to be for the Desktop
+        "make a file on my desktop called test and open it",
+        "make a file on my desktop called test with hello in it",
+        "make a file on my desktop called test that says hello and then open it",
+        "make a file on my desktop called test that says hello and also open Notepad",
+        "make a file on my desktop called ../test that says hello",
+        "make a file on my desktop called .env that says hello",
+        "make a file in my documents called test on my desktop",
+        "make a folder on my desktop called test",
+        "don't make a file on my desktop called test",
+    ],
+)
+def test_anything_more_than_one_new_desktop_file_goes_to_the_planner(said):
+    assert computer.new_file(said) is None
 
 
-async def test_a_key_in_the_request_never_reaches_a_remote_brain(settings, conn, brains, laptop):
-    brains["planner"] = Script('{"say": "kept home"}')
+async def test_a_key_in_the_request_never_reaches_a_brain(settings, conn, brains, laptop):
     request = f"type sk-{'A' * 24} into the text editor on my laptop"
-    assert await say(assistant(settings, conn, brains), request) == ["kept home"]
-    assert brains["claude"].calls == 0 and brains["nim"].calls == 0
+    assert await say(assistant(settings, conn, brains), request) == [KEY_SAID]
+    assert all(b.calls == 0 for b in brains.values())
 
 
 async def test_what_an_action_answers_is_checked_too(settings, conn, brains, laptop):
     d, _ = laptop
     key = "nvapi-" + "a1" * 20
     d.shown[0].title = f"{key} - Notepad"  # closing the front window answers with a title nobody has read
-    brains["claude"] = Script(act("act.close"), '{"say": "claude should not get here"}')
-    brains["planner"] = Script('{"say": "kept home"}')
+    brains["claude"] = Script(act("act.close"), '{"say": "Closed."}')
     out = await say(assistant(settings, conn, brains), "close it on my laptop, the front one")
-    assert out == ["kept home"] and d.log == [("close", 1)]
-    assert key not in json.dumps(brains["claude"].seen) + json.dumps(brains["nim"].seen)
+    assert out == ["Closed."] and d.log == [("close", 1)]
+    assert key not in json.dumps(brains["claude"].seen)
 
 
 @pytest.mark.parametrize(
@@ -532,17 +552,7 @@ def test_only_the_whole_question_asks_about_the_windows(said, about_the_laptop):
     assert intents.is_computer(said) is about_the_laptop
 
 
-@pytest.mark.parametrize("label", ["no", "No.", " no\n"])
-async def test_a_plain_no_from_the_label_is_clear(settings, conn, brains, laptop, label):
-    brains["claude"] = Script(act("see.windows"), '{"say": "claude read it"}')
-    brains["screen"] = FakeBrain(label)
-    out = await say(assistant(settings, conn, brains), "which window is newest on my laptop")
-    assert out[-1] == "claude read it"
-
-
-async def test_a_short_request_that_fails_is_not_remembered_for_a_remote_brain(
-    settings, conn, brains, laptop
-):
+async def test_a_short_request_that_fails_is_kept_off_the_phone(settings, conn, brains, laptop):
     d, _ = laptop
     d.known["vault"] = (r"C:\Program Files\Bitwarden\Bitwarden.exe", "vault")
     computer_ = assistant(settings, conn, brains).computer
@@ -608,52 +618,6 @@ async def test_a_halt_stops_the_task_and_lets_go_of_hands(settings, conn, brains
     assert service.client is None
 
 
-async def test_screen_text_and_requests_get_their_own_privacy_question(settings, conn, brains, laptop):
-    asked = []
-
-    class Asked(FakeBrain):
-        async def ask(self, system, messages):
-            asked.append(system)
-            return "no"
-
-    brains["task"], brains["screen"] = Asked(), Asked()
-    brains["claude"] = Script(act("see.windows"), '{"say": "Two windows."}')
-    await say(assistant(settings, conn, brains), "which window is newest on my laptop")
-    assert asked[0] == LABEL_PROMPT and asked[-1] == SCREEN_PROMPT
-
-
-async def test_the_laptops_model_is_reminded_what_was_asked_after_a_long_read(settings, conn, brains, laptop):
-    d, _ = laptop
-    d.screen[1].append(__import__("fakedesktop").Element("document", "Page", value="word " * 2000))
-    d.screen[1] += [__import__("fakedesktop").Element("button", f"Button {i} {'x' * 90}") for i in range(80)]
-    brains["planner"] = Script(act("see.window"), '{"say": "Read it."}')
-    out = await say(assistant(settings, conn, brains), "what's on my screen, do it locally")
-    assert out == ["Read it."]
-    result = brains["planner"].seen[-1][-1]["content"]
-    assert result.endswith("The owner asked: what's on my screen") and len(result) < computer.LOCAL_SEEN + 100
-    assert brains["claude"].calls == 0 and brains["local"].calls == 0
-
-
-async def test_while_the_laptop_is_being_worked_other_requests_stay_on_it(settings, conn, brains, laptop):
-    d, _ = laptop
-    d.run_blocks = True
-    brains["planner"] = Script(act("act.shell", argv=["git", "log"]))
-    brains["local"] = Script("from the laptop")
-    a = assistant(settings, conn, brains)
-    task = asyncio.create_task(say(a, "run the command git log, do it locally"))
-    a.track(task)
-    await asyncio.get_running_loop().run_in_executor(None, d.started.wait, 5)
-    asked = [brains[name].calls for name in ("label", "claude", "nim")]
-    trace: dict = {}
-    out = await say(a, "how are you", verified=False, texted=True, trace=trace)
-    assert out == ["from the laptop"] and trace["private"] is True  # so a text is held, not sent back
-    # the label was skipped, not timed out: a timeout would pause it past the end of the task
-    assert [brains[name].calls for name in ("label", "claude", "nim")] == asked
-    assert a.label_paused_until == 0
-    a.halt()
-    await asyncio.gather(task, return_exceptions=True)
-
-
 async def test_stop_everything_from_a_second_window_ends_the_laptop_task(settings, conn, brains, laptop):
     d, service = laptop
     d.run_blocks = True
@@ -674,20 +638,16 @@ async def test_stop_everything_from_a_second_window_ends_the_laptop_task(setting
         w2.close()
 
 
-async def test_what_a_private_task_read_does_not_follow_into_the_next_question(
-    settings, conn, brains, laptop
-):
+async def test_a_key_a_task_read_does_not_follow_into_the_next_question(settings, conn, brains, laptop):
     d, _ = laptop
     key = "ghp_" + "a1B2" * 9
     d.screen[1].append(__import__("fakedesktop").Element("document", "Terminal", value=key))
-    brains["claude"] = Script(act("see.window"))
-    brains["planner"] = Script('{"say": "the answer made on the laptop"}')
+    brains["claude"] = Script(act("see.window"), '{"say": "Read it."}')
     a = assistant(settings, conn, brains)
     await say(a, "what's on my screen")
     await say(a, "how are you")
-    remote = json.dumps(brains["claude"].seen + brains["nim"].seen)
     assert brains["nim"].calls == 1  # the next question did go out
-    assert key not in remote and "the answer made on the laptop" not in remote
+    assert key not in json.dumps(brains["claude"].seen + brains["nim"].seen)
 
 
 async def test_nothing_counts_as_the_owner_while_the_laptop_is_being_worked(settings, conn, brains, laptop):

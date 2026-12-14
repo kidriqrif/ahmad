@@ -18,13 +18,14 @@ from ahmad.assistant import (
     FACT_TOO_LONG,
     FACT_UNVERIFIED,
     FACTS_FORGOTTEN,
-    KEPT_HOME,
+    KEY_SAID,
     NAME_UNVERIFIED,
+    NO_LOCAL,
     NOT_VERIFIED,
     ON_IT,
     Assistant,
 )
-from ahmad.brains import Claude, Labeller, Local, NimPlanner, footer, is_private, route
+from ahmad.brains import Claude, Haiku, NimJudge, NimPlanner, footer, hide_keys, is_private, route
 from ahmad.core.store import is_halted, is_paused, set_state
 from ahmad.intents import is_about_me, match_fact, match_name, normalise
 
@@ -33,7 +34,7 @@ async def say(a, text, verified=False):
     return [line async for line in a.hear(text, verified)]
 
 
-@pytest.mark.parametrize("names", [("claude", "nim", "local"), ("claude", "nim", "local", "label")])
+@pytest.mark.parametrize("names", [("claude", "nim"), ("claude", "nim", "judge")])
 async def test_kill_switch_never_waits_on_a_brain(settings, conn, names):
     hanging = {k: FakeBrain(hang=True) for k in names}
     a = Assistant(settings, conn, hanging)
@@ -49,7 +50,7 @@ async def test_kill_switch_never_waits_on_a_brain(settings, conn, names):
 
 
 async def test_kill_switch_works_with_failing_brains(settings, conn):
-    failing = {k: FakeBrain(fail=True) for k in ("claude", "nim", "local")}
+    failing = {k: FakeBrain(fail=True) for k in ("claude", "nim")}
     a = Assistant(settings, conn, failing)
     await say(a, "eh stop everything lah")
     assert is_halted(conn) and all(b.calls == 0 for b in failing.values())
@@ -70,12 +71,19 @@ async def test_loosening_needs_a_verified_speaker(settings, conn, brains):
 
 
 async def test_fallback_footer_and_history(settings, conn, brains):
-    brains["nim"].fail = True
+    brains["claude"].fail = True
     a = Assistant(settings, conn, brains)
-    out = await say(a, "how are you")
-    assert out == ["from local NIM didn't answer, so my local model did."]
+    assert await say(a, "use claude, how are you") == ["from nim Claude didn't answer, so NIM did."]
     await say(a, "start fresh")
     assert not a.history
+
+
+async def test_haiku_answers_a_simple_question_only_while_nim_is_down(settings, conn, brains):
+    a = Assistant(settings, conn, brains)
+    assert await say(a, "how are you") == ["from nim"] and brains["haiku"].calls == 0
+    brains["nim"].fail = True
+    assert await say(a, "how are you") == ["from haiku NIM didn't answer, so Haiku did."]
+    assert brains["claude"].calls == 0
 
 
 async def test_claude_says_on_it_first(settings, conn, brains):
@@ -84,12 +92,112 @@ async def test_claude_says_on_it_first(settings, conn, brains):
     assert brains["claude"].calls == 1 and brains["nim"].calls == 0
 
 
-async def test_private_never_leaves_the_laptop(settings, conn, brains):
-    brains["local"].fail = True
+async def test_what_sounds_private_is_answered_online_and_kept_off_the_phone(settings, conn, brains):
     a = Assistant(settings, conn, brains)
-    out = await say(a, "what's my bank password")
-    assert "haven't sent it anywhere else" in out[0]
-    assert brains["claude"].calls == 0 and brains["nim"].calls == 0
+
+    async def private(text):
+        trace: dict = {}
+        assert [line async for line in a.hear(text, False, trace)] == [brains["nim"].reply]
+        return trace["private"]
+
+    brains["nim"].reply = "Which one?"
+    assert await private("what's my bank password") is True
+    brains["nim"].reply = "Okay."
+    assert await private("the blue one") is True  # answers a private question
+    assert await private("thanks") is True  # the earlier turns are still there to be repeated
+    a.history.clear()
+    brains["nim"].reply = "Your bank is closed."
+    assert await private("is it open") is True  # the reply says it, not the question
+
+
+async def test_a_text_is_shown_no_private_turn(settings, conn, brains):
+    a = Assistant(settings, conn, brains)
+    a._remember(a.epoch, "read my to-do list", "Buy the ring.", True)
+
+    async def texted(text):
+        trace: dict = {}
+        assert [line async for line in a.hear(text, False, trace, texted=True)]
+        return trace["private"]
+
+    assert await texted("repeat what you just said") is False
+    assert "ring" not in str(brains["nim"].seen)
+    # said at the laptop, the reply can repeat it, so it is kept from the next text too
+    assert [line async for line in a.hear("say that again", True)]
+    assert await texted("and once more") is False
+    assert "say that again" not in str(brains["nim"].seen[-1])
+
+
+async def test_a_reminder_read_back_is_kept_as_private(settings, conn, brains):
+    a = Assistant(settings, conn, brains)
+    assert [line async for line in a.hear("what are my reminders", True)]
+    assert [m["private"] for m in a.history] == [True, True]
+
+
+async def test_a_key_in_what_was_told_is_neither_kept_nor_shown(settings, conn, brains):
+    a = Assistant(settings, conn, brains)
+    key = "nvapi-abcdefghijklmnop"
+    assert [line async for line in a.hear(f"remember that my token is {key}", True)] == [FACT_SECRET]
+    set_state(conn, "owner.facts", json.dumps([f"my token is {key}"]))  # kept before this rule
+    system = []
+    nim = brains["nim"]
+
+    async def ask(prompt, messages):
+        system.append(prompt)
+        return "ok"
+
+    nim.ask = ask
+    assert [line async for line in a.hear("how are you", True)]
+    assert key not in system[0] and "[key hidden]" in system[0]
+    # a key passes for a name, and the persona is a file anyone can paste into
+    assert [line async for line in a.hear("my name is nvapi-qrstuvwxyzabcdef", True)]
+    set_state(conn, "owner.facts", "[]")
+    settings.ahmad_home.mkdir(parents=True, exist_ok=True)
+    assert [line async for line in a.hear("how are you now", True)]
+    assert "nvapi-qrstuvwxyz" not in system[-1] and "[key hidden]" in system[-1]
+    (settings.ahmad_home / "persona.md").write_text(f"Use {key}.", encoding="utf-8")
+    assert [line async for line in a.hear("and now", True)]
+    assert key not in system[-1]
+
+
+@pytest.mark.parametrize(
+    "said",
+    [
+        "do it locally, how are you",
+        "how are you, keep it local",
+        "open notepad, use the local model",
+        "search for my lupus diagnosis, do it locally",  # a search would send the words out
+    ],
+)
+async def test_asking_to_stay_local_sends_nothing(settings, conn, brains, said):
+    brains["judge"] = FakeBrain("yes")
+    a = Assistant(settings, conn, brains)
+    trace: dict = {}
+    assert [line async for line in a.hear(said, True, trace)] == [NO_LOCAL]
+    assert trace["private"] is False
+    assert all(b.calls == 0 for b in brains.values()) and not a.history
+
+
+async def test_a_cafe_locally_is_an_ordinary_question(settings, conn, brains):
+    assert await say(Assistant(settings, conn, brains), "is there a good cafe locally") == ["from nim"]
+
+
+async def test_a_key_that_is_said_goes_nowhere(settings, conn, brains):
+    a = Assistant(settings, conn, brains)
+    assert await say(a, "is nvapi-abcdefghijklmnop a good one", True) == [KEY_SAID]
+    assert all(b.calls == 0 for b in brains.values()) and not a.history
+
+
+async def test_no_brain_is_shown_a_key_from_an_earlier_turn(settings, conn, brains):
+    a = Assistant(settings, conn, brains)
+    a._remember(a.epoch, "what's open", "You have these open: nvapi-abcdefghijklmnop.", True)
+    await say(a, "thanks")
+    assert "nvapi-abc" not in str(brains["nim"].seen) and "[key hidden]" in str(brains["nim"].seen)
+
+
+def test_keys_are_hidden_and_the_rest_is_not():
+    assert hide_keys("TOKEN=abcdefghijklmnop ok") == "[key hidden] ok"
+    assert hide_keys("-----BEGIN RSA " + "PRIVATE KEY-----\nMIIEow") == "[private key hidden]"
+    assert hide_keys("two tokens left, the secret is out") == "two tokens left, the secret is out"
 
 
 @pytest.mark.parametrize(
@@ -103,99 +211,6 @@ async def test_private_never_leaves_the_laptop(settings, conn, brains):
 )
 def test_the_word_list_knows_a_pin(said, private):
     assert is_private(said) is private
-
-
-async def test_the_local_model_can_make_a_request_private(settings, conn, brains):
-    brains["label"] = FakeBrain("Yes.")
-    a = Assistant(settings, conn, brains)
-    assert is_private("my therapist said to stop taking them") is False  # the word list misses it
-    assert await say(a, "my therapist said to stop taking them") == ["from local"]
-    assert brains["nim"].calls == 0 and brains["claude"].calls == 0
-    assert brains["label"].seen[0] == [{"role": "user", "content": "my therapist said to stop taking them"}]
-    brains["label"].reply = "No"
-    await say(a, "how are you")
-    assert brains["nim"].calls == 1 and "therapist" not in str(brains["nim"].seen)
-
-
-@pytest.mark.parametrize("reply", ["No", "no.", "I'm not sure", "Not really", "Sure"])
-async def test_anything_but_yes_from_the_local_model_changes_nothing(settings, conn, brains, reply):
-    brains["label"] = FakeBrain(reply)
-    a = Assistant(settings, conn, brains)
-    assert await say(a, "tell me a joke") == ["from nim"]
-    assert brains["label"].calls == 1
-
-
-async def test_the_local_model_never_lowers_what_the_word_list_found(settings, conn, brains):
-    brains["label"] = FakeBrain("no")
-    a = Assistant(settings, conn, brains)
-    assert await say(a, "what's my bank password") == ["from local"]
-    assert brains["nim"].calls == 0 and brains["label"].calls == 0  # no second opinion needed or wanted
-
-
-async def test_naming_a_remote_brain_does_not_skip_the_local_model(settings, conn, brains):
-    brains["label"] = FakeBrain("yes")
-    a = Assistant(settings, conn, brains)
-    assert await say(a, "use claude for this, how are you") == [f"from local {KEPT_HOME}"]
-    assert brains["claude"].calls == 0 and brains["nim"].calls == 0 and brains["label"].calls == 1
-    brains["label"].reply = "no"  # when it sees nothing private, the named brain is used as before
-    assert await say(a, "use claude for this, how are you") == ["from claude"]
-
-
-async def test_naming_a_remote_brain_does_not_send_a_private_word_out(settings, conn, brains):
-    a = Assistant(settings, conn, brains)
-    for brain in ("claude", "nim"):
-        assert await say(a, f"use {brain} for this, what's my bank password") == [f"from local {KEPT_HOME}"]
-    assert brains["claude"].calls == 0 and brains["nim"].calls == 0
-    assert await say(a, "do it locally, what's my bank password") == ["from local"]  # nothing was refused
-
-
-@pytest.mark.parametrize("flagged_by", ["word list", "local label"])
-async def test_a_refused_override_leaves_nothing_for_a_later_remote_turn(settings, conn, brains, flagged_by):
-    brains["label"] = FakeBrain("yes")
-    a = Assistant(settings, conn, brains)
-    secret = "my bank pin is 4321" if flagged_by == "word list" else "my therapist said 4321 is my number"
-    assert await say(a, f"use claude for this, {secret}, remember it") == [f"from local {KEPT_HOME}"]
-    brains["label"].reply = "no"
-    assert await say(a, "how are you") == ["from nim"]
-    assert "4321" not in str(brains["nim"].seen) and brains["claude"].calls == 0
-
-
-@pytest.mark.parametrize("trouble", ["fail", "hang"])
-async def test_a_failing_or_hanging_local_model_changes_nothing(settings, conn, brains, monkeypatch, trouble):
-    monkeypatch.setattr(Labeller, "timeout", 0.05)
-    brains["label"] = FakeBrain(fail=trouble == "fail", hang=trouble == "hang")
-    a = Assistant(settings, conn, brains)
-    assert await say(a, "tell me a joke") == ["from nim"]
-    assert await say(a, "tell me another") == ["from nim"]
-    assert brains["label"].calls == 1  # paused, so a missing Ollama costs one wait and not one per turn
-    assert [r[0] for r in conn.execute("SELECT decision FROM audit WHERE kind = 'brain.label'")] == ["failed"]
-
-
-async def test_a_failed_label_loads_the_model_so_the_next_request_is_checked(settings, conn, brains):
-    brains["label"] = label = FakeBrain("yes", fail=True)  # a cold model: no answer in time
-    label.loadable = True
-    a = Assistant(settings, conn, brains)
-    assert await say(a, "tell me a joke") == ["from nim"]
-    await a.loading
-    label.fail = False
-    assert await say(a, "my therapist said to stop") == ["from local"]  # checked at once, no 60 s pause
-    assert label.loads == 1 and label.calls == 2
-
-
-@pytest.mark.parametrize(("status", "loaded"), [(200, True), (500, False)])
-async def test_loading_the_label_model_names_the_model_and_asks_nothing(
-    settings, monkeypatch, status, loaded
-):
-    seen = []
-
-    def handler(req):
-        seen.append((req.url.path, json.loads(req.content)))
-        return httpx.Response(status, json={})
-
-    real = httpx.AsyncClient
-    monkeypatch.setattr(httpx, "AsyncClient", lambda: real(transport=httpx.MockTransport(handler)))
-    assert await Labeller(settings).load() is loaded
-    assert seen == [("/api/generate", {"model": settings.ahmad_label_model, "keep_alive": "24h"})]
 
 
 async def test_the_planner_asks_nim_for_a_long_exact_reply(settings, monkeypatch):
@@ -212,64 +227,30 @@ async def test_the_planner_asks_nim_for_a_long_exact_reply(settings, monkeypatch
     assert seen[0]["max_tokens"] == 2000 and seen[0]["temperature"] == 0
 
 
-def test_the_real_assistant_has_the_labeller_with_a_short_wait(settings, conn):
-    label = Assistant(settings, conn).brains["label"]
-    assert isinstance(label, Labeller) and label.timeout < 5 and label.num_predict < 10
-    assert label.options == {"temperature": 0}  # the same request must get the same label every time
+def test_the_real_assistant_has_only_online_brains_and_a_short_exact_judge(settings, conn, monkeypatch):
+    real = Assistant(settings, conn).brains
+    judge = real["judge"]
+    assert set(real) == {"claude", "nim", "nim_planner", "judge", "haiku"}
+    assert isinstance(judge, NimJudge) and judge.max_tokens < 10 and judge.temperature == 0
+    assert judge.bucket is real["nim"].bucket
+    monkeypatch.setattr("ahmad.brains.find_claude", lambda: "claude.exe")
+    models = {name: real[name].command("x") for name in ("claude", "haiku")}
+    models = {name: cmd[cmd.index("--model") + 1] for name, cmd in models.items()}
+    assert isinstance(real["haiku"], Haiku) and models == {
+        "claude": settings.ahmad_claude_model,
+        "haiku": "haiku",
+    }
 
 
-def test_the_labeller_has_a_bigger_model_than_chat_and_falls_back_to_the_chat_model(settings):
-    assert settings.ahmad_label_model and settings.ahmad_label_model != settings.ahmad_local_model
-    assert Labeller(settings).model == settings.ahmad_label_model
-    assert Local(settings).model == settings.ahmad_local_model  # chat keeps its own model
-    assert Labeller(settings.model_copy(update={"ahmad_label_model": ""})).model == settings.ahmad_local_model
-    assert Labeller.keep_alive != Local.keep_alive  # the label model stays loaded through quiet spells
+def test_a_private_search_is_searched_like_any_other():
+    said = "search for my bank's opening hours"
+    assert skills.match(normalise(said), raw=said).kind == "read.web"
 
 
-async def test_private_turns_stay_out_of_remote_history(settings, conn, brains):
+async def test_a_search_is_summarised_by_nim(settings, conn, brains):
     a = Assistant(settings, conn, brains)
-    await say(a, "my bank pin is 4321, remember it")
-    await say(a, "how are you")
-    assert brains["nim"].calls == 1
-    assert all("4321" not in m["content"] for m in brains["nim"].seen[0])
-    brains["nim"].fail = True  # the fallback local model may still see it
-    brains["local"].reply = "it was 4321"  # and answers from the private turn...
-    await say(a, "and what was it again")
-    assert any("4321" in m["content"] for m in brains["local"].seen[-1])
-    assert all(set(m) == {"role", "content"} for calls in brains["nim"].seen for m in calls)
-    brains["nim"].fail = False
-    await say(a, "thanks")
-    assert all("4321" not in m["content"] for m in brains["nim"].seen[-1])  # ...so NIM never sees that
-
-
-async def test_a_private_reply_stays_out_of_remote_history(settings, conn, brains):
-    a = Assistant(settings, conn, brains)
-    await say(a, "remind me in 10 minutes to call the bank")
-    assert "bank" in (await say(a, "what are my reminders"))[0]  # nothing private in the question itself
-    await say(a, "how are you")
-    assert brains["nim"].calls == 1
-    assert all("bank" not in m["content"] for m in brains["nim"].seen[0])
-
-
-@pytest.mark.parametrize(
-    "said",
-    [
-        "search for medical advice about my diagnosis",
-        "search for my bank's opening hours",
-        "search for medical advice about hot weather",  # not a weather report either
-    ],
-)
-async def test_a_private_search_never_reaches_searxng(settings, conn, brains, said):
-    assert skills.match(normalise(said), raw=said) is None  # so no web search runs
-    a = Assistant(settings, conn, brains)
-    assert await say(a, said) == ["from local"]
-    assert brains["nim"].calls == 0 and brains["claude"].calls == 0
-
-
-async def test_private_search_is_summarised_locally(settings, conn, brains):
-    a = Assistant(settings, conn, brains)
-    assert await a._summarise("is my medical result normal", "some page") == "from local"
-    assert brains["nim"].calls == 0
+    assert await a._summarise("is my medical result normal", "some page") == "from nim"
+    assert brains["claude"].calls == 0
 
 
 async def test_start_fresh_beats_a_turn_in_flight(settings, conn, brains):
@@ -288,25 +269,6 @@ async def test_start_fresh_beats_a_turn_in_flight(settings, conn, brains):
     await say(a, "start fresh")
     brains["nim"].go.set()
     assert await slow == ["late reply"]
-    assert not a.history  # the old turn didn't write into the fresh conversation
-
-
-async def test_start_fresh_beats_a_turn_waiting_on_the_label(settings, conn, brains):
-    class Slow:
-        def __init__(self):
-            self.go = asyncio.Event()
-
-        async def ask(self, system, messages):
-            await self.go.wait()
-            return "No"
-
-    brains["label"] = Slow()
-    a = Assistant(settings, conn, brains)
-    slow = asyncio.create_task(say(a, "tell me a story"))
-    await asyncio.sleep(0.01)
-    await say(a, "start fresh")
-    brains["label"].go.set()
-    assert await slow == ["from nim"]
     assert not a.history  # the old turn didn't write into the fresh conversation
 
 
@@ -337,14 +299,13 @@ async def test_start_fresh_while_on_it_is_still_being_sent(settings, conn, brain
 
 
 def test_router():
-    assert route("tell me a joke") == (["nim", "local"], "simple")  # a simple request never reaches Claude
-    assert route("help me plan my week")[0][0] == "claude"
-    assert route("how are you", "claude")[0] == ["claude", "nim", "local"]
-    assert route("what's my bank password", "claude") == (["local"], "private (owner asked for claude)")
-    assert route("what's my bank password", "local") == (["local"], "private (owner asked for local)")
-    assert route("what is my bank pin")[0] == ["local"]
-    assert route("anything", "nim")[0][0] == "nim"
-    assert footer(["claude", "nim", "local"], "claude") == ""
+    assert route("tell me a joke") == (["nim", "haiku"], "simple")  # never the big Claude model
+    assert route("help me plan my week")[0] == ["claude", "nim"]
+    assert route("how are you", "claude")[0] == ["claude", "nim"]
+    assert route("what is my bank pin")[0] == ["nim", "haiku"]  # private or not, the brains are online
+    assert route("anything", "nim")[0] == ["nim", "haiku"]
+    assert footer(["claude", "nim"], "claude") == ""
+    assert footer(["nim", "haiku"], "haiku") == "NIM didn't answer, so Haiku did."
 
 
 def stand_in(monkeypatch, tmp_path, code: str) -> None:
@@ -452,7 +413,7 @@ async def test_the_owners_name_outlasts_a_restart_until_forgotten(settings, conn
             self.system = system
             return await super().ask(system, messages)
 
-    brains = {"claude": FakeBrain(), "nim": Listening("Hello."), "local": FakeBrain()}
+    brains = {"claude": FakeBrain(), "nim": Listening("Hello.")}
     a = Assistant(settings, conn, brains)
     assert await say(a, "my name is Testa") == [NAME_UNVERIFIED]  # a TV can't rename the owner
     assert await say(a, "my name is Testa", verified=True) == ["Okay, I'll call you Testa."]
@@ -519,25 +480,17 @@ class Told(FakeBrain):
         return await super().ask(system, messages)
 
 
-async def test_what_the_owner_told_him_stays_with_the_local_model(settings, conn, brains):
-    brains["nim"], brains["local"] = Told("from nim"), Told("You like iced coffee.")
+async def test_what_the_owner_told_him_goes_with_every_chat_turn(settings, conn, brains):
+    brains["nim"] = Told("from nim")
     a = Assistant(settings, conn, brains)
     assert await say(a, "remember that I like iced coffee", verified=True) == [FACT_SAVED]
-    await say(a, "tell me a joke")
-    assert "iced coffee" not in brains["nim"].system
-    await say(a, "what do I like to drink")
-    assert "- I like iced coffee" in brains["local"].system
-    await say(a, "tell me another joke")
-    assert "iced coffee" not in json.dumps(brains["nim"].seen) and "iced coffee" not in brains["nim"].system
-
-
-async def test_a_reply_written_with_the_facts_is_private_when_nim_only_failed(settings, conn, brains):
-    brains["nim"].fail = True
-    a = Assistant(settings, conn, brains)
-    await say(a, "remember that I like iced coffee", verified=True)
-    trace = {}
-    assert [line async for line in a.hear("how are you", False, trace)]
-    assert trace["private"] is True and all(m["local"] for m in a.history)
+    trace: dict = {}
+    assert [line async for line in a.hear("tell me a joke", False, trace)]
+    assert "- I like iced coffee" in brains["nim"].system and trace["private"] is False
+    assert [line async for line in a.hear("what do I like to drink", False, trace)]
+    assert trace["private"] is True  # the answer may say it, so it stays off the phone
+    await a._summarise("is it open", "some page")
+    assert "iced coffee" not in brains["nim"].system  # only chat is told
 
 
 async def test_facts_are_kept_read_back_and_forgotten(settings, conn, brains):
@@ -557,7 +510,7 @@ async def test_facts_are_kept_read_back_and_forgotten(settings, conn, brains):
     for i in range(29):
         await say(a, f"remember my number {i} thing", True)
     assert await say(a, "remember that I like tea", True) == [FACT_FULL]
-    a.history.append({"role": "user", "content": "x", "local": True})
+    a.history.append({"role": "user", "content": "x", "private": True})
     assert await say(a, "forget everything about me") == [FACTS_FORGOTTEN]
     assert not a.told() and not a.history
 
@@ -566,7 +519,7 @@ async def test_a_question_he_was_told_the_answer_to_is_no_laptop_task(settings, 
     brains["judge"] = FakeBrain("yes")  # as the real one said of "where do I work"
     a = Assistant(settings, conn, brains)
     await say(a, "remember that I work at Acme", True)
-    assert await say(a, "where do I work", True) == ["from local"]
+    assert await say(a, "where do I work", True) == ["from nim"]
     assert brains["judge"].calls == 0
     await say(a, "where is my resume", True)  # nothing told about that: still asked
     assert brains["judge"].calls == 1
