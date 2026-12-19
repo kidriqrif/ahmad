@@ -215,10 +215,14 @@ class Server:
             return 0
         t = t or datetime.now().astimezone()
         said = nudges.warnings(self.conn, laptop.charge(), laptop.free_space(), t)
-        if nudges.brief_due(self.conn, t, self.owner_seen):
-            set_state(self.conn, "brief.last", t.date().isoformat())  # before it can fail, so it can't repeat
-            said.insert(0, await self.a.skills.read_brief(Action("read.brief")))
-            audit(self.conn, "core", "message.owner", "delivered", 1, brief=True)
+        for part, due, target in (
+            ("brief", nudges.brief_due, ""),
+            ("checkin", nudges.checkin_due, "evening"),
+        ):
+            if due(self.conn, t, self.owner_seen):
+                set_state(self.conn, f"{part}.last", t.date().isoformat())  # before it can fail, so no repeat
+                said.insert(0, await self.a.skills.read_brief(Action("read.brief", target=target)))
+                audit(self.conn, "core", "message.owner", "delivered", 1, brief=True)
         for text in said:
             self.hold(text)
         return len(said)

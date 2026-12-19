@@ -11,6 +11,7 @@ import asyncio
 import contextlib
 import itertools
 import json
+import os
 import re
 import time
 from dataclasses import dataclass
@@ -81,6 +82,18 @@ _LEAD = re.compile(
 )
 _TAIL = re.compile(r"(?:\s+please)?[\s.!?]*$", re.I)
 _OPEN = re.compile(r"open (?:up )?(.+)", re.I)
+_TIDY = re.compile(r"(?:tidy|clean|clear|organi[sz]e|sort)(?: up| out)? my desktop(?: up| out)?", re.I)
+# a tidy puts loose files in one new dated folder, a folder each by kind: moved, never deleted or overwritten
+_KINDS = {
+    "Pictures": ".png .jpg .jpeg .gif .webp .bmp .heic .svg",
+    "Documents": ".pdf .doc .docx .txt .md .rtf .odt .ppt .pptx .xls .xlsx .csv",
+    "Media": ".mp3 .wav .m4a .mp4 .mov .mkv .avi",
+    "Archives": ".zip .rar .7z",
+    "Programs": ".exe .msi",
+}
+# shortcuts stay where they are; so do key files and password databases, which are never moved on a guess
+_STAY = {".lnk", ".url", ".ini", ".kdbx", ".env", ".pem", ".key", ".pfx", ".p12"}
+_LIST_NOTE = re.compile(r"\((?:and \d+ more|more not shown)\)")
 _WHATS_OPEN = re.compile(
     r"what(?:(?:'s|s| is| (?:windows|apps) are) open|(?: (?:windows|apps))? do i have open)"
     r"(?: on (?:my |the )?(?:laptop|computer|screen))?(?: (?:right )?now)?",
@@ -132,6 +145,18 @@ class HandsError(Exception):
 def plain(request: str) -> str:
     """The request without "hey ahmad, please" in front or a full stop after."""
     return _TAIL.sub("", _LEAD.sub("", request))
+
+
+def tidy_plan(listing: str) -> list[tuple[str, str]]:
+    """(folder, file name) for each loose file in what see.file said about the Desktop. Folders, shortcuts,
+    key files and the "(and 3 more)" note are left out."""
+    plan = []
+    for name in listing.splitlines()[1:]:  # the first line says which folder it is
+        ext = os.path.splitext(name)[1].lower()
+        if not name or name.endswith(os.sep) or ext in _STAY or name[0] in "~." or _LIST_NOTE.fullmatch(name):
+            continue
+        plan.append((next((k for k, exts in _KINDS.items() if ext in exts.split()), "Other"), name))
+    return plan
 
 
 def new_file(said: str) -> tuple[str, str] | None:
@@ -300,10 +325,11 @@ class Computer:
         said = plain(request)
         fast = quick.match(said)
         new = new_file(said)
+        tidy = _TIDY.fullmatch(said)
         opening = _OPEN.fullmatch(said)
         if opening and re.search(r"\b(and|then)\b", opening[1], re.I):
             opening = None
-        if not fast and not new and not opening and not _WHATS_OPEN.fullmatch(said):
+        if not (fast or new or tidy or opening or _WHATS_OPEN.fullmatch(said)):
             return None
         try:
             async with self._session():
@@ -313,6 +339,8 @@ class Computer:
                     return Result(fast.said if worked else quick.NOT_DONE, worked, True)
                 if new:
                     return await self._new_file(*new)
+                if tidy:
+                    return await self._tidy()
                 if opening:
                     return Result(await self._step("act.open", {"target": opening[1]}), True, True)
                 listed = (await self._step("see.windows", {})).splitlines()
@@ -325,6 +353,33 @@ class Computer:
         more = f", and {len(titles) - 8} more" if len(titles) > 8 else ""
         # window titles can say anything, so they are not sent on to the phone
         return Result(f"You have these open: {'; '.join(titles[:8])}{more}.", True, True)
+
+    async def _tidy(self) -> Result:
+        """Loose Desktop files into a new folder made for it, one move each. The folder is new, so nothing is
+        overwritten, and putting it all back is one drag."""
+        listing = await self._step("see.file", {"path": "~/Desktop"})
+        plan = tidy_plan(listing)
+        if not plan:
+            return Result("Your desktop's already tidy.", True, True)
+        folder = f"~/Desktop/Tidied {time.strftime('%Y-%m-%d %H%M')}"
+        moved = 0
+        try:
+            for kind, name in plan:
+                await self._step(
+                    "act.file", {"op": "move", "path": f"~/Desktop/{name}", "to": f"{folder}/{kind}/{name}"}
+                )
+                moved += 1
+        except (Stop, HandsError) as e:
+            by_then = f" I'd moved {moved} of {len(plan)} files by then." if moved else ""
+            return Result(f"{e}{by_then}", False, True)
+        left = re.search(r"\(and (\d+) more\)", listing)
+        more = f" {left[1]} more are still there, so ask me again." if left else ""
+        return Result(
+            f"Done. I put {moved} loose {'file' if moved == 1 else 'files'} in a new folder called Tidied on "
+            f"your desktop, sorted by kind.{more}",
+            True,
+            True,
+        )
 
     async def _new_file(self, name: str, text: str) -> Result:
         """Never over a file that is there: hands would send the owner's one to the Recycle Bin."""

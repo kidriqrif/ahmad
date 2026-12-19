@@ -261,6 +261,16 @@ Nothing the owner said goes into the program. It goes through the same gate, dig
 raw-input watch. A level cannot be set directly, so "volume to N percent" presses all the way down, then up.
 
 
+## Tidy my desktop (2026-12-19): no new kind
+
+"Tidy my desktop" is one request made of existing kinds, like the new-file built-in: `see.file` on the
+Desktop, then one `act.file` move per loose file into `Tidied <date and time>/<kind>/`. Every step goes
+through identify, the gate and the audit log as usual. The folder is new, so nothing is overwritten; nothing is
+deleted. Shortcuts, folders, password databases (`.kdbx`) and key files (`.env`, `.pem`, `.key`, `.pfx`,
+`.p12`) are left where they are, and so are names starting with `~` or `.`. A stop or a refused step ends it
+and Ahmad says how many files had moved. At most the first 200 names are listed, so a long Desktop says how
+many are left.
+
 ## V0 as built (2026-12-12): what the first version does and leaves out
 The first version is a strict subset of the design above. Each limit below only removes something.
 - **Kinds:** `see.windows`, `see.window`, `see.clipboard`, `see.file`, `act.open`, `act.focus`, `act.close`,

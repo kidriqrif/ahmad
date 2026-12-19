@@ -1,4 +1,4 @@
-"""What Ahmad says unasked: a low battery, a full drive, and the morning brief."""
+"""What Ahmad says unasked: a low battery, a full drive, the morning brief and the evening check-in."""
 
 from datetime import datetime
 
@@ -108,6 +108,26 @@ def test_the_brief_can_be_switched_off(conn):
     assert not nudges.brief_due(conn, at(9), at(9))
 
 
+@pytest.mark.parametrize("hour, due", [(9, False), (17, False), (18, True), (21, True), (22, False)])
+def test_the_check_in_is_due_only_in_the_evening(conn, hour, due):
+    assert nudges.checkin_due(conn, at(hour), at(hour)) is due
+
+
+def test_the_check_in_and_the_brief_are_each_once_a_day_and_separate(conn):
+    set_state(conn, "brief.last", at(9).date().isoformat())
+    assert nudges.checkin_due(conn, at(19), at(19))  # the morning's brief doesn't use up the evening
+    set_state(conn, "checkin.last", at(19).date().isoformat())
+    assert not nudges.checkin_due(conn, at(20), at(20))
+    assert nudges.checkin_due(conn, at(19, day=20), at(19, day=20))
+
+
+def test_the_check_in_waits_for_the_owner_and_can_be_switched_off(conn):
+    assert not nudges.checkin_due(conn, at(19), None) and not nudges.checkin_due(conn, at(19), at(17))
+    set_state(conn, "checkin.off", "1")
+    assert not nudges.checkin_due(conn, at(19), at(19))
+    assert nudges.brief_due(conn, at(9), at(9))  # the other one is not affected
+
+
 # ---- what the brief says ------------------------------------------------------------------------------
 
 
@@ -153,9 +173,30 @@ def test_the_brief_can_be_asked_for(text):
     assert skills.match(normalise(text)).kind == "read.brief"
 
 
+async def test_the_check_in_has_no_weather_and_offers_a_reminder_for_tomorrow(sk, monkeypatch):
+    async def sunny(self, a):
+        return "It's 30 degrees and sunny."
+
+    monkeypatch.setattr(skills.Skills, "weather", sunny)
+    await sk.add_note(Action("self.note", target="todo", details={"text": "buy milk"}))
+    out = await sk.read_brief(Action("read.brief", target="evening"))
+    assert "Quick check-in." in out and "sunny" not in out
+    assert "1 open on your to-do list" in out and out.endswith("reminder set for tomorrow.")
+
+
+@pytest.mark.parametrize("text", ["good evening", "evening check in", "give me my evening check-in"])
+def test_the_check_in_can_be_asked_for(text):
+    from ahmad.intents import normalise
+
+    a = skills.match(normalise(text))
+    assert (a.kind, a.target) == ("read.brief", "evening")
+
+
 @pytest.mark.parametrize(
     "text, target, on",
     [
+        ("turn off the evening check in", "checkin", False),
+        ("switch on my evening check-ins", "checkin", True),
         ("turn off the morning brief", "brief", False),
         ("switch on my morning briefing", "brief", True),
         ("turn off the warnings", "warnings", False),
@@ -176,6 +217,10 @@ async def test_the_switches_are_kept(sk, conn):
     assert get_state(conn, "brief.off") == "0"
     await sk.switch(Action("organise.brief", target="warnings", details={"on": False}))
     assert get_state(conn, "warnings.off") == "1"
+    assert "evening check-in is off" in await sk.switch(
+        Action("organise.brief", target="checkin", details={"on": False})
+    )
+    assert get_state(conn, "checkin.off") == "1" and get_state(conn, "brief.off") == "0"
 
 
 # ---- the server's minute tick -------------------------------------------------------------------------
@@ -225,6 +270,21 @@ async def test_a_switched_off_brief_is_not_said(srv, conn):
     srv.clients.add(Frontend(lambda: None))
     set_state(conn, "brief.off", "1")
     assert await srv.nudge(at(9)) == 1  # the battery still is
+
+
+async def test_the_tick_holds_the_evening_check_in_and_not_the_brief(srv, conn):
+    async def read(a):
+        return f"read {a.target or 'morning'}"
+
+    srv.a.skills.read_brief = read
+    srv.owner_seen = at(19)
+    srv.clients.add(Frontend(lambda: None))
+    assert await srv.nudge(at(19)) == 2  # the check-in, and the battery
+    assert held(conn)[0] == "read evening"
+    assert (
+        get_state(conn, "checkin.last") == at(19).date().isoformat() and get_state(conn, "brief.last") == ""
+    )
+    assert await srv.nudge(at(19)) == 0
 
 
 async def test_the_brief_waits_until_the_owner_has_asked_something(srv, conn):

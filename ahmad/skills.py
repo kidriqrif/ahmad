@@ -109,10 +109,16 @@ _BRIEF = re.compile(
     r"^(?:(?:give me |read me |tell me )?(?:my |the )?(?:morning )?(?:brief|briefing)|brief me|catch me up"
     r"|good morning)$"
 )
+_EVENING = re.compile(r"^(?:good evening|(?:give me |do )?(?:my |the )?evening check ?-?in)$")
 _SWITCH = re.compile(
     r"^(?:turn|switch) (on|off) (?:my |the )?"
-    r"(?:(morning brief(?:ing)?)|(?:battery |laptop )?(?:warnings|nudges))$"
+    r"(?:(morning brief(?:ing)?)|(evening check ?-?ins?)|(?:battery |laptop )?(?:warnings|nudges))$"
 )
+_SWITCHES = {  # what the owner can turn off: its note in the state table, and what it is called aloud
+    "brief": "morning brief",
+    "checkin": "evening check-in",
+    "warnings": "battery and drive warnings",
+}
 NO_WEATHER = "I couldn't get the weather just now."
 _TIMER = re.compile(rf"^(?:set |start )?(?:a |an )?(?:timer (?:for )?{DUR}|{DUR} timer)$")
 _IN = re.compile(rf"^remind me (?:in|after) {DUR} (?:to )?(.+)$")
@@ -288,13 +294,15 @@ def match(n: str, base: datetime | None = None, raw: str = "") -> Action | None:
         return Action("read.weather", summary="check the weather")
     if _BRIEF.match(n):
         return Action("read.brief", summary="give you your brief")
+    if _EVENING.match(n):
+        return Action("read.brief", target="evening", summary="check in with you")
     if m := _SWITCH.match(n):
-        what = "brief" if m[2] else "warnings"
+        what = "brief" if m[2] else "checkin" if m[3] else "warnings"
         return Action(
             "organise.brief",
             target=what,
             details={"on": m[1] == "on"},
-            summary=f"turn the {'morning brief' if m[2] else 'warnings'} {m[1]}",
+            summary=f"turn the {_SWITCHES[what]} {m[1]}",
         )
     return None
 
@@ -370,11 +378,13 @@ class Skills:
             return NO_WEATHER
 
     async def read_brief(self, a: Action) -> str:
-        """The day in a few sentences, from what Ahmad already keeps: the date, weather, reminders, to-dos."""
+        """The day in a few sentences, from what Ahmad already keeps: the date, weather, reminders, to-dos.
+        `target` "evening" makes it the check-in: no weather, and a nudge to set up tomorrow."""
         t = datetime.now().astimezone()
+        evening = a.target == "evening"
         hello = "Good morning" if t.hour < 12 else "Good afternoon" if t.hour < 18 else "Good evening"
-        parts = [f"{hello}. It's {t:%A}, {t.day} {t:%B}."]
-        if (weather := await self.weather(a)) != NO_WEATHER:
+        parts = [f"{hello}. Quick check-in." if evening else f"{hello}. It's {t:%A}, {t.day} {t:%B}."]
+        if not evening and (weather := await self.weather(a)) != NO_WEATHER:
             parts.append(weather)
         if rows := self.pending():
             due = datetime.fromisoformat(rows[0]["due"]).astimezone()
@@ -386,13 +396,14 @@ class Skills:
             todo = 0
         if todo:
             parts.append(f"There {'are' if todo > 1 else 'is'} {todo} open on your to-do list.")
+        if evening:
+            parts.append("Tell me if you want a reminder set for tomorrow.")
         return " ".join(parts)
 
     async def switch(self, a: Action) -> str:
         on = a.details["on"]
-        set_state(self.conn, "brief.off" if a.target == "brief" else "warnings.off", "0" if on else "1")
-        what = "morning brief" if a.target == "brief" else "battery and drive warnings"
-        return f"Okay, the {what} {'is on' if on else 'is off'}."
+        set_state(self.conn, f"{a.target}.off", "0" if on else "1")
+        return f"Okay, the {_SWITCHES[a.target]} {'is on' if on else 'is off'}."
 
     async def search(self, a: Action) -> str:
         try:

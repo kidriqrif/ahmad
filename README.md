@@ -71,6 +71,13 @@ action passes one policy gate and lands in an append-only audit log. See
   Telegram. Ask for it any time with "brief me", "catch me up" or "good morning". Turn it off with "turn off the
   morning brief" (and the warnings with "turn off the warnings"; "turn on ..." brings them back). Nothing is said
   while he is stopped, and it waits until the voice program or the window is connected.
+- **An evening check-in:** between 6 and 10 p.m., after you first ask him something, he says once how many
+  reminders and to-dos are open and offers to set a reminder for tomorrow. Ask any time with "good evening" or
+  "evening check-in"; turn it off with "turn off the evening check-in".
+- **Tidy my desktop:** "tidy my desktop" moves the loose files on your Desktop into one new folder called
+  "Tidied <date and time>", with a folder inside for pictures, documents, media, archives, programs and
+  other. Files are only moved: nothing is deleted or overwritten, and putting it back is one drag. Shortcuts, folders, password databases and key files
+  stay where they are. It is done by wording alone, with no model, using the existing file move.
 - **The chat window follows your voice:** what you say by voice and what he answers appear in the window as
   "you (voice)" and "ahmad". They are only shown there, never kept: the window forgets them when it closes.
 - **Work the laptop by text:** off until you say, at the laptop, "let me control the laptop by text" (turn it off
