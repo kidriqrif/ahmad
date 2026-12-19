@@ -93,6 +93,10 @@ action passes one policy gate and lands in an append-only audit log. See
   drafted is not drafted again. If you ask for your brief ("brief me"), he adds how many new mails from people
   there are. To set it up, put `GMAIL_ADDRESS` and `GMAIL_APP_PASSWORD` (Google account > Security > App
   passwords) in the staging env file and run `ahmad-setup.ps1 import-env`. See `spec/SPEC-email-drafts.md`.
+- **Small things, instant (2026-12-19):** "what is 12 times 7" (also percent of, squared, plus, minus, divided
+  by), "roll a dice", "flip a coin", "pick a number between 1 and 50", "what's in the news" (headlines from the
+  free BBC world feed, read as they are; change `AHMAD_NEWS_URL` for another https feed), "read my notes" (your
+  three newest) and "what can you do". No model is asked for any of them.
 - **The chat window follows your voice:** what you say by voice and what he answers appear in the window as
   "you (voice)" and "ahmad". They are only shown there, never kept: the window forgets them when it closes.
 - **Work the laptop by text:** off until you say, at the laptop, "let me control the laptop by text" (turn it off

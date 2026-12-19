@@ -31,6 +31,8 @@ class Settings(BaseSettings):
     # phone alerts for urgent approvals go through a Telegram bot (free). Without a token and the owner's chat
     # id there are no alerts.
     ahmad_telegram_url: str = "https://api.telegram.org"
+    # the headlines he reads on "what's in the news": any free RSS feed, https only
+    ahmad_news_url: str = "https://feeds.bbci.co.uk/news/world/rss.xml"
     ahmad_nim_url: str = "https://integrate.api.nvidia.com/v1"
     ahmad_nim_model: str = "nvidia/nemotron-3.5-super-vl-120b-a12b"
     ahmad_claude_model: str = "sonnet"

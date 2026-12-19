@@ -7,6 +7,7 @@ transcript to an Action, or None so the request goes to the brains.
 from __future__ import annotations
 
 import asyncio
+import html
 import json
 import os
 import re
@@ -18,7 +19,7 @@ from urllib.parse import urlparse
 
 import httpx
 
-from ahmad import laptop
+from ahmad import laptop, small
 from ahmad.core.config import Settings
 from ahmad.core.store import get_state, now, set_state
 from ahmad.intents import normalise
@@ -133,6 +134,31 @@ _MAIL_DRAFT = re.compile(
     r"(?:replies|responses|reply|drafts)"
     r"(?: (?:to|for) (?:my |the )?(?:new |unread )?(?:emails?|mail|messages))?"
     r"|reply to my (?:new |unread )?(?:emails?|mail))$"
+)
+_DICE = re.compile(r"^(?:roll|throw)(?: (a|an|one|two|three|four|five|six|\d+))? (?:dice|die)$")
+_COIN = re.compile(r"^(?:(?:flip|toss)(?: a| the)? coin|heads or tails)$")
+_NUMBER = re.compile(
+    r"^(?:(?:pick|choose|give me)(?: me)?(?: a)?(?: random)? number|(?:a )?random number)"
+    r"(?: (?:between|from) (\d+) (?:and|to) (\d+))?$"
+)
+_NEWS = re.compile(
+    r"^(?:(?:read|give|tell) (?:me )?(?:the |todays |my )?(?:news|headlines)|whats (?:in )?the news"
+    r"|any news|whats happening in the world)$"
+)
+_NOTES_READ = re.compile(r"^(?:read (?:me )?my notes|whats in my notes|what notes do i have)$")
+_HELP = re.compile(
+    r"^(?:what can you do|what do you do|what are your (?:skills|features)|how can you help(?: me)?)$"
+)
+NEWS_COUNT = 5
+NEWS_BYTES = 300_000
+_TITLE = re.compile(r"<item\b.*?<title>(.*?)</title>", re.S)
+_NOTE_STAMP = re.compile(r"^- \d{4}-\d\d-\d\d \d\d:\d\d: ")
+CAN_DO = (
+    "I can tell you the time, the date, the weather and the news, and how your laptop is doing. "
+    "I set timers and reminders, keep notes and a to-do list, search the web, give you your brief, "
+    "and look at your new email and draft replies. I turn the volume up or down, play or pause the music, "
+    "lock the laptop and tidy your desktop. With your key I open programs and work the laptop for you. "
+    "Just ask."
 )
 NO_MAIL = "I haven't got your Gmail yet. Your address and an app password go in my settings file."
 MAIL_LISTED = 5  # senders read out in one go
@@ -312,6 +338,24 @@ def match(n: str, base: datetime | None = None, raw: str = "") -> Action | None:
         return Action("read.web", target=m[1], summary=f"search the web for {m[1]}")
     if _WEATHER.search(n) and not _HARDWARE.search(n) and len(n.split()) <= 12:
         return Action("read.weather", summary="check the weather")
+    if (answer := small.calc(raw or n)) is not None:
+        return Action("read.calc", details={"answer": answer}, summary="work out a sum")
+    if m := _DICE.match(n):
+        count = small.WORDS.get(m[1] or "a") or int(m[1])
+        return Action("read.random", target="dice", details={"count": count}, summary="roll the dice")
+    if _COIN.match(n):
+        return Action("read.random", target="coin", summary="flip a coin")
+    if m := _NUMBER.match(n):
+        low, high = (int(m[1]), int(m[2])) if m[1] else (1, 100)
+        return Action(
+            "read.random", target="number", details={"low": low, "high": high}, summary="pick a number"
+        )
+    if _NEWS.match(n):
+        return Action("read.news", summary="read you the headlines")
+    if _NOTES_READ.match(n):
+        return Action("read.notes", target="note", summary="read out your notes")
+    if _HELP.match(n):
+        return Action("read.help", summary="say what I can do")
     if _MAIL.match(n):
         return Action("read.email", target="inbox", summary="look at your new email")
     if _MAIL_DRAFT.match(n):
@@ -370,6 +414,10 @@ class Skills:
         gate.register("organise.notes", self.change_notes)
         gate.register("read.brief", self.read_brief)
         gate.register("organise.brief", self.switch)
+        gate.register("read.calc", self.calc)
+        gate.register("read.random", self.random)
+        gate.register("read.news", self.news)
+        gate.register("read.help", self.help)
         gate.register("read.email", self.read_mail)
         gate.register("draft", self.draft_replies)
 
@@ -613,7 +661,48 @@ class Skills:
         )
         return said
 
+    async def calc(self, a: Action) -> str:
+        return a.details["answer"]
+
+    async def random(self, a: Action) -> str:
+        d = a.details
+        if a.target == "dice":
+            return small.dice(d["count"])
+        if a.target == "coin":
+            return small.coin()
+        return small.number(d["low"], d["high"])
+
+    async def help(self, a: Action) -> str:
+        return CAN_DO
+
+    async def news(self, a: Action) -> str:
+        """The top headlines of a free RSS feed, read out as they are: no model sees them."""
+        url = self.s.ahmad_news_url
+        if not url.startswith("https://"):
+            raise Failed("I only read the news from a secure address.")
+        try:
+            async with httpx.AsyncClient() as c:
+                r = await c.get(url, timeout=6)
+                r.raise_for_status()
+        except httpx.HTTPError:
+            raise Failed("I couldn't get the news just now.") from None
+        titles = [
+            " ".join(html.unescape(re.sub(r"<!\[CDATA\[|\]\]>", "", t)).split())
+            for t in _TITLE.findall(r.text[:NEWS_BYTES])
+        ]
+        titles = [_dot(t.rstrip(".")) for t in titles if t][:NEWS_COUNT]
+        if not titles:
+            raise Failed("I couldn't make out any headlines.")
+        return "The top headlines: " + " ".join(titles)
+
     async def read_todo(self, a: Action) -> str:
+        if a.target == "note":
+            notes = [
+                _NOTE_STAMP.sub("", x) for x in self._lines(self._file("notes.md")) if x.startswith("- ")
+            ]
+            if not notes:
+                return "You haven't made any notes yet."
+            return _dot("Your latest notes: " + ". ".join(x.rstrip(".") for x in notes[-3:][::-1]))
         open_ = [x[6:] for x in self._lines(self._file("todo.md")) if x.startswith("- [ ] ")]
         if not open_:
             return "Your to-do list is empty."
