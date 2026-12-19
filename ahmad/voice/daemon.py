@@ -1,32 +1,40 @@
-"""`ahmad-voice run`: press the hotkey, talk, hear Ahmad.
+"""`ahmad-voice run`: press the hotkey (or say "hey Jarvis"), talk, hear Ahmad.
 
-The daemon holds a system-wide Windows hotkey. It is press-to-start, and Silero VAD decides when you've
-finished. The mic is open only inside a turn. After Ahmad answers, the mic
-stays open for a short follow-up window; those turns are sent as unverified, so they can never loosen
-anything. Once it has learnt your voice (see voiceprint.py), only you are answered, key or no key.
-Pressing the hotkey while Ahmad is talking cuts him off and listens again.
+The daemon holds a system-wide Windows hotkey, and Silero VAD decides when you've finished. Outside a
+conversation the mic is open only while it waits for the wake word (wake.py), and only once it has learnt your
+voice; the audio is checked and dropped. After Ahmad answers, the mic stays open for a short follow-up window;
+those turns are sent as unverified, so they can never loosen anything. A turn started by the wake word is
+unverified too: only the key press counts as you being at the laptop. Once it has learnt your voice (see
+voiceprint.py), only you are answered, key or no key. Pressing the hotkey while Ahmad is talking cuts him off
+and listens again.
 """
 
 from __future__ import annotations
 
 import asyncio
+import re
 import sys
 import time
 from collections.abc import AsyncIterator, Callable
+from pathlib import Path
 
 import numpy as np
 
-from ahmad.intents import is_kill
+from ahmad.intents import is_kill, normalise
 from ahmad.speakable import chunks
 from ahmad.voice.audio import EARCONS, OUT_RATE, mic_source
 from ahmad.voice.client import CoreClient
 from ahmad.voice.hotkey import TALK_KEY, Hotkey, HotkeyTaken
 from ahmad.voice.speech import Ears, Mouth
+from ahmad.voice.wake import Detector
 
 FIRST_WORDS = 6.0  # after a key press, how long to wait for you to start talking
 FOLLOW_UP = 8.0
 CANT_REACH = "I can't reach my core right now. Try again in a minute."
 NOT_YOU = "Sorry, I only answer my owner."
+WAKE_OFF = "wake_off"  # in the voice folder: the wake word was turned off by voice, and stays off
+_OFF = re.compile(r"^(?:(?:turn|switch) off|stop listening for) (?:the )?wake ?word$")
+_ON = re.compile(r"^(?:(?:turn|switch) on|start listening for) (?:the )?wake ?word$")
 
 
 def log(msg: str) -> None:
@@ -55,6 +63,11 @@ class Voice:
         self.presses: set[asyncio.Task] = set()  # hotkey presses still being acted on
         self.on_heard: Callable[[str], None] = lambda text: None
         self.on_said: Callable[[str], None] = lambda text: None
+        # the wake word: a detector, whether the voice has been learnt (no guest can start a turn before
+        # that), and the folder whose wake_off file the owner's "turn off the wake word" leaves
+        self.wake: Detector | None = None
+        self.wake_ready: Callable[[], bool] = lambda: True
+        self.wake_dir: Path | None = None
 
     async def earcon(self, name: str, wait: bool = False) -> None:
         await self.sink.play(EARCONS[name])
@@ -94,12 +107,36 @@ class Voice:
                 await self.earcon("nothing", wait=True)
             return False
         self.on_heard(text)
+        if (said := self.wake_switch(text, verified)) is not None:
+            await self.tell(said)
+            return True
         if is_kill(text):  # core holds reminders while halted; drop the ones held back here too
             self.halts += 1
             while not self.core.alerts.empty():
                 self.core.alerts.get_nowait()
         await self.reply(text, verified)
         return True
+
+    async def tell(self, text: str) -> None:
+        await self.sink.play(await self.speak(text))
+        await self.sink.done()
+
+    def wake_switch(self, text: str, verified: bool) -> str | None:
+        """ "Turn off the wake word" / "turn it on": answered here, never sent to core. Off is open to anyone
+        (it only closes a door); on needs the key, because it opens the mic when nobody is pressing it."""
+        n = normalise(text)
+        if _OFF.match(n):
+            if self.wake_dir:
+                (self.wake_dir / WAKE_OFF).touch()
+            return "Okay, I've stopped listening for the wake word. The key still works."
+        if _ON.match(n):
+            if not verified:
+                return "I can only turn that on when I'm sure it's you. Press the key and say it again."
+            if self.wake is None or self.wake_dir is None:
+                return "The wake word isn't installed on this laptop, so I can't."
+            (self.wake_dir / WAKE_OFF).unlink(missing_ok=True)
+            return "Okay, I'm listening for hey Jarvis again."
+        return None
 
     async def reply(self, text: str, verified: bool) -> None:
         q: asyncio.Queue[np.ndarray | None] = asyncio.Queue()
@@ -131,9 +168,9 @@ class Voice:
         finally:
             producer.cancel()
 
-    async def conversation(self) -> None:
+    async def conversation(self, verified: bool = True) -> None:
         try:
-            if await self.turn():
+            if await self.turn(verified=verified):
                 self.log_marks()
                 while await self.turn(verified=False, start_timeout=FOLLOW_UP, cue="follow"):
                     self.log_marks()
@@ -204,6 +241,47 @@ class Voice:
                     continue
             await asyncio.sleep(1)
 
+    def busy(self) -> bool:
+        return self.current is not None and not self.current.done()
+
+    def wake_on(self) -> bool:
+        off = self.wake_dir is not None and (self.wake_dir / WAKE_OFF).exists()
+        return self.wake is not None and not off and self.wake_ready()
+
+    async def watch(self) -> bool:
+        """Hold the mic until the wake word is heard (True), or until a key press, an announcement or the off
+        switch needs it: then it is closed within one 32 ms chunk, before a conversation opens its own."""
+        self.wake.reset()
+        mic = self.source()
+        try:
+            async for chunk in mic:
+                if self.busy() or not self.wake_on():
+                    return False
+                if self.wake.feed(chunk):
+                    return True
+        finally:
+            await mic.aclose()
+        return False
+
+    async def listen_for_wake(self) -> None:
+        failed = False
+        while True:
+            if self.busy() or not self.wake_on():
+                await asyncio.sleep(0.25)
+                continue
+            try:
+                heard = await self.watch()
+                failed = False
+            except (OSError, RuntimeError) as e:  # no mic right now: say so once, and try again
+                if not failed:
+                    log(f"wake word: the mic is not available ({e.__class__.__name__})")
+                failed = True
+                await asyncio.sleep(5)
+                continue
+            if heard:
+                log("wake: heard")  # nothing else: no audio, no score
+                await self.interrupt_and(self.conversation(verified=False))
+
     def pressed(self) -> None:
         """The hotkey: cut off whatever is going on and listen."""
         t = asyncio.create_task(self.interrupt_and(self.conversation()))
@@ -215,6 +293,6 @@ class Voice:
         try:
             with Hotkey(key, lambda: loop.call_soon_threadsafe(self.pressed)):
                 log(f"ready: press {key} to talk")
-                await asyncio.gather(self.keep_core(), self.alerts())
+                await asyncio.gather(self.keep_core(), self.alerts(), self.listen_for_wake())
         except HotkeyTaken as e:
             raise SystemExit(f"{e}. Is ahmad-voice already running? Set AHMAD_HOTKEY to use another.") from e

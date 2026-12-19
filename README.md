@@ -12,6 +12,13 @@ action passes one policy gate and lands in an append-only audit log. See
 ## Use it
 - **Talk:** press <kbd>Win</kbd>+<kbd>Alt</kbd>+<kbd>A</kbd>, wait for the two-note chime, and speak. Ahmad
   answers, then listens for 8 more seconds for a follow-up. Press the hotkey while he's talking to cut him off.
+- **Wake word (2026-12-19):** once Ahmad has learnt your voice, say "hey Jarvis", wait for the chime, and ask. It
+  runs on the laptop (three small openWakeWord files, fetched by `ops\install-voice.ps1`; no audio is kept and no
+  score is logged), so the mic stays open while he is idle, the same as any wake word. Anyone's "hey Jarvis" before
+  he has learnt your voice does nothing. A turn started this way is not verified, like the follow-up window: he can
+  answer, remind and read, but laptop work, a "yes" and your name or facts still need the key. Say "turn off the
+  wake word" to close the mic (it stays off across restarts; turning it back on needs the key), or set `AHMAD_WAKE=0`
+  in `%LOCALAPPDATA%\Ahmad\voice.env`. Very short commands ("pause") may not pass the voice check without the key.
 - **Only your voice:** Ahmad learns it from your first six hotkey requests (say a full sentence; nothing to set
   up, and no audio is kept). From then on he answers only you: anyone else who presses the hotkey is told
   "Sorry, I only answer my owner.", and "stop" still works for anyone. In the 8-second follow-up, very short
@@ -30,7 +37,7 @@ action passes one policy gate and lands in an append-only audit log. See
   goes with every chat request to whichever model answers, online ones included. "What do you know about me" reads it
   back, and "forget everything about me" clears it and starts a fresh chat. He won't keep passwords, PINs or long
   numbers.
-- **Stop:** say "stop everything". He only hears you during a turn, so if he isn't listening, press the hotkey
+- **Stop:** say "stop everything". He only hears you during a turn or after "hey Jarvis", so if he isn't listening, press the hotkey
   first (that also cuts him off mid-sentence). He stays stopped, even across restarts, until you press the hotkey
   and say "carry on".
 - **Type instead (developer tool):** `& "$env:LOCALAPPDATA\Ahmad\venv\Scripts\ahmad-voice.exe" send "what time is it"`.
@@ -95,8 +102,8 @@ action passes one policy gate and lands in an append-only audit log. See
 They talk only through named pipes. Core answers only your account, and the voice frontend checks that core's
 account made `\\.\pipe\ahmad-core` before it sends anything. Hands, which runs as you, answers only core's
 account on `\\.\pipe\ahmad-hands`, and core checks that you made that pipe. Hands logs which kinds of action ran
-and how they ended, never what was typed or read. The mic is open only while you're in a
-turn. Notes and to-dos live in `%ProgramData%\Ahmad\work`, which you and `ahmad` share. Docker Desktop runs in your
+and how they ended, never what was typed or read. The mic is open while you're in a turn, and
+while Ahmad waits for "hey Jarvis" (see below; "turn off the wake word" closes it). Notes and to-dos live in `%ProgramData%\Ahmad\work`, which you and `ahmad` share. Docker Desktop runs in your
 session, so web search works once you've signed in.
 
 ## Setup

@@ -101,7 +101,7 @@ frontend marks it unverified, and a frontend can only lower that.
 - The daemon registers a global hotkey (Win+Alt+A). Windows reports the press, not the release, so it is
   press-to-start and VAD decides when the owner has finished.
 - Audio goes through the Windows wave functions via `ctypes`, so the voice frontend needs no audio library.
-- The mic is open only inside a turn. After a reply, it stays open for an 8-second follow-up window. Those turns
+- The mic is open inside a turn, and (since 2026-12-19) while it waits for "hey Jarvis": see README. After a reply, it stays open for an 8-second follow-up window. Those turns
   go to core as unverified, so a TV or someone else can't use them to loosen anything.
 - `ahmad-voice file IN.wav -o OUT.wav` runs the same pipeline with files instead of devices. Tests and unattended
   checks use files or a stand-in driver, never the real mic or speaker.
