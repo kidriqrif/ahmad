@@ -252,6 +252,15 @@ Decided by the owner, 2026-12-09:
   for every call (200 to 500 ms each) or hand-written COM through `ctypes` (long and easy to get wrong).
 
 
+## Volume, media keys and lock (2026-12-19): no new kind
+Core runs these through `act.shell`, so the kinds, levels and section 5 are unchanged. `ahmad/quick.py` matches
+a whole request by its wording alone (no model is asked) and gives one fixed argument list: `powershell` pressing
+the keyboard's own volume and media keys with `WScript.Shell.SendKeys`, or `rundll32.exe user32.dll,LockWorkStation`.
+Nothing the owner said goes into the program. It goes through the same gate, digest, level 2 and audit as any other
+`act.shell`, and only with a verified turn. Keys sent this way carry no device handle, so they do not trip the
+raw-input watch. A level cannot be set directly, so "volume to N percent" presses all the way down, then up.
+
+
 ## V0 as built (2026-12-12): what the first version does and leaves out
 The first version is a strict subset of the design above. Each limit below only removes something.
 - **Kinds:** `see.windows`, `see.window`, `see.clipboard`, `see.file`, `act.open`, `act.focus`, `act.close`,

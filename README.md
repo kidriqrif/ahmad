@@ -59,6 +59,20 @@ action passes one policy gate and lands in an append-only audit log. See
   watch it, and check what it did. If you touch the mouse or keyboard, he stops at once; keep your hands off while he
   works. "Stop everything" stops him too. The details are in
   [spec/SPEC-ahmad-hands.md](spec/SPEC-ahmad-hands.md).
+- **Volume, music and lock (instant, no model):** say "turn the volume up" or "down" (or "louder", "quieter", "volume
+  to 40 percent"), "mute" (it flips mute on and off, like the key), "pause", "resume the music", "skip" or "previous
+  song", and "lock my laptop". Each runs one fixed Windows program through hands, with the hotkey like any laptop
+  request. Volume and media work by pressing the keyboard's own keys, so they go to whatever is playing. Say "play"
+  alone and he won't act on it.
+- **He speaks up on his own:** a warning when the battery reaches 20 percent and again at 10 while you are not
+  plugged in, and when the main drive has under 10 GB free (once a day, not at night). Between 8 a.m. and 12 noon,
+  once you have asked him something by voice or in the window, he also reads you a short brief, once a day: the
+  date, the weather, your reminders and open to-dos. It is spoken and shown on the laptop only, never sent to
+  Telegram. Ask for it any time with "brief me", "catch me up" or "good morning". Turn it off with "turn off the
+  morning brief" (and the warnings with "turn off the warnings"; "turn on ..." brings them back). Nothing is said
+  while he is stopped, and it waits until the voice program or the window is connected.
+- **The chat window follows your voice:** what you say by voice and what he answers appear in the window as
+  "you (voice)" and "ahmad". They are only shown there, never kept: the window forgets them when it closes.
 - **Work the laptop by text:** off until you say, at the laptop, "let me control the laptop by text" (turn it off
   with "stop controlling the laptop by text"). Then a text can do the same, and Telegram only hears "Done." or "I
   couldn't do that."; what Ahmad saw is not sent to Telegram. Turn on Telegram's two-step verification first.

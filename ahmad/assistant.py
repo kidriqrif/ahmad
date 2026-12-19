@@ -14,7 +14,7 @@ from collections import deque
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime
 
-from ahmad import intents, laptop, policy, skills
+from ahmad import intents, laptop, policy, quick, skills
 from ahmad.brains import (
     CHAINS,
     BrainError,
@@ -28,7 +28,7 @@ from ahmad.brains import (
     is_private,
     route,
 )
-from ahmad.computer import BUSY, HALTED, Computer
+from ahmad.computer import BUSY, HALTED, Computer, plain
 from ahmad.core.config import Settings
 from ahmad.core.store import audit, get_state, is_halted, is_paused, set_state
 from ahmad.policy import Gate, load_rules, name_of, save_rule
@@ -117,7 +117,7 @@ KEY_SAID = "That has a key in it, so I haven't sent it anywhere."
 ON_IT = "Sure, give me a moment."
 # skills that read stored things back, and commands whose answer is not a fixed sentence: another channel
 # (see texting.py) must not get these, because a held answer or an old reminder can sit in what they say
-STORED = {"read.reminders", "organise.reminders"}
+STORED = {"read.reminders", "organise.reminders", "read.brief"}
 PLAIN_COMMANDS = {
     "resume", "pause_autonomy", "resume_autonomy", "start_fresh", "status", "text_control_on",
     "text_control_off",
@@ -264,10 +264,14 @@ class Assistant:
         # the question Ahmad ended on, if this turn follows one
         asked = past[-1] if past and "?" in past[-1]["content"] else None
         # asked only of someone who may use the laptop: anyone else is answered, not refused over a guess
-        if intents.is_computer(rest) or (
-            self._may_laptop(verified, texted)
-            and not self._was_told(rest)
-            and await self._needs_laptop(rest, bool(asked))
+        if (
+            intents.is_computer(rest)
+            or quick.match(plain(rest))
+            or (
+                self._may_laptop(verified, texted)
+                and not self._was_told(rest)
+                and await self._needs_laptop(rest, bool(asked))
+            )
         ):
             async for line in self._laptop(rest, override, verified, texted, trace, epoch):
                 yield line

@@ -18,7 +18,7 @@ import httpx
 
 from ahmad import laptop
 from ahmad.core.config import Settings
-from ahmad.core.store import now
+from ahmad.core.store import now, set_state
 from ahmad.intents import normalise
 from ahmad.policy import Action, Failed, Gate, journal
 
@@ -105,6 +105,15 @@ _LAPTOP = [
 _WEATHER = re.compile(r"\b(weather|going to rain|will it rain|is it raining|how hot|temperature)\b")
 _HARDWARE = re.compile(r"\b(cpu|processor|gpu|laptop|computer|pc|battery)\b")  # their heat is no weather
 _SEARCH = re.compile(r"^(?:search (?:the web |online )?for|search|look up|google) (.+)$")
+_BRIEF = re.compile(
+    r"^(?:(?:give me |read me |tell me )?(?:my |the )?(?:morning )?(?:brief|briefing)|brief me|catch me up"
+    r"|good morning)$"
+)
+_SWITCH = re.compile(
+    r"^(?:turn|switch) (on|off) (?:my |the )?"
+    r"(?:(morning brief(?:ing)?)|(?:battery |laptop )?(?:warnings|nudges))$"
+)
+NO_WEATHER = "I couldn't get the weather just now."
 _TIMER = re.compile(rf"^(?:set |start )?(?:a |an )?(?:timer (?:for )?{DUR}|{DUR} timer)$")
 _IN = re.compile(rf"^remind me (?:in|after) {DUR} (?:to )?(.+)$")
 _IN_END = re.compile(rf"^remind me (?:to )?(.+?) (?:in|after) {DUR}$")
@@ -277,6 +286,16 @@ def match(n: str, base: datetime | None = None, raw: str = "") -> Action | None:
         return Action("read.web", target=m[1], summary=f"search the web for {m[1]}")
     if _WEATHER.search(n) and not _HARDWARE.search(n) and len(n.split()) <= 12:
         return Action("read.weather", summary="check the weather")
+    if _BRIEF.match(n):
+        return Action("read.brief", summary="give you your brief")
+    if m := _SWITCH.match(n):
+        what = "brief" if m[2] else "warnings"
+        return Action(
+            "organise.brief",
+            target=what,
+            details={"on": m[1] == "on"},
+            summary=f"turn the {'morning brief' if m[2] else 'warnings'} {m[1]}",
+        )
     return None
 
 
@@ -313,6 +332,8 @@ class Skills:
         gate.register("self.note", self.add_note)
         gate.register("read.notes", self.read_todo)
         gate.register("organise.notes", self.change_notes)
+        gate.register("read.brief", self.read_brief)
+        gate.register("organise.brief", self.switch)
 
     async def time(self, a: Action) -> str:
         t = datetime.now().astimezone()
@@ -346,7 +367,32 @@ class Skills:
                 f"of rain."
             )
         except (httpx.HTTPError, KeyError, IndexError, TypeError, ValueError):
-            return "I couldn't get the weather just now."
+            return NO_WEATHER
+
+    async def read_brief(self, a: Action) -> str:
+        """The day in a few sentences, from what Ahmad already keeps: the date, weather, reminders, to-dos."""
+        t = datetime.now().astimezone()
+        hello = "Good morning" if t.hour < 12 else "Good afternoon" if t.hour < 18 else "Good evening"
+        parts = [f"{hello}. It's {t:%A}, {t.day} {t:%B}."]
+        if (weather := await self.weather(a)) != NO_WEATHER:
+            parts.append(weather)
+        if rows := self.pending():
+            due = datetime.fromisoformat(rows[0]["due"]).astimezone()
+            many = f"{len(rows)} reminders" if len(rows) > 1 else "one reminder"
+            parts.append(f"You've got {many} coming up, the first at {_spoken_clock(due)}.")
+        try:
+            todo = sum(x.startswith("- [ ] ") for x in self._lines(self._file("todo.md")))
+        except Failed:
+            todo = 0
+        if todo:
+            parts.append(f"There {'are' if todo > 1 else 'is'} {todo} open on your to-do list.")
+        return " ".join(parts)
+
+    async def switch(self, a: Action) -> str:
+        on = a.details["on"]
+        set_state(self.conn, "brief.off" if a.target == "brief" else "warnings.off", "0" if on else "1")
+        what = "morning brief" if a.target == "brief" else "battery and drive warnings"
+        return f"Okay, the {what} {'is on' if on else 'is off'}."
 
     async def search(self, a: Action) -> str:
         try:

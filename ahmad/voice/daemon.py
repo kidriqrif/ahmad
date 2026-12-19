@@ -109,7 +109,7 @@ class Voice:
                 if not self.core.connected:
                     await q.put(await self.speak(CANT_REACH))
                     return
-                async for line in self.core.ask(text, verified):
+                async for line in self.core.ask(text, verified, voice=True):
                     self.on_said(line)
                     for s in chunks(line):
                         await q.put(await self.speak(s))

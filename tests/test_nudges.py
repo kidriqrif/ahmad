@@ -1,0 +1,251 @@
+"""What Ahmad says unasked: a low battery, a full drive, and the morning brief."""
+
+from datetime import datetime
+
+import pytest
+from test_server import ME, Frontend, _talk, _until_done
+
+from ahmad import laptop, nudges, skills
+from ahmad.assistant import Assistant
+from ahmad.core.store import get_state, set_state
+from ahmad.policy import Action
+from ahmad.server import Server
+
+GB = 2**30
+DAY = datetime(2026, 12, 19, 10, 0).astimezone()
+
+
+def at(hour, day=19):
+    return DAY.replace(hour=hour, day=day)
+
+
+def said(conn, percent, plugged=False, free=100 * GB, t=DAY):
+    return nudges.warnings(conn, (percent, plugged), free, t)
+
+
+# ---- battery ------------------------------------------------------------------------------------------
+
+
+def test_the_battery_is_mentioned_at_twenty_and_again_at_ten_and_no_more(conn):
+    assert said(conn, 60) == [] and said(conn, 21) == []
+    assert "20 percent" in said(conn, 20)[0]
+    assert said(conn, 19) == [] and said(conn, 15) == []  # once per level, not once per minute
+    assert "10 percent" in said(conn, 10)[0]
+    assert said(conn, 9) == [] and said(conn, 3) == []
+
+
+def test_a_battery_that_starts_below_a_level_says_the_lowest_one_once(conn):
+    assert "8 percent" in said(conn, 8)[0]
+    assert said(conn, 7) == []
+
+
+def test_plugging_in_starts_it_over(conn):
+    said(conn, 10)
+    assert said(conn, 12, plugged=True) == []
+    assert "18 percent" in said(conn, 18)[0]  # a new time on battery: the 20 level speaks again
+
+
+def test_a_charging_battery_is_never_mentioned(conn):
+    assert said(conn, 5, plugged=True) == []
+
+
+def test_a_laptop_without_a_battery_has_nothing_to_say(conn):
+    assert nudges.warnings(conn, None, 100 * GB, DAY) == []
+
+
+# ---- the drive ----------------------------------------------------------------------------------------
+
+
+def test_a_nearly_full_drive_is_mentioned_once_a_day(conn):
+    out = said(conn, 90, free=4 * GB)
+    assert len(out) == 1 and "4 gigabytes" in out[0]
+    assert said(conn, 90, free=4 * GB, t=at(15)) == []
+    assert len(said(conn, 90, free=4 * GB, t=at(10, day=20))) == 1
+
+
+def test_plenty_of_room_is_not_mentioned(conn):
+    assert said(conn, 90, free=nudges.LOW_DISK) == []
+
+
+# ---- quiet hours and the switch -----------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("hour", [0, 3, 7, 22, 23])
+def test_at_night_the_battery_still_speaks_but_the_drive_waits_for_morning(conn, hour):
+    out = said(conn, 5, free=GB, t=at(hour))
+    assert len(out) == 1 and "battery" in out[0]
+    assert "drive" in said(conn, 5, free=GB, t=at(9))[0]  # nothing was used up: the morning still gets it
+
+
+def test_the_warnings_switch_silences_them(conn):
+    set_state(conn, "warnings.off", "1")
+    assert said(conn, 5, free=GB) == []
+
+
+# ---- the morning brief --------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("hour, due", [(7, False), (8, True), (11, True), (12, False), (20, False)])
+def test_the_brief_is_due_only_in_the_morning(conn, hour, due):
+    assert nudges.brief_due(conn, at(hour), at(hour)) is due
+
+
+def test_the_brief_waits_for_the_owner_to_ask_something(conn):
+    assert not nudges.brief_due(conn, at(9), None)  # nobody has been at the laptop since core started
+    assert not nudges.brief_due(conn, at(9), at(8))  # last heard from an hour ago
+    assert nudges.brief_due(conn, at(9), DAY.replace(hour=8, minute=50))
+
+
+def test_the_brief_is_due_once_a_day(conn):
+    assert nudges.brief_due(conn, at(9), at(9))
+    set_state(conn, "brief.last", at(9).date().isoformat())
+    assert not nudges.brief_due(conn, at(10), at(10))
+    assert nudges.brief_due(conn, at(9, day=20), at(9, day=20))
+
+
+def test_the_brief_can_be_switched_off(conn):
+    set_state(conn, "brief.off", "1")
+    assert not nudges.brief_due(conn, at(9), at(9))
+
+
+# ---- what the brief says ------------------------------------------------------------------------------
+
+
+@pytest.fixture
+def sk(settings, conn, monkeypatch):
+    async def no_weather(self, a):
+        return skills.NO_WEATHER
+
+    monkeypatch.setattr(skills.Skills, "weather", no_weather)
+    return skills.Skills(settings, conn, None)
+
+
+async def test_the_brief_leaves_out_the_weather_it_could_not_get(sk):
+    out = await sk.read_brief(Action("read.brief"))
+    assert out.startswith("Good ") and "weather" not in out
+
+
+async def test_the_brief_includes_the_weather_when_there_is_some(sk, monkeypatch):
+    async def sunny(self, a):
+        return "It's 30 degrees and sunny."
+
+    monkeypatch.setattr(skills.Skills, "weather", sunny)
+    assert "It's 30 degrees and sunny." in await sk.read_brief(Action("read.brief"))
+
+
+async def test_the_brief_counts_reminders_and_open_to_dos(sk, conn):
+    await sk.add_note(Action("self.note", target="todo", details={"text": "buy milk"}))
+    await sk.add_note(Action("self.note", target="todo", details={"text": "call mum"}))
+    conn.execute(
+        "INSERT INTO reminders(due, text, created) VALUES (?, 'Reminder: x.', 'now')",
+        ("2030-01-01T09:00:00+00:00",),
+    )
+    out = await sk.read_brief(Action("read.brief"))
+    assert "one reminder coming up" in out and "2 open on your to-do list" in out
+
+
+@pytest.mark.parametrize(
+    "text", ["brief me", "my morning brief", "give me my briefing", "catch me up", "good morning"]
+)
+def test_the_brief_can_be_asked_for(text):
+    from ahmad.intents import normalise
+
+    assert skills.match(normalise(text)).kind == "read.brief"
+
+
+@pytest.mark.parametrize(
+    "text, target, on",
+    [
+        ("turn off the morning brief", "brief", False),
+        ("switch on my morning briefing", "brief", True),
+        ("turn off the warnings", "warnings", False),
+        ("turn on battery warnings", "warnings", True),
+    ],
+)
+def test_the_brief_and_the_warnings_have_switches(text, target, on):
+    from ahmad.intents import normalise
+
+    a = skills.match(normalise(text))
+    assert (a.kind, a.target, a.details["on"]) == ("organise.brief", target, on)
+
+
+async def test_the_switches_are_kept(sk, conn):
+    assert "off" in await sk.switch(Action("organise.brief", target="brief", details={"on": False}))
+    assert get_state(conn, "brief.off") == "1"
+    await sk.switch(Action("organise.brief", target="brief", details={"on": True}))
+    assert get_state(conn, "brief.off") == "0"
+    await sk.switch(Action("organise.brief", target="warnings", details={"on": False}))
+    assert get_state(conn, "warnings.off") == "1"
+
+
+# ---- the server's minute tick -------------------------------------------------------------------------
+
+
+@pytest.fixture
+def srv(settings, conn, brains, monkeypatch):
+    s = Server(settings, conn, Assistant(settings, conn, brains), owner_sid=ME)
+
+    async def brief(a):
+        return "Good morning. Here is your brief."
+
+    s.a.skills.read_brief = brief
+    s.owner_seen = at(9)  # the owner asked something a moment ago
+    monkeypatch.setattr(laptop, "charge", lambda: (15, False))
+    monkeypatch.setattr(laptop, "free_space", lambda: 100 * GB)
+    return s
+
+
+def held(conn):
+    return [r["text"] for r in conn.execute("SELECT text FROM reminders WHERE delivered IS NULL ORDER BY id")]
+
+
+async def test_the_tick_holds_the_brief_and_a_warning_for_the_laptop(srv, conn):
+    srv.clients.add(Frontend(lambda: None))
+    assert await srv.nudge(at(9)) == 2
+    assert held(conn)[0] == "Good morning. Here is your brief." and "15 percent" in held(conn)[1]
+    assert await srv.nudge(at(9)) == 0  # neither is said twice
+
+
+async def test_the_tick_waits_for_a_window_and_says_nothing_into_the_void(srv, conn):
+    assert await srv.nudge(at(9)) == 0 and held(conn) == []
+    assert get_state(conn, "brief.last") == ""  # nothing used up: it is said when one connects
+    srv.clients.add(Frontend(lambda: None))
+    assert await srv.nudge(at(9)) == 2
+
+
+async def test_the_tick_says_nothing_while_halted(srv, conn):
+    srv.clients.add(Frontend(lambda: None))
+    set_state(conn, "halt", "1")
+    assert await srv.nudge(at(9)) == 0 and held(conn) == []
+    set_state(conn, "halt", "0")
+    assert await srv.nudge(at(9)) == 2
+
+
+async def test_a_switched_off_brief_is_not_said(srv, conn):
+    srv.clients.add(Frontend(lambda: None))
+    set_state(conn, "brief.off", "1")
+    assert await srv.nudge(at(9)) == 1  # the battery still is
+
+
+async def test_the_brief_waits_until_the_owner_has_asked_something(srv, conn):
+    srv.clients.add(Frontend(lambda: None))
+    srv.owner_seen = None
+    assert await srv.nudge(at(9)) == 1  # the battery warning doesn't wait for anyone
+    assert get_state(conn, "brief.last") == ""
+    srv.owner_seen = at(9)
+    assert await srv.nudge(at(9)) == 1  # now the brief
+
+
+async def test_a_turn_from_the_owner_counts_and_one_from_noise_does_not(settings, conn, brains):
+    srv = Server(settings, conn, Assistant(settings, conn, brains), owner_sid=ME)
+    async with await srv.start():
+        r, w = await _talk(
+            settings.ahmad_pipe, {"type": "hear", "id": 1, "text": "how are you", "verified": False}
+        )
+        await _until_done(r, 1)
+        assert srv.owner_seen is None
+        r2, w2 = await _talk(settings.ahmad_pipe, {"type": "hear", "id": 2, "text": "how are you"})
+        await _until_done(r2, 2)
+        assert srv.owner_seen is not None
+        w.close()
+        w2.close()

@@ -698,3 +698,52 @@ async def test_nothing_counts_as_the_owner_while_the_laptop_is_being_worked(sett
 )
 def test_the_planners_answer_is_one_json_object(answer, expected):
     assert parse(answer) == expected
+
+
+# ---- volume, media and lock: one fixed program through hands, no model ---------------------------------
+
+
+async def test_volume_runs_one_fixed_program_with_no_brain(settings, conn, brains, laptop):
+    d, _ = laptop
+    a = assistant(settings, conn, brains)
+    assert await say(a, "Ahmad, please turn the volume up.") == ["Done."]
+    [(what, argv)] = d.log
+    assert what == "run" and argv[0].endswith("powershell.exe") and "[char]175" in argv[-1]
+    assert all(b.calls == 0 for b in brains.values())  # not even the judge was asked
+
+
+async def test_lock_runs_the_windows_lock_call(settings, conn, brains, laptop):
+    d, _ = laptop
+    assert await say(assistant(settings, conn, brains), "lock my laptop") == ["Locking the laptop."]
+    assert d.log == [("run", [r"C:\tools\rundll32.exe.exe", "user32.dll,LockWorkStation"])]
+
+
+async def test_a_failed_volume_change_is_not_called_done(settings, conn, brains, laptop):
+    d, _ = laptop
+    d.output = (1, "no")
+    assert await say(assistant(settings, conn, brains), "mute") == ["That didn't work."]
+
+
+@pytest.mark.parametrize("kw", [{"verified": False}, {"verified": False, "texted": True}])
+async def test_only_the_owner_at_the_laptop_can_change_the_volume_or_lock_it(
+    settings, conn, brains, laptop, kw
+):
+    d, _ = laptop
+    out = await say(assistant(settings, conn, brains), "lock my laptop", **kw)
+    assert d.log == [] and all(b.calls == 0 for b in brains.values())
+    assert out and "Locking" not in out[0]
+
+
+async def test_a_halted_ahmad_does_not_press_keys(settings, conn, brains, laptop):
+    d, _ = laptop
+    a = assistant(settings, conn, brains)
+    set_state(conn, "halt", "1")
+    await say(a, "turn the volume up")
+    assert d.log == []
+
+
+async def test_when_asking_first_is_the_rule_he_says_so_and_does_nothing(settings, conn, brains, laptop):
+    d, _ = laptop
+    set_state(conn, "autonomy_paused", "1")
+    assert await say(assistant(settings, conn, brains), "mute") == [ASK_FIRST]
+    assert d.log == []

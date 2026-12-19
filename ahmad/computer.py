@@ -15,7 +15,7 @@ import re
 import time
 from dataclasses import dataclass
 
-from ahmad import policy
+from ahmad import policy, quick
 from ahmad.brains import CHAINS, SIMPLE_TASK, TAKEOVER, hide_keys, is_private, route
 from ahmad.core import pipes, win32
 from ahmad.core.store import audit, is_halted, is_paused
@@ -127,6 +127,11 @@ class HandsError(Exception):
     def __init__(self, code: str, why: str):
         super().__init__(why)
         self.code = code
+
+
+def plain(request: str) -> str:
+    """The request without "hey ahmad, please" in front or a full stop after."""
+    return _TAIL.sub("", _LEAD.sub("", request))
 
 
 def new_file(said: str) -> tuple[str, str] | None:
@@ -292,15 +297,20 @@ class Computer:
 
     async def direct(self, request: str) -> Result | None:
         """None if this needs the planner."""
-        said = _TAIL.sub("", _LEAD.sub("", request))
+        said = plain(request)
+        fast = quick.match(said)
         new = new_file(said)
         opening = _OPEN.fullmatch(said)
         if opening and re.search(r"\b(and|then)\b", opening[1], re.I):
             opening = None
-        if not new and not opening and not _WHATS_OPEN.fullmatch(said):
+        if not fast and not new and not opening and not _WHATS_OPEN.fullmatch(said):
             return None
         try:
             async with self._session():
+                if fast:
+                    out = await self._step("act.shell", {"argv": fast.argv, "seconds": 10})
+                    worked = "ended with code 0" in out
+                    return Result(fast.said if worked else quick.NOT_DONE, worked, True)
                 if new:
                     return await self._new_file(*new)
                 if opening:

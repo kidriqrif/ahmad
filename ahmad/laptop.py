@@ -88,6 +88,19 @@ def battery() -> str:
     return f"{said}, with about {_span(p.seconds)} left."
 
 
+def charge() -> tuple[int, bool] | None:
+    """(percent, plugged in), or None if there is no battery or Windows can't say."""
+    p = _power()
+    if p is None or p.flag == 255 or p.flag & 128 or p.percent > 100:
+        return None
+    return p.percent, p.ac == 1
+
+
+def free_space() -> int:
+    """Bytes free on the main drive."""
+    return _drive().free
+
+
 def memory() -> str:
     m = _memory()
     if m is None:

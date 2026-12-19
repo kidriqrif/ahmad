@@ -70,7 +70,7 @@ class FakeCore:
         self.connected, self.hang, self.asked = connected, hang, []
         self.alerts = asyncio.Queue()
 
-    async def ask(self, text, verified=True):
+    async def ask(self, text, verified=True, voice=False):
         self.asked.append((text, verified))
         if self.hang:
             await asyncio.Event().wait()
@@ -99,7 +99,7 @@ async def test_turn_then_unverified_follow_up():
 
 async def test_a_late_sentence_is_counted_as_a_break_in_the_speech():
     class SlowCore(FakeCore):
-        async def ask(self, text, verified=True):
+        async def ask(self, text, verified=True, voice=False):
             yield "First."
             await asyncio.sleep(0.2)
             yield "Second."
@@ -111,7 +111,7 @@ async def test_a_late_sentence_is_counted_as_a_break_in_the_speech():
 
 async def test_a_long_reply_is_made_a_piece_at_a_time():
     class LongCore(FakeCore):
-        async def ask(self, text, verified=True):
+        async def ask(self, text, verified=True, voice=False):
             yield (
                 "You have a chart window, a mail inbox, an untitled note, "
                 "the downloads folder and a music player."

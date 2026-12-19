@@ -7,7 +7,7 @@ import asyncio
 import itertools
 import json
 import os
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 
 from ahmad.core import pipes
 
@@ -22,6 +22,8 @@ class CoreClient:
         self.ids = itertools.count(1)
         self.replies: dict[int, asyncio.Queue] = {}
         self.alerts: asyncio.Queue[str] = asyncio.Queue()  # reminders and other unprompted speech
+        # called with ("you" or "ahmad", text) for a voice turn another frontend is having: shown, not spoken
+        self.on_heard: Callable[[str, str], None] | None = None
         self.writer: asyncio.StreamWriter | None = None
         self.reader_task: asyncio.Task | None = None
 
@@ -47,7 +49,14 @@ class CoreClient:
                     msg = json.loads(line)
                 except ValueError:
                     continue
-                if msg.get("alert") is True and msg.get("text"):
+                if msg.get("type") == "heard":
+                    if (
+                        self.on_heard
+                        and isinstance(msg.get("text"), str)
+                        and msg.get("who") in ("you", "ahmad")
+                    ):
+                        self.on_heard(msg["who"], msg["text"])
+                elif msg.get("alert") is True and msg.get("text"):
                     await self.alerts.put(msg["text"])
                 elif (q := self.replies.get(msg.get("id"))) is not None:
                     await q.put(msg)
@@ -56,9 +65,10 @@ class CoreClient:
             for q in self.replies.values():  # wake anyone waiting on a reply
                 await q.put({"type": "done"})
 
-    async def ask(self, text: str, verified: bool = True) -> AsyncIterator[str]:
+    async def ask(self, text: str, verified: bool = True, voice: bool = False) -> AsyncIterator[str]:
         """Send one transcript and yield each line Ahmad says back. verified=False for speech heard
-        without a key press, so it can never loosen anything."""
+        without a key press, so it can never loosen anything. voice=True lets core show the turn in the
+        chat window."""
         mid = next(self.ids)
         q: asyncio.Queue = asyncio.Queue()
         self.replies[mid] = q
@@ -66,6 +76,8 @@ class CoreClient:
             msg = {"type": "hear", "id": mid, "text": text}
             if not verified:
                 msg["verified"] = False
+            if voice:
+                msg["voice"] = True
             await self._send(msg)
             while (msg := await q.get())["type"] != "done":
                 if msg.get("text"):
