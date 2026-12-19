@@ -85,6 +85,14 @@ action passes one policy gate and lands in an append-only audit log. See
   "Tidied <date and time>", with a folder inside for pictures, documents, media, archives, programs and
   other. Files are only moved: nothing is deleted or overwritten, and putting it back is one drag. Shortcuts, folders, password databases and key files
   stay where they are. It is done by wording alone, with no model, using the existing file move.
+- **Email (2026-12-19, setup needed):** say "any new email" and he tells you how many unread mails from people
+  you have and who wrote about what (the Primary tab, no lists or no-reply senders; no model is asked, and he
+  never reads out what a mail says). Say "draft my replies" and he writes a reply to each of your newest five and
+  saves them in your Gmail Drafts, unsent: you read them in Gmail and press send yourself. He cannot send,
+  delete, archive or mark mail as read. Only for that request, the five mails go to NIM or Claude as text, and a mail he has
+  drafted is not drafted again. If you ask for your brief ("brief me"), he adds how many new mails from people
+  there are. To set it up, put `GMAIL_ADDRESS` and `GMAIL_APP_PASSWORD` (Google account > Security > App
+  passwords) in the staging env file and run `ahmad-setup.ps1 import-env`. See `spec/SPEC-email-drafts.md`.
 - **The chat window follows your voice:** what you say by voice and what he answers appear in the window as
   "you (voice)" and "ahmad". They are only shown there, never kept: the window forgets them when it closes.
 - **Work the laptop by text:** off until you say, at the laptop, "let me control the laptop by text" (turn it off

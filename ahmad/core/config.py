@@ -44,6 +44,9 @@ class Settings(BaseSettings):
     # whoever holds the bot token can speak as the bot, so it is a secret too
     telegram_bot_token: SecretStr | None = None
     telegram_owner_chat_id: str = ""
+    # Gmail, read over IMAP with an app password (spec/SPEC-email-drafts.md). Without both there is no email.
+    gmail_address: str = ""
+    gmail_app_password: SecretStr | None = None
 
     @property
     def db_path(self) -> Path:

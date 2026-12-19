@@ -6,6 +6,8 @@ transcript to an Action, or None so the request goes to the brains.
 
 from __future__ import annotations
 
+import asyncio
+import json
 import os
 import re
 import sqlite3
@@ -18,8 +20,9 @@ import httpx
 
 from ahmad import laptop
 from ahmad.core.config import Settings
-from ahmad.core.store import now, set_state
+from ahmad.core.store import get_state, now, set_state
 from ahmad.intents import normalise
+from ahmad.mail import Letter, Mail, MailError
 from ahmad.policy import Action, Failed, Gate, journal
 
 _NUM = {
@@ -120,6 +123,23 @@ _SWITCHES = {  # what the owner can turn off: its note in the state table, and w
     "warnings": "battery and drive warnings",
 }
 NO_WEATHER = "I couldn't get the weather just now."
+_MAIL = re.compile(
+    r"^(?:(?:do i have|have i got|is there|are there) (?:any )?(?:new |unread )?(?:emails?|mail)"
+    r"|(?:any|check|read|show) (?:me )?(?:my )?(?:new |unread )?(?:emails?|mail|inbox)"
+    r"|whats in my inbox)(?: today| now)?$"
+)
+_MAIL_DRAFT = re.compile(
+    r"^(?:(?:draft|write|prepare|make) (?:me )?(?:some |my |the |a )?(?:email )?"
+    r"(?:replies|responses|reply|drafts)"
+    r"(?: (?:to|for) (?:my |the )?(?:new |unread )?(?:emails?|mail|messages))?"
+    r"|reply to my (?:new |unread )?(?:emails?|mail))$"
+)
+NO_MAIL = "I haven't got your Gmail yet. Your address and an app password go in my settings file."
+MAIL_LISTED = 5  # senders read out in one go
+DRAFTS_MAX = 5  # mails answered in one go
+DRAFT_LEFT = 1200  # characters kept of a draft
+DRAFTED_KEPT = 200  # mails remembered as answered, so a second "draft my replies" does not repeat them
+MAIL_WAIT = 10  # seconds the brief waits for Gmail
 _TIMER = re.compile(rf"^(?:set |start )?(?:a |an )?(?:timer (?:for )?{DUR}|{DUR} timer)$")
 _IN = re.compile(rf"^remind me (?:in|after) {DUR} (?:to )?(.+)$")
 _IN_END = re.compile(rf"^remind me (?:to )?(.+?) (?:in|after) {DUR}$")
@@ -292,8 +312,12 @@ def match(n: str, base: datetime | None = None, raw: str = "") -> Action | None:
         return Action("read.web", target=m[1], summary=f"search the web for {m[1]}")
     if _WEATHER.search(n) and not _HARDWARE.search(n) and len(n.split()) <= 12:
         return Action("read.weather", summary="check the weather")
+    if _MAIL.match(n):
+        return Action("read.email", target="inbox", summary="look at your new email")
+    if _MAIL_DRAFT.match(n):
+        return Action("draft", target="drafts", summary="write reply drafts to your new email")
     if _BRIEF.match(n):
-        return Action("read.brief", summary="give you your brief")
+        return Action("read.brief", details={"asked": True}, summary="give you your brief")
     if _EVENING.match(n):
         return Action("read.brief", target="evening", summary="check in with you")
     if m := _SWITCH.match(n):
@@ -325,9 +349,13 @@ def _reminder(due: datetime, task: str, when: str, made: datetime) -> Action:
 Think = Callable[[str, str], Awaitable[str | None]]
 
 
+def _material(x: Letter) -> str:
+    return f"From: {x.sender}\nSubject: {x.subject}\n\n{x.body}"
+
+
 class Skills:
-    def __init__(self, s: Settings, conn: sqlite3.Connection, summarise: Think):
-        self.s, self.conn, self.summarise = s, conn, summarise
+    def __init__(self, s: Settings, conn: sqlite3.Connection, summarise: Think, write: Think | None = None):
+        self.s, self.conn, self.summarise, self.write = s, conn, summarise, write
 
     def register(self, gate: Gate) -> None:
         gate.register("read.time", self.time)
@@ -342,6 +370,8 @@ class Skills:
         gate.register("organise.notes", self.change_notes)
         gate.register("read.brief", self.read_brief)
         gate.register("organise.brief", self.switch)
+        gate.register("read.email", self.read_mail)
+        gate.register("draft", self.draft_replies)
 
     async def time(self, a: Action) -> str:
         t = datetime.now().astimezone()
@@ -386,6 +416,9 @@ class Skills:
         parts = [f"{hello}. Quick check-in." if evening else f"{hello}. It's {t:%A}, {t.day} {t:%B}."]
         if not evening and (weather := await self.weather(a)) != NO_WEATHER:
             parts.append(weather)
+        # only when asked for: the brief that arrives on its own never looks at mail
+        if a.details.get("asked") and not evening and (people := await self.mail_count()):
+            parts.append(f"You've got {people} new email{'s' if people > 1 else ''} from people.")
         if rows := self.pending():
             due = datetime.fromisoformat(rows[0]["due"]).astimezone()
             many = f"{len(rows)} reminders" if len(rows) > 1 else "one reminder"
@@ -399,6 +432,61 @@ class Skills:
         if evening:
             parts.append("Tell me if you want a reminder set for tomorrow.")
         return " ".join(parts)
+
+    def mailbox(self) -> Mail:
+        password = self.s.gmail_app_password
+        if not (self.s.gmail_address and password):
+            raise Failed(NO_MAIL)
+        return Mail(self.s.gmail_address, password.get_secret_value())
+
+    async def mail_count(self) -> int | None:
+        """New mails from people, for the brief. None when there is no Gmail or it won't answer."""
+        try:
+            return (await asyncio.wait_for(asyncio.to_thread(self.mailbox().inbox, 0), MAIL_WAIT))[0]
+        except (Failed, MailError, TimeoutError):
+            return None
+
+    async def read_mail(self, a: Action) -> str:
+        """Who has written, and what about: senders and subjects only, never what the mails say."""
+        try:
+            count, more, letters = await asyncio.to_thread(self.mailbox().inbox, MAIL_LISTED)
+        except MailError as e:
+            raise Failed(str(e)) from None
+        if not count:
+            return "Nothing new from people."
+        many = f"{'at least ' if more else ''}{count} new email{'s' if count > 1 else ''}"
+        said = ". ".join(f"{x.sender}, about {x.subject.rstrip('?!. ')}" for x in letters)
+        return _dot(f"You have {many} from people. The newest: {said}")
+
+    async def draft_replies(self, a: Action) -> str:
+        """Reply drafts to the newest mails from people, saved unsent in Gmail. The mails go to an online
+        model as plain text it is told not to obey, and only because the owner asked for drafts."""
+        if self.write is None:
+            raise Failed("I can't write drafts right now.")
+        mail = self.mailbox()
+        done = json.loads(get_state(self.conn, "mail.drafted", "[]"))
+        try:
+            _, _, letters = await asyncio.to_thread(mail.inbox, DRAFTS_MAX, True, frozenset(done))
+            drafts = []
+            for x in letters:
+                if not x.body:
+                    continue
+                reply = await self.write("Write the owner's reply to this email.", _material(x))
+                if reply and reply.strip():
+                    drafts.append((x, reply.strip()[:DRAFT_LEFT]))
+            kept = await asyncio.to_thread(mail.save_drafts, drafts) if drafts else []
+        except MailError as e:
+            raise Failed(str(e)) from None
+        set_state(self.conn, "mail.drafted", json.dumps((done + kept)[-DRAFTED_KEPT:]))
+        saved = len(kept)
+        if not saved:
+            return (
+                "I couldn't write any drafts just now." if letters else "Nothing new from people to answer."
+            )
+        return (
+            f"Done. I've saved {saved} draft{'s' if saved > 1 else ''} in your Gmail. Read "
+            f"{'them' if saved > 1 else 'it'} there and press send yourself. I haven't sent anything."
+        )
 
     async def switch(self, a: Action) -> str:
         on = a.details["on"]
