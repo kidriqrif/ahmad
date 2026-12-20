@@ -6,7 +6,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-from pydantic import SecretStr
+from pydantic import SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from ahmad.core.importenv import env_path
@@ -49,6 +49,19 @@ class Settings(BaseSettings):
     # Gmail, read over IMAP with an app password (spec/SPEC-email-drafts.md). Without both there is no email.
     gmail_address: str = ""
     gmail_app_password: SecretStr | None = None
+    # the "ringer": a second Telegram account that only places a ring-only call to the owner (see "Calling
+    # the owner" in spec/SPEC-computer-control.md). Its session string is a full key to it: keep it secret.
+    telegram_ringer_api_id: int = 0
+    telegram_ringer_api_hash: SecretStr | None = None
+    telegram_ringer_session: SecretStr | None = None
+    # the access hash the ringer account holds for the owner's user; it only works for that one account
+    telegram_ringer_owner_access: int = 0
+
+    @field_validator("telegram_ringer_api_id", "telegram_ringer_owner_access", mode="before")
+    @classmethod
+    def _blank_number_is_zero(cls, value: object) -> object:
+        """ahmad.env.example has empty keys, and an empty string is not a number."""
+        return 0 if isinstance(value, str) and not value.strip() else value
 
     @property
     def db_path(self) -> Path:
