@@ -352,14 +352,33 @@ def gmail(settings, monkeypatch):
         "check my email",
         "Read me my emails",
         "what's in my inbox",
+        "can you check my email",
+        "could you please check your email",
+        "check my e-mail",
+        "check my gmail account",
+        "check your inbox please",
     ],
 )
 def test_asking_about_mail_is_a_read(said):
     assert skills.match(normalise(said)).kind == "read.email"
 
 
+@pytest.mark.parametrize("said", ["open my email", "send an email to my brother", "check my personal email"])
+def test_other_mail_requests_are_not_the_inbox_read(said):
+    """Opening mail on the screen, sending and other accounts stay with the normal planner."""
+    action = skills.match(normalise(said))
+    assert action is None or action.kind != "read.email"
+
+
 @pytest.mark.parametrize(
-    "said", ["draft my replies", "Draft replies to my new emails", "write me replies", "reply to my emails"]
+    "said",
+    [
+        "draft my replies",
+        "Draft replies to my new emails",
+        "write me replies",
+        "reply to my emails",
+        "can you draft my replies please",
+    ],
 )
 def test_asking_for_replies_is_a_draft(said):
     assert skills.match(normalise(said)).kind == "draft"

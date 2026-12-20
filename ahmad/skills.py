@@ -124,16 +124,18 @@ _SWITCHES = {  # what the owner can turn off: its note in the state table, and w
     "warnings": "battery and drive warnings",
 }
 NO_WEATHER = "I couldn't get the weather just now."
+_ASK = r"(?:(?:can you|could you|please) )*"  # "can you check my email"
 _MAIL = re.compile(
-    r"^(?:(?:do i have|have i got|is there|are there) (?:any )?(?:new |unread )?(?:emails?|mail)"
-    r"|(?:any|check|read|show) (?:me )?(?:my )?(?:new |unread )?(?:emails?|mail|inbox)"
-    r"|whats in my inbox)(?: today| now)?$"
+    rf"^{_ASK}(?:(?:do i have|have i got|is there|are there) (?:any )?(?:new |unread )?(?:e ?mails?|mail)"
+    r"|(?:any|check|read|show) (?:me )?(?:my |your )?(?:new |unread )?"
+    r"(?:e ?mails?|mail|inbox|gmail)(?: account)?"
+    r"|whats in (?:my|your) inbox)(?: today| now)?(?: please)?$"
 )
 _MAIL_DRAFT = re.compile(
-    r"^(?:(?:draft|write|prepare|make) (?:me )?(?:some |my |the |a )?(?:email )?"
+    rf"^{_ASK}(?:(?:draft|write|prepare|make) (?:me )?(?:some |my |the |a )?(?:email )?"
     r"(?:replies|responses|reply|drafts)"
     r"(?: (?:to|for) (?:my |the )?(?:new |unread )?(?:emails?|mail|messages))?"
-    r"|reply to my (?:new |unread )?(?:emails?|mail))$"
+    r"|reply to my (?:new |unread )?(?:e ?mails?|mail))(?: please)?$"
 )
 _DICE = re.compile(r"^(?:roll|throw)(?: (a|an|one|two|three|four|five|six|\d+))? (?:dice|die)$")
 _COIN = re.compile(r"^(?:(?:flip|toss)(?: a| the)? coin|heads or tails)$")
