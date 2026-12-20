@@ -1,6 +1,6 @@
 # SPEC: Video uploads to the owner's short-video accounts
 
-Status: scope only. Not built.
+Status: YouTube only, being built (section 7). Instagram and TikTok are scope only.
 
 ## 1. What was asked
 
@@ -12,11 +12,14 @@ Nothing here is coded. No account was tried.
 ## 2. Rules (set by the owner)
 
 - Every outside service must be free.
-- Anything public needs the owner's explicit yes for each post.
+- Anything public needs the owner's explicit yes. Changed 2026-12-20: for the video factory in section 7 the
+  owner gave one standing yes ("public B", "fully automatic, nothing on my end"), so those posts need no
+  per-post approval. Everything else public still needs a yes for each post.
 - Ahmad never creates accounts.
 - Ahmad never types the owner's passwords.
 - Ahmad never tries to evade a platform's detection.
-- A new dependency or a new action kind needs the owner's yes first.
+- A new dependency or a new action kind needs the owner's yes first. Given 2026-12-20 for the video factory
+  ("add whatever you need"): `imageio-ffmpeg` (a bundled ffmpeg), added to the `voice` extra only.
 
 ## 3. Per-platform facts
 
@@ -60,6 +63,9 @@ Source key: "verified" means the official page said it. "unverified" means it di
 
 ## 4. How it would work with Ahmad
 
+Superseded by section 7 for YouTube (the owner chose that Ahmad makes the videos and posts them public by
+itself). The text below stays for Instagram and TikTok.
+
 1. The owner puts the video files in a folder that the owner picks. Ahmad does not generate or copy other people's videos.
 2. Ahmad uploads each file through the official API as private, unlisted, or scheduled (only where the platform allows scheduling; see section 3).
 3. Ahmad then asks the owner at the laptop, using the owner's voice key. Ahmad makes the post public only after a clear yes from the owner.
@@ -88,3 +94,53 @@ Decision 2026-12-20 (the owner said to choose the recommended path while away): 
 Recommended first step: YouTube only. Upload as private with `videos.insert`. The owner publishes by hand in YouTube Studio. No public action is added.
 
 Not tried against any real account.
+
+## 7. The video factory (YouTube, decided 2026-12-20)
+
+Owner decisions: "public B" (Ahmad writes and makes the videos itself, then posts them public with no
+per-post approval), "fully automatic, nothing on my end", "use the NVIDIA key for images", "add whatever you
+need", "voice stays as it is currently" (Ahmad's own Kokoro voice, `am_michael`, from `voice.env`).
+The channel promotes the owner's web app on a separate support Google account.
+
+### Who does what (two accounts, so the work is split by file drop, no new pipe, no new listener)
+
+- **Core (account `ahmad`, holds the NVIDIA key and the YouTube sign-in).** Plans the video, writes the script
+  and the pictures into a job folder, later uploads the finished file, texts the owner the link. No new
+  dependency: `httpx` only.
+- **Voice side (the owner's account, has Kokoro).** Turns a job folder into `video.mp4`: reads the script
+  aloud with Kokoro, burns captions in, joins it with ffmpeg (the new `imageio-ffmpeg`). Started by the voice
+  daemon, in its own low-priority process, so the daemon never stalls.
+- **The shared folder** `C:\Users\Public\Videos\Ahmad` (both accounts may write there):
+  `brief.md` (written by the owner), `jobs/<id>/job.json`, `jobs/<id>/scene<N>.png`,
+  `jobs/<id>/video.mp4` (written as `video.part`, then renamed), `jobs/<id>/failed.txt` (error class only).
+
+### The brief (what stops Ahmad inventing claims)
+
+The flow does nothing until `brief.md` exists. Headings: `# Name`, `## URL`, `## What it is`,
+`## Allowed claims`, `## Never say`, `## Angles` (a list; each video takes the next one in turn),
+`## Style` (optional, pictures). The script may use only the allowed claims. A video whose script contains a
+"never say" phrase, a claim-sounding number the brief does not hold, or markup is thrown away and redone.
+
+### Rules the code keeps
+
+- At most 3 uploads a day (a hard cap), and about one new video per 8 hours. Never the same file twice (the
+  hash of every upload is kept). Nothing is made while Ahmad is halted ("stop" halts it).
+- `status.containsSyntheticMedia=true`, `selfDeclaredMadeForKids=false`, and the description says the video is
+  made with AI. Pictures never ask for text, logos or real people.
+- Privacy comes from `YOUTUBE_PRIVACY` (default `private`). The first live uploads stay private while the owner
+  watches them; the owner then sets `YOUTUBE_PRIVACY=public` once. Only `private`, `unlisted` and `public` are accepted.
+- After each upload Ahmad texts the owner the link. A failure is texted once, with the error class only.
+- Sign-in: `python -m ahmad.core.youtube login` (the owner's terminal, scope `youtube.upload` only, like the
+  calendar login). Settings `YOUTUBE_CLIENT_ID`, `YOUTUBE_CLIENT_SECRET`, `YOUTUBE_REFRESH_TOKEN`.
+- The upload folder is the only place a video is read from, and only the file a job of Ahmad's own made.
+- Nothing is logged except job ids, states, timings and error classes.
+
+### States (table `videos`)
+
+`drafted` (script and pictures written) -> `rendered` (video.mp4 found and checked) -> `uploaded`, or
+`failed` (render timed out after 60 minutes, `failed.txt`, or 3 upload failures).
+
+### Not verified against live services
+
+NVIDIA image endpoints (request shape of FLUX.2 klein is a documented guess; the first live run goes through core),
+YouTube upload against a real channel, the first public video. First live upload: private.
