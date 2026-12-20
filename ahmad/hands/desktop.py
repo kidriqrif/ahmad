@@ -40,6 +40,14 @@ NAMES = {
     "paint": "mspaint", "edge": "msedge", "browser": "chrome", "word": "winword", "terminal": "wt",
     "command prompt": "cmd", "settings": "ms-settings:",
 }  # fmt: skip
+# sites said by name; they open in Chrome like any web address
+SITES = {
+    "gmail": "https://mail.google.com", "email": "https://mail.google.com", "mail": "https://mail.google.com",
+    "inbox": "https://mail.google.com", "support email": "https://mail.google.com",
+    "support inbox": "https://mail.google.com", "support gmail": "https://mail.google.com",
+    "youtube": "https://www.youtube.com", "google": "https://www.google.com",
+    "tiktok": "https://www.tiktok.com", "instagram": "https://www.instagram.com",
+}  # fmt: skip
 FOLDERS = ("downloads", "documents", "desktop", "pictures", "music", "videos")
 _SCHEME = re.compile(r"^([a-z][a-z0-9+.-]+://|mailto:|ms-settings:|about:|edge:|chrome:)", re.I)
 _WEB = re.compile(r"^https?://[^\s\"]+$", re.I)  # no space or quote: nothing can ride along as a Chrome flag
@@ -407,6 +415,8 @@ class Desktop:
         if folder in FOLDERS:
             there = win32.real_folder((Path.home() / folder.title()).resolve())
             return str(there), f"your {folder.title()} folder"
+        if low in SITES:
+            return SITES[low], low
         name = NAMES.get(low, low)
         if name.endswith(":"):
             return name, low
