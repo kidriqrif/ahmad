@@ -10,7 +10,7 @@ import httpx
 import pytest
 from pydantic import SecretStr
 
-from ahmad.core import crosspost, meta, oauth
+from ahmad.core import crosspost, importenv, meta, oauth
 from ahmad.core.config import Settings
 from tests.test_freebusy import answers
 
@@ -682,12 +682,25 @@ def test_a_login_that_finds_nothing_saves_nothing(tmp_path, capsys, extra):
 def test_a_page_without_instagram_still_logs_in_for_facebook_alone(tmp_path, capsys):
     env = tmp_path / "ahmad.env"
     assert meta_login(env, instagram={"id": PAGE}) == 0  # the Page has no Instagram account linked
-    assert env.read_text() == f"META_APP_ID=app-id-1\nMETA_PAGE_ID={PAGE}\nMETA_PAGE_TOKEN={TOKEN}\n"
+    assert env.read_text() == (
+        f"META_APP_ID=app-id-1\nMETA_PAGE_ID={PAGE}\nMETA_PAGE_TOKEN={TOKEN}\nMETA_INSTAGRAM_ID={meta.NO_INSTAGRAM}\n"
+    )
     out = capsys.readouterr().out
-    assert "Instagram stays off" in out and "saved 3 settings" in out
+    assert "Instagram stays off" in out and "saved 4 settings" in out
     assert all(x not in out for x in ("app-secret-SECRET", "short-token-SECRET", LONG, TOKEN))
     s = Settings(_env_file=env)  # read back the way core reads it
     assert meta.facebook_configured(s) and not meta.instagram_configured(s)
+
+
+def test_a_facebook_only_login_replaces_an_older_instagram_id_when_imported(tmp_path):
+    staging, core = tmp_path / "staging.env", tmp_path / "core" / "ahmad.env"
+    core.parent.mkdir()
+    core.write_text("META_PAGE_ID=old-page\nMETA_PAGE_TOKEN=old-token\nMETA_INSTAGRAM_ID=old-ig\n")
+    assert meta_login(staging, instagram={"id": PAGE}) == 0  # the new Page has no Instagram account
+    importenv.merge(core, importenv.parse(staging.read_bytes(), "staging file"))
+    s = Settings(_env_file=core, crosspost_to="facebook,instagram")
+    assert s.meta_page_id == PAGE and not meta.instagram_configured(s) and meta.facebook_configured(s)
+    assert crosspost.enabled(s) == ["facebook"]
 
 
 def test_meta_settings_already_there_are_never_replaced(tmp_path):

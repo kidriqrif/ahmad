@@ -284,7 +284,8 @@ place for an Instagram `video_url`; that worry only applies if the resumable upl
   owner switches a platform on, after checking the first video privately on YouTube.
 - **Modules.** `ahmad/core/meta.py` (Facebook Page Reel and Instagram Reel, file upload, a one-time `login` that
   turns a short-lived token from Meta's Graph API Explorer into the Page token and, when the Page has a linked
-  Instagram account, the Instagram id; without one, Facebook alone is set up),
+  Instagram account, the Instagram id; without one it writes `META_INSTAGRAM_ID=none`, so Facebook alone is set
+  up and an older Instagram id is replaced on import),
   `ahmad/core/tiktok.py` (Direct Post, file upload, always `SELF_ONLY` until the owner changes `PRIVACY` after an
   audit; the rotating refresh token is kept in core's `state` table under `tiktok.refresh`), and
   `ahmad/core/crosspost.py` (the list of platforms). Each platform offers `post(s, conn, path, title,

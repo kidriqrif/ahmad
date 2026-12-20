@@ -63,8 +63,14 @@ def facebook_configured(s: Settings) -> bool:
     return bool(s.meta_page_id.strip() and oauth.secret(s.meta_page_token))
 
 
+# A Facebook-only login writes this as the Instagram id: import-env never clears a key and ignores empty
+# values, so a plain omission would leave an older Instagram id in core's settings.
+NO_INSTAGRAM = "none"
+
+
 def instagram_configured(s: Settings) -> bool:
-    return bool(s.meta_instagram_id.strip() and oauth.secret(s.meta_page_token))
+    ig = s.meta_instagram_id.strip()
+    return bool(ig and ig != NO_INSTAGRAM and oauth.secret(s.meta_page_token))
 
 
 def caption(text: str, limit: int = LIMIT) -> str:
@@ -424,8 +430,8 @@ def _cmd_login(
     ask: Callable = input,
     ask_secret: Callable = getpass.getpass,
 ) -> int:
-    """Sign in once and append the META_ settings to env_file (no Instagram id when the Page has no Instagram
-    account). Prints no secret. Returns an exit code."""
+    """Sign in once and append the four META_ settings to env_file (the Instagram id is NO_INSTAGRAM when the
+    Page has no Instagram account). Prints no secret. Returns an exit code."""
     old = env_file.read_text("utf-8-sig", errors="replace") if env_file.exists() else ""
     key = re.compile(r"\s*(?:export\s+)?META_\w*\s*=\s*\S", re.IGNORECASE)  # a non-blank value
     if any(key.match(line) for line in old.splitlines()):
@@ -449,9 +455,12 @@ def _cmd_login(
     except Exception as e:
         print(f"login failed: {type(e).__name__}")  # never str(e)
         return 1
-    lines = [f"META_APP_ID={app_id}", f"META_PAGE_ID={page_id}", f"META_PAGE_TOKEN={page_token}"]
-    if ig:
-        lines.append(f"META_INSTAGRAM_ID={ig}")
+    lines = [
+        f"META_APP_ID={app_id}",
+        f"META_PAGE_ID={page_id}",
+        f"META_PAGE_TOKEN={page_token}",
+        f"META_INSTAGRAM_ID={ig or NO_INSTAGRAM}",
+    ]
     append_lines(env_file, lines)
     print(
         "Facebook page and Instagram account found."
