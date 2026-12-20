@@ -131,6 +131,11 @@ _MAIL = re.compile(
     r"(?:e ?mails?|mail|inbox|gmail)(?: account)?"
     r"|whats in (?:my|your) inbox)(?: today| now)?(?: please)?$"
 )
+# "check the support email", "read me my new emails please"; never "personal", send, open
+_MAIL_LOOSE = re.compile(
+    rf"^{_ASK}(?:check|read|show|see|look at) (?!.*\b(?:personal|send|write|open|delete|forward|compose)\b)"
+    r"(?:\w+ ){0,4}?(?:e ?mails?|mail|inbox|gmail)(?: account)?(?: please)?$"
+)
 _MAIL_DRAFT = re.compile(
     rf"^{_ASK}(?:(?:draft|write|prepare|make) (?:me )?(?:some |my |the |a )?(?:email )?"
     r"(?:replies|responses|reply|drafts)"
@@ -363,7 +368,7 @@ def match(n: str, base: datetime | None = None, raw: str = "") -> Action | None:
         return Action("read.notes", target="note", summary="read out your notes")
     if _HELP.match(n):
         return Action("read.help", summary="say what I can do")
-    if _MAIL.match(n):
+    if _MAIL.match(n) or _MAIL_LOOSE.match(n):
         return Action("read.email", target="inbox", summary="look at your new email")
     if _MAIL_DRAFT.match(n):
         return Action("draft", target="drafts", summary="write reply drafts to your new email")

@@ -193,5 +193,29 @@ def test_opening_my_desktop_opens_the_one_windows_shows(tmp_path, monkeypatch):
     assert resolve(None, "~/Desktop/a.txt") == (str(shown.resolve() / "a.txt"), "a.txt")
 
 
+def test_a_web_address_opens_in_chrome_and_nothing_else(monkeypatch):
+    calls = []
+    monkeypatch.setattr(desktop, "_shell_execute", lambda *a: calls.append(a) or 42)
+    monkeypatch.setattr(
+        desktop, "_app_path", lambda name: r"C:\Chrome\chrome.exe" if name == "chrome" else None
+    )
+    open_ = desktop.Desktop.open
+    open_(None, "https://gmail.com/mail")
+    assert calls == [(None, "open", r"C:\Chrome\chrome.exe", '"https://gmail.com/mail"', None, 1)]
+    for flag in ("https://x.com --remote-debugging-port=9222", 'https://x.com"--user-data-dir=c:\\x'):
+        with pytest.raises(OSError):
+            open_(None, flag)
+    assert len(calls) == 1  # neither was handed to Windows
+    open_(None, r"C:\Users\a\notes.txt")  # files and programs go as they were
+    assert calls[-1] == (None, "open", r"C:\Users\a\notes.txt", None, None, 1)
+
+
+def test_a_web_address_is_refused_when_chrome_is_not_installed(monkeypatch):
+    monkeypatch.setattr(desktop, "_shell_execute", lambda *a: pytest.fail("must not open it"))
+    monkeypatch.setattr(desktop, "_app_path", lambda name: None)
+    with pytest.raises(OSError, match="Chrome"):
+        desktop.Desktop.open(None, "https://gmail.com")
+
+
 def test_windows_says_where_the_documents_are():  # the real call, not the stand-in
     assert win32.known_folder("Documents").is_absolute()

@@ -43,7 +43,7 @@ def test_the_owners_two_limits(program, title, address):
     [
         (r"C:\Windows\notepad.exe", "notes.txt - Notepad", ""),
         ("", "", "https://example.com/login"),
-        (r"C:\Program Files\Mozilla Firefox\firefox.exe", "Passwords are hard - blog", ""),
+        (r"C:\Program Files\Google\Chrome\Application\chrome.exe", "Passwords are hard - blog", ""),
     ],
 )
 def test_nothing_else_is_off_limits(program, title, address):
@@ -133,10 +133,33 @@ def test_a_password_manager_window_is_hidden_and_refused():
 
 def test_a_browser_on_a_password_page_is_refused():
     d = FakeDesktop()
-    d.shown[0] = Window(1, "Passwords - Edge", r"C:\x\msedge.exe")
+    d.shown[0] = Window(1, "Passwords - Chrome", r"C:\x\chrome.exe")
     d.screen[1] = [Element("edit", "Address and search bar", value="chrome://password-manager/passwords")]
     with pytest.raises(Refused):
         see(Kinds(d), "see.window")
+
+
+@pytest.mark.parametrize("program", [r"C:\x\msedge.exe", r"C:\x\firefox.exe", r"C:\x\Brave.exe"])
+def test_a_window_of_any_browser_but_chrome_is_never_read_or_touched(program):
+    d = FakeDesktop()
+    d.shown.append(Window(3, "Inbox - Personal Mail", program))
+    k = Kinds(d)
+    listing = see(k, "see.windows")
+    assert "Personal Mail" not in listing and "(Chrome is the only browser I use)" in listing
+    for kind in ("see.window", "act.focus", "act.close"):
+        with pytest.raises(Refused) as e:
+            k.identify(kind, {"window": "w3"})
+        assert e.value.code == "refused" and "Chrome" in str(e.value)
+    d.shown[2] = Window(3, "Inbox - Support", r"C:\x\chrome.exe")
+    assert "Inbox - Support" in see(Kinds(d), "see.windows")
+
+
+def test_other_browsers_are_not_opened_by_name():
+    d = FakeDesktop()
+    d.known["edge"] = (r"C:\Windows\SystemApps\msedge.exe", "edge")
+    with pytest.raises(Refused) as e:
+        Kinds(d).identify("act.open", {"target": "edge"})
+    assert e.value.code == "refused"
 
 
 def test_a_control_must_be_read_before_it_is_clicked():

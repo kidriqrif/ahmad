@@ -16,7 +16,7 @@ class Refused(Exception):
         self.code = code
 
 
-# Section 5: the owner's two limits. Changing either is a change to the spec.
+# Section 5: the owner's limits. Changing any of them is a change to the spec.
 _MANAGERS = re.compile(
     r"\b(1password|bitwarden|keepass(xc)?|lastpass|dashlane|nordpass|proton ?pass|keeper|roboform|enpass)\b",
     re.I,
@@ -34,6 +34,11 @@ _SECURITY_PROGRAMS = {
     "sechealthui.exe",
 }
 _SECURITY_TITLES = re.compile(r"^(windows security|credential manager|windows hello setup)$", re.I)
+# The owner's third limit (2026-12-20): Chrome is the only browser Ahmad uses, so his own work stays apart
+# from the owner's personal browsing. A window of any other browser is never read or touched.
+_OTHER_BROWSERS = {
+    "msedge", "firefox", "brave", "opera", "vivaldi", "iexplore", "arc", "chromium", "waterfox", "librewolf",
+}  # fmt: skip
 # command-line tools that hand out stored passwords
 _VAULT_TOOLS = {"bw", "op", "keepassxc-cli", "lpass", "dcli", "cmdkey", "vaultcmd"}
 
@@ -78,6 +83,8 @@ def never_touch(program: str = "", title: str = "", address: str = "") -> str | 
         return "that's a saved passwords page"
     if file_name(program) in _SECURITY_PROGRAMS or _SECURITY_TITLES.match(title.strip()):
         return "that's a Windows security prompt"
+    if tool_name(program) in _OTHER_BROWSERS:
+        return "Chrome is the only browser I use"
     return None
 
 
