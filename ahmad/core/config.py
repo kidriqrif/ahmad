@@ -40,6 +40,10 @@ class Settings(BaseSettings):
     ahmad_nim_url: str = "https://integrate.api.nvidia.com/v1"
     ahmad_nim_model: str = "nvidia/nemotron-3.5-super-vl-120b-a12b"
     ahmad_claude_model: str = "sonnet"
+    # the video factory's pictures: NVIDIA's free hosted image models, and Ahmad's own Kokoro voice
+    ahmad_image_url: str = "https://ai.api.nvidia.com/v1/genai"
+    ahmad_image_model: str = "black-forest-labs/flux.2-klein-4b"
+    ahmad_voice: str = "am_michael"
     # Singapore by default (Open-Meteo)
     ahmad_lat: float = 1.29
     ahmad_lon: float = 103.85
@@ -81,6 +85,16 @@ class Settings(BaseSettings):
             return value
         text = str(value).strip()
         return int(text) if re.fullmatch(r"[+-]?[0-9]{1,30}", text) else 0
+
+    @property
+    def video_dir(self) -> Path:
+        """Where the owner's brief goes, shared by both accounts (the voice files are placed in models/)."""
+        return self.ahmad_work / "video"
+
+    @property
+    def models_dir(self) -> Path:
+        """Core's own copy of the voice files, checked against their hashes before use."""
+        return self.ahmad_home / "models"
 
     @property
     def db_path(self) -> Path:
