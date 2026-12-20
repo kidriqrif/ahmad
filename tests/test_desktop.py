@@ -193,6 +193,19 @@ def test_opening_my_desktop_opens_the_one_windows_shows(tmp_path, monkeypatch):
     assert resolve(None, "~/Desktop/a.txt") == (str(shown.resolve() / "a.txt"), "a.txt")
 
 
+@pytest.mark.parametrize(
+    ("said", "url"),
+    [
+        ("gmail", "https://mail.google.com"),
+        ("my email", "https://mail.google.com"),
+        ("the support inbox", "https://mail.google.com"),
+        ("YouTube", "https://www.youtube.com"),
+    ],
+)
+def test_a_site_said_by_name_is_a_web_address(said, url):
+    assert desktop.Desktop.resolve(None, said) == (url, said.lower().removeprefix("the ").removeprefix("my "))
+
+
 def test_a_web_address_opens_in_chrome_and_nothing_else(monkeypatch):
     calls = []
     monkeypatch.setattr(desktop, "_shell_execute", lambda *a: calls.append(a) or 42)
