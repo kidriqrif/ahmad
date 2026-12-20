@@ -11,6 +11,7 @@ import httpx
 from ahmad.core.config import Settings
 
 TEXT = "I need your okay on something urgent. Answer me at the laptop."
+CALM_TEXT = "I need your okay on something. Answer me at the laptop."  # an approval that waited, not urgent
 MAX_TEXT = 4000  # Telegram refuses a message over 4096 characters
 # what BotFather hands out, and nothing that could change the request address
 _TOKEN = re.compile(r"\d{1,20}:[A-Za-z0-9_-]{20,64}")
@@ -70,6 +71,6 @@ async def send(s: Settings, text: str) -> None:
     check(r)
 
 
-async def push(s: Settings) -> None:
-    """The urgent-approval alert: fixed text, nothing private."""
-    await send(s, TEXT)
+async def push(s: Settings, urgent: bool = True) -> None:
+    """The approval alert: fixed text, nothing private. It says "urgent" only for an urgent approval."""
+    await send(s, TEXT if urgent else CALM_TEXT)

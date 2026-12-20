@@ -114,8 +114,9 @@ owner's rule), and a call or SMS through a paid service is out. The free ring is
   the owner's private chat, again every 10 minutes while it is unanswered, at most 12 attempts for each approval.
   The cap counts attempts, not elapsed time: a failed attempt counts, and time while Ahmad is halted does not, so
   a resume can alert again after more than two hours. Each approval has its own 10-minute clock, and one alert
-  covers the urgent approvals that are due at that moment. Approvals that are not urgent never reach the phone;
-  they wait at the laptop. Any unanswered approval expires after 12 hours (`APPROVAL_TTL`) and drops out of
+  covers the approvals that are due at that moment. An approval that is not urgent reaches the phone only after
+  it has waited `AWAY_AFTER` (3 minutes) at the laptop (see "Calling the owner"), with a text that does not say
+  "urgent". Any unanswered approval expires after 12 hours (`APPROVAL_TTL`) and drops out of
   "what's waiting".
 - A halt cancels an alert that has not gone out yet, and it is sent after the owner resumes, but only if the
   approval is still open then. A refused alert (Telegram answers 4xx other than 429, such as 403 before the owner
@@ -145,18 +146,38 @@ conversation.** Both need `pytgcalls` and its native `ntgcalls` binary, which is
 the owner's separate agreement.
 - **Not tested with a real Telegram account yet.** Every test replaces the call with a fake. The first real call
   will show whether the account, the settings and the owner's privacy settings work.
-- **Rare by design.** Only an urgent approval can ring, and today the only urgent approvals are reminders and
-  timers that had to wait for the owner's okay (see the decision above), so most days nothing rings.
-- **When.** Ahmad's code decides, never a model. The first alert is the text only. If the approval is still
-  unanswered at the next repeat (10 minutes later), that repeat is a ring plus the text, at most 3 rings
-  (`RING_MAX`) for each approval, and one call at a time. A ring covers every urgent approval that is due at that
-  moment. The same halt, https and expiry rules as the text alert apply, and a ring is only tried once the text
+- **Not rare any more (owner's request, 2026-12-20).** The first version rang only for an urgent approval. The
+  owner then asked that any approval they do not answer at the laptop should divert to a call, and that Ahmad
+  should text instead when their calendar shows them busy. Urgent approvals alert at once (as before); any other
+  approval alerts once it has waited `AWAY_AFTER` (3 minutes) at the laptop. The cost of more calls is the
+  Telegram ban risk below, which is why the caps stay: 3 rings for each approval and one call in any 10 minutes.
+- **When.** Ahmad's code decides, never a model. For an urgent approval the first alert is the text only. If it
+  is still unanswered at the next repeat (10 minutes later), that repeat is a ring plus the text; any other
+  approval rings with its first alert, which is already `AWAY_AFTER` late. At most 3 rings (`RING_MAX`) for
+  each approval, and one call at a time. A ring covers every approval that is due at that moment. The same halt, https and expiry rules as the text alert apply, and a ring is only tried once the text
   alert of that round has been sent and counted. The ring count is saved (`approvals.rings`) before the call is
   placed, so a crash or a halt in the middle can never make the phone ring again and again. A ring that is
   cancelled by a halt still counts. A failed ring never changes the text alert: it is audited as `ring failed`
   (`kind` `message.owner`, with a fixed short reason or the error's class name, never server text) and counts as
   one of the 3. A ring that has not ended after 90 seconds is given up, so a stuck call cannot hold up the next
   text alerts. Code: `ahmad/core/ringer.py`, `Server.send_alerts`, `Server.ring_owner`.
+- **The calendar check.** Just before a call (never before the text), `Server.owner_is_free` asks Google Calendar's
+  free/busy answer for the owner's primary calendar for the next minute (`ahmad/core/freebusy.py`; the only scope
+  is `calendar.freebusy`, so no event name, time or guest is ever read). Busy: no call, only the text, audited as
+  `ring held` with the reason `busy`. The calendar cannot be read (sign-in refused, network, an answer that is not
+  understood, 20 seconds without an answer): the same, with a fixed short reason, never server text. **No calendar
+  settings at all: the owner counts as free and the phone rings.** Some but not all of the three settings (a
+  half-finished setup) is held like an unreadable calendar, audited as "the calendar settings are incomplete".
+  Run `login` and `import-env` one after the other, never together: the import deletes the staging file it read,
+  so a login that saves in between would be lost. A held ring is stamped like a ring, so the
+  calendar is asked at most once in any 10 minutes, and it uses up none of the approvals' ring counts. The next
+  repeat asks again, so the call comes once the meeting is over. Settings: `GOOGLE_CALENDAR_CLIENT_ID`,
+  `GOOGLE_CALENDAR_CLIENT_SECRET`, `GOOGLE_CALENDAR_REFRESH_TOKEN`, made on the owner's own terminal with
+  `uv run python -m ahmad.core.freebusy login` (a Desktop-app OAuth client from a free Google Cloud project with
+  the Google Calendar API enabled; the sign-in uses a one-request loopback address with PKCE, then proves the
+  token works before anything is saved), then `ahmad-setup.ps1 import-env`. While the consent screen is in
+  "Testing", Google expires the refresh token after 7 days, and every calendar check then fails safe to text only;
+  the owner moves the screen to "In production" to stop that.
 - **The ringer never listens.** It sends no messages, reads none and runs no command. Only the call request goes
   out. A message sent to the ringer does nothing.
 - **Keys.** There is no login file. The owner generates four settings on their own terminal with

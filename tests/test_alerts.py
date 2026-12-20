@@ -34,7 +34,7 @@ def box(settings, conn, brains):
     srv.pushed = []
     srv.outcome = None  # None: it works; or an exception to raise
 
-    async def fake_push(_settings):
+    async def fake_push(_settings, urgent=True):
         if srv.outcome:
             raise srv.outcome
         srv.pushed.append(1)
@@ -79,12 +79,19 @@ async def test_an_urgent_approval_alerts_the_phone_once_until_ten_minutes_pass(b
     )
 
 
-async def test_an_approval_that_can_wait_never_reaches_the_phone(box, conn, monkeypatch):
+async def test_an_approval_that_can_wait_reaches_the_phone_after_three_minutes_at_the_laptop(
+    box, conn, monkeypatch
+):
     srv, fake, a = box
     monkeypatch.setattr(notify, "push", fake)
     n = await queue(a, urgent=False)
     assert row(conn, n)["urgent"] == 0
+    assert await srv.send_alerts() == 0 and srv.pushed == []  # the owner may be right there
+    conn.execute("UPDATE approvals SET created=? WHERE id=?", (store.now(-timedelta(minutes=2)), n))
     assert await srv.send_alerts() == 0 and srv.pushed == []
+    conn.execute("UPDATE approvals SET created=? WHERE id=?", (store.now(-timedelta(minutes=4)), n))
+    assert await srv.send_alerts() == 1 and len(srv.pushed) == 1
+    assert await srv.send_alerts() == 0  # then like any alert: once in ten minutes
 
 
 async def test_one_alert_covers_every_waiting_urgent_approval(box, conn, monkeypatch):
@@ -140,7 +147,7 @@ async def test_a_halt_cancels_an_alert_that_has_not_gone_out(box, conn, monkeypa
     started, release = asyncio.Event(), asyncio.Event()
     sent = []
 
-    async def slow(_settings):
+    async def slow(_settings, urgent=True):
         started.set()
         await release.wait()
         sent.append(1)
@@ -226,6 +233,18 @@ async def test_the_alert_is_one_post_with_fixed_text(settings, monkeypatch):
     (req,) = seen
     assert req.method == "POST" and str(req.url) == f"https://api.telegram.org/bot{TOKEN}/sendMessage"
     assert json.loads(req.content) == {"chat_id": int(CHAT), "text": notify.TEXT}
+
+
+async def test_an_approval_that_only_waited_is_not_called_urgent(settings, monkeypatch):
+    seen = []
+
+    def handler(req):
+        seen.append(json.loads(req.content)["text"])
+        return httpx.Response(200, json={"ok": True})
+
+    serve(monkeypatch, handler)
+    await notify.push(settings.model_copy(update=WITH_BOT), urgent=False)
+    assert seen == [notify.CALM_TEXT] and "urgent" not in notify.CALM_TEXT
 
 
 @pytest.mark.parametrize(

@@ -60,6 +60,11 @@ class Settings(BaseSettings):
     telegram_ringer_session: SecretStr | None = None
     # the access hash the ringer account holds for the owner's user; it only works for that one account
     telegram_ringer_owner_access: int = Field(0, repr=False)
+    # the owner's Google Calendar, asked only "free or busy now" before a call (see freebusy.py). Without all
+    # three the calendar is not checked and the phone rings as usual.
+    google_calendar_client_id: str = ""
+    google_calendar_client_secret: SecretStr | None = None
+    google_calendar_refresh_token: SecretStr | None = None
 
     @field_validator("telegram_ringer_api_id", "telegram_ringer_owner_access", mode="before")
     @classmethod

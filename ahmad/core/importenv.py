@@ -37,6 +37,14 @@ def parse(data: bytes, where: str) -> dict[str, str]:
     return out
 
 
+def append_lines(path: Path, lines: list[str]) -> None:
+    """Add lines to the end of a file, on a line of their own. Nothing already there is changed."""
+    old = path.read_text("utf-8-sig", errors="replace") if path.exists() else ""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a", encoding="utf-8", newline="\n") as f:
+        f.write(("\n" if old and not old.endswith("\n") else "") + "\n".join(lines) + "\n")
+
+
 def merge(path: Path, new: dict[str, str]) -> dict[str, str]:
     cur = parse(path.read_bytes(), str(path)) if path.exists() else {}
     cur.update(new)
