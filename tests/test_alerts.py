@@ -208,7 +208,7 @@ def test_a_version_2_database_migrates_with_its_approvals(tmp_path):
     c.commit()
     c.close()
     c = open_store(path)
-    assert c.execute("PRAGMA user_version").fetchone()[0] == store.VERSION == 4
+    assert c.execute("PRAGMA user_version").fetchone()[0] == store.VERSION == 5
     r = c.execute("SELECT urgent, alerts, alerted FROM approvals").fetchone()
     assert tuple(r) == (0, 0, None)
 

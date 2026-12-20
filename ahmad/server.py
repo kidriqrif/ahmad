@@ -22,7 +22,7 @@ from datetime import UTC, datetime, timedelta
 from ahmad import intents, laptop, nudges
 from ahmad.assistant import Assistant
 from ahmad.brains import hide_keys
-from ahmad.core import freebusy, notify, pipes, ringer, win32
+from ahmad.core import freebusy, notify, pipes, ringer, videos, win32, youtube
 from ahmad.core.config import Settings
 from ahmad.core.store import audit, get_state, is_halted, now, open_store, set_state
 from ahmad.policy import Action
@@ -339,6 +339,15 @@ class Server:
                 audit(self.conn, "core", "core.error", "failed", error=repr(e)[:300])
                 await asyncio.sleep(60)
 
+    async def video_loop(self) -> None:
+        while True:  # its own loop: a render takes minutes and must never hold up anything else
+            await asyncio.sleep(600)
+            try:
+                await videos.tick(self.s, self.conn)
+            except Exception as e:
+                audit(self.conn, "core", "core.error", "failed", error=repr(e)[:300])
+                await asyncio.sleep(600)
+
     async def reminder_loop(self) -> None:
         while True:
             await asyncio.sleep(1)
@@ -356,6 +365,8 @@ async def serve(s: Settings) -> None:
     audit(conn, "core", "core.start", "started")
     async with srv:
         jobs = [srv.serve_forever(), server.reminder_loop(), server.alert_loop(), server.nudge_loop()]
+        if youtube.configured(s):  # the video factory runs only once the channel is signed in
+            jobs.append(server.video_loop())
         if notify.configured(s):  # the same bot that alerts also takes texts
             jobs.append(Texting(s, conn, server.a, server.hold).run())
         await asyncio.gather(*jobs)

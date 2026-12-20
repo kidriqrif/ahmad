@@ -22,7 +22,7 @@ if (-not (Test-Path -LiteralPath $marker)) {
     if (-not (Test-Path -LiteralPath $uv)) { throw 'uv is not installed for every account: run the deps step' }
     Push-Location -LiteralPath $release
     $ErrorActionPreference = 'Continue'  # uv reports progress on stderr, which is not a failure
-    & $uv sync --locked --python 3.12 --no-dev
+    & $uv sync --locked --python 3.12 --no-dev --extra video  # the video factory's voice and ffmpeg
     $code = $LASTEXITCODE
     $ErrorActionPreference = 'Stop'
     Pop-Location

@@ -62,6 +62,20 @@ MIGRATIONS = [
     """
     ALTER TABLE approvals ADD COLUMN rings INTEGER NOT NULL DEFAULT 0;
     """,
+    """
+    CREATE TABLE videos(
+      id INTEGER PRIMARY KEY,
+      created TEXT NOT NULL,
+      angle INTEGER NOT NULL,
+      state TEXT NOT NULL,
+      title TEXT NOT NULL DEFAULT '',
+      description TEXT NOT NULL DEFAULT '',
+      tries INTEGER NOT NULL DEFAULT 0,
+      sha TEXT NOT NULL DEFAULT '',
+      youtube TEXT NOT NULL DEFAULT '',
+      uploaded TEXT
+    );
+    """,
 ]
 VERSION = len(MIGRATIONS)
 ACTORS = {"owner", "core", "claude", "nim", "haiku", "ahmadctl"}

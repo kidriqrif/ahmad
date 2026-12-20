@@ -577,6 +577,6 @@ def test_a_version_3_database_gets_the_rings_column(tmp_path):
     c.commit()
     c.close()
     c = open_store(path)
-    assert c.execute("PRAGMA user_version").fetchone()[0] == store.VERSION == 4
+    assert c.execute("PRAGMA user_version").fetchone()[0] == store.VERSION == 5
     r = c.execute("SELECT urgent, alerts, rings FROM approvals").fetchone()
     assert tuple(r) == (1, 2, 0)
