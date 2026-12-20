@@ -123,6 +123,63 @@ async def test_an_account_number_in_a_title_is_not_said(settings, conn, brains, 
     assert (await say(a, "which account is open on my laptop"))[-1] == "Account a number is open."
 
 
+async def test_a_task_is_planned_with_what_was_said_before_it(settings, conn, brains, laptop):
+    brains["judge"] = FakeBrain("yes")
+    brains["claude"] = Script('{"say": "Done."}')
+    a = assistant(settings, conn, brains)
+    a.history.extend(
+        [
+            {"role": "user", "content": "the support one is my work account", "private": False},
+            {"role": "assistant", "content": "Okay, the support one.", "private": False},
+        ]
+    )
+    assert await say(a, "let me see my charts") == ["Done."]
+    [first] = brains["claude"].seen[0]  # one message: the planner is asked for commands, not for speech
+    assert first["role"] == "user"
+    assert "Owner: the support one is my work account\nAhmad: Okay, the support one." in first["content"]
+    assert first["content"].endswith("The owner asks: let me see my charts")
+
+
+async def test_a_task_with_nothing_said_before_it_is_planned_as_before(settings, conn, brains, laptop):
+    brains["judge"] = FakeBrain("yes")
+    brains["claude"] = Script('{"say": "Done."}')
+    await say(assistant(settings, conn, brains), "let me see my charts")
+    assert brains["claude"].seen[0] == [{"role": "user", "content": "The owner asks: let me see my charts"}]
+
+
+async def test_a_text_is_planned_without_the_private_turns_before_it(settings, conn, brains, laptop):
+    set_state(conn, "computer.by_text", "1")
+    brains["judge"] = FakeBrain("yes")
+    brains["claude"] = Script('{"say": "Done."}')
+    a = assistant(settings, conn, brains)
+    a.history.extend(
+        [
+            {"role": "user", "content": "my secret thing", "private": True},
+            {"role": "assistant", "content": "Noted.", "private": True},
+            {"role": "user", "content": "say hello", "private": False},
+            {"role": "assistant", "content": "Hello.", "private": False},
+        ]
+    )
+    await say(a, "let me see my charts", verified=False, texted=True)
+    sent = brains["claude"].seen[0][0]["content"]
+    assert "Owner: say hello" in sent and "secret" not in sent
+
+
+async def test_nothing_before_start_fresh_reaches_the_planner(settings, conn, brains, laptop):
+    brains["judge"] = FakeBrain("yes")
+    brains["claude"] = Script('{"say": "Done."}')
+    a = assistant(settings, conn, brains)
+    a.history.extend(
+        [
+            {"role": "user", "content": "my old topic", "private": False},
+            {"role": "assistant", "content": "Okay.", "private": False},
+        ]
+    )
+    await say(a, "start fresh")
+    await say(a, "let me see my charts")
+    assert "old topic" not in str(brains["claude"].seen)
+
+
 async def test_a_request_needs_no_special_wording(settings, conn, brains, laptop):
     brains["judge"] = FakeBrain("yes")
     brains["claude"] = Script('{"say": "Your charts are up."}')
