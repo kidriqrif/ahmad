@@ -1,0 +1,182 @@
+"""The YouTube upload: what it sends, what it refuses, and that no secret or server text reaches a message.
+Every request goes to a fake transport that plays Google's token and upload endpoints."""
+
+import urllib.parse
+
+import httpx
+import pytest
+from pydantic import SecretStr
+
+from ahmad.core import oauth, youtube
+from tests.test_freebusy import answers, browser, exchange_transport
+
+CLIENT = "client-id-1.apps.example"
+SECRET = "client-secret-SECRET-0123"  # noqa: S105  (a fake)
+REFRESH = "refresh-token-SECRET-0123"  # noqa: S105  (a fake)
+ACCESS = "access-token-SECRET-0123"  # noqa: S105  (a fake)
+SESSION = "https://www.googleapis.com/upload/youtube/v3/videos?upload_id=abc"
+CONFIGURED = {
+    "youtube_client_id": CLIENT,
+    "youtube_client_secret": SecretStr(SECRET),
+    "youtube_refresh_token": SecretStr(REFRESH),
+}
+
+
+@pytest.fixture(autouse=True)
+def quick(monkeypatch):
+    monkeypatch.setattr(youtube, "BACKOFF", 0)
+
+
+@pytest.fixture
+def video(tmp_path):
+    path = tmp_path / "video.mp4"
+    path.write_bytes(b"0123456789")
+    return path
+
+
+def fake(*, start=None, puts=(), seen=None):
+    """Plays the token endpoint, the session start and the byte upload; `puts` answers the PUTs in order."""
+    later = iter(puts)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if seen is not None:
+            seen.append(request)
+        if request.url.host == "oauth2.googleapis.com":
+            return httpx.Response(200, json={"access_token": ACCESS})
+        if request.method == "POST":
+            return start or httpx.Response(200, headers={"Location": SESSION})
+        return next(later)
+
+    return httpx.MockTransport(handler)
+
+
+def done(video_id="abcDEF12345"):
+    return httpx.Response(200, json={"id": video_id})
+
+
+def test_it_is_configured_only_with_all_three_settings(settings):
+    assert not youtube.configured(settings) and not youtube.partial(settings)
+    s = settings.model_copy(update=CONFIGURED)
+    assert youtube.configured(s) and not youtube.partial(s)
+    half = s.model_copy(update={"youtube_refresh_token": None})
+    assert not youtube.configured(half) and youtube.partial(half)
+
+
+def test_anything_but_the_three_words_means_private(settings):
+    for given, want in (
+        ("public", "public"),
+        (" Unlisted ", "unlisted"),
+        ("", "private"),
+        ("everyone", "private"),
+    ):
+        assert youtube.privacy(settings.model_copy(update={"youtube_privacy": given})) == want
+
+
+async def test_an_upload_says_it_is_made_by_ai_and_returns_the_id(settings, video):
+    seen = []
+    s = settings.model_copy(update=CONFIGURED)
+    assert (
+        await youtube.upload(
+            s, video, "A <b>title</b>", "About", ["a", "<b>"], transport=fake(puts=[done()], seen=seen)
+        )
+        == "abcDEF12345"
+    )
+    start = next(r for r in seen if r.method == "POST" and r.url.host != "oauth2.googleapis.com")
+    body = __import__("json").loads(start.content)
+    assert body["snippet"]["title"] == "A btitle/b"  # angle brackets are dropped
+    assert body["status"] == {
+        "privacyStatus": "private",
+        "selfDeclaredMadeForKids": False,
+        "containsSyntheticMedia": True,
+    }
+    assert start.headers["authorization"] == f"Bearer {ACCESS}"
+    assert start.headers["x-upload-content-length"] == "10"
+    assert seen[-1].method == "PUT" and seen[-1].content == b"0123456789"
+
+
+async def test_no_channel_is_a_fixed_reason_without_server_text(settings, video):
+    error = {"error": {"errors": [{"reason": "youtubeSignupRequired", "message": f"SECRET {REFRESH}"}]}}
+    s = settings.model_copy(update=CONFIGURED)
+    with pytest.raises(oauth.Unreadable) as e:
+        await youtube.upload(s, video, "t", "d", transport=fake(start=httpx.Response(403, json=error)))
+    assert "no YouTube channel" in str(e.value) and REFRESH not in str(e.value)
+
+
+async def test_the_token_never_goes_to_a_stranger(settings, video):
+    seen = []
+    bad = httpx.Response(200, headers={"Location": "https://evil.example/steal"})
+    s = settings.model_copy(update=CONFIGURED)
+    with pytest.raises(oauth.Unreadable):
+        await youtube.upload(s, video, "t", "d", transport=fake(start=bad, seen=seen))
+    assert all(r.url.host in ("oauth2.googleapis.com", "www.googleapis.com") for r in seen)
+
+
+async def test_a_dropped_upload_resumes_where_it_stopped(settings, video):
+    seen = []
+    puts = [
+        httpx.Response(503),
+        httpx.Response(308, headers={"Range": "bytes=0-3"}),  # the answer to "how much do you have"
+        done(),
+    ]
+    s = settings.model_copy(update=CONFIGURED)
+    assert await youtube.upload(s, video, "t", "d", transport=fake(puts=puts, seen=seen)) == "abcDEF12345"
+    last = seen[-1]
+    assert last.headers["content-range"] == "bytes 4-9/10" and last.content == b"456789"
+
+
+async def test_a_refusal_is_not_retried(settings, video):
+    seen = []
+    s = settings.model_copy(update=CONFIGURED)
+    with pytest.raises(oauth.Unreadable) as e:
+        await youtube.upload(s, video, "t", "d", transport=fake(puts=[httpx.Response(400)], seen=seen))
+    assert "HTTP 400" in str(e.value) and sum(r.method == "PUT" for r in seen) == 1
+
+
+async def test_a_file_that_never_goes_through_is_a_failure(settings, video):
+    s = settings.model_copy(update=CONFIGURED)
+    puts = [
+        httpx.Response(503),
+        httpx.Response(308),
+        httpx.Response(503),
+        httpx.Response(308),
+        httpx.Response(503),
+    ]
+    with pytest.raises(oauth.Unreadable, match="did not take"):
+        await youtube.upload(s, video, "t", "d", transport=fake(puts=puts))
+
+
+async def test_an_empty_file_is_refused_before_anything_is_sent(settings, tmp_path):
+    empty = tmp_path / "empty.mp4"
+    empty.write_bytes(b"")
+    s = settings.model_copy(update=CONFIGURED)
+    with pytest.raises(oauth.Unreadable):
+        await youtube.upload(s, empty, "t", "d", transport=fake())
+
+
+def test_the_sign_in_saves_three_youtube_settings_and_prints_no_secret(tmp_path, capsys):
+    env, seen, hits = tmp_path / "ahmad.env", [], []
+    code = youtube._cmd_login(
+        env,
+        transport=exchange_transport(seen),
+        ask=answers(CLIENT),
+        ask_secret=answers(SECRET),
+        open_url=browser(lambda q: [f"state={q['state'][0]}&code=the-code"], hits),
+        wait=5,
+    )
+    assert code == 0
+    assert env.read_text() == (
+        f"YOUTUBE_CLIENT_ID={CLIENT}\nYOUTUBE_CLIENT_SECRET={SECRET}\nYOUTUBE_REFRESH_TOKEN=refresh-token-SECRET-0123\n"
+    )
+    out = capsys.readouterr().out
+    assert all(x not in out for x in (SECRET, REFRESH, ACCESS, "the-code"))
+    assert (
+        hits[0]["scope"] == [youtube.SCOPE]
+        and urllib.parse.urlsplit(hits[0]["redirect_uri"][0]).hostname == "127.0.0.1"
+    )
+
+
+def test_youtube_settings_already_there_are_never_replaced(tmp_path):
+    env = tmp_path / "ahmad.env"
+    env.write_text("YOUTUBE_CLIENT_ID=old\n")
+    assert youtube._cmd_login(env, ask=answers(), ask_secret=answers()) == 1
+    assert env.read_text() == "YOUTUBE_CLIENT_ID=old\n"

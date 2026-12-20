@@ -65,6 +65,12 @@ class Settings(BaseSettings):
     google_calendar_client_id: str = ""
     google_calendar_client_secret: SecretStr | None = None
     google_calendar_refresh_token: SecretStr | None = None
+    # the video factory's YouTube channel (see youtube.py); `python -m ahmad.core.youtube login` fills these.
+    # Videos go up as youtube_privacy says: private (the safe default), unlisted or public.
+    youtube_client_id: str = ""
+    youtube_client_secret: SecretStr | None = None
+    youtube_refresh_token: SecretStr | None = None
+    youtube_privacy: str = "private"
 
     @field_validator("telegram_ringer_api_id", "telegram_ringer_owner_access", mode="before")
     @classmethod

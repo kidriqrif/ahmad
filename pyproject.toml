@@ -35,6 +35,12 @@ voice = [
 hands = [
     "comtypes>=1.5.0",
 ]
+# the video factory, run by core: Kokoro voice, a bundled ffmpeg (spec/SPEC-uploads.md, section 7)
+video = [
+    "kokoro-onnx>=0.6.1",
+    "numpy>=2.5.5",
+    "imageio-ffmpeg>=0.6.0",
+]
 
 [dependency-groups]
 dev = [
