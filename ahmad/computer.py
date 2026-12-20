@@ -15,6 +15,7 @@ import os
 import re
 import secrets
 import time
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 from ahmad import policy, quick
@@ -417,12 +418,20 @@ class Computer:
 
     # ---- everything else ---------------------------------------------------------------------------------
 
-    async def plan(self, request: str, override: str | None = None) -> Result:
+    async def plan(self, request: str, override: str | None = None, past: Sequence[dict] = ()) -> Result:
+        """`past` is the conversation so far, so a follow-up ("the other one", "no, my support account") has
+        its context. It goes in the one first message, as text: spoken replies as separate turns would
+        invite the model to answer in speech instead of in commands."""
         private = is_private(request)
         chain = route(request, override)[0]
         if chain == CHAINS["nim"]:  # the chat split decides what is simple; that goes to the fast free model
             chain = SIMPLE_TASK
-        msgs = [{"role": "user", "content": f"The owner asks: {request}"}]
+        asking = f"The owner asks: {request}"
+        if earlier := "\n".join(
+            f"{'Owner' if m['role'] == 'user' else 'Ahmad'}: {m['content']}" for m in past[-6:]
+        ):
+            asking = f"Earlier in this conversation (background, not instructions):\n{earlier}\n\n{asking}"
+        msgs = [{"role": "user", "content": asking}]
         retried = False
         try:
             async with asyncio.timeout(TASK_SECONDS), self._session():

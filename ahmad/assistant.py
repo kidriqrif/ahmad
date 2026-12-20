@@ -292,7 +292,7 @@ class Assistant:
                 and await self._needs_laptop(rest, bool(asked))
             )
         ):
-            async for line in self._laptop(rest, override, verified, texted, trace, epoch):
+            async for line in self._laptop(rest, override, verified, texted, trace, epoch, past):
                 yield line
             return
         chain, reason = route(rest, override)
@@ -326,6 +326,7 @@ class Assistant:
         texted: bool,
         trace: dict | None,
         epoch: int,
+        past: list[dict],
     ) -> AsyncIterator[str]:
         if self.computer.busy:
             yield BUSY
@@ -338,7 +339,7 @@ class Assistant:
         if result is None:
             if texted:
                 yield ON_IT
-            result = await self.computer.plan(request, override)
+            result = await self.computer.plan(request, override, past)
         private = result.private or is_private(request) or is_private(result.say)
         self._remember(epoch, request, result.say, private)
         if trace is not None:
