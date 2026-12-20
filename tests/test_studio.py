@@ -57,6 +57,10 @@ def test_the_brief_is_read_and_an_incomplete_one_is_not(brief):
     assert brief.never == ("guaranteed", "best in the world") and len(brief.angles) == 2
     assert brief.style == "soft watercolour"
     assert studio.parse_brief("") is None
+    assert studio.parse_brief(BRIEF).never == ("guaranteed", "best in the world")
+    assert (
+        studio.parse_brief(BRIEF.replace("- guaranteed\n", "-   \n- guaranteed\n")).never[0] == "guaranteed"
+    )
     assert studio.parse_brief(BRIEF.replace("A web app", "REPLACE: a web app")) is None  # unfilled template
     assert studio.parse_brief(BRIEF.replace("## Allowed claims", "## Other")) is None
     assert studio.parse_brief(BRIEF.replace("https://laree.example", "laree.example")) is None
@@ -181,3 +185,10 @@ def test_a_real_render_makes_a_vertical_video_with_sound(tmp_path):
         and "aac" in info
         and not (tmp_path / "video.part.mp4").exists()
     )
+
+
+def test_a_number_must_be_a_whole_number_the_brief_holds():
+    brief = studio.parse_brief(BRIEF.replace("free to start", "ready in 10 minutes"))
+    studio.check_script(good(title="Ready in 10 minutes"), brief, "a calm morning")
+    with pytest.raises(studio.Failed):  # "1" is inside "10" but is not the number the brief holds
+        studio.check_script(good(title="Ready in 1 minute"), brief, "a calm morning")

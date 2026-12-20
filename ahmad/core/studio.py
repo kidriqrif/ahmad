@@ -86,7 +86,7 @@ def parse_brief(text: str) -> Brief | None:
             m.group(1).strip()
             for n in names
             for x in parts.get(n, [])
-            if (m := re.match(r"\s*[-*]\s+(.+)", x))
+            if (m := re.match(r"\s*[-*]\s+(.+)", x)) and m.group(1).strip()
         )
 
     brief = Brief(
@@ -155,7 +155,7 @@ def check_script(raw: str, brief: Brief, angle: str) -> Script:
     alltext = " ".join(spoken).casefold()
     if any(bad.casefold() in alltext for bad in brief.never):
         raise Failed("the script said something the brief forbids")
-    known = " ".join([brief.name, brief.what, *brief.allowed, angle]).casefold()
+    known = set(_DIGITS.findall(" ".join([brief.name, brief.what, *brief.allowed, angle])))
     if any(d not in known for d in _DIGITS.findall(alltext)):
         raise Failed("the script used a number the brief does not hold")
     return Script(title.strip(), blurb.strip(), pairs)
@@ -307,7 +307,12 @@ def ensure_models(source: Path, target: Path) -> Path:
             continue
         if not (source / name).exists() or _sha(source / name) != want:
             raise Failed("the voice files are missing or are not the expected ones")
-        shutil.copyfile(source / name, target / name)
+        part = target / (name + ".part")  # check the copy itself: the source could change after it was hashed
+        shutil.copyfile(source / name, part)
+        if _sha(part) != want:
+            part.unlink(missing_ok=True)
+            raise Failed("the voice files are missing or are not the expected ones")
+        part.replace(target / name)
     return target
 
 

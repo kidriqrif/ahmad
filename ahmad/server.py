@@ -345,7 +345,7 @@ class Server:
             try:
                 await videos.tick(self.s, self.conn)
             except Exception as e:
-                audit(self.conn, "core", "core.error", "failed", error=repr(e)[:300])
+                audit(self.conn, "core", "video.error", "failed", error=type(e).__name__)
                 await asyncio.sleep(600)
 
     async def reminder_loop(self) -> None:

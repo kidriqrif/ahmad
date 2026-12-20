@@ -159,3 +159,41 @@ async def test_the_same_file_is_never_uploaded_twice(s, conn, fakes):
     await videos.tick(s, conn)
     assert not any(x[0] == "upload" for x in fakes["log"])
     assert tuple(conn.execute("SELECT state FROM videos WHERE id=2").fetchone()) == ("failed",)
+
+
+async def test_an_upload_cut_off_by_a_restart_is_not_retried_and_the_owner_is_told(s, conn, fakes):
+    conn.execute(
+        "INSERT INTO videos(created, angle, state, title, sha) VALUES (?,0,'uploading','T','abc')", (now(),)
+    )
+    await videos.tick(s, conn)
+    assert tuple(conn.execute("SELECT state FROM videos WHERE id=1").fetchone()) == ("failed",)
+    assert not any(x[0] == "upload" for x in fakes["log"]) and "check the channel" in fakes["texts"][0]
+
+
+async def test_an_unexpected_upload_error_is_not_retried_and_its_text_stays_out_of_the_message(
+    s, conn, fakes, monkeypatch
+):
+    async def boom(*a, **k):
+        raise ValueError("https://upload.example/?upload_id=SECRET")
+
+    monkeypatch.setattr(youtube, "upload", boom)
+    await videos.tick(s, conn)
+    assert tuple(conn.execute("SELECT state FROM videos").fetchone()) == ("failed",)
+    assert fakes["texts"] and "SECRET" not in fakes["texts"][0] and "ValueError" in fakes["texts"][0]
+
+
+async def test_failures_are_texted_once_until_a_video_goes_up(s, conn, fakes):
+    fakes["make_fails"] = "the image service is busy"
+    for _ in range(3):
+        await videos.tick(s, conn)
+        conn.execute("UPDATE videos SET created=?", (now(-timedelta(hours=9)),))
+    assert len(fakes["texts"]) == 1  # three failures, one text
+    assert await videos.tick(s, conn) == "waiting"  # and now it waits a day, not 8 hours
+    conn.execute("UPDATE videos SET created=?", (now(-timedelta(hours=25)),))
+    fakes["make_fails"] = None
+    assert await videos.tick(s, conn) == "upload"
+    fakes["texts"].clear()
+    conn.execute("UPDATE videos SET created=?", (now(-timedelta(hours=9)),))
+    fakes["make_fails"] = "the image service is busy"
+    await videos.tick(s, conn)
+    assert len(fakes["texts"]) == 1  # a new run of failures is texted again
