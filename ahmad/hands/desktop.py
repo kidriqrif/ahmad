@@ -37,11 +37,12 @@ ROLES = {
 # what people call a program, when its file is called something else
 NAMES = {
     "calculator": "calc", "file explorer": "explorer", "files": "explorer", "task manager": "taskmgr",
-    "paint": "mspaint", "edge": "msedge", "browser": "msedge", "word": "winword", "terminal": "wt",
+    "paint": "mspaint", "edge": "msedge", "browser": "chrome", "word": "winword", "terminal": "wt",
     "command prompt": "cmd", "settings": "ms-settings:",
 }  # fmt: skip
 FOLDERS = ("downloads", "documents", "desktop", "pictures", "music", "videos")
 _SCHEME = re.compile(r"^([a-z][a-z0-9+.-]+://|mailto:|ms-settings:|about:|edge:|chrome:)", re.I)
+_WEB = re.compile(r"^https?://[^\s\"]+$", re.I)  # no space or quote: nothing can ride along as a Chrome flag
 _DOMAIN = re.compile(
     r"^[a-z0-9-]+(\.[a-z0-9-]+)*\.(com|org|net|sg|io|co|edu|gov|ai|app|dev|me|uk|my)(/\S*)?$", re.I
 )
@@ -416,7 +417,13 @@ class Desktop:
         return None
 
     def open(self, target: str) -> None:
-        if (_shell_execute(None, "open", target, None, None, 1) or 0) <= 32:
+        file, params = target, None
+        if re.match(r"^https?:", target, re.I):  # a web address opens in Chrome, the only browser Ahmad uses
+            file = _app_path("chrome")
+            if not file or not _WEB.match(target):
+                raise OSError("Chrome is the only browser I use, and I can't open that address in it")
+            params = f'"{target}"'
+        if (_shell_execute(None, "open", file, params, None, 1) or 0) <= 32:
             raise OSError("Windows would not open it")
 
     # ---- clipboard, files, programs ----------------------------------------------------------------------

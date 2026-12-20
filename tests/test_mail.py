@@ -363,6 +363,19 @@ def test_asking_about_mail_is_a_read(said):
     assert skills.match(normalise(said)).kind == "read.email"
 
 
+@pytest.mark.parametrize(
+    "said",
+    [
+        "check the support email",
+        "read me my new emails please",
+        "can you show me the support inbox",
+        "see if i have new mail",
+    ],
+)
+def test_looser_ways_of_asking_for_mail_are_a_read(said):
+    assert skills.match(normalise(said)).kind == "read.email"
+
+
 @pytest.mark.parametrize("said", ["open my email", "send an email to my brother", "check my personal email"])
 def test_other_mail_requests_are_not_the_inbox_read(said):
     """Opening mail on the screen, sending and other accounts stay with the normal planner."""

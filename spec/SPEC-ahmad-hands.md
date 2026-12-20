@@ -93,14 +93,19 @@ because a false alarm costs the owner a "yes" and a miss costs money. It is a he
 icon-only buttons, an unusual word or another language can slip past it.
 
 ### 5. What hands never does
-These are the owner's two limits (parent spec). They live in hands' own code. No message from core, no table in
+These are the owner's two limits (parent spec) and a third he added on 2026-12-20. They live in hands' own code. No message from core, no table in
 the gate and no rule from the owner turns them off; changing one is a change to this spec.
 - It never types into, reads or clicks inside a password manager (1Password, Bitwarden, KeePass and KeePassXC,
   LastPass, Dashlane, NordPass, Proton Pass, Keeper, RoboForm, Enpass), its browser-extension pop-ups, or the
   browser's own password pages (such as `chrome://password-manager`, `edge://wallet`, `about:logins`).
 - It never touches the Windows security prompts it can reach: sign-in and Windows Hello, Windows Security,
   credential dialogs and Credential Manager. The UAC prompt it cannot reach at all.
-- It never returns the content of either to core.
+- It never reads or touches a window of any browser but Chrome (Edge, Firefox, Brave, Opera, Vivaldi, Internet
+  Explorer and the like; the window list shows them as hidden), and a web address is opened only in Chrome, by
+  its own `chrome.exe` and never by the default-browser setting. The owner's reason: Ahmad's own accounts, such
+  as the support mailbox, stay apart from his personal browsing. With no Chrome installed, web addresses are
+  refused. To undo, remove `_OTHER_BROWSERS` in `rules.py` and the Chrome branch of `Desktop.open`.
+- It never returns the content of any of these to core.
 
 
 ### 6. How an action is done
