@@ -34,7 +34,7 @@ def box(settings, conn, brains):
     srv.pushed = []
     srv.outcome = None  # None: it works; or an exception to raise
 
-    async def fake_push(_settings):
+    async def fake_push(_settings, urgent=True):
         if srv.outcome:
             raise srv.outcome
         srv.pushed.append(1)
@@ -147,7 +147,7 @@ async def test_a_halt_cancels_an_alert_that_has_not_gone_out(box, conn, monkeypa
     started, release = asyncio.Event(), asyncio.Event()
     sent = []
 
-    async def slow(_settings):
+    async def slow(_settings, urgent=True):
         started.set()
         await release.wait()
         sent.append(1)
@@ -233,6 +233,18 @@ async def test_the_alert_is_one_post_with_fixed_text(settings, monkeypatch):
     (req,) = seen
     assert req.method == "POST" and str(req.url) == f"https://api.telegram.org/bot{TOKEN}/sendMessage"
     assert json.loads(req.content) == {"chat_id": int(CHAT), "text": notify.TEXT}
+
+
+async def test_an_approval_that_only_waited_is_not_called_urgent(settings, monkeypatch):
+    seen = []
+
+    def handler(req):
+        seen.append(json.loads(req.content)["text"])
+        return httpx.Response(200, json={"ok": True})
+
+    serve(monkeypatch, handler)
+    await notify.push(settings.model_copy(update=WITH_BOT), urgent=False)
+    assert seen == [notify.CALM_TEXT] and "urgent" not in notify.CALM_TEXT
 
 
 @pytest.mark.parametrize(

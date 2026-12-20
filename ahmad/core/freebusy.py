@@ -46,12 +46,22 @@ def _secret(value: Any) -> str:
     return value.get_secret_value().strip() if value else ""
 
 
-def configured(s: Settings) -> bool:
-    return bool(
-        s.google_calendar_client_id.strip()
-        and _secret(s.google_calendar_client_secret)
-        and _secret(s.google_calendar_refresh_token)
+def _values(s: Settings) -> tuple[str, str, str]:
+    return (
+        s.google_calendar_client_id.strip(),
+        _secret(s.google_calendar_client_secret),
+        _secret(s.google_calendar_refresh_token),
     )
+
+
+def configured(s: Settings) -> bool:
+    return all(_values(s))
+
+
+def partial(s: Settings) -> bool:
+    """Some calendar settings but not all: a setup that was started and not finished (or half deleted)."""
+    values = _values(s)
+    return any(values) and not all(values)
 
 
 async def _ask(client: httpx.AsyncClient, url: str, **kwargs: Any) -> dict:
@@ -98,7 +108,8 @@ async def _busy(
                 "items": [{"id": "primary"}],
             },
         )
-    primary = (answer.get("calendars") or {}).get("primary")
+    calendars = answer.get("calendars")
+    primary = calendars.get("primary") if isinstance(calendars, dict) else None
     if not isinstance(primary, dict) or primary.get("errors") or not isinstance(primary.get("busy"), list):
         raise Unreadable("the calendar did not answer")
     return bool(primary["busy"])
@@ -116,6 +127,8 @@ async def busy(s: Settings, *, transport: httpx.AsyncBaseTransport | None = None
 
 class _Callback(http.server.BaseHTTPRequestHandler):
     """Takes the one request Google's redirect makes to the owner's own browser."""
+
+    timeout = 5  # seconds; Chrome opens spare connections that send nothing, and one must not hold the window
 
     def do_GET(self) -> None:  # noqa: N802  (the name http.server calls)
         query = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)

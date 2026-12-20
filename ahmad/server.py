@@ -202,7 +202,7 @@ class Server:
             return 0
         ids = [r["id"] for r in rows]
         tries = {r["id"]: r["alerts"] + 1 for r in rows}
-        push = asyncio.ensure_future(notify.push(self.s))
+        push = asyncio.ensure_future(notify.push(self.s, urgent=any(r["urgent"] for r in rows)))
         self.a.track(push)  # a halt cancels an alert that has not gone out yet
         try:
             await push
@@ -264,27 +264,32 @@ class Server:
 
     async def owner_is_free(self, ids: list[int]) -> bool:
         """False, with the reason audited, when the calendar says the owner is busy or cannot be read: the
-        text alert has gone out, and the phone does not ring. Without calendar settings the owner counts as
-        free. A skipped ring is stamped like a ring, so the calendar is asked once in any ALERT_EVERY, and it
-        uses up none of the approvals' ring counts."""
-        if not freebusy.configured(self.s):
-            return True
-        look = asyncio.ensure_future(asyncio.wait_for(freebusy.busy(self.s), CALENDAR_TIMEOUT))
-        self.a.track(look)  # a halt cancels the question
-        try:
-            busy = await look
-        except asyncio.CancelledError:
-            if asyncio.current_task().cancelling():
-                raise  # core is shutting down
-            return False  # halted
-        except freebusy.Unreadable as e:  # a fixed short reason, never server text
-            reason = str(e)
-        except Exception as e:  # includes a timeout; never str(e), which could hold an address
-            reason = f"the calendar failed: {type(e).__name__}"
-        else:
-            if not busy:
-                return True
-            reason = "busy"
+        text alert has gone out, and the phone does not ring. With no calendar settings at all the owner
+        counts as free; with only some of them the calendar cannot be asked, so that holds the ring too. A
+        skipped ring is stamped like a ring, so the calendar is asked once in any ALERT_EVERY, and it uses up
+        none of the approvals' ring counts."""
+        reason = (
+            "the calendar settings are incomplete"  # some but not all: a half-made setup is not an opt-out
+        )
+        if freebusy.configured(self.s):
+            look = asyncio.ensure_future(asyncio.wait_for(freebusy.busy(self.s), CALENDAR_TIMEOUT))
+            self.a.track(look)  # a halt cancels the question
+            try:
+                busy = await look
+            except asyncio.CancelledError:
+                if asyncio.current_task().cancelling():
+                    raise  # core is shutting down
+                return False  # halted
+            except freebusy.Unreadable as e:  # a fixed short reason, never server text
+                reason = str(e)
+            except Exception as e:  # includes a timeout; never str(e), which could hold an address
+                reason = f"the calendar failed: {type(e).__name__}"
+            else:
+                if not busy:
+                    return True
+                reason = "busy"
+        elif not freebusy.partial(self.s):
+            return True  # no calendar settings at all
         set_state(self.conn, "ring.last", now())
         audit(self.conn, "core", "message.owner", "ring held", 1, approvals=ids, reason=reason)
         return False

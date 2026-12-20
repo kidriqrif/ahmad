@@ -31,13 +31,14 @@ def box(settings, conn, brains, monkeypatch):
 
     a.gate.register("message.contact", handler)
     srv = Server(s, conn, a, owner_sid=win32.current_sid())
-    srv.pushed, srv.rung, srv.during, srv.stamped = [], [], [], []
+    srv.pushed, srv.rung, srv.during, srv.stamped, srv.urgent_flags = [], [], [], [], []
     srv.push_outcome = srv.ring_outcome = None  # None: it works; or an exception to raise
 
-    async def fake_push(_settings):
+    async def fake_push(_settings, urgent=True):
         if srv.push_outcome:
             raise srv.push_outcome
         srv.pushed.append(1)
+        srv.urgent_flags.append(urgent)
 
     async def fake_ring(_settings):
         srv.rung.append(1)
@@ -155,6 +156,42 @@ async def test_an_approval_that_can_wait_rings_with_its_first_alert_once_it_wait
     age_created(conn, n)
     assert await srv.send_alerts() == 1
     assert len(srv.pushed) == 1 and len(srv.rung) == 1 and row(conn, n)["rings"] == 1
+
+
+async def test_the_text_says_urgent_only_when_an_urgent_approval_waits(box, conn):
+    srv, a = box
+    age_created(conn, await queue(a, urgent=False, target="A"))
+    await srv.send_alerts()
+    assert srv.urgent_flags == [False]
+    await queue(a, urgent=True, target="B")  # an urgent one joins: one alert covers both, and it says urgent
+    conn.execute("UPDATE approvals SET alerted=?", (store.now(-timedelta(minutes=11)),))
+    await srv.send_alerts()
+    assert srv.urgent_flags == [False, True]
+
+
+@pytest.mark.parametrize(
+    "half",
+    [
+        {"google_calendar_client_id": "client"},
+        {"google_calendar_refresh_token": SecretStr("token")},
+        {"google_calendar_client_id": "client", "google_calendar_client_secret": SecretStr("secret")},
+    ],
+)
+async def test_a_half_made_calendar_setup_holds_the_ring(box, conn, monkeypatch, half):
+    srv, a = box
+    srv.s = srv.s.model_copy(update=half)
+    asked = []
+
+    async def busy(_s):
+        asked.append(1)
+        return False
+
+    monkeypatch.setattr(freebusy, "busy", busy)
+    n = await queue(a, urgent=False)
+    age_created(conn, n)
+    assert await srv.send_alerts() == 1
+    assert len(srv.pushed) == 1 and srv.rung == [] and asked == [] and row(conn, n)["rings"] == 0
+    assert audits(conn, "ring held") == [{"approvals": [n], "reason": "the calendar settings are incomplete"}]
 
 
 async def test_without_a_calendar_the_owner_counts_as_free(box, conn, monkeypatch):
@@ -328,7 +365,7 @@ def during_push(box, conn, monkeypatch):
     srv, a = box
     seen = {"change": lambda: None}
 
-    async def push(_settings):
+    async def push(_settings, urgent=True):
         change, seen["change"] = seen["change"], lambda: None  # only the one push in flight
         change()
         srv.pushed.append(1)

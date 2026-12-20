@@ -114,8 +114,9 @@ owner's rule), and a call or SMS through a paid service is out. The free ring is
   the owner's private chat, again every 10 minutes while it is unanswered, at most 12 attempts for each approval.
   The cap counts attempts, not elapsed time: a failed attempt counts, and time while Ahmad is halted does not, so
   a resume can alert again after more than two hours. Each approval has its own 10-minute clock, and one alert
-  covers the urgent approvals that are due at that moment. Approvals that are not urgent never reach the phone;
-  they wait at the laptop. Any unanswered approval expires after 12 hours (`APPROVAL_TTL`) and drops out of
+  covers the approvals that are due at that moment. An approval that is not urgent reaches the phone only after
+  it has waited `AWAY_AFTER` (3 minutes) at the laptop (see "Calling the owner"), with a text that does not say
+  "urgent". Any unanswered approval expires after 12 hours (`APPROVAL_TTL`) and drops out of
   "what's waiting".
 - A halt cancels an alert that has not gone out yet, and it is sent after the owner resumes, but only if the
   approval is still open then. A refused alert (Telegram answers 4xx other than 429, such as 403 before the owner
@@ -165,7 +166,10 @@ the owner's separate agreement.
   is `calendar.freebusy`, so no event name, time or guest is ever read). Busy: no call, only the text, audited as
   `ring held` with the reason `busy`. The calendar cannot be read (sign-in refused, network, an answer that is not
   understood, 20 seconds without an answer): the same, with a fixed short reason, never server text. **No calendar
-  settings at all: the owner counts as free and the phone rings.** A held ring is stamped like a ring, so the
+  settings at all: the owner counts as free and the phone rings.** Some but not all of the three settings (a
+  half-finished setup) is held like an unreadable calendar, audited as "the calendar settings are incomplete".
+  Run `login` and `import-env` one after the other, never together: the import deletes the staging file it read,
+  so a login that saves in between would be lost. A held ring is stamped like a ring, so the
   calendar is asked at most once in any 10 minutes, and it uses up none of the approvals' ring counts. The next
   repeat asks again, so the call comes once the meeting is over. Settings: `GOOGLE_CALENDAR_CLIENT_ID`,
   `GOOGLE_CALENDAR_CLIENT_SECRET`, `GOOGLE_CALENDAR_REFRESH_TOKEN`, made on the owner's own terminal with

@@ -156,8 +156,8 @@ staging file. A line it can't parse stops the import, and both files stay as the
 starts, so if it is already running, run `svc restart` from the elevated copy.
 `NVIDIA_API_KEY` (free) keeps simple questions off your Claude plan: without it, Claude's Haiku answers them.
 
-**Phone alerts (free).** An approval marked urgent alerts your phone, and one that can wait stays on the laptop
-until you ask "what's waiting". Alerts come from a Telegram bot of your own:
+**Phone alerts (free).** An approval marked urgent alerts your phone at once. Any other approval alerts it once
+you have not answered it at the laptop for 3 minutes (you can still ask "what's waiting" any time). Alerts come from a Telegram bot of your own:
 1. In Telegram, open @BotFather, send `/newbot`, and follow the questions. It gives you a token. Keep it secret:
    whoever holds it can speak as the bot.
 2. Open your new bot and press Start, then send it one word. Telegram does not let a bot message you before that.
@@ -168,7 +168,7 @@ until you ask "what's waiting". Alerts come from a Telegram bot of your own:
 The alert is the same fixed sentence every time. If you haven't answered, it is sent again every 10 minutes, up to
 12 attempts for each approval; a failed attempt counts, and time while Ahmad is halted does not, so it can alert
 again after you resume. If Telegram refuses an alert (an HTTP 403 before you pressed Start, say) or the address isn't
-https, that approval is not alerted again, even after you fix the setting; only later urgent approvals alert. An
+https, that approval is not alerted again, even after you fix the setting; only later approvals alert. An
 approval nobody answers expires after 12 hours and drops out of "what's waiting". A phone "yes" never approves
 anything. Telegram has no alert priority, so an alert does not override Do Not Disturb: turn sound on for the bot's
 chat on the phone. An approval counts as urgent only when you asked for it yourself and it has a due time within 12 hours: today
@@ -176,13 +176,15 @@ that means a reminder or timer that has to wait for your okay (autonomy is pause
 your rules say to ask). Ahmad's code decides this, never a model, and nothing Ahmad read can make it urgent.
 `doctor` checks that the token and your id are set.
 
-**Ring (optional, ring only, not tested with a real account yet).** If an urgent approval is still unanswered at
-the first repeat alert, a second Telegram account of yours (the "ringer") also rings your own account, at most 3
+**Ring (optional, ring only).** If an urgent approval is still unanswered at the first repeat alert, or any
+other approval at its first alert (it has already waited 3 minutes), a second Telegram account of yours (the "ringer") also rings your own account, at most 3
 times for each approval; Ahmad does not speak on the call. Generate its four settings on your own terminal with
 `uv run python -m ahmad.core.ringer login` (it appends them to `%USERPROFILE%\.ahmad-staging\ahmad.env`), then run
 `import-env`; `uv run python -m ahmad.core.ringer ring` tries one call first. Allow calls from the ringer in
-Telegram's privacy settings. Telegram may ban the ringer, so never use your main account. It rings only for
-urgent approvals, as described above, and only on the repeat alert.
+Telegram's privacy settings. Telegram may ban the ringer, so never use your main account. If your Google
+Calendar says you are busy, he texts and does not ring; run `uv run python -m ahmad.core.freebusy login` once on
+your own terminal (then `import-env`, one after the other, never at the same time) to let him ask. With no
+calendar settings he rings as usual.
 
 **Texting Ahmad.** With the bot set up, text it from your phone. Only plain text from your own Telegram account
 in the private chat counts; anything else is ignored without a reply, and a text older than 10 minutes when core

@@ -53,6 +53,15 @@ def test_it_is_configured_only_with_all_three_settings(settings):
         assert not freebusy.configured(s.model_copy(update={missing: blank}))
 
 
+def test_a_started_but_unfinished_setup_is_partial_and_an_empty_one_is_not(settings):
+    assert not freebusy.partial(settings)
+    s = settings.model_copy(update=CONFIGURED)
+    assert not freebusy.partial(s)  # whole
+    assert freebusy.partial(s.model_copy(update={"google_calendar_refresh_token": None}))
+    assert freebusy.partial(settings.model_copy(update={"google_calendar_client_id": "x"}))
+    assert not freebusy.partial(settings.model_copy(update={"google_calendar_client_id": "  "}))
+
+
 async def test_a_busy_block_means_busy_and_none_means_free(settings):
     s = settings.model_copy(update=CONFIGURED)
     assert await freebusy.busy(s, transport=fake([{"start": "x", "end": "y"}])) is True
@@ -81,6 +90,8 @@ async def test_it_asks_only_about_the_next_minute_of_the_primary_calendar(settin
         fake(freebusy_status=401, answer={"error": "x"}),
         fake(answer={"calendars": {"primary": {"errors": [{"reason": "notFound"}], "busy": []}}}),
         fake(answer={"calendars": {}}),
+        fake(answer={"calendars": ["unexpected"]}),
+        fake(answer={"calendars": "unexpected"}),
         fake(answer={"calendars": {"primary": {"busy": "yes"}}}),
         fake(answer=["not", "an", "object"]),
     ],
@@ -178,6 +189,27 @@ def test_the_sign_in_saves_three_settings_and_prints_no_secret(tmp_path, capsys)
     form = urllib.parse.parse_qs(seen[0].content.decode())  # PKCE: the verifier matches the challenge
     digest = urlsafe_b64encode(hashlib.sha256(form["code_verifier"][0].encode()).digest()).rstrip(b"=")
     assert digest.decode() == query["code_challenge"][0] and form["code"] == ["the-code"]
+
+
+def test_a_silent_connection_does_not_block_the_sign_in(monkeypatch):
+    import http.server
+    import socket
+
+    monkeypatch.setattr(freebusy._Callback, "timeout", 0.3)
+    server = http.server.HTTPServer(("127.0.0.1", 0), freebusy._Callback)
+    server.state = "right"
+    port = server.server_port
+    silent = socket.create_connection(("127.0.0.1", port))  # like Chrome's spare connection: sends nothing
+
+    def real():
+        urllib.request.urlopen(f"http://127.0.0.1:{port}/?state=right&code=the-code", timeout=5).read()  # noqa: S310
+
+    threading.Timer(0.1, real).start()
+    try:
+        assert freebusy._wait_for_code(server, 5) == "the-code"
+    finally:
+        silent.close()
+        server.server_close()
 
 
 def test_a_refusal_in_the_browser_saves_nothing(tmp_path, capsys):
