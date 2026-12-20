@@ -22,7 +22,7 @@ from datetime import UTC, datetime, timedelta
 from ahmad import intents, laptop, nudges
 from ahmad.assistant import Assistant
 from ahmad.brains import hide_keys
-from ahmad.core import notify, pipes, ringer, win32
+from ahmad.core import freebusy, notify, pipes, ringer, win32
 from ahmad.core.config import Settings
 from ahmad.core.store import audit, get_state, is_halted, now, open_store, set_state
 from ahmad.policy import Action
@@ -34,6 +34,8 @@ ALERT_EVERY = timedelta(minutes=10)  # an unanswered urgent approval is alerted 
 ALERT_MAX = 12  # two hours of that, then it stops; the approval still waits at the laptop
 RING_MAX = 3  # a repeat alert (never the first) also rings the phone, this many times for each approval
 RING_TIMEOUT = 90  # seconds; a call hangs up in about 30, this stops a stuck one from holding the loop
+AWAY_AFTER = timedelta(minutes=3)  # an approval nobody answered at the laptop for this long goes to the phone
+CALENDAR_TIMEOUT = 20  # seconds to learn whether the owner is busy; a stuck answer must not hold the loop
 MIRROR_WAIT = 2  # seconds a window gets to take a mirrored voice line before it is skipped
 
 
@@ -184,15 +186,17 @@ class Server:
         return sent
 
     async def send_alerts(self) -> int:
-        """Alert the owner's phone about urgent approvals nobody has answered: one alert covers all of them,
-        again every ALERT_EVERY, at most ALERT_MAX times each. Held while halted. A failed try counts, so a
-        dead network cannot fill the audit log. Approvals that are not urgent never reach the phone."""
+        """Alert the owner's phone about approvals nobody has answered: the urgent ones at once, any other one
+        once it has waited AWAY_AFTER at the laptop. One alert covers all of them, again every ALERT_EVERY, at
+        most ALERT_MAX times each. Held while halted. A failed try counts, so a dead network cannot fill the
+        audit log."""
         if not notify.configured(self.s) or is_halted(self.conn):
             return 0
         rows = self.conn.execute(
-            "SELECT id, alerts, rings FROM approvals WHERE urgent=1 AND decided IS NULL AND expires > ?"
-            " AND alerts < ? AND (alerted IS NULL OR alerted <= ?) ORDER BY id",
-            (now(), ALERT_MAX, now(-ALERT_EVERY)),
+            "SELECT id, alerts, rings, urgent FROM approvals WHERE (urgent=1 OR created <= ?)"
+            " AND decided IS NULL AND expires > ? AND alerts < ? AND (alerted IS NULL OR alerted <= ?)"
+            " ORDER BY id",
+            (now(-AWAY_AFTER), now(), ALERT_MAX, now(-ALERT_EVERY)),
         ).fetchall()
         if not rows:
             return 0
@@ -214,25 +218,33 @@ class Server:
             tries = dict.fromkeys(ids, ALERT_MAX)  # it will not work later either
         for i, n in tries.items():
             self.conn.execute("UPDATE approvals SET alerts=?, alerted=? WHERE id=?", (n, now(), i))
-        # a repeat (alerts was already 1 or more) also rings, and the text above never waits for the call
-        if due := [r["id"] for r in rows if r["alerts"] >= 1 and r["rings"] < RING_MAX]:
-            if ringer.configured(self.s):
-                await self.ring_owner(due)
+        # an urgent approval rings from its first repeat on, any other one with its first alert (it has
+        # already waited AWAY_AFTER); the text above never waits for the call
+        ring = [r for r in rows if (r["alerts"] >= 1 or not r["urgent"]) and r["rings"] < RING_MAX]
+        if ring and ringer.configured(self.s):
+            await self.ring_owner([r["id"] for r in ring])
         return len(ids)
 
     async def ring_owner(self, ids: list[int]) -> None:
         """Ring the owner's phone once for these approvals. Their counts are saved before the call, so a crash
         or a halt in the middle cannot make it ring again and again. Nothing here may reach the alert loop."""
-        # the text push can take a while: ring only for approvals still waiting now, and not while halted
-        ids = [
-            i
-            for i in ids
-            if self.conn.execute(
-                "SELECT 1 FROM approvals WHERE id=? AND decided IS NULL AND expires > ?", (i, now())
-            ).fetchone()
-        ]
-        # one ring in any ALERT_EVERY for the whole phone; a skipped ring uses up no approval's ring count
-        if not ids or is_halted(self.conn) or get_state(self.conn, "ring.last") > now(-ALERT_EVERY):
+
+        def waiting() -> list[int]:
+            return [
+                i
+                for i in ids
+                if self.conn.execute(
+                    "SELECT 1 FROM approvals WHERE id=? AND decided IS NULL AND expires > ?", (i, now())
+                ).fetchone()
+            ]
+
+        # the text push can take a while: ring only for approvals still waiting now, and not while halted;
+        # one ring in any ALERT_EVERY for the whole phone, and a skipped ring uses up no approval's ring count
+        if not waiting() or is_halted(self.conn) or get_state(self.conn, "ring.last") > now(-ALERT_EVERY):
+            return
+        if not await self.owner_is_free(waiting()):
+            return
+        if not (ids := waiting()) or is_halted(self.conn):  # the calendar can take a while too
             return
         set_state(self.conn, "ring.last", now())
         for i in ids:
@@ -249,6 +261,33 @@ class Server:
             audit(self.conn, "core", "message.owner", "ring failed", 1, approvals=ids, error=str(e))
         except Exception as e:  # the text alert has gone out; a ring problem must not reach the loop
             audit(self.conn, "core", "message.owner", "ring failed", 1, approvals=ids, error=type(e).__name__)
+
+    async def owner_is_free(self, ids: list[int]) -> bool:
+        """False, with the reason audited, when the calendar says the owner is busy or cannot be read: the
+        text alert has gone out, and the phone does not ring. Without calendar settings the owner counts as
+        free. A skipped ring is stamped like a ring, so the calendar is asked once in any ALERT_EVERY, and it
+        uses up none of the approvals' ring counts."""
+        if not freebusy.configured(self.s):
+            return True
+        look = asyncio.ensure_future(asyncio.wait_for(freebusy.busy(self.s), CALENDAR_TIMEOUT))
+        self.a.track(look)  # a halt cancels the question
+        try:
+            busy = await look
+        except asyncio.CancelledError:
+            if asyncio.current_task().cancelling():
+                raise  # core is shutting down
+            return False  # halted
+        except freebusy.Unreadable as e:  # a fixed short reason, never server text
+            reason = str(e)
+        except Exception as e:  # includes a timeout; never str(e), which could hold an address
+            reason = f"the calendar failed: {type(e).__name__}"
+        else:
+            if not busy:
+                return True
+            reason = "busy"
+        set_state(self.conn, "ring.last", now())
+        audit(self.conn, "core", "message.owner", "ring held", 1, approvals=ids, reason=reason)
+        return False
 
     def hold(self, text: str) -> None:
         """Keep an answer for the laptop: it is spoken and shown there like a reminder, now if a frontend is

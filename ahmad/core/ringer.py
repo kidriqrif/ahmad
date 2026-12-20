@@ -39,6 +39,7 @@ from telethon.tl.types.messages import DhConfig
 
 from ahmad.core import notify
 from ahmad.core.config import Settings
+from ahmad.core.importenv import append_lines
 
 # Telethon logs a request that failed to encode in full, and that request holds the owner's access hash
 logging.getLogger("telethon").setLevel(logging.CRITICAL)
@@ -209,14 +210,6 @@ async def _sign_in(client: Any, phone: str, owner_ref: str, ask: Callable, ask_s
         await client.disconnect()
 
 
-def _append_env(path: Path, lines: list[str]) -> None:
-    """Add lines to the end of the file, on a line of their own. Nothing already there is changed."""
-    old = path.read_text("utf-8-sig", errors="replace") if path.exists() else ""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("a", encoding="utf-8", newline="\n") as f:
-        f.write(("\n" if old and not old.endswith("\n") else "") + "\n".join(lines) + "\n")
-
-
 def _cmd_login(
     env_file: Path,
     *,
@@ -257,7 +250,7 @@ def _cmd_login(
     if not (isinstance(access, int) and 0 < abs(access) < 2**63):  # Telethon may return None
         print("Telegram gave no usable access hash for that account; nothing saved")
         return 1
-    _append_env(
+    append_lines(
         env_file,
         [
             f"TELEGRAM_RINGER_API_ID={api_id}",

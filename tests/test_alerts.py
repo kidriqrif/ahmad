@@ -79,12 +79,19 @@ async def test_an_urgent_approval_alerts_the_phone_once_until_ten_minutes_pass(b
     )
 
 
-async def test_an_approval_that_can_wait_never_reaches_the_phone(box, conn, monkeypatch):
+async def test_an_approval_that_can_wait_reaches_the_phone_after_three_minutes_at_the_laptop(
+    box, conn, monkeypatch
+):
     srv, fake, a = box
     monkeypatch.setattr(notify, "push", fake)
     n = await queue(a, urgent=False)
     assert row(conn, n)["urgent"] == 0
+    assert await srv.send_alerts() == 0 and srv.pushed == []  # the owner may be right there
+    conn.execute("UPDATE approvals SET created=? WHERE id=?", (store.now(-timedelta(minutes=2)), n))
     assert await srv.send_alerts() == 0 and srv.pushed == []
+    conn.execute("UPDATE approvals SET created=? WHERE id=?", (store.now(-timedelta(minutes=4)), n))
+    assert await srv.send_alerts() == 1 and len(srv.pushed) == 1
+    assert await srv.send_alerts() == 0  # then like any alert: once in ten minutes
 
 
 async def test_one_alert_covers_every_waiting_urgent_approval(box, conn, monkeypatch):
