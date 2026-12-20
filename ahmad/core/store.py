@@ -59,6 +59,9 @@ MIGRATIONS = [
     ALTER TABLE approvals ADD COLUMN alerts INTEGER NOT NULL DEFAULT 0;
     ALTER TABLE approvals ADD COLUMN alerted TEXT;
     """,
+    """
+    ALTER TABLE approvals ADD COLUMN rings INTEGER NOT NULL DEFAULT 0;
+    """,
 ]
 VERSION = len(MIGRATIONS)
 ACTORS = {"owner", "core", "claude", "nim", "haiku", "ahmadctl"}

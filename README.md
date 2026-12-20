@@ -174,6 +174,14 @@ anything. Telegram has no alert priority, so an alert does not override Do Not D
 chat on the phone. Nothing creates an urgent approval yet; the first action that needs one will set `urgent=True`.
 `doctor` checks that the token and your id are set.
 
+**Ring (optional, ring only, not tested with a real account yet).** If an urgent approval is still unanswered at
+the first repeat alert, a second Telegram account of yours (the "ringer") also rings your own account, at most 3
+times for each approval; Ahmad does not speak on the call. Generate its four settings on your own terminal with
+`uv run python -m ahmad.core.ringer login` (it appends them to `%USERPROFILE%\.ahmad-staging\ahmad.env`), then run
+`import-env`; `uv run python -m ahmad.core.ringer ring` tries one call first. Allow calls from the ringer in
+Telegram's privacy settings. Telegram may ban the ringer, so never use your main account. Nothing creates an urgent
+approval yet, so nothing rings yet.
+
 **Texting Ahmad.** With the bot set up, text it from your phone. Only plain text from your own Telegram account
 in the private chat counts; anything else is ignored without a reply, and a text older than 10 minutes when core
 reads it (core was off) is not acted on. You can ask for what Ahmad does when you ask by voice. You can say "no"

@@ -22,7 +22,7 @@ from datetime import UTC, datetime, timedelta
 from ahmad import intents, laptop, nudges
 from ahmad.assistant import Assistant
 from ahmad.brains import hide_keys
-from ahmad.core import notify, pipes, win32
+from ahmad.core import notify, pipes, ringer, win32
 from ahmad.core.config import Settings
 from ahmad.core.store import audit, is_halted, now, open_store, set_state
 from ahmad.policy import Action
@@ -32,6 +32,8 @@ MAX_LINE = 64 * 1024
 LATE = timedelta(minutes=2)
 ALERT_EVERY = timedelta(minutes=10)  # an unanswered urgent approval is alerted again
 ALERT_MAX = 12  # two hours of that, then it stops; the approval still waits at the laptop
+RING_MAX = 3  # a repeat alert (never the first) also rings the phone, this many times for each approval
+RING_TIMEOUT = 90  # seconds; a call hangs up in about 30, this stops a stuck one from holding the loop
 
 
 class Server:
@@ -177,7 +179,7 @@ class Server:
         if not notify.configured(self.s) or is_halted(self.conn):
             return 0
         rows = self.conn.execute(
-            "SELECT id, alerts FROM approvals WHERE urgent=1 AND decided IS NULL AND expires > ?"
+            "SELECT id, alerts, rings FROM approvals WHERE urgent=1 AND decided IS NULL AND expires > ?"
             " AND alerts < ? AND (alerted IS NULL OR alerted <= ?) ORDER BY id",
             (now(), ALERT_MAX, now(-ALERT_EVERY)),
         ).fetchall()
@@ -201,7 +203,29 @@ class Server:
             tries = dict.fromkeys(ids, ALERT_MAX)  # it will not work later either
         for i, n in tries.items():
             self.conn.execute("UPDATE approvals SET alerts=?, alerted=? WHERE id=?", (n, now(), i))
+        # a repeat (alerts was already 1 or more) also rings, and the text above never waits for the call
+        if due := [r["id"] for r in rows if r["alerts"] >= 1 and r["rings"] < RING_MAX]:
+            if ringer.configured(self.s):
+                await self.ring_owner(due)
         return len(ids)
+
+    async def ring_owner(self, ids: list[int]) -> None:
+        """Ring the owner's phone once for these approvals. The count is saved before the call, so a crash or
+        a halt in the middle cannot make it ring again and again. Nothing here may reach the alert loop."""
+        for i in ids:
+            self.conn.execute("UPDATE approvals SET rings=rings+1 WHERE id=?", (i,))
+        call = asyncio.ensure_future(ringer.ring(self.s))
+        self.a.track(call)  # a halt hangs up
+        try:
+            await asyncio.wait_for(call, RING_TIMEOUT)
+            audit(self.conn, "core", "message.owner", "rang", 1, approvals=ids)
+        except asyncio.CancelledError:
+            if asyncio.current_task().cancelling():
+                raise  # core is shutting down
+        except ringer.RingFailed as e:  # a fixed short reason, never server text
+            audit(self.conn, "core", "message.owner", "ring failed", 1, approvals=ids, error=str(e))
+        except Exception as e:  # the text alert has gone out; a ring problem must not reach the loop
+            audit(self.conn, "core", "message.owner", "ring failed", 1, approvals=ids, error=type(e).__name__)
 
     def hold(self, text: str) -> None:
         """Keep an answer for the laptop: it is spoken and shown there like a reminder, now if a frontend is
