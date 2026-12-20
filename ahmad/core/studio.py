@@ -62,6 +62,8 @@ class Script:
 def parse_brief(text: str) -> Brief | None:
     """The owner's brief file, or None while it is missing a part: `# Name`, then `## URL`, `## What it is`,
     `## Allowed claims` (a list), `## Never say` (a list), `## Angles` (a list) and optionally `## Style`."""
+    if "REPLACE" in text:  # the template's placeholders were not all filled in
+        return None
     parts: dict[str, list[str]] = {}
     here = "name"
     for line in text.splitlines():

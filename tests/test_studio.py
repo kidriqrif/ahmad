@@ -57,6 +57,7 @@ def test_the_brief_is_read_and_an_incomplete_one_is_not(brief):
     assert brief.never == ("guaranteed", "best in the world") and len(brief.angles) == 2
     assert brief.style == "soft watercolour"
     assert studio.parse_brief("") is None
+    assert studio.parse_brief(BRIEF.replace("A web app", "REPLACE: a web app")) is None  # unfilled template
     assert studio.parse_brief(BRIEF.replace("## Allowed claims", "## Other")) is None
     assert studio.parse_brief(BRIEF.replace("https://laree.example", "laree.example")) is None
 
