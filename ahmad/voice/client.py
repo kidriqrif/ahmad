@@ -85,6 +85,25 @@ class CoreClient:
         finally:
             self.replies.pop(mid, None)
 
+    async def dash(self, timeout: float = 5) -> dict | None:
+        """One status snapshot for the window's dashboard, or None if not connected or core is silent. Its
+        reply comes back by id like an `ask` reply, so it never touches alerts or other requests."""
+        if not self.connected:
+            return None
+        mid = next(self.ids)
+        q: asyncio.Queue = asyncio.Queue()
+        self.replies[mid] = q
+        try:
+            async with asyncio.timeout(timeout):
+                await self._send({"type": "dash", "id": mid})
+                msg = await q.get()
+        except (TimeoutError, OSError):
+            return None
+        finally:
+            self.replies.pop(mid, None)
+        data = msg.get("data")
+        return data if msg.get("type") == "dash" and isinstance(data, dict) else None
+
     async def close(self) -> None:
         if self.writer:
             self.writer.close()

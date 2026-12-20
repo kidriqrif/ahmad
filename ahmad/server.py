@@ -22,7 +22,7 @@ from datetime import UTC, datetime, timedelta
 from ahmad import intents, laptop, nudges
 from ahmad.assistant import Assistant
 from ahmad.brains import hide_keys
-from ahmad.core import freebusy, notify, pipes, ringer, videos, win32, youtube
+from ahmad.core import dash, freebusy, notify, pipes, ringer, videos, win32, youtube
 from ahmad.core.config import Settings
 from ahmad.core.store import audit, get_state, is_halted, now, open_store, set_state
 from ahmad.policy import Action
@@ -55,6 +55,7 @@ class Server:
         self.clients: set[asyncio.StreamWriter] = set()  # subscribed to alerts
         self.pending: set[asyncio.Task] = set()  # done messages still being sent
         self.owner_seen: datetime | None = None  # the last turn that came from the owner at the laptop
+        self.started = datetime.now(UTC)  # shown as uptime in the dashboard snapshot
 
     async def start(self) -> pipes.Listener:
         return await pipes.serve(self.s.ahmad_pipe, self.on_client, allow=self.owner_sid, limit=MAX_LINE)
@@ -77,6 +78,13 @@ class Server:
                     msg = json.loads(line)
                     if msg.get("type") == "hello" and msg.get("alerts") is True:
                         self.clients.add(writer)
+                        continue
+                    if msg.get("type") == "dash":  # read-only and polled often, so it is never audited
+                        try:
+                            data = dash.snapshot(self.conn, self.s, self.started)
+                        except Exception:  # the window shows "not available"; the connection carries on
+                            data = None
+                        await self.send(writer, {"type": "dash", "id": msg.get("id"), "data": data})
                         continue
                     text, mid = str(msg["text"])[:2000], msg.get("id")
                 except (ValueError, KeyError, TypeError, AttributeError):

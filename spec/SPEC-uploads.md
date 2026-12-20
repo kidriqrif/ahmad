@@ -274,3 +274,28 @@ place for an Instagram `video_url`; that worry only applies if the resumable upl
 - The optional `is_aigc` flag labels AI-generated content. Core sets it on every post.
 - The guidelines require a consent declaration and a manual choice of privacy with no default. How that fits a
   poster that runs without anyone present is unverified, and it must be resolved before TikTok is built.
+
+### How crossposting is built (2026-12-21)
+- **Switch.** `CROSSPOST_TO` lists the platforms (`facebook`, `instagram`, `tiktok`). A platform is used only if it
+  is listed and all of its own settings are filled in. The default is empty, so nothing is posted anywhere until the
+  owner switches a platform on, after checking the first post by hand.
+- **Modules.** `ahmad/core/meta.py` (Facebook Page Reel and Instagram Reel, file upload, a one-time `login` that
+  turns a short-lived token from Meta's Graph API Explorer into the Page token and the Instagram id),
+  `ahmad/core/tiktok.py` (Direct Post, file upload, always `SELF_ONLY` until the owner changes `PRIVACY` after an
+  audit; the rotating refresh token is kept in core's `state` table under `tiktok.refresh`), and
+  `ahmad/core/crosspost.py` (the list of platforms). Each platform offers `post(s, conn, path, title,
+  description, *, transport=None) -> id` and raises `oauth.Unreadable` with a fixed reason on failure.
+- **Only after YouTube is public.** Crossposting starts only once `YOUTUBE_PRIVACY=public`, so the first video is
+  checked privately on YouTube first, and videos made while it was private are never crossposted afterwards.
+  Waiting posts are not tried while the setting is back on private or unlisted. A platform that is switched on but
+  not set up gets one text ("... is switched on but not set up, so the video was not posted there"), and another
+  only if it was set up in between.
+- **Loop.** After a public YouTube upload, `videos.py` adds one `posts` row (schema 6) for each switched-on platform,
+  in the same transaction that marks the video uploaded, so a stop in between cannot lose them. Each
+  tick tries every waiting post once, up to 3 tries, 10 minutes apart. A post is marked `posting` first, so one cut
+  off by a restart is never retried blindly (the video may already be up); the owner is told to check the
+  platform. The video's work files are deleted when no post is waiting or running. The owner is texted once when a
+  post lands and once per run of failures per platform.
+- **Still unverified, to settle on the first real post:** whether Meta lets an app in Development mode publish
+  without App Review, how long the Page token lasts, the exact start call for Instagram's resumable upload,
+  whether TikTok accepts a loopback redirect, and TikTok's refresh-token response field names.

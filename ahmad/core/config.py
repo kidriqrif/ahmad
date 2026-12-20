@@ -75,6 +75,17 @@ class Settings(BaseSettings):
     youtube_client_secret: SecretStr | None = None
     youtube_refresh_token: SecretStr | None = None
     youtube_privacy: str = "private"
+    # Crossposting (spec/SPEC-uploads.md, section 8). Nothing is posted anywhere until a platform's name is in
+    # crosspost_to (comma separated: facebook, instagram, tiktok) AND its own settings below are filled in.
+    crosspost_to: str = ""
+    meta_app_id: str = ""
+    meta_app_secret: SecretStr | None = None
+    meta_page_id: str = ""
+    meta_page_token: SecretStr | None = None
+    meta_instagram_id: str = ""
+    tiktok_client_key: str = ""
+    tiktok_client_secret: SecretStr | None = None
+    tiktok_refresh_token: SecretStr | None = None
 
     @field_validator("telegram_ringer_api_id", "telegram_ringer_owner_access", mode="before")
     @classmethod

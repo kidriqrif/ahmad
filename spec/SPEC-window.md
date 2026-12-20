@@ -32,6 +32,31 @@ is a separate channel for alerts and texts when the owner is away (`spec/SPEC-co
   typed while there is no connection is not sent; the window says it could not reach core.
 - **Closing it** closes the program. The shortcut starts it again at the next sign-in.
 
+## Dashboard tab (added 2026-12-21, owner request: "a dashboard with everything showing")
+- **What it is.** A second tab next to the chat, read-only: a status dot (running, halted, or core not
+  reachable), uptime, which services are connected (Telegram, calendar, YouTube, ringer, NVIDIA), approvals
+  waiting (how many, how many urgent, how long the oldest has waited), the next 5 reminders, the video factory
+  (privacy setting, uploads today out of the cap, counts by state, the last 6 videos with a link that opens in
+  the browser on a double click), and the last 24 hours of activity (totals, refused, failed, and the last 12
+  entries: time, who, kind, decision).
+- **How it gets the data.** One new pipe message: the window sends `{"type": "dash", "id": n}` and core answers
+  once with `{"type": "dash", "id": n, "data": {...}}`. The window asks every 5 seconds, only while the tab is
+  showing. Core builds the answer in `ahmad/core/dash.py` from its own database, so the owner's account never
+  reads the database.
+- **What it never shows.** Only counts, states, times, kinds, the owner's own reminder text and video titles.
+  Never the audit detail, what an approval would do, a target, typed or screen text, a key, a token or an address.
+  Asking does not write an audit row (it would flood the log). Times show as "HH:MM" for today and as
+  "21 Dec 09:30" for any other day. The videos card also shows one line per switched-on crossposting platform
+  (posted, waiting, failed). Reminders are the owner's own reminders only (not held answers or nudges), each cut
+  to 200 characters so one answer always fits the pipe's line limit.
+- **When core cannot answer.** A grey "Core not reachable" if core does not answer or answers with no data, and a
+  grey "Dashboard data not understood" if it answers with data the window cannot draw (logged once per run). A
+  reminder that arrives while this tab is showing switches the window to the chat tab first, so it is seen.
+- **No new dependency, no listener.** Tk and ttk only, over the existing pipe. A web page on localhost was
+  rejected because it needs a network listener.
+- **Later.** The crossposting platforms (spec/SPEC-uploads.md, section 8) add rows to the video card. A stop
+  button and approval buttons stay out of scope until the owner asks (this spec's "Ask first").
+
 ## Success criteria (all tested)
 1. A typed line reaches a real core server, and the answer appears in the transcript after the line, with the
    entry emptied.
@@ -41,7 +66,8 @@ is a separate channel for alerts and texts when the owner is away (`spec/SPEC-co
 
 ## Boundaries
 - Always: talk to core only through the pipe; Tk calls only on the main thread.
-- Ask first: a tray icon (needs a dependency), buttons that approve or loosen anything, any dependency.
+- Ask first: a tray icon (needs a dependency), buttons that approve or loosen anything, any dependency, a
+  dashboard that shows anything beyond what the Dashboard tab section lists.
 - Never: import numpy or the speech models; send a line marked verified from anything but this keyboard.
 
 ## Out of scope (deferred)
