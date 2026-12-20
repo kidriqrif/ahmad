@@ -51,9 +51,10 @@ def video(tmp_path):
 
 
 class Tiktok:
-    """Plays TikTok. `puts` answers the first chunk uploads in order (after that a chunk gets 206, the last
-    one 201); `refuse` makes a stage answer with the same response (or raise the same error) every time;
-    `statuses` are the polls. Every token call answers with a refresh token of its own (rotated-1, -2)."""
+    """Plays TikTok. `puts` answers the first chunk uploads in order (an error in the list is raised; after
+    the list a chunk gets 206, the last one 201); `refuse` makes a stage answer with the same response (or
+    raise the same error) every time; `statuses` are the polls. Every token call answers with a refresh
+    token of its own (rotated-1, -2)."""
 
     def __init__(
         self,
@@ -103,7 +104,10 @@ class Tiktok:
         if stage == "status":
             return httpx.Response(200, json={"data": {"status": next(self.statuses)}, "error": OK})
         if self.puts:
-            return self.puts.pop(0)
+            answer = self.puts.pop(0)
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
         last = int(re.fullmatch(r"bytes \d+-(\d+)/(\d+)", request.headers["content-range"]).group(1))
         total = int(request.headers["content-range"].rsplit("/", 1)[1])
         return httpx.Response(201 if last == total - 1 else 206)
@@ -470,6 +474,52 @@ async def test_a_resent_last_chunk_that_gets_416_is_maybe_posted(settings, conn,
         )
     assert str(e.value) == tiktok.MAYBE
     assert len(fake.of("put")) == 2 and fake.order().count("init") == 1 and "status" not in fake.order()
+
+
+@pytest.mark.parametrize("refusal", [403, 400])
+@pytest.mark.parametrize(
+    "before",
+    [
+        pytest.param([httpx.Response(503)], id="5xx"),
+        pytest.param([httpx.ConnectError(MARKER)], id="network"),
+        pytest.param([httpx.ReadTimeout(MARKER), httpx.Response(502)], id="timeout-then-5xx"),
+    ],
+)
+async def test_a_refusal_of_a_resent_last_chunk_is_maybe_posted_and_never_starts_over(
+    settings, conn, video, before, refusal
+):
+    # an earlier try of the last chunk got no clear answer, so TikTok may have taken it and may post the video
+    fake = Tiktok(conn, puts=[*before, httpx.Response(refusal, text=MARKER)])
+    with pytest.raises(crosspost.MaybePosted) as e:
+        await tiktok.post(
+            settings.model_copy(update=CONFIGURED), conn, video, "t", "d", transport=fake.transport
+        )
+    assert str(e.value) == tiktok.MAYBE and MARKER not in str(e.value)
+    assert len(fake.of("put")) == len(before) + 1 and fake.order().count("init") == 1
+    assert "status" not in fake.order()
+
+
+@pytest.mark.parametrize(
+    "puts",
+    [
+        pytest.param([httpx.Response(206), httpx.Response(403)], id="last-chunk-first-try"),
+        pytest.param([httpx.Response(503), httpx.Response(403)], id="resent-chunk-that-is-not-the-last"),
+    ],
+)
+async def test_a_403_that_cannot_hide_a_finished_upload_still_starts_over(
+    settings, conn, tmp_path, monkeypatch, puts
+):
+    monkeypatch.setattr(tiktok, "MAX_CHUNK", 4)
+    path = tmp_path / "two.mp4"
+    path.write_bytes(bytes(10))  # two chunks: 0-3 and 4-9
+    fake = Tiktok(conn, puts=puts)
+    assert (
+        await tiktok.post(
+            settings.model_copy(update=CONFIGURED), conn, path, "t", "d", transport=fake.transport
+        )
+        == "pub-2"
+    )
+    assert fake.order().count("init") == 2
 
 
 @pytest.mark.parametrize("code", [200, 202, 206])

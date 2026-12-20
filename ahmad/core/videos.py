@@ -72,21 +72,27 @@ async def _post_fail(s: Settings, conn, video: int, platform: str, reason: str) 
 
 async def _crosspost(s: Settings, conn, transport, video: int | None = None) -> None:
     """Try each waiting post once. A post that failed stays waiting for the next tick, up to 3 tries."""
-    # nothing goes public elsewhere while YouTube is not; waiting rows stay waiting, and so do their files
-    if youtube.privacy(s) != "public":
-        return
     rows = conn.execute(
         "SELECT video, platform, tries FROM posts WHERE state='waiting' AND (? IS NULL OR video=?)"
         " ORDER BY video, rowid",
         (video, video),
     ).fetchall()
     on = crosspost.enabled(s)  # still listed in CROSSPOST_TO and still set up
+    public = youtube.privacy(s) == "public"
     for vid, platform, tries in rows:
         known = crosspost.platforms().get(platform)
-        title, text = conn.execute("SELECT title, description FROM videos WHERE id=?", (vid,)).fetchone()
-        if known is None or platform not in on:
+        if known is None or platform not in on:  # dropped even while YouTube is not public
             await _post_fail(s, conn, vid, platform, "that platform is no longer switched on or set up")
             continue
+        if not public:  # nothing goes public elsewhere while YouTube is not; the row and its files stay
+            continue
+        done = conn.execute(
+            "SELECT COUNT(*) FROM posts WHERE platform=? AND state='posted' AND at > ?",
+            (platform, now(-timedelta(days=1))),
+        ).fetchone()[0]
+        if done >= MAX_PER_DAY:  # this platform's own daily cap: wait, and do not spend a try
+            continue
+        title, text = conn.execute("SELECT title, description FROM videos WHERE id=?", (vid,)).fetchone()
         path = crosspost.folder_of(s, vid) / "video.mp4"
         if not path.exists():
             await _post_fail(s, conn, vid, platform, "the video file is gone")

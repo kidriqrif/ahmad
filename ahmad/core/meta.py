@@ -356,8 +356,9 @@ async def post_instagram(
 async def _find(
     app_id: str, app_secret: str, short: str, transport: httpx.AsyncBaseTransport | None, ask: Callable
 ):
-    """From a short-lived user token to (page id, page token, Instagram id). With more than one Page, the
-    owner is asked which one (`ask`). Raises Unreadable."""
+    """From a short-lived user token to (page id, page token, Instagram id). The Instagram id is empty when
+    the Page has no linked Instagram account. With more than one Page, the owner is asked which one (`ask`).
+    Raises Unreadable."""
     what = "Meta"
     async with httpx.AsyncClient(timeout=oauth.TIMEOUT, transport=transport) as client:
         long_lived = await _call(
@@ -411,8 +412,8 @@ async def _find(
             params={"fields": "instagram_business_account", "access_token": page_token},
         )
     account = found.get("instagram_business_account")
-    if not isinstance(account, dict):
-        raise Unreadable("no Instagram business account is linked to that Facebook page")
+    if not isinstance(account, dict):  # Facebook alone is a valid setup
+        return page_id, page_token, ""
     return page_id, page_token, _id(what, account.get("id"), "account")
 
 
@@ -423,7 +424,8 @@ def _cmd_login(
     ask: Callable = input,
     ask_secret: Callable = getpass.getpass,
 ) -> int:
-    """Sign in once and append the four META_ settings to env_file. Prints no secret. Returns an exit code."""
+    """Sign in once and append the META_ settings to env_file (no Instagram id when the Page has no Instagram
+    account). Prints no secret. Returns an exit code."""
     old = env_file.read_text("utf-8-sig", errors="replace") if env_file.exists() else ""
     key = re.compile(r"\s*(?:export\s+)?META_\w*\s*=\s*\S", re.IGNORECASE)  # a non-blank value
     if any(key.match(line) for line in old.splitlines()):
@@ -447,17 +449,16 @@ def _cmd_login(
     except Exception as e:
         print(f"login failed: {type(e).__name__}")  # never str(e)
         return 1
-    append_lines(
-        env_file,
-        [
-            f"META_APP_ID={app_id}",
-            f"META_PAGE_ID={page_id}",
-            f"META_PAGE_TOKEN={page_token}",
-            f"META_INSTAGRAM_ID={ig}",
-        ],
+    lines = [f"META_APP_ID={app_id}", f"META_PAGE_ID={page_id}", f"META_PAGE_TOKEN={page_token}"]
+    if ig:
+        lines.append(f"META_INSTAGRAM_ID={ig}")
+    append_lines(env_file, lines)
+    print(
+        "Facebook page and Instagram account found."
+        if ig
+        else "Facebook page found. Instagram stays off because no Instagram account is linked to that Page."
     )
-    print("Facebook page and Instagram account found.")
-    print(f"saved 4 settings to {env_file}; now run ahmad-setup.ps1 import-env")
+    print(f"saved {len(lines)} settings to {env_file}; now run ahmad-setup.ps1 import-env")
     return 0
 
 

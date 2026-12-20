@@ -120,7 +120,7 @@ def test_videos_counts_links_and_the_daily_number(settings, conn):
 
 
 def test_activity_counts_the_last_day_and_lists_the_last_twelve(settings, conn):
-    conn.execute(  # older than a day: listed by id but not counted
+    conn.execute(  # older than a day: neither counted nor listed
         "INSERT INTO audit(ts, actor, kind, level, decision, detail) VALUES (?,?,?,?,?,?)",
         (now(-2 * 24 * HOUR), "core", "old.one", 1, "refused", "{}"),
     )
@@ -305,3 +305,13 @@ def test_the_audit_clock_has_an_index_and_the_schema_is_version_7(conn):
     assert conn.execute("PRAGMA user_version").fetchone()[0] == store.VERSION == 7
     row = conn.execute("SELECT tbl_name, sql FROM sqlite_master WHERE name='audit_ts'").fetchone()
     assert tuple(row) == ("audit", "CREATE INDEX audit_ts ON audit(ts)")
+
+
+def test_recent_activity_never_lists_entries_older_than_a_day(settings, conn):
+    conn.execute(
+        "INSERT INTO audit(ts, actor, kind, level, decision, detail) VALUES (?,?,?,?,?,?)",
+        (now(-2 * 24 * HOUR), "core", "old.one", 1, "done", "{}"),
+    )
+    audit(conn, "core", "new.one", "done", 0)  # fewer than twelve newer ones exist
+    a = snap(conn, settings)["activity"]
+    assert [r["kind"] for r in a["recent"]] == ["new.one"] and a["day"]["total"] == 1

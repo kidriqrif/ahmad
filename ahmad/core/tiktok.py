@@ -247,11 +247,13 @@ async def _send(client: httpx.AsyncClient, where: str, path: Path, size: int, ch
                     continue
                 if r.status_code == want:
                     break
+                # A later try only follows a lost reply or a 5xx, so an earlier try of the last chunk may have
+                # been taken: any answer that ends the loop (a 403, a 416, another 4xx) is then unclear.
+                if final and attempt and r.status_code not in RETRY:
+                    raise MaybePosted(MAYBE)
                 if r.status_code == 403:
                     return False
                 if 200 <= r.status_code < 300:  # not an answer TikTok documents, so what it did is unknown
-                    raise MaybePosted(MAYBE)
-                if r.status_code == 416 and final and attempt:  # a try before this one may have been taken
                     raise MaybePosted(MAYBE)
                 if r.status_code not in RETRY:  # a 4xx will not get better by trying again
                     raise Unreadable(f"TikTok did not take the video (HTTP {r.status_code})")

@@ -11,6 +11,7 @@ import pytest
 from pydantic import SecretStr
 
 from ahmad.core import crosspost, meta, oauth
+from ahmad.core.config import Settings
 from tests.test_freebusy import answers
 
 TOKEN = "page-token-SECRET-0123"  # noqa: S105  (a fake)
@@ -668,7 +669,6 @@ def test_an_id_that_is_not_listed_saves_nothing(tmp_path, capsys, pick):
     [
         {"accounts": {"data": []}},
         {"accounts": {"data": "nope"}},
-        {"instagram": {"id": PAGE}},  # no Instagram account on the page
         {"accounts": {"data": [{"id": PAGE, "access_token": "a\nMETA_X=1"}]}},  # would add a line to the file
     ],
 )
@@ -677,6 +677,17 @@ def test_a_login_that_finds_nothing_saves_nothing(tmp_path, capsys, extra):
     assert meta_login(env, **extra) == 1
     assert not env.exists()
     assert "SECRET" not in capsys.readouterr().out
+
+
+def test_a_page_without_instagram_still_logs_in_for_facebook_alone(tmp_path, capsys):
+    env = tmp_path / "ahmad.env"
+    assert meta_login(env, instagram={"id": PAGE}) == 0  # the Page has no Instagram account linked
+    assert env.read_text() == f"META_APP_ID=app-id-1\nMETA_PAGE_ID={PAGE}\nMETA_PAGE_TOKEN={TOKEN}\n"
+    out = capsys.readouterr().out
+    assert "Instagram stays off" in out and "saved 3 settings" in out
+    assert all(x not in out for x in ("app-secret-SECRET", "short-token-SECRET", LONG, TOKEN))
+    s = Settings(_env_file=env)  # read back the way core reads it
+    assert meta.facebook_configured(s) and not meta.instagram_configured(s)
 
 
 def test_meta_settings_already_there_are_never_replaced(tmp_path):

@@ -104,7 +104,10 @@ def snapshot(conn: sqlite3.Connection, s: Settings, started: datetime) -> dict:
                     "kind": _cut(r["kind"], 60),
                     "decision": _cut(r["decision"], 60),
                 }
-                for r in conn.execute("SELECT ts, actor, kind, decision FROM audit ORDER BY id DESC LIMIT 12")
+                for r in conn.execute(
+                    "SELECT ts, actor, kind, decision FROM audit WHERE ts > ? ORDER BY id DESC LIMIT 12",
+                    (day,),
+                )
             ],
         },
     }

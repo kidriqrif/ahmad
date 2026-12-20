@@ -199,8 +199,11 @@ place for an Instagram `video_url`; that worry only applies if the resumable upl
 
 ### Rules for all three platforms
 
-- The first live post on each platform stays private or as a draft, and the owner checks it. The owner decides
-  when to switch each platform to public, one platform at a time.
+- Nothing is posted to a platform until the owner lists it in `CROSSPOST_TO`, and nothing at all until
+  `YOUTUBE_PRIVACY=public`, so the owner has already checked the first video privately on YouTube. Facebook and
+  Instagram posts are public from the first one: a private or draft state for them is unverified (below) and is
+  not used. TikTok posts stay `SELF_ONLY` (visible only to the owner) until the app is audited and the owner
+  changes `PRIVACY`. The owner switches the platforms on one at a time.
 - Every post is labelled as made with AI. The caption always says so. Platform AI labels are used where the
   platform offers one: TikTok has the `is_aigc` flag (below); for Facebook and Instagram the API field for an AI
   label is unverified.
@@ -278,16 +281,20 @@ place for an Instagram `video_url`; that worry only applies if the resumable upl
 ### How crossposting is built (2026-12-21)
 - **Switch.** `CROSSPOST_TO` lists the platforms (`facebook`, `instagram`, `tiktok`). A platform is used only if it
   is listed and all of its own settings are filled in. The default is empty, so nothing is posted anywhere until the
-  owner switches a platform on, after checking the first post by hand.
+  owner switches a platform on, after checking the first video privately on YouTube.
 - **Modules.** `ahmad/core/meta.py` (Facebook Page Reel and Instagram Reel, file upload, a one-time `login` that
-  turns a short-lived token from Meta's Graph API Explorer into the Page token and the Instagram id),
+  turns a short-lived token from Meta's Graph API Explorer into the Page token and, when the Page has a linked
+  Instagram account, the Instagram id; without one, Facebook alone is set up),
   `ahmad/core/tiktok.py` (Direct Post, file upload, always `SELF_ONLY` until the owner changes `PRIVACY` after an
   audit; the rotating refresh token is kept in core's `state` table under `tiktok.refresh`), and
   `ahmad/core/crosspost.py` (the list of platforms). Each platform offers `post(s, conn, path, title,
   description, *, transport=None) -> id` and raises `oauth.Unreadable` with a fixed reason on failure.
 - **Only after YouTube is public.** Crossposting starts only once `YOUTUBE_PRIVACY=public`, so the first video is
   checked privately on YouTube first, and videos made while it was private are never crossposted afterwards.
-  Waiting posts are not tried while the setting is back on private or unlisted. A platform that is switched on but
+  Waiting posts are not tried while the setting is back on private or unlisted, but a waiting post for a platform
+  that was removed from `CROSSPOST_TO` (or is no longer set up) is failed at once, in any state. Each platform also
+  takes at most 3 posts in any 24 hours (counted from when each post finished); a waiting post over that limit
+  stays waiting and does not use up a try. A platform that is switched on but
   not set up gets one text ("... is switched on but not set up, so the video was not posted there"), and another
   only if it was set up in between.
 - **Loop.** After a public YouTube upload, `videos.py` adds one `posts` row (schema 6) for each switched-on platform,

@@ -398,3 +398,33 @@ async def test_a_waiting_post_is_tried_once_in_a_pass_even_when_a_new_video_is_m
         len(platforms["calls"]) - before == 2
     )  # one try for video 1 and one for video 2, not two for video 1
     assert {tuple(r) for r in conn.execute("SELECT video, tries FROM posts")} == {(1, 2), (2, 1)}
+
+
+async def test_a_post_for_a_removed_platform_is_failed_even_while_youtube_is_private(
+    s, conn, fakes, platforms
+):
+    platforms["fail"].add("facebook")
+    await videos.tick(on(s, "facebook"), conn)  # the post fails once and waits, with its files
+    assert (s.video_dir / "jobs" / "1").exists()
+    await videos.tick(on(s, "tiktok", "private"), conn)  # Facebook is dropped and YouTube is private
+    assert tuple(conn.execute("SELECT state FROM posts").fetchone()) == ("failed",)
+    assert not (s.video_dir / "jobs" / "1").exists()
+
+
+async def test_a_platform_takes_at_most_three_posts_a_day_and_a_wait_costs_no_try(s, conn, fakes, platforms):
+    s = on(s, "facebook")
+    platforms["fail"].add("facebook")
+    await videos.tick(s, conn)  # video 1 is up; its Facebook post fails once and waits
+    platforms["fail"].clear()
+    for n in (101, 102, 103):  # three earlier posts to Facebook inside the last day
+        conn.execute(
+            "INSERT INTO posts(video, platform, state, at) VALUES (?, 'facebook', 'posted', ?)",
+            (n, now(-timedelta(hours=n - 100))),
+        )
+    tried = len(platforms["calls"])
+    await videos.tick(s, conn)
+    assert len(platforms["calls"]) == tried  # Facebook is at its limit, so the post waits
+    assert tuple(conn.execute("SELECT state, tries FROM posts WHERE video=1").fetchone()) == ("waiting", 1)
+    conn.execute("UPDATE posts SET at=? WHERE video=103", (now(-timedelta(hours=25)),))  # one leaves the day
+    await videos.tick(s, conn)
+    assert tuple(conn.execute("SELECT state FROM posts WHERE video=1").fetchone()) == ("posted",)
