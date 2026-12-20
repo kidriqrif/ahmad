@@ -316,6 +316,34 @@ async def test_a_voice_turn_is_shown_to_the_other_windows_and_never_to_the_one_t
         wv.close()
 
 
+async def test_a_window_that_stops_reading_cannot_hold_up_a_voice_turn(settings, conn, brains, monkeypatch):
+    monkeypatch.setattr("ahmad.server.MIRROR_WAIT", 0.2)
+    srv = Server(settings, conn, Assistant(settings, conn, brains), owner_sid=ME)
+    stuck = asyncio.Event()
+    real_send = srv.send
+
+    async def send(writer, msg):
+        if msg.get("type") == "heard":
+            await stuck.wait()  # a window whose connection never drains
+        return await real_send(writer, msg)
+
+    monkeypatch.setattr(srv, "send", send)
+    async with await srv.start():
+        _rw, ww = await _talk(settings.ahmad_pipe, {"type": "hello", "alerts": True})
+        await asyncio.sleep(0.05)
+        rv, wv = await _talk(
+            settings.ahmad_pipe,
+            {"type": "hello", "alerts": True},
+            {"type": "hear", "id": 1, "text": "how are you", "voice": True},
+        )
+        mine = await asyncio.wait_for(_until_done(rv, 1), 3)  # finishes although the other window is stuck
+        assert [(m["type"], m["text"]) for m in mine] == [("say", "from nim")]
+        await asyncio.sleep(0.5)  # the stuck copies give up instead of piling up
+        assert not srv.pending
+        ww.close()
+        wv.close()
+
+
 async def test_a_turn_that_was_not_spoken_is_not_shown_and_keys_in_one_are_hidden(settings, conn, brains):
     srv = Server(settings, conn, Assistant(settings, conn, brains), owner_sid=ME)
     async with await srv.start():

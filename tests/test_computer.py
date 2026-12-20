@@ -810,7 +810,12 @@ async def test_a_tidy_desktop_is_left_alone(settings, conn, brains, laptop, desk
 
 def test_the_tidy_plan_skips_notes_folders_shortcuts_and_hidden_files():
     listing = "Folder C:\\x:\na.txt\nb.LNK\n~ahmad-1.tmp\n.hidden\nsub\\\nc.png\n(and 12 more)"
-    assert computer.tidy_plan(listing) == [("Documents", "a.txt"), ("Pictures", "c.png")]
+    assert computer.tidy_plan(listing) == ([("Documents", "a.txt"), ("Pictures", "c.png")], 0)
+
+
+def test_the_tidy_plan_leaves_names_that_hands_would_read_as_variables_and_counts_them():
+    listing = "Folder C:\\x:\na.txt\nreport %USERNAME%.txt\ncost $USERNAME.pdf\n100%\\\nlink %X%.lnk"
+    assert computer.tidy_plan(listing) == ([("Documents", "a.txt")], 2)  # not the folder or the shortcut
 
 
 async def test_a_long_desktop_says_there_is_more(settings, conn, brains, laptop, desktop, monkeypatch):
@@ -820,8 +825,60 @@ async def test_a_long_desktop_says_there_is_more(settings, conn, brains, laptop,
     out = await say(assistant(settings, conn, brains), "tidy my desktop")
     assert out == [
         "Done. I put 2 loose files in a new folder called Tidied on your desktop, sorted by kind. "
-        "2 more are still there, so ask me again."
+        "There are more on your desktop that I didn't look at, so ask me again."
     ]
+
+
+async def test_a_first_page_with_nothing_to_move_is_not_called_tidy(
+    settings, conn, brains, laptop, desktop, monkeypatch
+):
+    monkeypatch.setattr(kinds, "MAX_ENTRIES", 2)
+    (desktop / "Browser.lnk").write_text("shortcut", encoding="utf-8")
+    (desktop / "My folder").mkdir()
+    (desktop / "zzz.txt").write_text("later", encoding="utf-8")  # past the first page, never looked at
+    out = await say(assistant(settings, conn, brains), "tidy my desktop")
+    assert out == ["I only looked at the first files on your desktop, and none of them needed moving."]
+    assert {p.name for p in desktop.iterdir()} == {"Browser.lnk", "My folder", "zzz.txt"}
+
+
+async def test_two_tidies_in_the_same_second_use_two_folders(
+    settings, conn, brains, laptop, desktop, monkeypatch
+):
+    monkeypatch.setattr(computer.time, "strftime", lambda fmt, *a: "2026-01-01 000000")
+    a = assistant(settings, conn, brains)
+    (desktop / "a.txt").write_text("first", encoding="utf-8")
+    await say(a, "tidy my desktop")
+    (desktop / "a.txt").write_text("second", encoding="utf-8")  # the same name again
+    await say(a, "tidy my desktop")
+    folders = [p for p in desktop.iterdir() if p.name.startswith("Tidied 2026-01-01 000000 ")]
+    assert len(folders) == 2
+    assert sorted(f.joinpath("Documents", "a.txt").read_text("utf-8") for f in folders) == ["first", "second"]
+
+
+async def test_a_file_with_a_percent_sign_in_its_name_stays_where_it_is_and_is_counted(
+    settings, conn, brains, laptop, desktop, monkeypatch
+):
+    monkeypatch.setenv("USERNAME", "someone-else")
+    (desktop / "report %USERNAME%.txt").write_text("mine", encoding="utf-8")
+    (desktop / "report someone-else.txt").write_text("not mine", encoding="utf-8")
+    out = await say(assistant(settings, conn, brains), "tidy my desktop")
+    assert out == [
+        "Done. I put 1 loose file in a new folder called Tidied on your desktop, sorted by kind. "
+        "I left 1 file alone because of its name."
+    ]
+    assert (desktop / "report %USERNAME%.txt").read_text("utf-8") == "mine"
+    (folder,) = [p for p in desktop.iterdir() if p.name.startswith("Tidied ")]
+    assert (folder / "Documents" / "report someone-else.txt").read_text("utf-8") == "not mine"
+
+
+async def test_a_desktop_with_only_odd_names_says_so_and_does_not_claim_to_be_tidy(
+    settings, conn, brains, laptop, desktop
+):
+    (desktop / "a %X% b.txt").write_text("x", encoding="utf-8")
+    (desktop / "c %Y%.png").write_text("y", encoding="utf-8")
+    out = await say(assistant(settings, conn, brains), "tidy my desktop")
+    assert out == ["I left 2 files alone because of their names. Nothing else needed moving."]
+    assert {p.name for p in desktop.iterdir()} == {"a %X% b.txt", "c %Y%.png"}
 
 
 async def test_a_tidy_stops_where_it_is_stopped_and_says_how_far_it_got(

@@ -1,6 +1,6 @@
 """What Ahmad says unasked: a low battery, a full drive, the morning brief and the evening check-in."""
 
-from datetime import datetime
+from datetime import datetime, timedelta
 
 import pytest
 from test_server import ME, Frontend, _talk, _until_done
@@ -82,6 +82,15 @@ def test_the_warnings_switch_silences_them(conn):
     assert said(conn, 5, free=GB) == []
 
 
+def test_charging_still_starts_the_battery_over_while_the_warnings_are_off(conn):
+    assert "10 percent" in said(conn, 10)[0]
+    set_state(conn, "warnings.off", "1")
+    assert said(conn, 50, plugged=True) == []
+    assert get_state(conn, "nudge.battery") == "101"
+    set_state(conn, "warnings.off", "0")
+    assert "10 percent" in said(conn, 10)[0]  # not stuck at the old level
+
+
 # ---- the morning brief --------------------------------------------------------------------------------
 
 
@@ -94,6 +103,23 @@ def test_the_brief_waits_for_the_owner_to_ask_something(conn):
     assert not nudges.brief_due(conn, at(9), None)  # nobody has been at the laptop since core started
     assert not nudges.brief_due(conn, at(9), at(8))  # last heard from an hour ago
     assert nudges.brief_due(conn, at(9), DAY.replace(hour=8, minute=50))
+
+
+def test_a_question_from_before_the_window_does_not_count(conn):
+    soon = at(8).replace(minute=5)
+    assert not nudges.brief_due(conn, soon, at(7).replace(minute=59))  # recent, but before the window
+    assert nudges.brief_due(conn, soon, at(8))
+    late = at(18).replace(minute=5)
+    assert not nudges.checkin_due(conn, late, at(17).replace(minute=59))
+    assert nudges.checkin_due(conn, late, at(18))
+
+
+def test_a_brief_that_failed_is_not_tried_again_for_a_quarter_of_an_hour(conn):
+    set_state(conn, "brief.tried", at(9).isoformat())
+    for minutes, due in [(1, False), (14, False), (15, True)]:
+        t = at(9) + timedelta(minutes=minutes)
+        assert nudges.brief_due(conn, t, t) is due
+    assert nudges.checkin_due(conn, at(19), at(19))  # the other one has its own note
 
 
 def test_the_brief_is_due_once_a_day(conn):
@@ -247,7 +273,7 @@ def held(conn):
 async def test_the_tick_holds_the_brief_and_a_warning_for_the_laptop(srv, conn):
     srv.clients.add(Frontend(lambda: None))
     assert await srv.nudge(at(9)) == 2
-    assert held(conn)[0] == "Good morning. Here is your brief." and "15 percent" in held(conn)[1]
+    assert "15 percent" in held(conn)[0] and held(conn)[1] == "Good morning. Here is your brief."
     assert await srv.nudge(at(9)) == 0  # neither is said twice
 
 
@@ -280,7 +306,7 @@ async def test_the_tick_holds_the_evening_check_in_and_not_the_brief(srv, conn):
     srv.owner_seen = at(19)
     srv.clients.add(Frontend(lambda: None))
     assert await srv.nudge(at(19)) == 2  # the check-in, and the battery
-    assert held(conn)[0] == "read evening"
+    assert held(conn)[1] == "read evening"
     assert (
         get_state(conn, "checkin.last") == at(19).date().isoformat() and get_state(conn, "brief.last") == ""
     )
@@ -309,3 +335,50 @@ async def test_a_turn_from_the_owner_counts_and_one_from_noise_does_not(settings
         assert srv.owner_seen is not None
         w.close()
         w2.close()
+
+
+async def test_the_warning_and_the_brief_are_kept_before_and_after_the_brief_is_written(srv, conn):
+    during = []
+
+    async def brief(a):
+        during.append((held(conn), get_state(conn, "brief.last")))
+        return "Good morning. Here is your brief."
+
+    srv.a.skills.read_brief = brief
+    srv.clients.add(Frontend(lambda: None))
+    assert await srv.nudge(at(9)) == 2
+    assert len(during[0][0]) == 1 and "15 percent" in during[0][0][0]  # kept before the brief was awaited
+    assert during[0][1] == ""  # and not yet marked as said
+    assert get_state(conn, "brief.last") == at(9).date().isoformat() and len(held(conn)) == 2
+
+
+async def test_a_brief_that_fails_loses_nothing_and_is_tried_again_after_a_quarter_of_an_hour(srv, conn):
+    tries = []
+
+    async def broken(a):
+        tries.append(1)
+        raise RuntimeError("weather service fell over")
+
+    srv.a.skills.read_brief = broken
+    srv.clients.add(Frontend(lambda: None))
+    with pytest.raises(RuntimeError):
+        await srv.nudge(at(9))
+    assert len(held(conn)) == 1 and "15 percent" in held(conn)[0]  # the warning was kept
+    assert get_state(conn, "brief.last") == ""  # nothing used up
+    audits = conn.execute("SELECT COUNT(*) FROM audit WHERE kind='message.owner'").fetchone()[0]
+    assert audits == 0
+
+    soon = at(9) + timedelta(minutes=1)
+    srv.owner_seen = soon
+    assert await srv.nudge(soon) == 0 and len(tries) == 1  # not every minute
+
+    later = at(9) + timedelta(minutes=15)
+    srv.owner_seen = later
+
+    async def fixed(a):
+        return "Good morning. Here is your brief."
+
+    srv.a.skills.read_brief = fixed
+    assert await srv.nudge(later) == 1
+    assert held(conn)[1] == "Good morning. Here is your brief."
+    assert get_state(conn, "brief.last") == at(9).date().isoformat()

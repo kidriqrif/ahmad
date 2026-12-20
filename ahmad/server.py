@@ -34,6 +34,7 @@ ALERT_EVERY = timedelta(minutes=10)  # an unanswered urgent approval is alerted 
 ALERT_MAX = 12  # two hours of that, then it stops; the approval still waits at the laptop
 RING_MAX = 3  # a repeat alert (never the first) also rings the phone, this many times for each approval
 RING_TIMEOUT = 90  # seconds; a call hangs up in about 30, this stops a stuck one from holding the loop
+MIRROR_WAIT = 2  # seconds a window gets to take a mirrored voice line before it is skipped
 
 
 class Server:
@@ -106,7 +107,17 @@ class Server:
         """Show a voice turn in the other open windows. It is only shown: never spoken, held or logged."""
         for w in list(self.clients):
             if w is not origin:
-                await self.send(w, {"type": "heard", "who": who, "text": text})
+                # not awaited here: a window that stopped reading must not hold up the voice request
+                t = asyncio.ensure_future(self._show(w, {"type": "heard", "who": who, "text": text}))
+                self.pending.add(t)
+                t.add_done_callback(self.pending.discard)
+
+    async def _show(self, writer: asyncio.StreamWriter, msg: dict) -> None:
+        """Send one mirrored line, giving up on a window that does not take it within MIRROR_WAIT seconds."""
+        try:
+            await asyncio.wait_for(self.send(writer, msg), MIRROR_WAIT)
+        except (TimeoutError, OSError):
+            pass  # only a copy for display; the next one tries again
 
     async def respond(
         self, writer: asyncio.StreamWriter, mid, text: str, verified: bool = True, voice: bool = False
@@ -239,16 +250,19 @@ class Server:
             return 0
         t = t or datetime.now().astimezone()
         said = nudges.warnings(self.conn, laptop.charge(), laptop.free_space(), t)
+        for text in said:  # they already noted themselves as said: keep them before anything is awaited
+            self.hold(text)
         for part, due, target in (
             ("brief", nudges.brief_due, ""),
             ("checkin", nudges.checkin_due, "evening"),
         ):
             if due(self.conn, t, self.owner_seen):
-                set_state(self.conn, f"{part}.last", t.date().isoformat())  # before it can fail, so no repeat
-                said.insert(0, await self.a.skills.read_brief(Action("read.brief", target=target)))
+                set_state(self.conn, f"{part}.tried", t.isoformat())  # a failure waits before the next try
+                text = await self.a.skills.read_brief(Action("read.brief", target=target))
+                set_state(self.conn, f"{part}.last", t.date().isoformat())  # with the text, no await between
+                self.hold(text)
+                said.append(text)
                 audit(self.conn, "core", "message.owner", "delivered", 1, brief=True)
-        for text in said:
-            self.hold(text)
         return len(said)
 
     async def nudge_loop(self) -> None:

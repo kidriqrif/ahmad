@@ -13,6 +13,7 @@ import itertools
 import json
 import os
 import re
+import secrets
 import time
 from dataclasses import dataclass
 
@@ -147,16 +148,19 @@ def plain(request: str) -> str:
     return _TAIL.sub("", _LEAD.sub("", request))
 
 
-def tidy_plan(listing: str) -> list[tuple[str, str]]:
-    """(folder, file name) for each loose file in what see.file said about the Desktop. Folders, shortcuts,
-    key files and the "(and 3 more)" note are left out."""
-    plan = []
+def tidy_plan(listing: str) -> tuple[list[tuple[str, str]], int]:
+    """((folder, file name) for each loose file in what see.file said about the Desktop, how many loose files
+    stay because of their names). Folders, shortcuts, key files and the "(and 3 more)" note are left out."""
+    plan, odd = [], 0
     for name in listing.splitlines()[1:]:  # the first line says which folder it is
         ext = os.path.splitext(name)[1].lower()
         if not name or name.endswith(os.sep) or ext in _STAY or name[0] in "~." or _LIST_NOTE.fullmatch(name):
             continue
+        if "%" in name or "$" in name:  # hands would read these as variables and move some other path
+            odd += 1
+            continue
         plan.append((next((k for k, exts in _KINDS.items() if ext in exts.split()), "Other"), name))
-    return plan
+    return plan, odd
 
 
 def new_file(said: str) -> tuple[str, str] | None:
@@ -358,10 +362,28 @@ class Computer:
         """Loose Desktop files into a new folder made for it, one move each. The folder is new, so nothing is
         overwritten, and putting it all back is one drag."""
         listing = await self._step("see.file", {"path": "~/Desktop"})
-        plan = tidy_plan(listing)
+        plan, odd = tidy_plan(listing)
+        cut = bool(_LIST_NOTE.fullmatch(listing.rsplit("\n", 1)[-1]))  # the listing stopped before the end
+        # spoken without the names: they can say anything
+        kept = (
+            f" I left {odd} {'file' if odd == 1 else 'files'} alone because of "
+            f"{'its name' if odd == 1 else 'their names'}."
+            if odd
+            else ""
+        )
         if not plan:
-            return Result("Your desktop's already tidy.", True, True)
-        folder = f"~/Desktop/Tidied {time.strftime('%Y-%m-%d %H%M')}"
+            if cut:  # what was not looked at may well need moving, so it is not called tidy
+                said = (
+                    f"I only looked at the first files on your desktop, and none of them needed moving.{kept}"
+                )
+            elif odd:
+                said = f"{kept.lstrip()} Nothing else needed moving."
+            else:
+                said = "Your desktop's already tidy."
+            return Result(said, True, True)
+        # shortcut: a random suffix, not a check that the folder is absent; a clash needs the same second
+        # and 1 chance in 16 million
+        folder = f"~/Desktop/Tidied {time.strftime('%Y-%m-%d %H%M%S')} {secrets.token_hex(3)}"
         moved = 0
         try:
             for kind, name in plan:
@@ -372,11 +394,10 @@ class Computer:
         except (Stop, HandsError) as e:
             by_then = f" I'd moved {moved} of {len(plan)} files by then." if moved else ""
             return Result(f"{e}{by_then}", False, True)
-        left = re.search(r"\(and (\d+) more\)", listing)
-        more = f" {left[1]} more are still there, so ask me again." if left else ""
+        more = " There are more on your desktop that I didn't look at, so ask me again." if cut else ""
         return Result(
             f"Done. I put {moved} loose {'file' if moved == 1 else 'files'} in a new folder called Tidied on "
-            f"your desktop, sorted by kind.{more}",
+            f"your desktop, sorted by kind.{kept}{more}",
             True,
             True,
         )
