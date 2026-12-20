@@ -31,7 +31,7 @@ def box(settings, conn, brains, monkeypatch):
 
     a.gate.register("message.contact", handler)
     srv = Server(s, conn, a, owner_sid=win32.current_sid())
-    srv.pushed, srv.rung, srv.during = [], [], []
+    srv.pushed, srv.rung, srv.during, srv.stamped = [], [], [], []
     srv.push_outcome = srv.ring_outcome = None  # None: it works; or an exception to raise
 
     async def fake_push(_settings):
@@ -42,6 +42,7 @@ def box(settings, conn, brains, monkeypatch):
     async def fake_ring(_settings):
         srv.rung.append(1)
         srv.during.append([tuple(r) for r in conn.execute("SELECT id, alerts, rings FROM approvals")])
+        srv.stamped.append(store.get_state(conn, "ring.last"))
         if srv.ring_outcome:
             raise srv.ring_outcome
 
@@ -63,7 +64,10 @@ def row(conn, n):
 
 
 def age_alert(conn, n, minutes=11):
+    """Let time pass: the approval was last alerted `minutes` ago, and so was the last ring of the phone."""
     conn.execute("UPDATE approvals SET alerted=? WHERE id=?", (store.now(-timedelta(minutes=minutes)), n))
+    if store.get_state(conn, "ring.last"):
+        store.set_state(conn, "ring.last", store.now(-timedelta(minutes=minutes)))
 
 
 def audits(conn, decision):
@@ -186,6 +190,120 @@ async def test_a_repeat_whose_text_failed_still_rings(box, conn, failure):
     age_alert(conn, n)
     assert await srv.send_alerts() == 1
     assert len(srv.rung) == 1 and row(conn, n)["rings"] == 1 and row(conn, n)["alerts"] >= 2
+
+
+# --- the approval changed while the text was going out --------------------------------------------------
+
+
+@pytest.fixture
+def during_push(box, conn, monkeypatch):
+    """A repeat alert is due; `change(srv)` runs while its text push is in flight."""
+    srv, a = box
+    seen = {"change": lambda: None}
+
+    async def push(_settings):
+        change, seen["change"] = seen["change"], lambda: None  # only the one push in flight
+        change()
+        srv.pushed.append(1)
+
+    async def go(change):
+        n = await queue(a)
+        await srv.send_alerts()
+        age_alert(conn, n)
+        monkeypatch.setattr(notify, "push", push)
+        seen["change"] = lambda: change(n)
+        return n
+
+    return srv, a, go
+
+
+async def test_an_approval_answered_during_the_text_push_is_not_rung_for(during_push, conn):
+    srv, a, go = during_push
+    n = await go(lambda n: a.gate.reject(n))  # the owner answers at the laptop meanwhile
+    assert await srv.send_alerts() == 1  # the text itself went out
+    assert srv.rung == [] and row(conn, n)["rings"] == 0 and store.get_state(conn, "ring.last") == ""
+
+
+async def test_an_approval_that_expires_during_the_text_push_is_not_rung_for(during_push, conn):
+    srv, a, go = during_push
+    n = await go(
+        lambda n: conn.execute(
+            "UPDATE approvals SET expires=? WHERE id=?", (store.now(-timedelta(seconds=1)), n)
+        )
+    )
+    assert await srv.send_alerts() == 1
+    assert srv.rung == [] and row(conn, n)["rings"] == 0
+
+
+async def test_a_halt_during_the_text_push_means_no_ring(during_push, conn):
+    srv, a, go = during_push
+    n = await go(
+        lambda n: store.set_state(conn, "halt", "1")
+    )  # from another process, so nothing is cancelled
+    assert await srv.send_alerts() == 1
+    assert srv.rung == [] and row(conn, n)["rings"] == 0
+    store.set_state(conn, "halt", "")
+    age_alert(conn, n)
+    assert await srv.send_alerts() == 1 and len(srv.rung) == 1 and row(conn, n)["rings"] == 1
+
+
+async def test_only_the_approvals_still_waiting_are_counted(during_push, conn):
+    srv, a, go = during_push
+    other = await queue(a, True, "B")
+    await srv.send_alerts()  # B's first alert
+    n = await go(lambda n: a.gate.reject(n))
+    age_alert(conn, other)
+    assert await srv.send_alerts() == 2 and len(srv.rung) == 1
+    assert row(conn, n)["rings"] == 0 and row(conn, other)["rings"] == 1
+    assert audits(conn, "rang") == [{"approvals": [other]}]
+
+
+# --- one ring for the whole phone ----------------------------------------------------------------------
+
+
+async def test_the_phone_rings_once_in_ten_minutes_whatever_the_approvals(box, conn):
+    srv, a = box
+    first, second = await queue(a, True, "A"), await queue(a, True, "B")
+    await srv.send_alerts()
+    age_alert(conn, first)
+    assert await srv.send_alerts() == 1 and len(srv.rung) == 1  # only A is due for a repeat
+    stamp = store.get_state(conn, "ring.last")
+    assert stamp and srv.stamped == [stamp]  # the time was saved before the call
+    # B's repeat falls due 5 minutes after A's ring: the text goes, the ring waits and costs B nothing
+    conn.execute("UPDATE approvals SET alerted=? WHERE id=?", (store.now(-timedelta(minutes=11)), second))
+    store.set_state(conn, "ring.last", store.now(-timedelta(minutes=5)))
+    assert await srv.send_alerts() == 1 and len(srv.pushed) == 3
+    assert len(srv.rung) == 1 and row(conn, second)["rings"] == 0 and row(conn, second)["alerts"] == 2
+    assert audits(conn, "rang") == [{"approvals": [first]}]
+    # once ten minutes have passed since the ring, the next repeat of B rings
+    conn.execute("UPDATE approvals SET alerted=? WHERE id=?", (store.now(-timedelta(minutes=11)), second))
+    store.set_state(conn, "ring.last", store.now(-timedelta(minutes=11)))
+    assert await srv.send_alerts() == 1 and len(srv.rung) == 2 and row(conn, second)["rings"] == 1
+    assert store.get_state(conn, "ring.last") > store.now(-timedelta(minutes=1))
+
+
+async def test_two_approvals_due_a_moment_apart_give_one_call(box, conn):
+    srv, a = box
+    first, second = await queue(a, True, "A"), await queue(a, True, "B")
+    await srv.send_alerts()
+    conn.execute("UPDATE approvals SET alerted=? WHERE id=?", (store.now(-timedelta(minutes=11)), first))
+    await srv.send_alerts()  # A's repeat rings
+    conn.execute("UPDATE approvals SET alerted=? WHERE id=?", (store.now(-timedelta(minutes=11)), second))
+    assert await srv.send_alerts() == 1  # B's repeat is due now, a moment after the ring
+    assert len(srv.rung) == 1 and len(srv.pushed) == 3  # the text goes, the phone does not ring again
+    assert row(conn, first)["rings"] == 1 and row(conn, second)["rings"] == 0
+
+
+async def test_a_failed_ring_also_holds_off_the_next_one(box, conn):
+    srv, a = box
+    n = await queue(a)
+    await srv.send_alerts()
+    srv.ring_outcome = ringer.RingFailed("call refused")
+    age_alert(conn, n)
+    await srv.send_alerts()
+    conn.execute("UPDATE approvals SET alerted=? WHERE id=?", (store.now(-timedelta(minutes=11)), n))
+    await srv.send_alerts()  # the ring ended in failure a moment ago: not again at once
+    assert len(srv.rung) == 1 and row(conn, n)["rings"] == 1
 
 
 # --- when the call goes wrong --------------------------------------------------------------------------

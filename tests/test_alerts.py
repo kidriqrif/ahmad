@@ -268,7 +268,9 @@ def test_a_token_that_could_change_the_address_is_not_used(settings, bad):
     assert notify.token_of(settings.model_copy(update={"telegram_bot_token": SecretStr(bad)})) == ""
 
 
-@pytest.mark.parametrize("bad", ["", " ", "0", "-100123", "12 34", "1/2", "12.5", "abc", "9" * 21])
+@pytest.mark.parametrize(
+    "bad", ["", " ", "0", "-100123", "12 34", "1/2", "12.5", "abc", "9" * 19, "9" * 21, str(2**63)]
+)
 def test_a_chat_id_that_is_not_a_private_chat_is_not_used(settings, bad):
     assert notify.chat_of(settings.model_copy(update={"telegram_owner_chat_id": bad})) == ""
 

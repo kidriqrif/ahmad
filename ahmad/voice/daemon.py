@@ -99,7 +99,9 @@ class Voice:
             if verified:
                 await self.earcon("nothing", wait=True)
             return False
-        if not mine and not is_kill(text):  # anyone may stop him. Returning False closes the mic
+        # anyone may stop him, and anyone may switch the wake word off (it only closes a door).
+        # "On" is not let through here: it needs the owner's voice and the key.
+        if not mine and not is_kill(text) and not _OFF.match(normalise(text)):  # False closes the mic
             if verified:  # after a key press say why: a tone alone sounds like a mic that heard nothing
                 await self.sink.play(await self.speak(NOT_YOU))
                 await self.sink.done()
@@ -272,9 +274,9 @@ class Voice:
             try:
                 heard = await self.watch()
                 failed = False
-            except (OSError, RuntimeError) as e:  # no mic right now: say so once, and try again
-                if not failed:
-                    log(f"wake word: the mic is not available ({e.__class__.__name__})")
+            except Exception as e:  # no mic, or the detector fell over: it is optional, so the key must go on
+                if not failed:  # the class only: never audio or scores. CancelledError is not an Exception
+                    log(f"wake word: stopped for now ({e.__class__.__name__}); trying again")
                 failed = True
                 await asyncio.sleep(5)
                 continue

@@ -32,9 +32,10 @@ def token_of(s: Settings) -> str:
 
 
 def chat_of(s: Settings) -> str:
-    """The owner's chat id, or "" when it is missing or not a positive whole number."""
+    """The owner's chat id, or "" when it is missing, not a positive whole number, or too big for 64 bits (the
+    ring request cannot carry that, and Telethon would then log the whole request)."""
     chat = s.telegram_owner_chat_id.strip()
-    return chat if _CHAT.fullmatch(chat) else ""
+    return chat if _CHAT.fullmatch(chat) and int(chat) < 2**63 else ""
 
 
 def configured(s: Settings) -> bool:

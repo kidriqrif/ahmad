@@ -13,9 +13,14 @@ was then asked for: see new mail from people, and have replies drafted for the o
   Gmail is set up and answers within ten seconds. The brief that arrives on its own, and the evening check-in, never
   look at mail.
 - A mail drafted once is not drafted again: its Message-ID (no text) is kept in the state table, the newest 200.
+  A mail with no text to answer (only a picture, a PDF or an invite) is kept there too, so it does not take one of
+  the five places on every run. If Gmail stops taking drafts half way, what was saved is kept and said ("I've saved
+  1 of 3 drafts ... saving stopped early"), and asking again drafts only the rest.
 - "From people" means the Primary tab (`X-GM-RAW "category:primary is:unread"`; any unread mail on a server that is
   not Gmail) minus anything with a List-Unsubscribe or List-Id header, a Precedence of bulk, list or junk, an
-  Auto-Submitted header, or a no-reply style address.
+  Auto-Submitted header, or a no-reply style address (no-reply, no_reply, do.not.reply, donotreply and the like) in
+  From or in Reply-To, which is where the draft goes. Only the first 16 KB of a mail's headers is fetched, and a
+  mail whose headers fill that is skipped.
 
 ## Limits (all in `ahmad/mail.py`, tested with a fake server that fails on any other command)
 - Standard library only (`imaplib`, `email`), to `imap.gmail.com:993` with a certificate-checked connection.
@@ -31,9 +36,11 @@ was then asked for: see new mail from people, and have replies drafted for the o
   Nothing else sends mail text anywhere. The owner accepted online models for everything on 2026-12-14.
 - What a mail says is never logged or audited. The audit holds the kind (`read.email`, `draft`), a fixed target
   and the outcome. Server error text is never passed on: the owner is told "Gmail wouldn't take my sign-in" or
-  "I couldn't reach Gmail".
+  "I couldn't reach Gmail". The same goes for the sign-in: an error that holds the address or the app password
+  (a pasted no-break space does that) is replaced by the same fixed words, so neither reaches the audit table.
 - Answers about mail are private: they are kept off Telegram, and a turn about mail is held as private in the
-  chat history.
+  chat history. The history goes to online models on later turns, so "any new email" leaves only a fixed sentence
+  there ("I looked at your email and told you the result."), never a sender or a subject. They are only spoken.
 - Kinds: `read.email` is under `read.*` (level 1). Drafting uses the existing `draft` kind (level 1): nothing
   leaves the owner's account until the owner presses send.
 

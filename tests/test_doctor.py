@@ -7,6 +7,7 @@ import httpx
 import pytest
 
 from ahmad.core import doctor, win32
+from ahmad.core.config import Settings
 
 EVERYONE = "S-1-1-0"
 
@@ -24,6 +25,23 @@ def test_broken_check_does_not_hide_others(monkeypatch):
     assert len(results) == 2
     assert results[0].ok is False and "crashed" in results[0].detail
     assert results[1].name == "python"
+
+
+def test_a_malformed_ringer_number_does_not_crash_the_telegram_check(monkeypatch):
+    monkeypatch.setitem(Settings.model_config, "env_file", None)  # never the real ahmad.env
+    monkeypatch.setenv("TELEGRAM_RINGER_OWNER_ACCESS", "-98765x4321")
+    monkeypatch.setattr(doctor, "CHECKS", [doctor._telegram])
+    (result,) = doctor.run_checks()
+    assert "crashed" not in result.detail and "98765x4321" not in result.detail + result.fix
+
+
+def test_a_check_that_crashes_on_a_setting_does_not_print_its_value(monkeypatch):
+    monkeypatch.setitem(Settings.model_config, "env_file", None)
+    monkeypatch.setenv("AHMAD_LAT", "oops-secret-looking")  # a number setting that is not one
+    monkeypatch.setattr(doctor, "CHECKS", [doctor._telegram])
+    (result,) = doctor.run_checks()
+    assert not result.ok and "crashed" in result.detail
+    assert "oops-secret-looking" not in result.detail + result.fix
 
 
 def test_env_file_must_be_private(tmp_path, monkeypatch):

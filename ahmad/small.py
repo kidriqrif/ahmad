@@ -46,7 +46,10 @@ def _eval(node: ast.AST) -> float:
         a, b = _eval(node.left), _eval(node.right)
         if isinstance(node.op, ast.Pow) and (abs(b) > 100 or abs(a) > 1e6):
             raise ValueError("too big")
-        return _OPS[type(node.op)](a, b)
+        r = _OPS[type(node.op)](a, b)
+        if isinstance(r, complex) or r != r:  # a root of a negative, or inf minus inf: there is no answer
+            raise ValueError("no answer")
+        return r
     raise ValueError("not a sum")
 
 
@@ -64,7 +67,7 @@ def calc(said: str) -> str | None:
         value = _eval(ast.parse(expr.strip(), mode="eval"))
     except ZeroDivisionError:
         return "That's dividing by zero, which has no answer."
-    except (ValueError, ArithmeticError, SyntaxError, RecursionError, MemoryError):
+    except (ValueError, TypeError, ArithmeticError, SyntaxError, RecursionError, MemoryError):
         return None
     if abs(value) >= TOO_BIG:
         return "That's too big for me to say out loud."

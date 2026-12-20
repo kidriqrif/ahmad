@@ -151,7 +151,12 @@ _HELP = re.compile(
 )
 NEWS_COUNT = 5
 NEWS_BYTES = 300_000
-_TITLE = re.compile(r"<item\b.*?<title>(.*?)</title>", re.S)
+NEWS_WAIT = 8  # seconds for the whole fetch: httpx's own timeout is per phase, so a slow drip never trips it
+# every repeat is bounded and stops at the next <item or <title>, so a hostile feed cannot make this quadratic
+_TITLE = re.compile(
+    r"<item\b(?:(?!<item\b).){0,2000}?<title>((?:(?!<item\b|<title>).){0,500}?)</title>", re.S
+)
+_CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]")  # raw escapes, NUL, bidi overrides
 _NOTE_STAMP = re.compile(r"^- \d{4}-\d\d-\d\d \d\d:\d\d: ")
 CAN_DO = (
     "I can tell you the time, the date, the weather and the news, and how your laptop is doing. "
@@ -515,6 +520,9 @@ class Skills:
         done = json.loads(get_state(self.conn, "mail.drafted", "[]"))
         try:
             _, _, letters = await asyncio.to_thread(mail.inbox, DRAFTS_MAX, True, frozenset(done))
+            # a mail with no text to answer (a picture, a PDF) is marked as done too, or it would take one of
+            # the newest five places on every run
+            blank = [x.key for x in letters if not x.body]
             drafts = []
             for x in letters:
                 if not x.body:
@@ -522,19 +530,28 @@ class Skills:
                 reply = await self.write("Write the owner's reply to this email.", _material(x))
                 if reply and reply.strip():
                     drafts.append((x, reply.strip()[:DRAFT_LEFT]))
-            kept = await asyncio.to_thread(mail.save_drafts, drafts) if drafts else []
+            kept, unwritable, stopped = (
+                await asyncio.to_thread(mail.save_drafts, drafts) if drafts else ([], [], False)
+            )
         except MailError as e:
             raise Failed(str(e)) from None
-        set_state(self.conn, "mail.drafted", json.dumps((done + kept)[-DRAFTED_KEPT:]))
+        set_state(self.conn, "mail.drafted", json.dumps((done + blank + kept + unwritable)[-DRAFTED_KEPT:]))
         saved = len(kept)
         if not saved:
-            return (
-                "I couldn't write any drafts just now." if letters else "Nothing new from people to answer."
-            )
-        return (
-            f"Done. I've saved {saved} draft{'s' if saved > 1 else ''} in your Gmail. Read "
-            f"{'them' if saved > 1 else 'it'} there and press send yourself. I haven't sent anything."
+            if stopped:
+                return "Gmail stopped answering me, so I couldn't save any drafts. Ask me again in a bit."
+            if any(x.body for x in letters):
+                return "I couldn't write any drafts just now."
+            return "Nothing new from people to answer."
+        then = "Read {} there and press send yourself. I haven't sent anything.".format(
+            "them" if saved > 1 else "it"
         )
+        if stopped:  # the ones saved are marked as done above, so asking again drafts only the rest
+            return (
+                f"I've saved {saved} of {len(drafts)} drafts in your Gmail, and then saving stopped early "
+                f"because Gmail stopped answering me. Ask me again for the rest. {then}"
+            )
+        return f"Done. I've saved {saved} draft{'s' if saved > 1 else ''} in your Gmail. {then}"
 
     async def switch(self, a: Action) -> str:
         on = a.details["on"]
@@ -676,19 +693,29 @@ class Skills:
         return CAN_DO
 
     async def news(self, a: Action) -> str:
-        """The top headlines of a free RSS feed, read out as they are: no model sees them."""
+        """The top headlines of a free RSS feed, read out as plain text. The feed is not trusted, so its size,
+        its time and its characters are all limited."""
         url = self.s.ahmad_news_url
         if not url.startswith("https://"):
             raise Failed("I only read the news from a secure address.")
         try:
-            async with httpx.AsyncClient() as c:
-                r = await c.get(url, timeout=6)
+            async with (
+                asyncio.timeout(NEWS_WAIT),
+                httpx.AsyncClient() as c,
+                c.stream("GET", url, timeout=6) as r,
+            ):
                 r.raise_for_status()
-        except httpx.HTTPError:
+                body = b""
+                async for part in r.aiter_bytes():  # stop reading at the cap, not after the whole download
+                    body += part
+                    if len(body) >= NEWS_BYTES:
+                        break
+            text = body[:NEWS_BYTES].decode(r.encoding or "utf-8", "replace")
+        except (httpx.HTTPError, TimeoutError, LookupError):  # LookupError: a charset python does not know
             raise Failed("I couldn't get the news just now.") from None
         titles = [
-            " ".join(html.unescape(re.sub(r"<!\[CDATA\[|\]\]>", "", t)).split())
-            for t in _TITLE.findall(r.text[:NEWS_BYTES])
+            " ".join(_CONTROL.sub(" ", html.unescape(re.sub(r"<!\[CDATA\[|\]\]>", "", t))).split())
+            for t in _TITLE.findall(text)
         ]
         titles = [_dot(t.rstrip(".")) for t in titles if t][:NEWS_COUNT]
         if not titles:

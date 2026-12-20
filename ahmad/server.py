@@ -24,7 +24,7 @@ from ahmad.assistant import Assistant
 from ahmad.brains import hide_keys
 from ahmad.core import notify, pipes, ringer, win32
 from ahmad.core.config import Settings
-from ahmad.core.store import audit, is_halted, now, open_store, set_state
+from ahmad.core.store import audit, get_state, is_halted, now, open_store, set_state
 from ahmad.policy import Action
 from ahmad.texting import Texting
 
@@ -221,8 +221,20 @@ class Server:
         return len(ids)
 
     async def ring_owner(self, ids: list[int]) -> None:
-        """Ring the owner's phone once for these approvals. The count is saved before the call, so a crash or
-        a halt in the middle cannot make it ring again and again. Nothing here may reach the alert loop."""
+        """Ring the owner's phone once for these approvals. Their counts are saved before the call, so a crash
+        or a halt in the middle cannot make it ring again and again. Nothing here may reach the alert loop."""
+        # the text push can take a while: ring only for approvals still waiting now, and not while halted
+        ids = [
+            i
+            for i in ids
+            if self.conn.execute(
+                "SELECT 1 FROM approvals WHERE id=? AND decided IS NULL AND expires > ?", (i, now())
+            ).fetchone()
+        ]
+        # one ring in any ALERT_EVERY for the whole phone; a skipped ring uses up no approval's ring count
+        if not ids or is_halted(self.conn) or get_state(self.conn, "ring.last") > now(-ALERT_EVERY):
+            return
+        set_state(self.conn, "ring.last", now())
         for i in ids:
             self.conn.execute("UPDATE approvals SET rings=rings+1 WHERE id=?", (i,))
         call = asyncio.ensure_future(ringer.ring(self.s))

@@ -4,9 +4,10 @@ environment wins."""
 from __future__ import annotations
 
 import os
+import re
 from pathlib import Path
 
-from pydantic import SecretStr, field_validator
+from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from ahmad.core.importenv import env_path
@@ -14,7 +15,10 @@ from ahmad.core.pipes import CORE_PIPE, HANDS_PIPE
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(extra="ignore", env_file=env_path(), env_file_encoding="utf-8-sig")
+    # hide_input_in_errors: a value that does not parse is never repeated in the error (it may be a secret)
+    model_config = SettingsConfigDict(
+        extra="ignore", env_file=env_path(), env_file_encoding="utf-8-sig", hide_input_in_errors=True
+    )
 
     # AHMAD_* paths; tests point them at temp dirs
     ahmad_home: Path = Path.home() / ".ahmad"
@@ -55,13 +59,17 @@ class Settings(BaseSettings):
     telegram_ringer_api_hash: SecretStr | None = None
     telegram_ringer_session: SecretStr | None = None
     # the access hash the ringer account holds for the owner's user; it only works for that one account
-    telegram_ringer_owner_access: int = 0
+    telegram_ringer_owner_access: int = Field(0, repr=False)
 
     @field_validator("telegram_ringer_api_id", "telegram_ringer_owner_access", mode="before")
     @classmethod
-    def _blank_number_is_zero(cls, value: object) -> object:
-        """ahmad.env.example has empty keys, and an empty string is not a number."""
-        return 0 if isinstance(value, str) and not value.strip() else value
+    def _plain_number_or_zero(cls, value: object) -> object:
+        """Blank (as in ahmad.env.example) or anything that is not a whole number means 0: the ring is off and
+        the missing-settings message names the setting. A typo must not stop core, and is never repeated."""
+        if isinstance(value, int) and not isinstance(value, bool):
+            return value
+        text = str(value).strip()
+        return int(text) if re.fullmatch(r"[+-]?[0-9]{1,30}", text) else 0
 
     @property
     def db_path(self) -> Path:

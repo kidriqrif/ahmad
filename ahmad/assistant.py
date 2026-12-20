@@ -124,6 +124,13 @@ ON_IT = "Sure, give me a moment."
 # skills that read stored things back, and commands whose answer is not a fixed sentence: another channel
 # (see texting.py) must not get these, because a held answer or an old reminder can sit in what they say
 STORED = {"read.reminders", "organise.reminders", "read.brief", "read.email", "draft"}
+# what the history keeps in place of what these read out: senders and subjects are the owner's alone, and a
+# headline is text from outside that no model should be handed as if it were part of the conversation
+TOLD = {
+    "read.email": "I looked at your email and told you the result.",
+    "read.news": "I read out the news headlines.",
+}
+MAIL_KINDS = {"read.email", "draft"}  # read aloud or sent to a model only when it is surely the owner
 PLAIN_COMMANDS = {
     "resume", "pause_autonomy", "resume_autonomy", "start_fresh", "status", "text_control_on",
     "text_control_off",
@@ -148,6 +155,7 @@ _SECRET_FACT = re.compile(
 )
 _ASKING = ("what ", "whats ", "who ", "whos ", "when ", "where ", "which ", "how old ")
 _SMALL_WORDS = {"what", "whats", "when", "where", "which", "have", "with", "that", "this", "does", "mine"}
+MAIL_UNVERIFIED = "I only go into your email when I'm sure it's you. Press the key and ask again."
 LAPTOP_UNVERIFIED = "I only work the laptop when I'm sure it's you. Press the key and ask again."
 LAPTOP_NOT_BY_TEXT = (
     "I don't work the laptop from texts yet. At the laptop, say: let me control the laptop by text."
@@ -247,6 +255,10 @@ class Assistant:
         action = skills.match(n, raw=text)
         if action and not (refusal and action.kind == "read.web"):  # a search leaves the laptop
             epoch = self.epoch
+            if action.kind in MAIL_KINDS and not verified:  # a wake word or follow-up turn is not the key
+                audit(self.conn, "owner", action.kind, "refused_unverified")
+                yield MAIL_UNVERIFIED
+                return
             out = await self.gate.run(action)
             if out.status == "needs_approval":
                 # kept out of history, so a stray "yes" later can't lead a brain to say it was done
@@ -256,7 +268,8 @@ class Assistant:
                 private = is_private(text) or is_private(out.text) or action.kind in NOTES | STORED
                 if trace is not None:
                     trace["private"] = private
-                self._remember(epoch, text, out.text, private)
+                # a later turn is sent to an online model with this history, so these are only said out loud
+                self._remember(epoch, text, TOLD.get(action.kind, out.text), private)
             yield out.text
             return
         epoch = self.epoch  # before any model wait or yield: "start fresh" can arrive during either

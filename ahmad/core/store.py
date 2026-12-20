@@ -94,12 +94,15 @@ def open_store(path: Path) -> sqlite3.Connection:
 def _migrate(conn: sqlite3.Connection) -> None:
     v = conn.execute("PRAGMA user_version").fetchone()[0]
     for i in range(v, VERSION):
-        conn.execute("BEGIN")
+        # the write lock: a second process waits here instead of failing later
+        conn.execute("BEGIN IMMEDIATE")
         try:
-            # executescript would commit our BEGIN; run statements one by one instead
-            for stmt in _split(MIGRATIONS[i]):
-                conn.execute(stmt)
-            conn.execute(f"PRAGMA user_version={i + 1}")
+            # another process (core and ahmadctl start together) may have done this step while we waited
+            if conn.execute("PRAGMA user_version").fetchone()[0] <= i:
+                # executescript would commit our BEGIN; run statements one by one instead
+                for stmt in _split(MIGRATIONS[i]):
+                    conn.execute(stmt)
+                conn.execute(f"PRAGMA user_version={i + 1}")
             conn.execute("COMMIT")
         except BaseException:
             conn.execute("ROLLBACK")

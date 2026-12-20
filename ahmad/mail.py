@@ -5,7 +5,8 @@ Drafts folder. There is no SMTP here and nothing that stores flags, expunges, co
 send, delete, archive or label a mail. The owner reads a draft in Gmail and presses send there.
 
 What a mail says never goes into a log or the audit table, and no error text from the server is passed on
-(it can name an address).
+(it can name an address). The same goes for the sign-in: an error that holds the address or the app password
+is never passed on either.
 """
 
 from __future__ import annotations
@@ -17,7 +18,7 @@ import ssl
 import time
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
-from email import message_from_bytes, policy
+from email import errors, message_from_bytes, policy
 from email.message import EmailMessage
 from email.utils import parseaddr
 
@@ -28,9 +29,17 @@ PRIMARY = '"category:primary is:unread"'
 SCAN = 50  # the newest unread mails looked at; more than this is said as "at least"
 BODY_BYTES = 30_000  # all that is fetched of one mail
 BODY_CHARS = 1500  # all that is passed on to a model
+# all that is fetched of one mail's headers: people's are far shorter, and a long one is slow to parse
+HEADER_BYTES = 16_384
 FIELDS = "FROM SUBJECT MESSAGE-ID REFERENCES REPLY-TO LIST-UNSUBSCRIBE LIST-ID PRECEDENCE AUTO-SUBMITTED"
-HEADERS = f"(UID BODY.PEEK[HEADER.FIELDS ({FIELDS})])"
-_MACHINE = re.compile(r"no-?reply|do-?not-?reply|mailer-daemon|postmaster|notifications?@|bounce", re.I)
+HEADERS = f"(UID BODY.PEEK[HEADER.FIELDS ({FIELDS})]<0.{HEADER_BYTES}>)"
+# no-reply, no_reply, noreply, do.not.reply, donotreply, dont-reply and the like, and other machines
+_MACHINE = re.compile(
+    r"(?:no|do[-_.]?not|dont)[-_.]?reply|mailer-daemon|postmaster|notifications?@|bounce", re.I
+)
+# The default policy folds lines at 78 characters, which turns a long Message-ID in In-Reply-To or References
+# into an encoded word that Gmail will not thread on. 998 is the most the mail standard allows.
+_DRAFT_POLICY = policy.default.clone(max_line_length=998)
 _TAG = re.compile(r"<(?:script|style).*?</(?:script|style)>|<[^>]+>", re.I | re.S)
 _UID = re.compile(rb"UID (\d+)")
 _FOLDER = re.compile(rb'^\(([^)]*)\) (?:"[^"]*"|NIL) (.+)$')
@@ -61,26 +70,28 @@ def _line(text: object, limit: int) -> str:
 
 
 def automated(msg) -> bool:
-    """A mail sent by a list or a machine: not a person writing to the owner."""
+    """A mail sent by a list or a machine, by its headers: not a person writing to the owner. (The addresses
+    are tested in _letter.)"""
     if msg["List-Unsubscribe"] or msg["List-Id"]:
         return True
     if str(msg["Precedence"] or "").strip().lower() in {"bulk", "list", "junk"}:
         return True
-    if str(msg["Auto-Submitted"] or "no").strip().lower() != "no":
-        return True
-    return bool(_MACHINE.search(parseaddr(str(msg["From"] or ""))[1]))
+    return str(msg["Auto-Submitted"] or "no").strip().lower() != "no"
 
 
 def _letter(uid: str, raw: bytes) -> Letter | None:
     """One mail from people, or None. Headers are written by strangers: whatever is wrong with them, that one
     mail is skipped and the rest are still looked at."""
     try:
+        if len(raw) >= HEADER_BYTES:  # the fetch stopped there: it is not a person's, and it is slow to parse
+            return None
         msg = message_from_bytes(raw, policy=policy.default)
         if automated(msg):
             return None
         name, address = parseaddr(str(msg["From"] or ""))
         reply_to = parseaddr(str(msg["Reply-To"] or ""))[1] or address
-        if "@" not in reply_to:
+        # the draft goes to Reply-To, so a machine there counts as much as one in From
+        if "@" not in reply_to or _MACHINE.search(address) or _MACHINE.search(reply_to):
             return None
         return Letter(
             uid,
@@ -98,13 +109,31 @@ def _text(raw: bytes) -> str:
     """What a mail says, plain text, without quoted replies. A cut-off mail gives what there is."""
     try:
         part = message_from_bytes(raw, policy=policy.default).get_body(preferencelist=("plain", "html"))
-        text = part.get_content() if part else ""
+        if part is None:  # only an image, a PDF or a calendar invite
+            return ""
+        text = part.get_content()
     except Exception:  # an unknown character set, a mail cut off half way, anything a stranger can write
         return ""
     if part.get_content_type() == "text/html":
         text = _TAG.sub(" ", text)
     kept = [x.strip() for x in text.splitlines() if not x.lstrip().startswith(">")]
     return _line(" ".join(kept), BODY_CHARS)
+
+
+def _draft(sender: str, letter: Letter, text: str) -> bytes | None:
+    """The reply as it is saved, or None when the mail library will not write it (a line break in a header,
+    text it cannot encode)."""
+    reply = EmailMessage(policy=_DRAFT_POLICY)
+    subject = letter.subject if letter.subject.lower().startswith("re:") else "Re: " + letter.subject
+    try:
+        reply["From"], reply["To"], reply["Subject"] = sender, letter.address, subject
+        if letter.message_id:
+            reply["In-Reply-To"] = letter.message_id
+            reply["References"] = _line(f"{letter.references} {letter.message_id}", 800)
+        reply.set_content(text)
+        return reply.as_bytes()
+    except (ValueError, errors.MessageError):  # an address or id it will not write, text it cannot encode
+        return None
 
 
 class Mail:
@@ -116,17 +145,19 @@ class Mail:
     def session(self) -> Iterator[imaplib.IMAP4]:
         try:
             imap = self.connect(HOST, PORT, ssl_context=ssl.create_default_context(), timeout=TIMEOUT)
-        except OSError:
+        except (OSError, imaplib.IMAP4.error):
             raise MailError("I couldn't reach Gmail just now.") from None
+        # A character that cannot be sent (a no-break space pasted in) gives a UnicodeError that holds the
+        # whole quoted password, and the server's words can name the address: say neither, drop the cause.
         try:
             imap.login(self.address, self.password)
-        except imaplib.IMAP4.error:
+        except (imaplib.IMAP4.error, UnicodeError, OSError):
             with contextlib.suppress(Exception):
                 imap.logout()
             raise MailError("Gmail wouldn't take my sign-in. The app password may be wrong.") from None
         try:
             yield imap
-        except (imaplib.IMAP4.error, OSError):
+        except (imaplib.IMAP4.error, OSError, UnicodeError):
             raise MailError("Gmail stopped answering me.") from None
         finally:
             with contextlib.suppress(Exception):
@@ -165,30 +196,34 @@ class Mail:
                 typ, rows = imap.uid("FETCH", letter.uid, f"(BODY.PEEK[]<0.{BODY_BYTES}>)")
                 if typ == "OK" and rows and isinstance(rows[0], tuple):
                     letter.body = _text(rows[0][1])
+                else:  # Gmail failed this once: leave it out, so it is not taken for a mail with no text
+                    shown = [x for x in shown if x is not letter]
             return len(people), len(uids) > SCAN, shown
 
-    def save_drafts(self, drafts: list[tuple[Letter, str]]) -> list[str]:
-        """Put each reply in the Drafts folder, unsent. Returns the keys of the mails now answered."""
-        saved = []
+    def save_drafts(self, drafts: list[tuple[Letter, str]]) -> tuple[list[str], list[str], bool]:
+        """Put each reply in the Drafts folder, unsent. Returns the keys of the mails now answered, the keys
+        of mails that cannot be answered at all (a header the mail library will not write), and whether Gmail
+        stopped taking drafts half way. Then the rest are not saved, and the caller still gets what was, so
+        that it is not drafted again."""
+        saved, unwritable, stopped = [], [], False
         with self.session() as imap:
             folder = self.folder(imap)
             for letter, text in drafts:
-                reply = EmailMessage()
-                subject = (
-                    letter.subject if letter.subject.lower().startswith("re:") else "Re: " + letter.subject
-                )
-                try:
-                    reply["From"], reply["To"], reply["Subject"] = self.address, letter.address, subject
-                    if letter.message_id:
-                        reply["In-Reply-To"] = letter.message_id
-                        reply["References"] = _line(f"{letter.references} {letter.message_id}", 800)
-                except ValueError:  # an address or id the mail library will not write
+                raw = _draft(self.address, letter, text)
+                if raw is None:
+                    unwritable.append(letter.key)
                     continue
-                reply.set_content(text)
-                typ, _ = imap.append(folder, "\\Draft", time.time(), reply.as_bytes())
-                if typ == "OK":
+                try:
+                    typ = imap.append(folder, "\\Draft", time.time(), raw)[0]
+                except (
+                    imaplib.IMAP4.error,
+                    OSError,
+                ):  # a dropped connection: the rest would fail the same way
+                    stopped = True
+                    break
+                if typ == "OK":  # Gmail refusing one draft is not the end of the others
                     saved.append(letter.key)
-        return saved
+        return saved, unwritable, stopped
 
     @staticmethod
     def folder(imap: imaplib.IMAP4) -> str:

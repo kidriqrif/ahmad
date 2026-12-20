@@ -1,6 +1,8 @@
 """The small skills: sums, dice, a coin, a random number, the news, notes read back, and "what can you do"."""
 
+import asyncio
 import re
+import time
 
 import httpx
 import pytest
@@ -29,6 +31,14 @@ def m(said):
         ("what is 99999999 to the power of 99999999", None),
         ("what is (2 plus 3) times 4", "That's 20."),
         ("work out 3.5 times 2", "That's 7."),
+        ("what is -8 to the power of 0.5", "That's -2.828427."),
+        ("what is (-8) to the power of 0.5", None),  # a complex number is no answer
+        ("what is (-8) to the power of 0.5 mod 3", None),  # and must not raise TypeError
+        (  # float overflow gives inf, and inf minus inf is nan
+            "what is 1000000.0 to the power of 33 times 1000000.0 to the power of 33"
+            " minus 1000000.0 to the power of 33 times 1000000.0 to the power of 33",
+            None,
+        ),
     ],
 )
 def test_a_spoken_sum(said, answer):
@@ -111,6 +121,80 @@ async def test_the_news_is_read_from_the_feed(settings, conn, monkeypatch):
     out = await sk.news(Action("read.news"))
     assert out == "The top headlines: Rivers rise & fall. Second story. Third. Fourth. Fifth."
     assert seen == [settings.ahmad_news_url] and m("what's in the news").kind == "read.news"
+
+
+def stream(monkeypatch, parts):
+    """The feed arrives as `parts` (an async generator function), so a test can make it huge or stall."""
+    monkeypatch.setattr(
+        skills.httpx,
+        "AsyncClient",
+        lambda **kw: REAL(
+            transport=httpx.MockTransport(lambda request: httpx.Response(200, content=parts()))
+        ),
+    )
+
+
+async def test_a_huge_feed_is_cut_at_the_cap_and_not_downloaded(settings, conn, monkeypatch):
+    piece = b"<item><title>Big story</title></item>" + b" " * 60_000
+    sent = []
+
+    async def parts():
+        while True:  # never ends: only the cap can stop the read
+            sent.append(len(piece))
+            yield piece
+
+    stream(monkeypatch, parts)
+    out = await skills.Skills(settings, conn, None).news(Action("read.news"))
+    assert out == "The top headlines: Big story. Big story. Big story. Big story. Big story."
+    assert skills.NEWS_BYTES <= sum(sent) <= skills.NEWS_BYTES + 2 * len(piece)
+
+
+async def test_a_feed_that_stalls_is_given_up_on(settings, conn, monkeypatch):
+    monkeypatch.setattr(skills, "NEWS_WAIT", 0.1)
+
+    async def parts():
+        yield b"<item><title>One</title></item>"
+        await asyncio.Event().wait()  # then silence: httpx's per-phase timeout would never fire
+
+    stream(monkeypatch, parts)
+    with pytest.raises(skills.Failed, match="news just now"):
+        await skills.Skills(settings, conn, None).news(Action("read.news"))
+
+
+async def test_a_hostile_feed_cannot_hold_up_the_core(settings, conn, monkeypatch):
+    for hostile in ("<item " * 60_000, "<item><title>" * 30_000, "<item>" + "<title>" * 60_000):
+        feed(monkeypatch, text=hostile)
+        t = time.perf_counter()
+        with pytest.raises(skills.Failed, match="headlines"):
+            await skills.Skills(settings, conn, None).news(Action("read.news"))
+        assert time.perf_counter() - t < 1
+    assert skills._TITLE.findall(FEED) == [
+        "<![CDATA[Rivers rise &amp; fall]]>",
+        "Second story.",
+        "Third",
+        "Fourth",
+        "Fifth",
+        "Sixth",
+    ]
+
+
+async def test_headlines_are_plain_text(settings, conn, monkeypatch):
+    feed(monkeypatch, text="<item><title>Floods\x1b[31m hit\x07 \u202etown\x00 &#8238;now</title></item>")
+    out = await skills.Skills(settings, conn, None).news(Action("read.news"))
+    assert out == "The top headlines: Floods [31m hit town now."
+
+
+async def test_headlines_are_said_but_not_kept_in_the_history_a_model_is_sent(
+    settings, conn, brains, monkeypatch
+):
+    from ahmad.assistant import Assistant
+
+    feed(monkeypatch)
+    a = Assistant(settings, conn, brains)
+    spoken = [line async for line in a.hear("what's in the news", True)]
+    assert "Rivers rise" in spoken[0]
+    assert [line async for line in a.hear("thanks", True)]  # sent to a model with the history
+    assert not any("Rivers" in str(b.seen) or "Rivers" in str(a.history) for b in brains.values())
 
 
 async def test_the_news_needs_a_secure_address_and_a_feed(settings, conn, monkeypatch):

@@ -1,6 +1,7 @@
 """The ring-only call and its login command. Every client here is a fake: nothing reaches Telegram."""
 
 import asyncio
+import logging
 import os
 from collections import deque
 from pathlib import Path
@@ -83,6 +84,9 @@ class FakeClient:
         )
         self.connects = self.disconnects = 0
         self.placed = asyncio.Event()
+        self.requested = asyncio.Event()  # the call request has been sent
+        self.discarding = asyncio.Event()  # the hang-up has been sent
+        self.hold_call = self.hold_discard = None  # an Event: that answer waits until it is set
 
     async def connect(self):
         self.connects += 1
@@ -100,12 +104,18 @@ class FakeClient:
         if isinstance(request, GetDhConfigRequest):
             return self.dh
         if isinstance(request, RequestCallRequest):
+            self.requested.set()
+            if self.hold_call:
+                await self.hold_call.wait()
             t = self.tracker
             t.active, t.calls = t.active + 1, t.calls + 1
             t.peak = max(t.peak, t.active)
             self.placed.set()
             return SimpleNamespace(phone_call=SimpleNamespace(id=CALL_ID, access_hash=CALL_ACCESS))
         if isinstance(request, DiscardCallRequest):
+            self.discarding.set()
+            if self.hold_discard:
+                await self.hold_discard.wait()
             self.tracker.active -= 1
         return True
 
@@ -130,6 +140,9 @@ BREAKS = {
     "no owner id": {"telegram_owner_chat_id": ""},
     "owner id not positive": {"telegram_owner_chat_id": "-5"},
     "owner id not a number": {"telegram_owner_chat_id": "me"},
+    "owner id over 64 bits": {"telegram_owner_chat_id": str(2**63)},
+    "access hash over 64 bits": {"telegram_ringer_owner_access": 2**64},
+    "negative access hash over 64 bits": {"telegram_ringer_owner_access": -(2**63)},
 }
 
 
@@ -140,6 +153,28 @@ def test_configured_when_everything_is_set(ready):
 @pytest.mark.parametrize("update", BREAKS.values(), ids=BREAKS.keys())
 def test_configured_needs_every_setting(ready, update):
     assert not ringer.configured(ready.model_copy(update=update))
+
+
+def test_the_largest_64_bit_hashes_are_accepted(ready):
+    for access in (2**63 - 1, -(2**63 - 1)):
+        assert ringer.configured(ready.model_copy(update={"telegram_ringer_owner_access": access}))
+
+
+async def test_a_hash_too_big_for_64_bits_places_no_call(ready):
+    big = ready.model_copy(update={"telegram_ringer_owner_access": 2**64})
+    assert ringer._missing(big) == ["TELEGRAM_RINGER_OWNER_ACCESS"]  # only the name, never the value
+    c = FakeClient()
+    with pytest.raises(ringer.RingFailed, match="not set up"):
+        await ringer.ring(big, client_factory=factory(c), wait=0)
+    assert c.requests == [] and c.connects == 0
+
+
+def test_telethon_is_silenced_so_it_cannot_log_a_request(caplog):
+    log = logging.getLogger(
+        "telethon.network.mtprotosender"
+    )  # where "Request caused struct.error" comes from
+    log.error("Request caused struct.error: %s", f"access_hash={ACCESS}")
+    assert not log.isEnabledFor(logging.ERROR) and caplog.records == []
 
 
 async def test_ring_refuses_when_not_configured(settings):
@@ -153,6 +188,8 @@ async def test_ring_refuses_when_not_configured(settings):
 
 
 async def test_ring_sends_exactly_the_three_requests(ready):
+    # The fake sees only what ring() asks for. The real client also makes its normal connection requests
+    # (GetUsers, GetState, GetDifference), but ring() sends or reads no message.
     c = FakeClient()
     await ringer.ring(ready, client_factory=factory(c), wait=0)
     assert c.kinds() == THREE
@@ -280,6 +317,44 @@ async def test_cancel_hangs_up_and_disconnects(ready):
     assert not ringer._lock.locked()
 
 
+async def test_a_second_halt_does_not_skip_the_hang_up_or_the_disconnect(ready):
+    c = FakeClient()
+    c.hold_discard = asyncio.Event()
+    task = asyncio.create_task(ringer.ring(ready, client_factory=factory(c), wait=60))
+    await asyncio.wait_for(c.placed.wait(), 5)
+    task.cancel()
+    await asyncio.wait_for(c.discarding.wait(), 5)  # the hang-up is under way
+    task.cancel()  # a second halt, in the middle of it
+    asyncio.get_running_loop().call_later(0.05, c.hold_discard.set)
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(task, 5)
+    assert c.kinds() == THREE and c.disconnects == 1  # the cancel was re-raised, after both steps were done
+    assert not ringer._lock.locked()
+
+
+async def test_a_call_placed_while_the_halt_arrives_is_still_hung_up(ready):
+    c = FakeClient()
+    c.hold_call = asyncio.Event()
+    task = asyncio.create_task(ringer.ring(ready, client_factory=factory(c), wait=60))
+    await asyncio.wait_for(c.requested.wait(), 5)
+    task.cancel()  # the halt comes while Telegram is still answering the call request
+    asyncio.get_running_loop().call_later(0.05, c.hold_call.set)  # and the answer comes a moment later
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(task, 5)
+    assert c.kinds() == THREE and c.disconnects == 1
+    assert (c.requests[2].peer.id, c.requests[2].peer.access_hash) == (CALL_ID, CALL_ACCESS)
+
+
+async def test_a_call_request_that_is_never_answered_is_given_up(ready, monkeypatch):
+    monkeypatch.setattr(ringer, "REPLY_SECONDS", 0.05)
+    c = FakeClient()
+    c.hold_call = asyncio.Event()  # never set
+    with pytest.raises(TimeoutError):  # the 90 second limit of the alert loop, made short
+        await asyncio.wait_for(ringer.ring(ready, client_factory=factory(c), wait=60), 0.05)
+    assert c.kinds() == [GetDhConfigRequest, RequestCallRequest] and c.disconnects == 1
+    assert not ringer._lock.locked()
+
+
 async def test_a_failed_hang_up_is_ignored(ready):
     c = FakeClient(fail_on=DiscardCallRequest)  # the other side may have declined already
     await ringer.ring(ready, client_factory=factory(c), wait=0)
@@ -299,8 +374,8 @@ async def test_two_rings_are_one_call_at_a_time(ready):
 
 
 class FakeLogin:
-    def __init__(self, found_id=OWNER_ID, fail=False):
-        self.found_id, self.fail = found_id, fail
+    def __init__(self, found_id=OWNER_ID, fail=False, access=ACCESS):
+        self.found_id, self.fail, self.access = found_id, fail, access
         self.session = SimpleNamespace(save=lambda: SESSION)
         self.requests, self.looked_up, self.disconnects = [], None, 0
 
@@ -311,11 +386,11 @@ class FakeLogin:
 
     async def get_input_entity(self, ref):
         self.looked_up = ref
-        return InputPeerUser(self.found_id, ACCESS)
+        return InputPeerUser(self.found_id, self.access)
 
     async def __call__(self, request):
         self.requests.append(request)
-        return SimpleNamespace(users=[SimpleNamespace(id=self.found_id, access_hash=ACCESS)])
+        return SimpleNamespace(users=[SimpleNamespace(id=self.found_id, access_hash=self.access)])
 
     async def disconnect(self):
         self.disconnects += 1
@@ -410,6 +485,18 @@ def test_login_with_another_id_saves_nothing(tmp_path, capsys):
         assert value not in out.out + out.err
 
 
+@pytest.mark.parametrize("access", [None, 0, 2**64])
+@pytest.mark.parametrize("owner_ref", ["@owner_handle", "+1 555 000 2222"])  # by name, and by phone
+def test_login_without_a_usable_access_hash_saves_nothing(tmp_path, capsys, access, owner_ref):
+    env = tmp_path / "folder" / "ahmad.env"
+    code, _ = login(env, FakeLogin(access=access), Answers(owner_ref=owner_ref))
+    out = capsys.readouterr()
+    assert code != 0 and not env.parent.exists()
+    assert "no usable access hash" in out.out and "None" not in out.out
+    for value in SECRETS:
+        assert value not in out.out + out.err
+
+
 @pytest.mark.parametrize("line", ["TELEGRAM_RINGER_SESSION=old", "export telegram_ringer_api_id = 5"])
 def test_login_never_overwrites_an_existing_setting(tmp_path, capsys, line):
     env = tmp_path / "ahmad.env"
@@ -437,6 +524,43 @@ def test_login_needs_whole_numbers(tmp_path):
     env = tmp_path / "ahmad.env"
     code, made = login(env, FakeLogin(), Answers(api_id="not a number"))
     assert code != 0 and not env.exists() and made == {}
+
+
+# --- the settings ---
+
+
+@pytest.mark.parametrize("name", ["TELEGRAM_RINGER_API_ID", "TELEGRAM_RINGER_OWNER_ACCESS"])
+@pytest.mark.parametrize("bad", ["-98765x4321", "12.5", "0x10", "1 2", "--5", "9" * 5000, "٣x"])
+def test_a_malformed_ringer_number_turns_the_ring_off_without_stopping_core(tmp_path, monkeypatch, name, bad):
+    monkeypatch.setenv(name, bad)  # from the environment
+    s = Settings(_env_file=None)
+    assert getattr(s, name.lower()) == 0 and name in ringer._missing(s)
+    monkeypatch.delenv(name)
+    env = tmp_path / "ahmad.env"
+    env.write_text(f"{name}={bad}\n", "utf-8")  # and from the file
+    s = Settings(_env_file=env)
+    assert getattr(s, name.lower()) == 0 and name in ringer._missing(s)
+    assert bad not in str(ringer._missing(s))
+
+
+def test_plain_ringer_numbers_still_read(monkeypatch):
+    monkeypatch.setenv("TELEGRAM_RINGER_API_ID", " 8675309 ")
+    monkeypatch.setenv("TELEGRAM_RINGER_OWNER_ACCESS", f"{ACCESS}")
+    s = Settings(_env_file=None)
+    assert (s.telegram_ringer_api_id, s.telegram_ringer_owner_access) == (API_ID, ACCESS)
+
+
+def test_the_settings_repr_shows_no_ringer_secret(ready):
+    shown = repr(ready) + str(ready)
+    assert "telegram_ringer_api_id" in shown  # so this is the real repr
+    for secret in (API_HASH, SESSION, str(ACCESS)):
+        assert secret not in shown
+
+
+def test_a_value_that_does_not_parse_is_not_repeated_in_the_error():
+    with pytest.raises(ValueError) as e:
+        Settings(_env_file=None, ahmad_lat="oops-secret-looking")
+    assert "ahmad_lat" in str(e.value) and "oops-secret-looking" not in str(e.value) + repr(e.value)
 
 
 # --- ring command ---

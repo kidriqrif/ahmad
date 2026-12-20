@@ -4,6 +4,7 @@ needs the Kokoro files in %LOCALAPPDATA%\\Ahmad\\voice. Nothing here touches a r
 import asyncio
 
 import pytest
+from typer.testing import CliRunner
 
 np = pytest.importorskip("numpy")
 pytest.importorskip("faster_whisper")
@@ -554,6 +555,70 @@ async def test_the_wake_word_can_be_turned_off_by_voice_and_on_only_with_the_key
     v.ears = FakeEars("turn on the wake word")
     assert await v.turn()
     assert v.wake_on() and v.core.asked == []
+
+
+async def test_a_guest_may_turn_the_wake_word_off_but_not_on(tmp_path):
+    asked = []
+    v = woken(tmp_path)
+    v.mine = lambda audio, verified: asked.append(verified) or False  # the speaker check: not the owner
+    v.ears = FakeEars("turn off the wake word")
+    assert await v.turn(verified=False)  # a guest on the open mic
+    assert not v.wake_on() and (tmp_path / daemon.WAKE_OFF).exists()
+    assert v.core.asked == [] and daemon.NOT_YOU not in v.mouth.said and asked == [False]
+    v.ears = FakeEars("turn on the wake word")
+    assert not await v.turn(verified=True)  # a guest with the key: dropped before wake_switch
+    assert (tmp_path / daemon.WAKE_OFF).exists() and v.mouth.said[-1] == daemon.NOT_YOU
+    v.ears = FakeEars("turn off the wake word and call dad")
+    assert not await v.turn(verified=False)  # only the exact command passes the check
+    assert v.core.asked == []
+
+
+class ModelError(Exception):  # what onnxruntime raises: an Exception, but neither OSError nor RuntimeError
+    pass
+
+
+async def test_a_wake_detector_that_fails_is_a_quiet_retry_not_a_dead_daemon(tmp_path, capsys):
+    v = woken(tmp_path)
+    fed = []
+
+    class Broken:
+        def reset(self):
+            pass
+
+        def feed(self, chunk):
+            fed.append(1)
+            raise ModelError("score 0.97")
+
+    v.wake = Broken()
+    task = asyncio.create_task(v.listen_for_wake())
+    await until(lambda: fed)
+    await asyncio.sleep(0.05)
+    assert not task.done() and len(fed) == 1  # waiting to try again, not dead
+    err = capsys.readouterr().err
+    assert "ModelError" in err and "0.97" not in err  # the class, never what the detector said
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):  # shutting down still works
+        await task
+
+
+def test_a_wake_model_that_will_not_load_leaves_the_key_working(tmp_path, monkeypatch):
+    served = []
+
+    async def serve(self, key):
+        served.append((self.wake, self.wake_dir))
+
+    def broken(folder):
+        raise ModelError("InvalidProtobuf")
+
+    monkeypatch.setattr(voice_cli, "SETTINGS", tmp_path / "voice.env")
+    monkeypatch.setattr(voice_cli, "_models", lambda *a, **k: (FakeEars(), FakeMouth()))
+    monkeypatch.setattr(wake, "ready", lambda folder: True)
+    monkeypatch.setattr(wake, "load", broken)
+    monkeypatch.setattr(daemon.Voice, "serve", serve)
+    r = CliRunner().invoke(voice_cli.app, ["run", "--voice-dir", str(tmp_path)])
+    assert r.exit_code == 0, r.output
+    assert served == [(None, None)]  # the daemon still serves, without the wake word
+    assert "could not load (ModelError)" in r.output
 
 
 async def test_the_wake_word_cannot_be_turned_on_when_it_is_not_installed(tmp_path):

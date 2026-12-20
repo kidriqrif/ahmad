@@ -79,9 +79,15 @@ def run(
     log(f"models loaded in {time.monotonic() - t:.1f}s (stt {stt}, voice {voice})")
     v = Voice(ears, mouth, Speaker(), CoreClient(), end_silence=end_silence, mine=Voiceprint(voice_dir, log))
     if wake and wakeword.ready(voice_dir):
-        v.wake, v.wake_dir = wakeword.load(voice_dir), voice_dir
-        v.wake_ready = lambda: (voice_dir / PRINT).exists()  # no guest can start a turn before it knows you
-        log('wake word: "hey Jarvis" (once your voice is learnt)')
+        try:
+            v.wake, v.wake_dir = wakeword.load(voice_dir), voice_dir
+        except Exception as e:  # a broken wake model must never stop the hotkey working
+            log(f"wake word: could not load ({e.__class__.__name__}); the key still works")
+        else:
+            v.wake_ready = lambda: (
+                voice_dir / PRINT
+            ).exists()  # no guest can start a turn before it knows you
+            log('wake word: "hey Jarvis" (once your voice is learnt)')
     elif wake:
         log("wake word: its files are missing; run ops\\install-voice.ps1 to fetch them")
     asyncio.run(v.serve(hotkey))

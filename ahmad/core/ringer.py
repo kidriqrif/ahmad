@@ -1,8 +1,9 @@
 """The ring-only phone call to the owner (spec/SPEC-computer-control.md, "Calling the owner"). A second
 Telegram account, the "ringer", calls the owner's account and hangs up after about 30 seconds. It never
-speaks, never listens, and sends no message: the only requests that leave are the three needed to place and
-end a call. The session string is a full key to the ringer account, so it never goes into an error, a log or
-the audit log.
+speaks, never listens, and sends or reads no message: the only requests this code makes are the three needed
+to place and end a call (the real client also makes its normal connection requests, such as GetUsers,
+GetState and GetDifference). The session string is a full key to the ringer account, so it never goes into an
+error, a log or the audit log.
 
 The owner signs the ringer in once, in their own terminal:  python -m ahmad.core.ringer login
 and can try a call before importing the settings:           python -m ahmad.core.ringer ring"""
@@ -14,6 +15,7 @@ import asyncio
 import contextlib
 import getpass
 import hashlib
+import logging
 import re
 import secrets
 from collections.abc import Callable
@@ -38,8 +40,12 @@ from telethon.tl.types.messages import DhConfig
 from ahmad.core import notify
 from ahmad.core.config import Settings
 
+# Telethon logs a request that failed to encode in full, and that request holds the owner's access hash
+logging.getLogger("telethon").setLevel(logging.CRITICAL)
+
 RING_SECONDS = 30
 CLEANUP_SECONDS = 10  # the most that hanging up or disconnecting may take
+REPLY_SECONDS = 5  # how long to wait for the answer to a call request that a halt or the time limit cut short
 DEFAULT_ENV = Path.home() / ".ahmad-staging" / "ahmad.env"
 _RINGER_KEY = re.compile(r"\s*(?:export\s+)?TELEGRAM_RINGER_\w*\s*=\s*\S", re.IGNORECASE)  # a non-blank value
 
@@ -55,12 +61,13 @@ def _secret(value: Any) -> str:
 
 
 def _missing(s: Settings) -> list[str]:
-    """The names of the settings that stop a call. Only names, never values."""
+    """The names of the settings that stop a call. Only names, never values. A hash that does not fit in
+    64 bits cannot be sent: Telethon would fail with struct.error."""
     have = {
         "TELEGRAM_RINGER_API_ID": s.telegram_ringer_api_id > 0,
         "TELEGRAM_RINGER_API_HASH": bool(_secret(s.telegram_ringer_api_hash)),
         "TELEGRAM_RINGER_SESSION": bool(_secret(s.telegram_ringer_session)),
-        "TELEGRAM_RINGER_OWNER_ACCESS": s.telegram_ringer_owner_access != 0,  # a hash can be negative
+        "TELEGRAM_RINGER_OWNER_ACCESS": 0 < abs(s.telegram_ringer_owner_access) < 2**63,  # it can be negative
         "TELEGRAM_OWNER_CHAT_ID": bool(notify.chat_of(s)),
     }
     return [name for name, ok in have.items() if not ok]
@@ -89,6 +96,29 @@ async def _quiet(coro: Any) -> None:
         await asyncio.wait_for(coro, CLEANUP_SECONDS)
 
 
+def _call_of(placed: Any) -> InputPhoneCall:
+    return InputPhoneCall(placed.phone_call.id, placed.phone_call.access_hash)
+
+
+async def _clean_up(client: Any, call: InputPhoneCall | None, request: asyncio.Future | None) -> None:
+    """Hang up the call, then disconnect. ring() shields this, so a second halt cannot skip the disconnect."""
+    if call is None and request is not None:
+        # a halt or the time limit came while the call request was on its way: its answer may still arrive
+        if not request.done():
+            await asyncio.wait({request}, timeout=REPLY_SECONDS)
+            if not request.done():
+                request.cancel()  # no answer: nothing can be hung up, and Telegram ends the call itself
+        if request.done() and not request.cancelled() and request.exception() is None:
+            with contextlib.suppress(Exception):
+                call = _call_of(request.result())
+    if call is not None:
+        hang_up = DiscardCallRequest(
+            peer=call, duration=0, reason=PhoneCallDiscardReasonMissed(), connection_id=0
+        )
+        await _quiet(client(hang_up))
+    await _quiet(client.disconnect())
+
+
 async def ring(
     s: Settings, *, client_factory: Callable[[Settings], Any] | None = None, wait: float = RING_SECONDS
 ) -> None:
@@ -97,7 +127,7 @@ async def ring(
     if not configured(s):
         raise RingFailed("the ringer is not set up")
     async with _lock:
-        client = call = None
+        client = call = request = None
         try:
             client = (client_factory or _client)(s)
             await client.connect()
@@ -109,22 +139,25 @@ async def ring(
                 raise RingFailed("Telegram sent an unexpected answer")
             p = int.from_bytes(dh.p, "big")
             g_a = pow(dh.g, 2 + secrets.randbelow(p - 3), p).to_bytes(256, "big")  # the exponent is in 2..p-2
-            placed = await client(
-                RequestCallRequest(
-                    user_id=InputUser(int(notify.chat_of(s)), s.telegram_ringer_owner_access),
-                    g_a_hash=hashlib.sha256(g_a).digest(),
-                    protocol=PhoneCallProtocol(
-                        min_layer=65,
-                        max_layer=92,
-                        library_versions=["3.0.0"],
-                        udp_p2p=True,
-                        udp_reflector=True,
-                    ),
-                    video=False,
-                    random_id=secrets.randbits(31),
+            # its own task, so a halt during the round trip does not lose the call that Telegram places
+            request = asyncio.ensure_future(
+                client(
+                    RequestCallRequest(
+                        user_id=InputUser(int(notify.chat_of(s)), s.telegram_ringer_owner_access),
+                        g_a_hash=hashlib.sha256(g_a).digest(),
+                        protocol=PhoneCallProtocol(
+                            min_layer=65,
+                            max_layer=92,
+                            library_versions=["3.0.0"],
+                            udp_p2p=True,
+                            udp_reflector=True,
+                        ),
+                        video=False,
+                        random_id=secrets.randbits(31),
+                    )
                 )
             )
-            call = InputPhoneCall(placed.phone_call.id, placed.phone_call.access_hash)
+            call = _call_of(await asyncio.shield(request))
             await asyncio.sleep(wait)
         except RingFailed:
             raise
@@ -134,12 +167,12 @@ async def ring(
             ) from None  # never str(e): it may hold a secret
         finally:
             if client is not None:
-                if call is not None:
-                    hang_up = DiscardCallRequest(
-                        peer=call, duration=0, reason=PhoneCallDiscardReasonMissed(), connection_id=0
-                    )
-                    await _quiet(client(hang_up))
-                await _quiet(client.disconnect())
+                cleanup = asyncio.ensure_future(_clean_up(client, call, request))
+                try:
+                    await asyncio.shield(cleanup)
+                except asyncio.CancelledError:  # halted again: the hang-up and disconnect still finish
+                    await asyncio.wait({cleanup})
+                    raise
 
 
 # --- the owner's terminal: sign the ringer in once, and try a call before importing the settings ---
@@ -220,6 +253,9 @@ def _cmd_login(
         return 1
     if found_id != owner_id:
         print("that account is not the id you gave; nothing saved")
+        return 1
+    if not (isinstance(access, int) and 0 < abs(access) < 2**63):  # Telethon may return None
+        print("Telegram gave no usable access hash for that account; nothing saved")
         return 1
     _append_env(
         env_file,
