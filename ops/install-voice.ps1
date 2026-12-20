@@ -28,6 +28,14 @@ $VoiceFiles = @{
 $SpeakerUrl = 'https://huggingface.co/Wespeaker/wespeaker-voxceleb-resnet34-LM/resolve/f0c48c298fd835726c27956a5d617bad7115627e'
 $SpeakerModel = 'voxceleb_resnet34_LM.onnx'
 $SpeakerSha256 = '7bb2f06e9df17cdf1ef14ee8a15ab08ed28e8d0ef5054ee135741560df2ec068'
+# The wake word "hey Jarvis": three small ONNX files from openWakeWord's v0.5.1 release (CC BY-NC-SA 4.0,
+# fine for one person's own use, which is why they are fetched here and never committed).
+$WakeUrl = 'https://github.com/dscripka/openWakeWord/releases/download/v0.5.1'
+$WakeFiles = @{
+    'hey_jarvis_v0.1.onnx'  = '94a13cfe60075b132f6a472e7e462e8123ee70861bc3fb58434a73712ee0d2cb'
+    'melspectrogram.onnx'   = 'ba2b0e0f8b7b875369a2c89cb13360ff53bac436f2895cced9f479fa65eb176f'
+    'embedding_model.onnx'  = '70d164290c1d095d1d4ee149bc5e00543250a7316b59f31d056cff7bd3075c1f'
+}
 
 function Write-Step([string]$Message) { Write-Information "[ahmad-voice] $Message" -InformationAction Continue }
 
@@ -92,6 +100,7 @@ function Install-Voice([string]$Repo, [string]$App, [bool]$Autostart, [bool]$Sta
 
     foreach ($name in $VoiceFiles.Keys) { Get-VoiceFile $voice $name $VoiceFiles[$name] }
     Get-VoiceFile $voice $SpeakerModel $SpeakerSha256 $SpeakerUrl
+    foreach ($name in $WakeFiles.Keys) { Get-VoiceFile $voice $name $WakeFiles[$name] $WakeUrl }
 
     Write-Step 'speech-to-text model'
     Invoke-Tool (Join-Path $venv 'Scripts\ahmad-voice.exe') @('fetch')  # the one voice.env names
@@ -107,6 +116,8 @@ function Install-Voice([string]$Repo, [string]$App, [bool]$Autostart, [bool]$Sta
             '#AHMAD_HOTKEY=win+alt+a'
             '# seconds of quiet before Ahmad decides you have finished; lower is snappier but may cut you off'
             '#AHMAD_END_SILENCE=0.8'
+            '# "hey Jarvis" wakes Ahmad once he has learnt your voice; 0 turns it off'
+            '#AHMAD_WAKE=1'
         ) | Set-Content -LiteralPath $settings -Encoding UTF8
     }
 

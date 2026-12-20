@@ -1,6 +1,7 @@
 import sqlite3
 import subprocess
 import sys
+from types import SimpleNamespace
 
 import pytest
 
@@ -26,6 +27,37 @@ def test_migrates_v0_once(tmp_path):
     c = open_store(path)  # reopening changes nothing
     assert c.execute("PRAGMA user_version").fetchone()[0] == store.VERSION
     assert c.execute("SELECT count(*) FROM audit").fetchone()[0] == 1
+
+
+class StaleVersion:
+    """A connection whose first user_version read still answers `old`, as if it had read it before another
+    process finished migrating."""
+
+    def __init__(self, conn, old):
+        self.conn, self.old = conn, old
+
+    def execute(self, sql, *args):
+        if self.old is not None and sql == "PRAGMA user_version":
+            old, self.old = self.old, None
+            return SimpleNamespace(fetchone=lambda: (old,))
+        return self.conn.execute(sql, *args)
+
+
+def test_a_second_process_that_read_the_version_early_does_not_migrate_again(tmp_path):
+    path = tmp_path / "v3.db"
+    c = sqlite3.connect(path, isolation_level=None)
+    for m in store.MIGRATIONS[:3]:
+        for stmt in store._split(m):
+            c.execute(stmt)
+    c.execute("PRAGMA user_version=3")
+    c.close()
+    winner = sqlite3.connect(path, isolation_level=None)
+    loser = sqlite3.connect(path, isolation_level=None)
+    store._migrate(winner)
+    store._migrate(StaleVersion(loser, 3))  # would fail with "duplicate column name: rings" before
+    assert loser.execute("PRAGMA user_version").fetchone()[0] == store.VERSION
+    assert not loser.in_transaction  # the lock was let go
+    assert [r[1] for r in loser.execute("PRAGMA table_info(approvals)")].count("rings") == 1
 
 
 def test_no_database_is_made_in_a_folder_open_to_others(tmp_path):

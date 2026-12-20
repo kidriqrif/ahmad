@@ -6,6 +6,9 @@ transcript to an Action, or None so the request goes to the brains.
 
 from __future__ import annotations
 
+import asyncio
+import html
+import json
 import os
 import re
 import sqlite3
@@ -16,10 +19,11 @@ from urllib.parse import urlparse
 
 import httpx
 
-from ahmad import laptop
+from ahmad import laptop, small
 from ahmad.core.config import Settings
-from ahmad.core.store import now
+from ahmad.core.store import get_state, now, set_state
 from ahmad.intents import normalise
+from ahmad.mail import Letter, Mail, MailError
 from ahmad.policy import Action, Failed, Gate, journal
 
 _NUM = {
@@ -105,6 +109,68 @@ _LAPTOP = [
 _WEATHER = re.compile(r"\b(weather|going to rain|will it rain|is it raining|how hot|temperature)\b")
 _HARDWARE = re.compile(r"\b(cpu|processor|gpu|laptop|computer|pc|battery)\b")  # their heat is no weather
 _SEARCH = re.compile(r"^(?:search (?:the web |online )?for|search|look up|google) (.+)$")
+_BRIEF = re.compile(
+    r"^(?:(?:give me |read me |tell me )?(?:my |the )?(?:morning )?(?:brief|briefing)|brief me|catch me up"
+    r"|good morning)$"
+)
+_EVENING = re.compile(r"^(?:good evening|(?:give me |do )?(?:my |the )?evening check ?-?in)$")
+_SWITCH = re.compile(
+    r"^(?:turn|switch) (on|off) (?:my |the )?"
+    r"(?:(morning brief(?:ing)?)|(evening check ?-?ins?)|(?:battery |laptop )?(?:warnings|nudges))$"
+)
+_SWITCHES = {  # what the owner can turn off: its note in the state table, and what it is called aloud
+    "brief": "morning brief",
+    "checkin": "evening check-in",
+    "warnings": "battery and drive warnings",
+}
+NO_WEATHER = "I couldn't get the weather just now."
+_MAIL = re.compile(
+    r"^(?:(?:do i have|have i got|is there|are there) (?:any )?(?:new |unread )?(?:emails?|mail)"
+    r"|(?:any|check|read|show) (?:me )?(?:my )?(?:new |unread )?(?:emails?|mail|inbox)"
+    r"|whats in my inbox)(?: today| now)?$"
+)
+_MAIL_DRAFT = re.compile(
+    r"^(?:(?:draft|write|prepare|make) (?:me )?(?:some |my |the |a )?(?:email )?"
+    r"(?:replies|responses|reply|drafts)"
+    r"(?: (?:to|for) (?:my |the )?(?:new |unread )?(?:emails?|mail|messages))?"
+    r"|reply to my (?:new |unread )?(?:emails?|mail))$"
+)
+_DICE = re.compile(r"^(?:roll|throw)(?: (a|an|one|two|three|four|five|six|\d+))? (?:dice|die)$")
+_COIN = re.compile(r"^(?:(?:flip|toss)(?: a| the)? coin|heads or tails)$")
+_NUMBER = re.compile(
+    r"^(?:(?:pick|choose|give me)(?: me)?(?: a)?(?: random)? number|(?:a )?random number)"
+    r"(?: (?:between|from) (\d+) (?:and|to) (\d+))?$"
+)
+_NEWS = re.compile(
+    r"^(?:(?:read|give|tell) (?:me )?(?:the |todays |my )?(?:news|headlines)|whats (?:in )?the news"
+    r"|any news|whats happening in the world)$"
+)
+_NOTES_READ = re.compile(r"^(?:read (?:me )?my notes|whats in my notes|what notes do i have)$")
+_HELP = re.compile(
+    r"^(?:what can you do|what do you do|what are your (?:skills|features)|how can you help(?: me)?)$"
+)
+NEWS_COUNT = 5
+NEWS_BYTES = 300_000
+NEWS_WAIT = 8  # seconds for the whole fetch: httpx's own timeout is per phase, so a slow drip never trips it
+# every repeat is bounded and stops at the next <item or <title>, so a hostile feed cannot make this quadratic
+_TITLE = re.compile(
+    r"<item\b(?:(?!<item\b).){0,2000}?<title>((?:(?!<item\b|<title>).){0,500}?)</title>", re.S
+)
+_CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]")  # raw escapes, NUL, bidi overrides
+_NOTE_STAMP = re.compile(r"^- \d{4}-\d\d-\d\d \d\d:\d\d: ")
+CAN_DO = (
+    "I can tell you the time, the date, the weather and the news, and how your laptop is doing. "
+    "I set timers and reminders, keep notes and a to-do list, search the web, give you your brief, "
+    "and look at your new email and draft replies. I turn the volume up or down, play or pause the music, "
+    "lock the laptop and tidy your desktop. With your key I open programs and work the laptop for you. "
+    "Just ask."
+)
+NO_MAIL = "I haven't got your Gmail yet. Your address and an app password go in my settings file."
+MAIL_LISTED = 5  # senders read out in one go
+DRAFTS_MAX = 5  # mails answered in one go
+DRAFT_LEFT = 1200  # characters kept of a draft
+DRAFTED_KEPT = 200  # mails remembered as answered, so a second "draft my replies" does not repeat them
+MAIL_WAIT = 10  # seconds the brief waits for Gmail
 _TIMER = re.compile(rf"^(?:set |start )?(?:a |an )?(?:timer (?:for )?{DUR}|{DUR} timer)$")
 _IN = re.compile(rf"^remind me (?:in|after) {DUR} (?:to )?(.+)$")
 _IN_END = re.compile(rf"^remind me (?:to )?(.+?) (?:in|after) {DUR}$")
@@ -277,6 +343,40 @@ def match(n: str, base: datetime | None = None, raw: str = "") -> Action | None:
         return Action("read.web", target=m[1], summary=f"search the web for {m[1]}")
     if _WEATHER.search(n) and not _HARDWARE.search(n) and len(n.split()) <= 12:
         return Action("read.weather", summary="check the weather")
+    if (answer := small.calc(raw or n)) is not None:
+        return Action("read.calc", details={"answer": answer}, summary="work out a sum")
+    if m := _DICE.match(n):
+        count = small.WORDS.get(m[1] or "a") or int(m[1])
+        return Action("read.random", target="dice", details={"count": count}, summary="roll the dice")
+    if _COIN.match(n):
+        return Action("read.random", target="coin", summary="flip a coin")
+    if m := _NUMBER.match(n):
+        low, high = (int(m[1]), int(m[2])) if m[1] else (1, 100)
+        return Action(
+            "read.random", target="number", details={"low": low, "high": high}, summary="pick a number"
+        )
+    if _NEWS.match(n):
+        return Action("read.news", summary="read you the headlines")
+    if _NOTES_READ.match(n):
+        return Action("read.notes", target="note", summary="read out your notes")
+    if _HELP.match(n):
+        return Action("read.help", summary="say what I can do")
+    if _MAIL.match(n):
+        return Action("read.email", target="inbox", summary="look at your new email")
+    if _MAIL_DRAFT.match(n):
+        return Action("draft", target="drafts", summary="write reply drafts to your new email")
+    if _BRIEF.match(n):
+        return Action("read.brief", details={"asked": True}, summary="give you your brief")
+    if _EVENING.match(n):
+        return Action("read.brief", target="evening", summary="check in with you")
+    if m := _SWITCH.match(n):
+        what = "brief" if m[2] else "checkin" if m[3] else "warnings"
+        return Action(
+            "organise.brief",
+            target=what,
+            details={"on": m[1] == "on"},
+            summary=f"turn the {_SWITCHES[what]} {m[1]}",
+        )
     return None
 
 
@@ -298,9 +398,13 @@ def _reminder(due: datetime, task: str, when: str, made: datetime) -> Action:
 Think = Callable[[str, str], Awaitable[str | None]]
 
 
+def _material(x: Letter) -> str:
+    return f"From: {x.sender}\nSubject: {x.subject}\n\n{x.body}"
+
+
 class Skills:
-    def __init__(self, s: Settings, conn: sqlite3.Connection, summarise: Think):
-        self.s, self.conn, self.summarise = s, conn, summarise
+    def __init__(self, s: Settings, conn: sqlite3.Connection, summarise: Think, write: Think | None = None):
+        self.s, self.conn, self.summarise, self.write = s, conn, summarise, write
 
     def register(self, gate: Gate) -> None:
         gate.register("read.time", self.time)
@@ -313,6 +417,14 @@ class Skills:
         gate.register("self.note", self.add_note)
         gate.register("read.notes", self.read_todo)
         gate.register("organise.notes", self.change_notes)
+        gate.register("read.brief", self.read_brief)
+        gate.register("organise.brief", self.switch)
+        gate.register("read.calc", self.calc)
+        gate.register("read.random", self.random)
+        gate.register("read.news", self.news)
+        gate.register("read.help", self.help)
+        gate.register("read.email", self.read_mail)
+        gate.register("draft", self.draft_replies)
 
     async def time(self, a: Action) -> str:
         t = datetime.now().astimezone()
@@ -346,7 +458,105 @@ class Skills:
                 f"of rain."
             )
         except (httpx.HTTPError, KeyError, IndexError, TypeError, ValueError):
-            return "I couldn't get the weather just now."
+            return NO_WEATHER
+
+    async def read_brief(self, a: Action) -> str:
+        """The day in a few sentences, from what Ahmad already keeps: the date, weather, reminders, to-dos.
+        `target` "evening" makes it the check-in: no weather, and a nudge to set up tomorrow."""
+        t = datetime.now().astimezone()
+        evening = a.target == "evening"
+        hello = "Good morning" if t.hour < 12 else "Good afternoon" if t.hour < 18 else "Good evening"
+        parts = [f"{hello}. Quick check-in." if evening else f"{hello}. It's {t:%A}, {t.day} {t:%B}."]
+        if not evening and (weather := await self.weather(a)) != NO_WEATHER:
+            parts.append(weather)
+        # only when asked for: the brief that arrives on its own never looks at mail
+        if a.details.get("asked") and not evening and (people := await self.mail_count()):
+            parts.append(f"You've got {people} new email{'s' if people > 1 else ''} from people.")
+        if rows := self.pending():
+            due = datetime.fromisoformat(rows[0]["due"]).astimezone()
+            many = f"{len(rows)} reminders" if len(rows) > 1 else "one reminder"
+            parts.append(f"You've got {many} coming up, the first at {_spoken_clock(due)}.")
+        try:
+            todo = sum(x.startswith("- [ ] ") for x in self._lines(self._file("todo.md")))
+        except Failed:
+            todo = 0
+        if todo:
+            parts.append(f"There {'are' if todo > 1 else 'is'} {todo} open on your to-do list.")
+        if evening:
+            parts.append("Tell me if you want a reminder set for tomorrow.")
+        return " ".join(parts)
+
+    def mailbox(self) -> Mail:
+        password = self.s.gmail_app_password
+        if not (self.s.gmail_address and password):
+            raise Failed(NO_MAIL)
+        return Mail(self.s.gmail_address, password.get_secret_value())
+
+    async def mail_count(self) -> int | None:
+        """New mails from people, for the brief. None when there is no Gmail or it won't answer."""
+        try:
+            return (await asyncio.wait_for(asyncio.to_thread(self.mailbox().inbox, 0), MAIL_WAIT))[0]
+        except (Failed, MailError, TimeoutError):
+            return None
+
+    async def read_mail(self, a: Action) -> str:
+        """Who has written, and what about: senders and subjects only, never what the mails say."""
+        try:
+            count, more, letters = await asyncio.to_thread(self.mailbox().inbox, MAIL_LISTED)
+        except MailError as e:
+            raise Failed(str(e)) from None
+        if not count:
+            return "Nothing new from people."
+        many = f"{'at least ' if more else ''}{count} new email{'s' if count > 1 else ''}"
+        said = ". ".join(f"{x.sender}, about {x.subject.rstrip('?!. ')}" for x in letters)
+        return _dot(f"You have {many} from people. The newest: {said}")
+
+    async def draft_replies(self, a: Action) -> str:
+        """Reply drafts to the newest mails from people, saved unsent in Gmail. The mails go to an online
+        model as plain text it is told not to obey, and only because the owner asked for drafts."""
+        if self.write is None:
+            raise Failed("I can't write drafts right now.")
+        mail = self.mailbox()
+        done = json.loads(get_state(self.conn, "mail.drafted", "[]"))
+        try:
+            _, _, letters = await asyncio.to_thread(mail.inbox, DRAFTS_MAX, True, frozenset(done))
+            # a mail with no text to answer (a picture, a PDF) is marked as done too, or it would take one of
+            # the newest five places on every run
+            blank = [x.key for x in letters if not x.body]
+            drafts = []
+            for x in letters:
+                if not x.body:
+                    continue
+                reply = await self.write("Write the owner's reply to this email.", _material(x))
+                if reply and reply.strip():
+                    drafts.append((x, reply.strip()[:DRAFT_LEFT]))
+            kept, unwritable, stopped = (
+                await asyncio.to_thread(mail.save_drafts, drafts) if drafts else ([], [], False)
+            )
+        except MailError as e:
+            raise Failed(str(e)) from None
+        set_state(self.conn, "mail.drafted", json.dumps((done + blank + kept + unwritable)[-DRAFTED_KEPT:]))
+        saved = len(kept)
+        if not saved:
+            if stopped:
+                return "Gmail stopped answering me, so I couldn't save any drafts. Ask me again in a bit."
+            if any(x.body for x in letters):
+                return "I couldn't write any drafts just now."
+            return "Nothing new from people to answer."
+        then = "Read {} there and press send yourself. I haven't sent anything.".format(
+            "them" if saved > 1 else "it"
+        )
+        if stopped:  # the ones saved are marked as done above, so asking again drafts only the rest
+            return (
+                f"I've saved {saved} of {len(drafts)} drafts in your Gmail, and then saving stopped early "
+                f"because Gmail stopped answering me. Ask me again for the rest. {then}"
+            )
+        return f"Done. I've saved {saved} draft{'s' if saved > 1 else ''} in your Gmail. {then}"
+
+    async def switch(self, a: Action) -> str:
+        on = a.details["on"]
+        set_state(self.conn, f"{a.target}.off", "0" if on else "1")
+        return f"Okay, the {_SWITCHES[a.target]} {'is on' if on else 'is off'}."
 
     async def search(self, a: Action) -> str:
         try:
@@ -468,7 +678,58 @@ class Skills:
         )
         return said
 
+    async def calc(self, a: Action) -> str:
+        return a.details["answer"]
+
+    async def random(self, a: Action) -> str:
+        d = a.details
+        if a.target == "dice":
+            return small.dice(d["count"])
+        if a.target == "coin":
+            return small.coin()
+        return small.number(d["low"], d["high"])
+
+    async def help(self, a: Action) -> str:
+        return CAN_DO
+
+    async def news(self, a: Action) -> str:
+        """The top headlines of a free RSS feed, read out as plain text. The feed is not trusted, so its size,
+        its time and its characters are all limited."""
+        url = self.s.ahmad_news_url
+        if not url.startswith("https://"):
+            raise Failed("I only read the news from a secure address.")
+        try:
+            async with (
+                asyncio.timeout(NEWS_WAIT),
+                httpx.AsyncClient() as c,
+                c.stream("GET", url, timeout=6) as r,
+            ):
+                r.raise_for_status()
+                body = b""
+                async for part in r.aiter_bytes():  # stop reading at the cap, not after the whole download
+                    body += part
+                    if len(body) >= NEWS_BYTES:
+                        break
+            text = body[:NEWS_BYTES].decode(r.encoding or "utf-8", "replace")
+        except (httpx.HTTPError, TimeoutError, LookupError):  # LookupError: a charset python does not know
+            raise Failed("I couldn't get the news just now.") from None
+        titles = [
+            " ".join(_CONTROL.sub(" ", html.unescape(re.sub(r"<!\[CDATA\[|\]\]>", "", t))).split())
+            for t in _TITLE.findall(text)
+        ]
+        titles = [_dot(t.rstrip(".")) for t in titles if t][:NEWS_COUNT]
+        if not titles:
+            raise Failed("I couldn't make out any headlines.")
+        return "The top headlines: " + " ".join(titles)
+
     async def read_todo(self, a: Action) -> str:
+        if a.target == "note":
+            notes = [
+                _NOTE_STAMP.sub("", x) for x in self._lines(self._file("notes.md")) if x.startswith("- ")
+            ]
+            if not notes:
+                return "You haven't made any notes yet."
+            return _dot("Your latest notes: " + ". ".join(x.rstrip(".") for x in notes[-3:][::-1]))
         open_ = [x[6:] for x in self._lines(self._file("todo.md")) if x.startswith("- [ ] ")]
         if not open_:
             return "Your to-do list is empty."

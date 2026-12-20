@@ -4,11 +4,12 @@ needs the Kokoro files in %LOCALAPPDATA%\\Ahmad\\voice. Nothing here touches a r
 import asyncio
 
 import pytest
+from typer.testing import CliRunner
 
 np = pytest.importorskip("numpy")
 pytest.importorskip("faster_whisper")
 
-from ahmad.voice import audio, daemon  # noqa: E402
+from ahmad.voice import audio, daemon, wake  # noqa: E402
 from ahmad.voice import cli as voice_cli  # noqa: E402
 from ahmad.voice.audio import MIC_RATE, WavSink, read_wav, resample, write_wav  # noqa: E402
 from ahmad.voice.speech import Ears  # noqa: E402
@@ -70,7 +71,7 @@ class FakeCore:
         self.connected, self.hang, self.asked = connected, hang, []
         self.alerts = asyncio.Queue()
 
-    async def ask(self, text, verified=True):
+    async def ask(self, text, verified=True, voice=False):
         self.asked.append((text, verified))
         if self.hang:
             await asyncio.Event().wait()
@@ -99,7 +100,7 @@ async def test_turn_then_unverified_follow_up():
 
 async def test_a_late_sentence_is_counted_as_a_break_in_the_speech():
     class SlowCore(FakeCore):
-        async def ask(self, text, verified=True):
+        async def ask(self, text, verified=True, voice=False):
             yield "First."
             await asyncio.sleep(0.2)
             yield "Second."
@@ -111,7 +112,7 @@ async def test_a_late_sentence_is_counted_as_a_break_in_the_speech():
 
 async def test_a_long_reply_is_made_a_piece_at_a_time():
     class LongCore(FakeCore):
-        async def ask(self, text, verified=True):
+        async def ask(self, text, verified=True, voice=False):
             yield (
                 "You have a chart window, a mail inbox, an untitled note, "
                 "the downloads folder and a music player."
@@ -393,3 +394,236 @@ def test_a_broken_model_never_blocks_the_key(tmp_path):
     np.save(tmp_path / "owner.npy", np.ones(256, np.float32) / 16)
     assert check(clip(0.1), True)
     assert not check(clip(0.1), False), "learnt, then broken: the open mic stays shut"
+
+
+# the wake word
+
+
+def detector(scores, calls=None):
+    """A Detector on fakes: `scores` is what the classifier says to each 80 ms step after its priming."""
+    steps = iter(scores)
+
+    def mel(x):
+        if calls is not None:
+            calls.append(len(x))
+        return np.zeros((8, 32), np.float32)
+
+    d = wake.Detector(mel, lambda x: np.zeros((1, 96), np.float32), lambda x: next(steps, 0.0))
+    return d
+
+
+def test_the_word_is_heard_once_the_history_has_filled():
+    d = detector([0.9] * 100)
+    d.reset()
+    quiet = np.zeros(wake.STEP, np.float32)
+    assert [d.feed(quiet) for _ in range(wake.WARM + 1)] == [False] * wake.WARM + [True]
+
+
+def test_a_low_score_is_never_the_word():
+    d = detector([0.2] * 100)
+    d.reset()
+    assert not d.feed(np.zeros(wake.STEP * 20, np.float32))
+
+
+def test_samples_are_taken_in_any_size_and_the_models_get_the_context(monkeypatch):
+    calls = []
+    d = detector([0.9] * 100, calls)
+    d.reset()
+    calls.clear()
+    for _ in range(5):  # 5 x 512 = 2560 samples: two whole steps, with 512 left over
+        d.feed(np.zeros(512, np.float32))
+    assert calls == [wake.STEP + wake.CONTEXT] * 2
+    d.reset()  # a reset forgets the left-over half step
+    calls.clear()
+    d.feed(np.zeros(wake.STEP - 512, np.float32))
+    assert calls == []
+
+
+def test_the_models_are_told_the_samples_at_16_bit_scale():
+    seen = []
+    d = wake.Detector(
+        lambda x: seen.append(float(np.abs(x).max())) or np.zeros((8, 32), np.float32),
+        lambda x: np.zeros((1, 96), np.float32),
+        lambda x: 0.0,
+    )
+    seen.clear()
+    d.feed(np.full(wake.STEP, 0.5, np.float32))
+    assert seen == [16384.0]
+
+
+def test_the_wake_files_must_all_be_there(tmp_path):
+    assert not wake.ready(tmp_path)
+    for name in wake.FILES:
+        (tmp_path / name).write_bytes(b"x")
+    assert wake.ready(tmp_path)
+
+
+def woken(tmp_path, hits_on=3, ready=True, opened=None):
+    """A Voice whose mic is endless silence and whose detector fires on the `hits_on`th chunk."""
+    fed = []
+
+    class Fake:
+        def reset(self):
+            fed.clear()
+
+        def feed(self, chunk):
+            fed.append(1)
+            return len(fed) == hits_on
+
+    async def mic():
+        if opened is not None:
+            opened.append("open")
+        try:
+            while True:
+                yield np.zeros(audio.CHUNK, np.float32)
+                await asyncio.sleep(0)
+        finally:
+            if opened is not None:
+                opened.append("closed")
+
+    v = daemon.Voice(FakeEars(), FakeMouth(), WavSink(), FakeCore(), source=mic)
+    v.wake, v.wake_dir, v.wake_ready = Fake(), tmp_path, lambda: ready
+    return v
+
+
+async def test_the_wake_word_starts_a_turn_that_is_not_verified(tmp_path):
+    v = woken(tmp_path)
+    task = asyncio.create_task(v.listen_for_wake())
+    await until(lambda: v.core.asked)
+    task.cancel()
+    # nobody pressed a key, so what is said can answer and remind but never act on the laptop
+    assert v.core.asked == [("what time is it", False)]
+
+
+async def test_the_mic_is_closed_before_the_turn_opens_its_own(tmp_path):
+    opened = []
+    v = woken(tmp_path, opened=opened)
+    task = asyncio.create_task(v.listen_for_wake())
+    await until(lambda: v.core.asked)
+    task.cancel()
+    assert opened[:2] == ["open", "closed"]
+
+
+async def test_a_key_press_takes_the_mic_from_the_wake_loop(tmp_path):
+    opened = []
+    v = woken(tmp_path, hits_on=10**9, opened=opened)
+    task = asyncio.create_task(v.listen_for_wake())
+    await until(lambda: opened == ["open"])
+    v.pressed()
+    await until(lambda: "closed" in opened)
+    await v.current
+    task.cancel()
+    assert v.core.asked and v.core.asked[0][1] is True  # the key press is the verified one
+
+
+async def test_the_mic_stays_shut_until_the_voice_is_learnt(tmp_path):
+    opened = []
+    v = woken(tmp_path, ready=False, opened=opened)
+    task = asyncio.create_task(v.listen_for_wake())
+    await asyncio.sleep(0.1)
+    task.cancel()
+    assert opened == [] and v.core.asked == []
+
+
+async def test_no_mic_means_a_quiet_retry_not_a_crash(tmp_path):
+    v = woken(tmp_path)
+    tries = []
+
+    async def broken():
+        tries.append(1)
+        raise OSError("no recording device")
+        yield  # pragma: no cover
+
+    v.source = broken
+    task = asyncio.create_task(v.listen_for_wake())
+    await until(lambda: tries)
+    await asyncio.sleep(0.05)
+    assert not task.done() and len(tries) == 1  # waiting to try again, not dead
+    task.cancel()
+
+
+async def test_the_wake_word_can_be_turned_off_by_voice_and_on_only_with_the_key(tmp_path):
+    v = woken(tmp_path)
+    v.ears = FakeEars("turn off the wake word")
+    assert await v.turn()
+    assert not v.wake_on() and (tmp_path / daemon.WAKE_OFF).exists()
+    assert v.core.asked == []  # answered here, never sent to core
+    assert "stopped listening" in v.mouth.said[-1]
+    v.ears = FakeEars("turn on the wake word")
+    assert await v.turn(verified=False)
+    assert not v.wake_on() and "Press the key" in v.mouth.said[-1]
+    v.ears = FakeEars("turn on the wake word")
+    assert await v.turn()
+    assert v.wake_on() and v.core.asked == []
+
+
+async def test_a_guest_may_turn_the_wake_word_off_but_not_on(tmp_path):
+    asked = []
+    v = woken(tmp_path)
+    v.mine = lambda audio, verified: asked.append(verified) or False  # the speaker check: not the owner
+    v.ears = FakeEars("turn off the wake word")
+    assert await v.turn(verified=False)  # a guest on the open mic
+    assert not v.wake_on() and (tmp_path / daemon.WAKE_OFF).exists()
+    assert v.core.asked == [] and daemon.NOT_YOU not in v.mouth.said and asked == [False]
+    v.ears = FakeEars("turn on the wake word")
+    assert not await v.turn(verified=True)  # a guest with the key: dropped before wake_switch
+    assert (tmp_path / daemon.WAKE_OFF).exists() and v.mouth.said[-1] == daemon.NOT_YOU
+    v.ears = FakeEars("turn off the wake word and call dad")
+    assert not await v.turn(verified=False)  # only the exact command passes the check
+    assert v.core.asked == []
+
+
+class ModelError(Exception):  # what onnxruntime raises: an Exception, but neither OSError nor RuntimeError
+    pass
+
+
+async def test_a_wake_detector_that_fails_is_a_quiet_retry_not_a_dead_daemon(tmp_path, capsys):
+    v = woken(tmp_path)
+    fed = []
+
+    class Broken:
+        def reset(self):
+            pass
+
+        def feed(self, chunk):
+            fed.append(1)
+            raise ModelError("score 0.97")
+
+    v.wake = Broken()
+    task = asyncio.create_task(v.listen_for_wake())
+    await until(lambda: fed)
+    await asyncio.sleep(0.05)
+    assert not task.done() and len(fed) == 1  # waiting to try again, not dead
+    err = capsys.readouterr().err
+    assert "ModelError" in err and "0.97" not in err  # the class, never what the detector said
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):  # shutting down still works
+        await task
+
+
+def test_a_wake_model_that_will_not_load_leaves_the_key_working(tmp_path, monkeypatch):
+    served = []
+
+    async def serve(self, key):
+        served.append((self.wake, self.wake_dir))
+
+    def broken(folder):
+        raise ModelError("InvalidProtobuf")
+
+    monkeypatch.setattr(voice_cli, "SETTINGS", tmp_path / "voice.env")
+    monkeypatch.setattr(voice_cli, "_models", lambda *a, **k: (FakeEars(), FakeMouth()))
+    monkeypatch.setattr(wake, "ready", lambda folder: True)
+    monkeypatch.setattr(wake, "load", broken)
+    monkeypatch.setattr(daemon.Voice, "serve", serve)
+    r = CliRunner().invoke(voice_cli.app, ["run", "--voice-dir", str(tmp_path)])
+    assert r.exit_code == 0, r.output
+    assert served == [(None, None)]  # the daemon still serves, without the wake word
+    assert "could not load (ModelError)" in r.output
+
+
+async def test_the_wake_word_cannot_be_turned_on_when_it_is_not_installed(tmp_path):
+    v = woken(tmp_path)
+    v.wake = None
+    v.ears = FakeEars("turn on the wake word")
+    assert await v.turn()
+    assert "isn't installed" in v.mouth.said[-1]

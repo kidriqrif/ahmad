@@ -53,6 +53,9 @@ async def test_a_queued_request_prints_its_id_and_runs_only_once_approved(ahmad,
         ("organise.notes", "tick off milk", ctl.EX_NOPERM),
         ("self.note", "add eggs to my to-do list", ctl.EX_NOPERM),
         ("read.reminders", "what are my reminders", ctl.EX_NOPERM),
+        ("read.brief", "good evening", ctl.EX_NOPERM),
+        ("read.email", "any new email", ctl.EX_NOPERM),
+        ("draft", "draft my replies", ctl.EX_NOPERM),
     ],
 )
 async def test_what_is_refused_runs_and_queues_nothing(ahmad, conn, brains, kind, words, code):

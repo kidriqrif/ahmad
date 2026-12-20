@@ -12,6 +12,13 @@ action passes one policy gate and lands in an append-only audit log. See
 ## Use it
 - **Talk:** press <kbd>Win</kbd>+<kbd>Alt</kbd>+<kbd>A</kbd>, wait for the two-note chime, and speak. Ahmad
   answers, then listens for 8 more seconds for a follow-up. Press the hotkey while he's talking to cut him off.
+- **Wake word (2026-12-19):** once Ahmad has learnt your voice, say "hey Jarvis", wait for the chime, and ask. It
+  runs on the laptop (three small openWakeWord files, fetched by `ops\install-voice.ps1`; no audio is kept and no
+  score is logged), so the mic stays open while he is idle, the same as any wake word. Anyone's "hey Jarvis" before
+  he has learnt your voice does nothing. A turn started this way is not verified, like the follow-up window: he can
+  answer, remind and read, but laptop work, a "yes" and your name or facts still need the key. Say "turn off the
+  wake word" to close the mic (it stays off across restarts; turning it back on needs the key), or set `AHMAD_WAKE=0`
+  in `%LOCALAPPDATA%\Ahmad\voice.env`. Very short commands ("pause") may not pass the voice check without the key.
 - **Only your voice:** Ahmad learns it from your first six hotkey requests (say a full sentence; nothing to set
   up, and no audio is kept). From then on he answers only you: anyone else who presses the hotkey is told
   "Sorry, I only answer my owner.", and "stop" still works for anyone. In the 8-second follow-up, very short
@@ -30,7 +37,7 @@ action passes one policy gate and lands in an append-only audit log. See
   goes with every chat request to whichever model answers, online ones included. "What do you know about me" reads it
   back, and "forget everything about me" clears it and starts a fresh chat. He won't keep passwords, PINs or long
   numbers.
-- **Stop:** say "stop everything". He only hears you during a turn, so if he isn't listening, press the hotkey
+- **Stop:** say "stop everything". He only hears you during a turn or after "hey Jarvis", so if he isn't listening, press the hotkey
   first (that also cuts him off mid-sentence). He stays stopped, even across restarts, until you press the hotkey
   and say "carry on".
 - **Type instead (developer tool):** `& "$env:LOCALAPPDATA\Ahmad\venv\Scripts\ahmad-voice.exe" send "what time is it"`.
@@ -59,6 +66,39 @@ action passes one policy gate and lands in an append-only audit log. See
   watch it, and check what it did. If you touch the mouse or keyboard, he stops at once; keep your hands off while he
   works. "Stop everything" stops him too. The details are in
   [spec/SPEC-ahmad-hands.md](spec/SPEC-ahmad-hands.md).
+- **Volume, music and lock (instant, no model):** say "turn the volume up" or "down" (or "louder", "quieter", "volume
+  to 40 percent"), "mute" (it flips mute on and off, like the key), "pause", "resume the music", "skip" or "previous
+  song", and "lock my laptop". Each runs one fixed Windows program through hands, with the hotkey like any laptop
+  request. Volume and media work by pressing the keyboard's own keys, so they go to whatever is playing. Say "play"
+  alone and he won't act on it.
+- **He speaks up on his own:** a warning when the battery reaches 20 percent and again at 10 while you are not
+  plugged in, and when the main drive has under 10 GB free (once a day, not at night). Between 8 a.m. and 12 noon,
+  once you have asked him something by voice or in the window, he also reads you a short brief, once a day: the
+  date, the weather, your reminders and open to-dos. It is spoken and shown on the laptop only, never sent to
+  Telegram. Ask for it any time with "brief me", "catch me up" or "good morning". Turn it off with "turn off the
+  morning brief" (and the warnings with "turn off the warnings"; "turn on ..." brings them back). Nothing is said
+  while he is stopped, and it waits until the voice program or the window is connected.
+- **An evening check-in:** between 6 and 10 p.m., after you first ask him something, he says once how many
+  reminders and to-dos are open and offers to set a reminder for tomorrow. Ask any time with "good evening" or
+  "evening check-in"; turn it off with "turn off the evening check-in".
+- **Tidy my desktop:** "tidy my desktop" moves the loose files on your Desktop into one new folder called
+  "Tidied <date and time>", with a folder inside for pictures, documents, media, archives, programs and
+  other. Files are only moved: nothing is deleted or overwritten, and putting it back is one drag. Shortcuts, folders, password databases and key files
+  stay where they are. It is done by wording alone, with no model, using the existing file move.
+- **Email (2026-12-19, setup needed):** say "any new email" and he tells you how many unread mails from people
+  you have and who wrote about what (the Primary tab, no lists or no-reply senders; no model is asked, and he
+  never reads out what a mail says). Say "draft my replies" and he writes a reply to each of your newest five and
+  saves them in your Gmail Drafts, unsent: you read them in Gmail and press send yourself. He cannot send,
+  delete, archive or mark mail as read. Only for that request, the five mails go to NIM or Claude as text, and a mail he has
+  drafted is not drafted again. If you ask for your brief ("brief me"), he adds how many new mails from people
+  there are. To set it up, put `GMAIL_ADDRESS` and `GMAIL_APP_PASSWORD` (Google account > Security > App
+  passwords) in the staging env file and run `ahmad-setup.ps1 import-env`. See `spec/SPEC-email-drafts.md`.
+- **Small things, instant (2026-12-19):** "what is 12 times 7" (also percent of, squared, plus, minus, divided
+  by), "roll a dice", "flip a coin", "pick a number between 1 and 50", "what's in the news" (headlines from the
+  free BBC world feed, read as they are; change `AHMAD_NEWS_URL` for another https feed), "read my notes" (your
+  three newest) and "what can you do". No model is asked for any of them.
+- **The chat window follows your voice:** what you say by voice and what he answers appear in the window as
+  "you (voice)" and "ahmad". They are only shown there, never kept: the window forgets them when it closes.
 - **Work the laptop by text:** off until you say, at the laptop, "let me control the laptop by text" (turn it off
   with "stop controlling the laptop by text"). Then a text can do the same, and Telegram only hears "Done." or "I
   couldn't do that."; what Ahmad saw is not sent to Telegram. Turn on Telegram's two-step verification first.
@@ -74,8 +114,8 @@ action passes one policy gate and lands in an append-only audit log. See
 They talk only through named pipes. Core answers only your account, and the voice frontend checks that core's
 account made `\\.\pipe\ahmad-core` before it sends anything. Hands, which runs as you, answers only core's
 account on `\\.\pipe\ahmad-hands`, and core checks that you made that pipe. Hands logs which kinds of action ran
-and how they ended, never what was typed or read. The mic is open only while you're in a
-turn. Notes and to-dos live in `%ProgramData%\Ahmad\work`, which you and `ahmad` share. Docker Desktop runs in your
+and how they ended, never what was typed or read. The mic is open while you're in a turn, and
+while Ahmad waits for "hey Jarvis" (see below; "turn off the wake word" closes it). Notes and to-dos live in `%ProgramData%\Ahmad\work`, which you and `ahmad` share. Docker Desktop runs in your
 session, so web search works once you've signed in.
 
 ## Setup
@@ -131,8 +171,18 @@ again after you resume. If Telegram refuses an alert (an HTTP 403 before you pre
 https, that approval is not alerted again, even after you fix the setting; only later urgent approvals alert. An
 approval nobody answers expires after 12 hours and drops out of "what's waiting". A phone "yes" never approves
 anything. Telegram has no alert priority, so an alert does not override Do Not Disturb: turn sound on for the bot's
-chat on the phone. Nothing creates an urgent approval yet; the first action that needs one will set `urgent=True`.
+chat on the phone. An approval counts as urgent only when you asked for it yourself and it has a due time within 12 hours: today
+that means a reminder or timer that has to wait for your okay (autonomy is paused, your rules file is broken, or
+your rules say to ask). Ahmad's code decides this, never a model, and nothing Ahmad read can make it urgent.
 `doctor` checks that the token and your id are set.
+
+**Ring (optional, ring only, not tested with a real account yet).** If an urgent approval is still unanswered at
+the first repeat alert, a second Telegram account of yours (the "ringer") also rings your own account, at most 3
+times for each approval; Ahmad does not speak on the call. Generate its four settings on your own terminal with
+`uv run python -m ahmad.core.ringer login` (it appends them to `%USERPROFILE%\.ahmad-staging\ahmad.env`), then run
+`import-env`; `uv run python -m ahmad.core.ringer ring` tries one call first. Allow calls from the ringer in
+Telegram's privacy settings. Telegram may ban the ringer, so never use your main account. It rings only for
+urgent approvals, as described above, and only on the repeat alert.
 
 **Texting Ahmad.** With the bot set up, text it from your phone. Only plain text from your own Telegram account
 in the private chat counts; anything else is ignored without a reply, and a text older than 10 minutes when core

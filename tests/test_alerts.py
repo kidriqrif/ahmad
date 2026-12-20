@@ -201,7 +201,7 @@ def test_a_version_2_database_migrates_with_its_approvals(tmp_path):
     c.commit()
     c.close()
     c = open_store(path)
-    assert c.execute("PRAGMA user_version").fetchone()[0] == store.VERSION == 3
+    assert c.execute("PRAGMA user_version").fetchone()[0] == store.VERSION == 4
     r = c.execute("SELECT urgent, alerts, alerted FROM approvals").fetchone()
     assert tuple(r) == (0, 0, None)
 
@@ -268,7 +268,9 @@ def test_a_token_that_could_change_the_address_is_not_used(settings, bad):
     assert notify.token_of(settings.model_copy(update={"telegram_bot_token": SecretStr(bad)})) == ""
 
 
-@pytest.mark.parametrize("bad", ["", " ", "0", "-100123", "12 34", "1/2", "12.5", "abc", "9" * 21])
+@pytest.mark.parametrize(
+    "bad", ["", " ", "0", "-100123", "12 34", "1/2", "12.5", "abc", "9" * 19, "9" * 21, str(2**63)]
+)
 def test_a_chat_id_that_is_not_a_private_chat_is_not_used(settings, bad):
     assert notify.chat_of(settings.model_copy(update={"telegram_owner_chat_id": bad})) == ""
 
@@ -278,6 +280,51 @@ async def test_a_missing_chat_id_sends_nothing(settings, monkeypatch):
     s = settings.model_copy(update={"telegram_bot_token": SecretStr(TOKEN)})
     with pytest.raises(notify.Refused):
         await notify.push(s)
+
+
+# --- when an approval is urgent (the owner's rule, decided in code) -----------------------------------
+
+
+async def paused_reminder(a, conn, *, due, provenance="owner", kind="self.reminder"):
+    """Autonomy paused makes every action wait for an okay; that is how a reminder reaches the approvals."""
+    store.set_state(conn, "autonomy_paused", "1")
+    out = await a.gate.run(Action(kind, details={"due": due}, summary="remind you", provenance=provenance))
+    assert out.status == "needs_approval"
+    return row(conn, out.approval)["urgent"]
+
+
+@pytest.mark.parametrize(
+    ("due_in", "provenance", "kind", "urgent"),
+    [
+        (timedelta(hours=1), "owner", "self.reminder", 1),  # due before the approval expires
+        (timedelta(hours=11, minutes=59), "owner", "self.reminder", 1),
+        (timedelta(hours=13), "owner", "self.reminder", 0),  # would outlast the approval: waits at the laptop
+        (timedelta(minutes=-5), "owner", "self.reminder", 0),  # already past
+        (
+            timedelta(hours=1),
+            "untrusted",
+            "self.reminder",
+            0,
+        ),  # something Ahmad read can never buzz the phone
+        (timedelta(hours=1), "owner", "message.contact", 0),  # only a due time from a reminder counts
+    ],
+)
+async def test_a_reminder_the_owner_asked_for_is_urgent_only_when_it_is_due_soon(
+    box, conn, due_in, provenance, kind, urgent
+):
+    from datetime import datetime
+
+    _, _, a = box
+    due = datetime.now().astimezone() + due_in
+    assert await paused_reminder(a, conn, due=due, provenance=provenance, kind=kind) == urgent
+
+
+async def test_an_untrusted_request_never_alerts_even_if_the_caller_says_urgent(box, conn):
+    _, _, a = box
+    out = await a.gate.run(
+        Action("message.contact", target="Sam", summary="message Sam", urgent=True, provenance="untrusted")
+    )
+    assert row(conn, out.approval)["urgent"] == 0
 
 
 # --- doctor --------------------------------------------------------------------------------------------

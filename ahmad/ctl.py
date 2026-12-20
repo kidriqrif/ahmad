@@ -26,10 +26,20 @@ EXIT = {
     "needs_approval": EX_TEMPFAIL,
     "unavailable": EX_UNAVAILABLE,
 }
-# Not through here: the caller may be a remote brain, which gets neither the owner's notes nor the reminder
-# list, and cancelling every reminder can't be undone. Adding a note is out too: only core writes those
-# files, so two processes can't drop each other's lines.
-WITHHELD = {"self.note", "read.notes", "organise.notes", "read.reminders", "organise.reminders"}
+# Not through here: the caller may be a remote brain, which gets neither the owner's notes, the reminder
+# list, the brief (it counts reminders and to-dos) nor anything about the owner's mail, and cancelling every
+# reminder can't be undone. Adding a note is out too: only core writes those files, so two processes can't
+# drop each other's lines.
+WITHHELD = {
+    "self.note",
+    "read.notes",
+    "organise.notes",
+    "read.reminders",
+    "organise.reminders",
+    "read.brief",
+    "read.email",
+    "draft",
+}
 
 app = typer.Typer(add_completion=False, no_args_is_help=True)
 Kind = typer.Argument("", help="a policy kind, such as self.reminder")

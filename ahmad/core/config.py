@@ -4,9 +4,10 @@ environment wins."""
 from __future__ import annotations
 
 import os
+import re
 from pathlib import Path
 
-from pydantic import SecretStr
+from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from ahmad.core.importenv import env_path
@@ -14,7 +15,10 @@ from ahmad.core.pipes import CORE_PIPE, HANDS_PIPE
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(extra="ignore", env_file=env_path(), env_file_encoding="utf-8-sig")
+    # hide_input_in_errors: a value that does not parse is never repeated in the error (it may be a secret)
+    model_config = SettingsConfigDict(
+        extra="ignore", env_file=env_path(), env_file_encoding="utf-8-sig", hide_input_in_errors=True
+    )
 
     # AHMAD_* paths; tests point them at temp dirs
     ahmad_home: Path = Path.home() / ".ahmad"
@@ -31,6 +35,8 @@ class Settings(BaseSettings):
     # phone alerts for urgent approvals go through a Telegram bot (free). Without a token and the owner's chat
     # id there are no alerts.
     ahmad_telegram_url: str = "https://api.telegram.org"
+    # the headlines he reads on "what's in the news": any free RSS feed, https only
+    ahmad_news_url: str = "https://feeds.bbci.co.uk/news/world/rss.xml"
     ahmad_nim_url: str = "https://integrate.api.nvidia.com/v1"
     ahmad_nim_model: str = "nvidia/nemotron-3.5-super-vl-120b-a12b"
     ahmad_claude_model: str = "sonnet"
@@ -44,6 +50,26 @@ class Settings(BaseSettings):
     # whoever holds the bot token can speak as the bot, so it is a secret too
     telegram_bot_token: SecretStr | None = None
     telegram_owner_chat_id: str = ""
+    # Gmail, read over IMAP with an app password (spec/SPEC-email-drafts.md). Without both there is no email.
+    gmail_address: str = ""
+    gmail_app_password: SecretStr | None = None
+    # the "ringer": a second Telegram account that only places a ring-only call to the owner (see "Calling
+    # the owner" in spec/SPEC-computer-control.md). Its session string is a full key to it: keep it secret.
+    telegram_ringer_api_id: int = 0
+    telegram_ringer_api_hash: SecretStr | None = None
+    telegram_ringer_session: SecretStr | None = None
+    # the access hash the ringer account holds for the owner's user; it only works for that one account
+    telegram_ringer_owner_access: int = Field(0, repr=False)
+
+    @field_validator("telegram_ringer_api_id", "telegram_ringer_owner_access", mode="before")
+    @classmethod
+    def _plain_number_or_zero(cls, value: object) -> object:
+        """Blank (as in ahmad.env.example) or anything that is not a whole number means 0: the ring is off and
+        the missing-settings message names the setting. A typo must not stop core, and is never repeated."""
+        if isinstance(value, int) and not isinstance(value, bool):
+            return value
+        text = str(value).strip()
+        return int(text) if re.fullmatch(r"[+-]?[0-9]{1,30}", text) else 0
 
     @property
     def db_path(self) -> Path:

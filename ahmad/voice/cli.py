@@ -30,6 +30,9 @@ EndSilence = typer.Option(
     0.8, min=0.3, max=3.0, envvar="AHMAD_END_SILENCE", help="seconds of quiet that end a turn"
 )
 Key = typer.Option(TALK_KEY, envvar="AHMAD_HOTKEY", help="the talk key")
+Wake = typer.Option(
+    True, "--wake/--no-wake", envvar="AHMAD_WAKE", help='listen for "hey Jarvis" once your voice is learnt'
+)
 Out = typer.Option(..., "-o", "--out", help="WAV file to write")
 
 
@@ -62,17 +65,31 @@ def run(
     end_silence: float = EndSilence,
     hotkey: str = Key,
     speed: float = Speed,
+    wake: bool = Wake,
 ) -> None:
-    """The daemon: hotkey, mic, speech to text, core, text to speech, speaker."""
+    """The daemon: hotkey, wake word, mic, speech to text, core, text to speech, speaker."""
     os.environ.setdefault("HF_HUB_OFFLINE", "1")  # models are fetched at install time, never at startup
+    from ahmad.voice import wake as wakeword
     from ahmad.voice.audio import Speaker
     from ahmad.voice.daemon import Voice, log
-    from ahmad.voice.voiceprint import Voiceprint
+    from ahmad.voice.voiceprint import PRINT, Voiceprint
 
     t = time.monotonic()
     ears, mouth = _models(stt, voice, tts_model, voice_dir, speed)
     log(f"models loaded in {time.monotonic() - t:.1f}s (stt {stt}, voice {voice})")
     v = Voice(ears, mouth, Speaker(), CoreClient(), end_silence=end_silence, mine=Voiceprint(voice_dir, log))
+    if wake and wakeword.ready(voice_dir):
+        try:
+            v.wake, v.wake_dir = wakeword.load(voice_dir), voice_dir
+        except Exception as e:  # a broken wake model must never stop the hotkey working
+            log(f"wake word: could not load ({e.__class__.__name__}); the key still works")
+        else:
+            v.wake_ready = lambda: (
+                voice_dir / PRINT
+            ).exists()  # no guest can start a turn before it knows you
+            log('wake word: "hey Jarvis" (once your voice is learnt)')
+    elif wake:
+        log("wake word: its files are missing; run ops\\install-voice.ps1 to fetch them")
     asyncio.run(v.serve(hotkey))
 
 

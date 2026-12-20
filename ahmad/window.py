@@ -26,6 +26,8 @@ class Chat:
     def __init__(self, root: tk.Tk, core: CoreClient | None = None):
         self.root, self.core = root, core or CoreClient()
         self.inbox: queue.Queue[tuple[str, str]] = queue.Queue()
+        # a voice turn is shown here as it happens: what was heard, then what Ahmad said
+        self.core.on_heard = lambda who, text: self.inbox.put(("say" if who == "ahmad" else "heard", text))
         root.title(TITLE)
         self.log = scrolledtext.ScrolledText(root, state="disabled", wrap="word", width=80, height=24)
         self.log.pack(fill="both", expand=True)
@@ -66,7 +68,7 @@ class Chat:
                 kind, text = self.inbox.get_nowait()
             except queue.Empty:
                 break
-            self.show("ahmad" if kind in ("say", "alert") else "note", text)
+            self.show({"say": "ahmad", "alert": "ahmad", "heard": "you (voice)"}.get(kind, "note"), text)
             if kind == "alert":
                 self.summon()
         self.root.after(100, self.pump)

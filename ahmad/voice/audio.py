@@ -1,5 +1,5 @@
-"""Audio in and out, on the default Windows devices. The mic is open only during a turn. WAV files stand in
-for both, so the whole pipeline can be tested without touching real devices."""
+"""Audio in and out, on the default Windows devices. The mic is open during a turn and while the wake word is
+waited for. WAV files stand in for both, so the whole pipeline can be tested without touching real devices."""
 
 from __future__ import annotations
 

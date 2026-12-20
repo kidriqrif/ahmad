@@ -290,3 +290,129 @@ async def test_one_failed_delivery_does_not_stop_the_reminder_loop(settings, con
     assert len(calls) >= 2, "the loop ended after the first failure"
     assert conn.execute("SELECT count(*) FROM audit WHERE kind='core.error'").fetchone()[0] == 1
     assert 60 in waits, "a failing loop must back off, or a lasting fault fills the audit log"
+
+
+async def _heard(r):
+    return json.loads(await asyncio.wait_for(r.readline(), 5))
+
+
+async def test_a_voice_turn_is_shown_to_the_other_windows_and_never_to_the_one_that_spoke(
+    settings, conn, brains
+):
+    srv = Server(settings, conn, Assistant(settings, conn, brains), owner_sid=ME)
+    async with await srv.start():
+        rw, ww = await _talk(settings.ahmad_pipe, {"type": "hello", "alerts": True})  # the chat window
+        await asyncio.sleep(0.05)
+        rv, wv = await _talk(
+            settings.ahmad_pipe,
+            {"type": "hello", "alerts": True},  # the voice daemon, also subscribed to reminders
+            {"type": "hear", "id": 1, "text": "how are you", "voice": True},
+        )
+        mine = await _until_done(rv, 1)
+        assert [(m["type"], m["text"]) for m in mine] == [("say", "from nim")]  # no copy of its own turn
+        assert await _heard(rw) == {"type": "heard", "who": "you", "text": "how are you"}
+        assert await _heard(rw) == {"type": "heard", "who": "ahmad", "text": "from nim"}
+        ww.close()
+        wv.close()
+
+
+async def test_a_window_that_stops_reading_cannot_hold_up_a_voice_turn(settings, conn, brains, monkeypatch):
+    monkeypatch.setattr("ahmad.server.MIRROR_WAIT", 0.2)
+    srv = Server(settings, conn, Assistant(settings, conn, brains), owner_sid=ME)
+    stuck = asyncio.Event()
+    real_send = srv.send
+
+    async def send(writer, msg):
+        if msg.get("type") == "heard":
+            await stuck.wait()  # a window whose connection never drains
+        return await real_send(writer, msg)
+
+    monkeypatch.setattr(srv, "send", send)
+    async with await srv.start():
+        _rw, ww = await _talk(settings.ahmad_pipe, {"type": "hello", "alerts": True})
+        await asyncio.sleep(0.05)
+        rv, wv = await _talk(
+            settings.ahmad_pipe,
+            {"type": "hello", "alerts": True},
+            {"type": "hear", "id": 1, "text": "how are you", "voice": True},
+        )
+        mine = await asyncio.wait_for(_until_done(rv, 1), 3)  # finishes although the other window is stuck
+        assert [(m["type"], m["text"]) for m in mine] == [("say", "from nim")]
+        await asyncio.sleep(0.5)  # the stuck copies give up instead of piling up
+        assert not srv.pending
+        ww.close()
+        wv.close()
+
+
+async def test_a_turn_that_was_not_spoken_is_not_shown_and_keys_in_one_are_hidden(settings, conn, brains):
+    srv = Server(settings, conn, Assistant(settings, conn, brains), owner_sid=ME)
+    async with await srv.start():
+        rw, ww = await _talk(settings.ahmad_pipe, {"type": "hello", "alerts": True})
+        await asyncio.sleep(0.05)
+        _r, w = await _talk(settings.ahmad_pipe, {"type": "hear", "id": 1, "text": "how are you"})  # typed
+        await _until_done(_r, 1)
+        with pytest.raises(TimeoutError):
+            await asyncio.wait_for(rw.readline(), 0.3)
+        key = "nvapi-" + "a1b2c3d4e5f6g7h8"
+        _r2, w2 = await _talk(
+            settings.ahmad_pipe, {"type": "hear", "id": 2, "text": f"my key is {key}", "voice": True}
+        )
+        await _until_done(_r2, 2)
+        assert key not in (await _heard(rw))["text"]
+        for x in (ww, w, w2):
+            x.close()
+
+
+async def test_a_voice_turn_is_never_written_to_the_audit_log(settings, conn, brains):
+    srv = Server(settings, conn, Assistant(settings, conn, brains), owner_sid=ME)
+    async with await srv.start():
+        _rw, ww = await _talk(settings.ahmad_pipe, {"type": "hello", "alerts": True})
+        await asyncio.sleep(0.05)
+        r, w = await _talk(
+            settings.ahmad_pipe, {"type": "hear", "id": 1, "text": "zebra quartz marmalade", "voice": True}
+        )
+        await _until_done(r, 1)
+        dump = " ".join(str(tuple(x)) for x in conn.execute("SELECT * FROM audit"))
+        assert "marmalade" not in dump
+        ww.close()
+        w.close()
+
+
+async def test_the_client_hands_a_shown_turn_to_its_window_and_nothing_else():
+    async def core(r, w):
+        w.write(b'{"type": "heard", "who": "you", "text": "open notepad"}\n')
+        w.write(b'{"type": "heard", "who": "someone", "text": "x"}\n')  # not one of the two speakers
+        w.write(b'{"type": "heard", "who": "ahmad", "text": 5}\n')  # not text
+        w.write(b'{"type": "heard", "who": "ahmad", "text": "Opened notepad."}\n')
+        w.write(b'{"type": "say", "id": null, "text": "stretch", "alert": true}\n')
+        await w.drain()
+        w.close()
+
+    pipe = rf"\\.\pipe\ahmad-test-{uuid.uuid4().hex}"
+    async with await pipes.serve(pipe, core, allow=ME, limit=1024):
+        c = CoreClient(pipe)
+        shown = []
+        c.on_heard = lambda who, text: shown.append((who, text))
+        await c.connect()
+        assert await asyncio.wait_for(c.alerts.get(), 1) == "stretch"  # everything before it has been read
+        assert shown == [("you", "open notepad"), ("ahmad", "Opened notepad.")]
+        assert c.alerts.empty()  # a shown turn is never spoken as a reminder
+        await c.close()
+
+
+async def test_asking_by_voice_says_so_to_core():
+    seen = []
+
+    async def core(r, w):
+        seen.append(json.loads(await r.readline()))
+        w.write(b'{"type": "done", "id": 1}\n')
+        await w.drain()
+        w.close()
+
+    pipe = rf"\\.\pipe\ahmad-test-{uuid.uuid4().hex}"
+    async with await pipes.serve(pipe, core, allow=ME, limit=1024):
+        c = CoreClient(pipe)
+        await c.connect()
+        assert [x async for x in c.ask("hi", voice=True)] == []
+        await c.close()
+    assert seen == [{"type": "hear", "id": 1, "text": "hi", "voice": True}]

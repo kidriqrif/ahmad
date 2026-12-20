@@ -114,3 +114,22 @@ def test_the_default_client_uses_the_owners_own_pipe_setting(monkeypatch):
     assert CoreClient().pipe == elsewhere
     monkeypatch.delenv("AHMAD_PIPE")
     assert CoreClient().pipe == pipes.CORE_PIPE
+
+
+async def test_a_voice_turn_shows_in_the_window_without_pulling_it_forward(
+    root, settings, conn, brains, monkeypatch
+):
+    summoned = []
+    monkeypatch.setattr(Chat, "summon", lambda self: summoned.append(1))
+    srv = Server(settings, conn, Assistant(settings, conn, brains), owner_sid=ME)
+    async with await srv.start():
+        chat = Chat(root, CoreClient(settings.ahmad_pipe))
+        await until(root, lambda: srv.clients, "the alert subscription")
+        voice = CoreClient(settings.ahmad_pipe)  # the voice daemon is another client of the same core
+        await voice.connect(alerts=True)
+        assert [x async for x in voice.ask("how are you", voice=True)] == ["from nim"]
+        await until(root, lambda: "you (voice): how are you" in transcript(chat), "what was heard")
+        await until(root, lambda: "ahmad: from nim" in transcript(chat), "what was said")
+        assert not summoned
+        await voice.close()
+        chat.close()

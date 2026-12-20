@@ -100,14 +100,14 @@ and until they do nothing acts.
      it returns, are checked in the gate before any remote brain is chosen or sent them. A request that names a
      private file without a private word in it is caught by the file's path and contents, not by the words.
 
-## Reaching the owner (alerts and texting built 2026-12-09; the call decided, not built)
+## Reaching the owner (alerts and texting built 2026-12-09; the ring built 2026-12-20)
 The owner wants Ahmad to reach their phone when they are away, and to text Ahmad with the same abilities as
 talking to it. **Decided 2026-12-09: a Telegram bot, which is free.** The owner chose it over a push service
 because Telegram tells the bot which account sent each message, and a push service cannot: anyone who learned its
 topic name could write to it. Ahmad only makes outbound requests, so no public address or tunnel is opened. The
 owner makes the bot with @BotFather, presses Start on it, and puts the token (`TELEGRAM_BOT_TOKEN`) and their own
 numeric Telegram id (`TELEGRAM_OWNER_CHAT_ID`) in `ahmad.env`, never in the repo. Every service must be free (the
-owner's rule), and a call or SMS through a paid service is out. A free call is decided below.
+owner's rule), and a call or SMS through a paid service is out. The free ring is described below.
 
 ### Alerts (built)
 - An action marked `urgent` that needs the owner's okay sends one fixed sentence, with nothing private in it, to
@@ -130,43 +130,55 @@ owner's rule), and a call or SMS through a paid service is out. A free call is d
 - **Decided 2026-12-09 (the owner chose "Ahmad decides"): when an approval is urgent.** Ahmad's code sets `urgent`,
   never a model, and only when both are true: the request came from the owner (`provenance` is `owner`, never
   something Ahmad read, so an email cannot make the phone buzz), and the task has a deadline that would pass
-  before the approval expires (a due time within the next 12 hours). Everything else waits at the laptop. Not
-  built, because no feature asks for an okay yet: each feature that does will say what its deadline is.
+  before the approval expires (a due time within the next 12 hours). Everything else waits at the laptop.
+  **Built 2026-12-20** in `policy._urgent`, applied when the gate queues an approval: the only due time that
+  counts today is the one on a `self.reminder` (a reminder or timer), which reaches the approvals when autonomy is
+  paused, the rules file is malformed, or an owner rule says to ask. A caller that sets `urgent` on an action
+  whose `provenance` is not `owner` is ignored. Each later feature that asks for an okay will say what its deadline
+  is, and gets the same check.
 
-### Calling the owner (decided 2026-12-09, not built)
-A bot cannot place a call. The owner has a spare phone number, so a second Telegram account (the "ringer") can call
-the owner's own account like any Telegram call. The owner wants Ahmad to talk on that call, so it is built in two
-stages, and the second starts only if the first works reliably.
-- **Stage 1: Ahmad speaks.** The ringer places one call to the owner's id. When the owner answers, Ahmad says the
-  alert sentence in its own voice, and then the open question if the request was not judged private (for a
-  private request it says only that the answer is waiting on the laptop). It hangs up after the owner has heard
-  it, or after about 30 seconds unanswered. The sentence also arrives as the bot's message. If the call connects
-  but no sound can be sent, the ring and the message still go out.
-- **Stage 2: a conversation.** Only after stage 1 has worked for a while. The owner's spoken reply is turned into
-  text on the laptop and handled like a text from the owner: verified for levels 1 and 2, never approves a level 3
-  action, and a spending "yes" is still given only at the laptop. Whoever answers the owner's Telegram account
-  counts as the owner, the same as for a text.
-- **When.** Ahmad's code decides, never a model. The first alert is the text. If the approval is still unanswered
-  at the next repeat (10 minutes later), that repeat is a ring plus the text, at most 3 rings for each approval,
-  and one call at a time. The same halt, https and expiry rules as the text alert apply.
+### Calling the owner (decided 2026-12-09; built 2026-12-20, ring only)
+A bot cannot place a call. The owner has a spare phone number, so a second Telegram account (the "ringer") calls
+the owner's own account like any Telegram call. **Built: the ring only.** The call has no voice: the phone rings,
+and the owner reads the text alert that arrives with it. **Not built: Ahmad speaking on the call, and the stage 2
+conversation.** Both need `pytgcalls` and its native `ntgcalls` binary, which is a new dependency, so they wait for
+the owner's separate agreement.
+- **Not tested with a real Telegram account yet.** Every test replaces the call with a fake. The first real call
+  will show whether the account, the settings and the owner's privacy settings work.
+- **Rare by design.** Only an urgent approval can ring, and today the only urgent approvals are reminders and
+  timers that had to wait for the owner's okay (see the decision above), so most days nothing rings.
+- **When.** Ahmad's code decides, never a model. The first alert is the text only. If the approval is still
+  unanswered at the next repeat (10 minutes later), that repeat is a ring plus the text, at most 3 rings
+  (`RING_MAX`) for each approval, and one call at a time. A ring covers every urgent approval that is due at that
+  moment. The same halt, https and expiry rules as the text alert apply, and a ring is only tried once the text
+  alert of that round has been sent and counted. The ring count is saved (`approvals.rings`) before the call is
+  placed, so a crash or a halt in the middle can never make the phone ring again and again. A ring that is
+  cancelled by a halt still counts. A failed ring never changes the text alert: it is audited as `ring failed`
+  (`kind` `message.owner`, with a fixed short reason or the error's class name, never server text) and counts as
+  one of the 3. A ring that has not ended after 90 seconds is given up, so a stuck call cannot hold up the next
+  text alerts. Code: `ahmad/core/ringer.py`, `Server.send_alerts`, `Server.ring_owner`.
 - **The ringer never listens.** It sends no messages, reads none and runs no command. Only the call request goes
   out. A message sent to the ringer does nothing.
-- **Keys.** The owner signs in once at the laptop with an SMS code on the spare number, and the login file stays
-  in the `ahmad` account's own folder, never in the repo, never printed or logged. It is a full key to the ringer
-  account, which holds nothing else. Settings: `TELEGRAM_RINGER_API_ID` and `TELEGRAM_RINGER_API_HASH` (free, from
-  my.telegram.org), set like the other keys.
+- **Keys.** There is no login file. The owner generates four settings on their own terminal with
+  `uv run python -m ahmad.core.ringer login`: `TELEGRAM_RINGER_API_ID`, `TELEGRAM_RINGER_API_HASH` (free, from
+  my.telegram.org), `TELEGRAM_RINGER_SESSION` and `TELEGRAM_RINGER_OWNER_ACCESS`. The command asks for the SMS code
+  on the spare number, and appends the four lines to `%USERPROFILE%\.ahmad-staging\ahmad.env`. The owner then runs
+  `ahmad-setup.ps1 import-env`, as for the other keys. `uv run python -m ahmad.core.ringer ring` places one call
+  before the import, as a test. The session is a full key to the ringer account, which holds nothing else, so it
+  stays in `ahmad.env`, never in the repo, and is never printed or logged.
+- **The owner's privacy settings.** The owner's Telegram account must accept calls from the ringer (Settings,
+  Privacy and Security, Calls), or the call fails and the text alert still goes out.
 - **Risk the owner accepted.** Telegram watches accounts that sign in through unofficial clients and may ban the
   ringer, and a community note says an abuse flag can reach all of a person's accounts. Keep the calls rare (the
   3-ring cap) and never use the owner's main account as the ringer. If the ringer is banned, alerts fall back to
   the bot's text.
-- **Test before any code.** (1) Read the source of the small `tg-ringer` package and of the call library
-  (`pytgcalls` with its `ntgcalls` binary, which Telethon can drive), then decide what to use; install nothing
-  before that. The binary is native code, so check it has a Windows build for Python 3.12 and what it asks for.
-  (2) Place about 20 test calls and count how many connect and carry sound: a public report says outgoing
-  private calls connect in about a second or not at all, in roughly 40 to 50 percent of cases. If too many fail,
-  stage 1 stays ring-only. (3) On the owner's phone, check that the call rings loudly, whether the voice is
-  clear, and what it does under Do Not Disturb. The owner said earlier that Ahmad must not override Do Not
-  Disturb, so if a call breaks through, the owner decides whether to keep it.
+- **Before any speech.** Place about 20 test calls and count how many connect: a public report says outgoing
+  private calls connect in about a second or not at all, in roughly 40 to 50 percent of cases. On the owner's
+  phone, check that the call rings loudly and what it does under Do Not Disturb. The owner said earlier that Ahmad
+  must not override Do Not Disturb, so if a call breaks through, the owner decides whether to keep it.
+- **If speech is ever built.** Stage 1 would have Ahmad say the alert sentence when the owner answers (for a private
+  request, only that the answer is waiting on the laptop), and stage 2 would turn the owner's spoken reply into
+  text handled like a text from the owner: verified for levels 1 and 2, never approving a level 3 action.
 
 ### Texting Ahmad (built 2026-12-09)
 Code: `ahmad/texting.py`, started by `ahmad/server.py` whenever the bot token and the owner's id are set.

@@ -698,3 +698,218 @@ async def test_nothing_counts_as_the_owner_while_the_laptop_is_being_worked(sett
 )
 def test_the_planners_answer_is_one_json_object(answer, expected):
     assert parse(answer) == expected
+
+
+# ---- volume, media and lock: one fixed program through hands, no model ---------------------------------
+
+
+async def test_volume_runs_one_fixed_program_with_no_brain(settings, conn, brains, laptop):
+    d, _ = laptop
+    a = assistant(settings, conn, brains)
+    assert await say(a, "Ahmad, please turn the volume up.") == ["Done."]
+    [(what, argv)] = d.log
+    assert what == "run" and argv[0].endswith("powershell.exe") and "[char]175" in argv[-1]
+    assert all(b.calls == 0 for b in brains.values())  # not even the judge was asked
+
+
+async def test_lock_runs_the_windows_lock_call(settings, conn, brains, laptop):
+    d, _ = laptop
+    assert await say(assistant(settings, conn, brains), "lock my laptop") == ["Locking the laptop."]
+    assert d.log == [("run", [r"C:\tools\rundll32.exe.exe", "user32.dll,LockWorkStation"])]
+
+
+async def test_a_failed_volume_change_is_not_called_done(settings, conn, brains, laptop):
+    d, _ = laptop
+    d.output = (1, "no")
+    assert await say(assistant(settings, conn, brains), "mute") == ["That didn't work."]
+
+
+@pytest.mark.parametrize("kw", [{"verified": False}, {"verified": False, "texted": True}])
+async def test_only_the_owner_at_the_laptop_can_change_the_volume_or_lock_it(
+    settings, conn, brains, laptop, kw
+):
+    d, _ = laptop
+    out = await say(assistant(settings, conn, brains), "lock my laptop", **kw)
+    assert d.log == [] and all(b.calls == 0 for b in brains.values())
+    assert out and "Locking" not in out[0]
+
+
+async def test_a_halted_ahmad_does_not_press_keys(settings, conn, brains, laptop):
+    d, _ = laptop
+    a = assistant(settings, conn, brains)
+    set_state(conn, "halt", "1")
+    await say(a, "turn the volume up")
+    assert d.log == []
+
+
+async def test_when_asking_first_is_the_rule_he_says_so_and_does_nothing(settings, conn, brains, laptop):
+    d, _ = laptop
+    set_state(conn, "autonomy_paused", "1")
+    assert await say(assistant(settings, conn, brains), "mute") == [ASK_FIRST]
+    assert d.log == []
+
+
+# ---- tidy my desktop ------------------------------------------------------------------------------------
+
+
+def _clutter(desktop):
+    for name in (
+        "photo.PNG",
+        "cv.pdf",
+        "song.mp3",
+        "stuff.zip",
+        "setup.exe",
+        "notes",
+        "mystery.xyz",
+        "pw.kdbx",
+    ):
+        (desktop / name).write_text(name, encoding="utf-8")
+    (desktop / "Browser.lnk").write_text("shortcut", encoding="utf-8")
+    (desktop / "My folder").mkdir()
+    (desktop / "My folder" / "inside.txt").write_text("inside", encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    "said",
+    [
+        "tidy my desktop",
+        "Hey Ahmad, clean up my desktop please",
+        "organise my desktop.",
+        "sort my desktop out",
+    ],
+)
+async def test_tidying_the_desktop_moves_loose_files_by_kind_and_asks_no_model(
+    settings, conn, brains, laptop, desktop, said
+):
+    _clutter(desktop)
+    out = await say(assistant(settings, conn, brains), said)
+    assert out == ["Done. I put 7 loose files in a new folder called Tidied on your desktop, sorted by kind."]
+    (folder,) = [p for p in desktop.iterdir() if p.name.startswith("Tidied ")]
+    found = {p.relative_to(folder).as_posix(): p.read_text("utf-8") for p in folder.rglob("*") if p.is_file()}
+    assert found == {
+        "Pictures/photo.PNG": "photo.PNG",
+        "Documents/cv.pdf": "cv.pdf",
+        "Media/song.mp3": "song.mp3",
+        "Archives/stuff.zip": "stuff.zip",
+        "Programs/setup.exe": "setup.exe",
+        "Other/notes": "notes",
+        "Other/mystery.xyz": "mystery.xyz",
+    }
+    # left where they were: the shortcut, the password database and the owner's own folder with what is in it
+    assert {p.name for p in desktop.iterdir()} == {folder.name, "Browser.lnk", "pw.kdbx", "My folder"}
+    assert (desktop / "My folder" / "inside.txt").read_text("utf-8") == "inside"
+    assert all(b.calls == 0 for b in brains.values())
+
+
+async def test_a_tidy_desktop_is_left_alone(settings, conn, brains, laptop, desktop):
+    (desktop / "Browser.lnk").write_text("shortcut", encoding="utf-8")
+    (desktop / "My folder").mkdir()
+    assert await say(assistant(settings, conn, brains), "tidy my desktop") == ["Your desktop's already tidy."]
+    assert {p.name for p in desktop.iterdir()} == {"Browser.lnk", "My folder"}
+
+
+def test_the_tidy_plan_skips_notes_folders_shortcuts_and_hidden_files():
+    listing = "Folder C:\\x:\na.txt\nb.LNK\n~ahmad-1.tmp\n.hidden\nsub\\\nc.png\n(and 12 more)"
+    assert computer.tidy_plan(listing) == ([("Documents", "a.txt"), ("Pictures", "c.png")], 0)
+
+
+def test_the_tidy_plan_leaves_names_that_hands_would_read_as_variables_and_counts_them():
+    listing = "Folder C:\\x:\na.txt\nreport %USERNAME%.txt\ncost $USERNAME.pdf\n100%\\\nlink %X%.lnk"
+    assert computer.tidy_plan(listing) == ([("Documents", "a.txt")], 2)  # not the folder or the shortcut
+
+
+async def test_a_long_desktop_says_there_is_more(settings, conn, brains, laptop, desktop, monkeypatch):
+    monkeypatch.setattr(kinds, "MAX_ENTRIES", 2)
+    for name in ("a.txt", "b.txt", "c.txt", "d.txt"):
+        (desktop / name).write_text(name, encoding="utf-8")
+    out = await say(assistant(settings, conn, brains), "tidy my desktop")
+    assert out == [
+        "Done. I put 2 loose files in a new folder called Tidied on your desktop, sorted by kind. "
+        "There are more on your desktop that I didn't look at, so ask me again."
+    ]
+
+
+async def test_a_first_page_with_nothing_to_move_is_not_called_tidy(
+    settings, conn, brains, laptop, desktop, monkeypatch
+):
+    monkeypatch.setattr(kinds, "MAX_ENTRIES", 2)
+    (desktop / "Browser.lnk").write_text("shortcut", encoding="utf-8")
+    (desktop / "My folder").mkdir()
+    (desktop / "zzz.txt").write_text("later", encoding="utf-8")  # past the first page, never looked at
+    out = await say(assistant(settings, conn, brains), "tidy my desktop")
+    assert out == ["I only looked at the first files on your desktop, and none of them needed moving."]
+    assert {p.name for p in desktop.iterdir()} == {"Browser.lnk", "My folder", "zzz.txt"}
+
+
+async def test_two_tidies_in_the_same_second_use_two_folders(
+    settings, conn, brains, laptop, desktop, monkeypatch
+):
+    monkeypatch.setattr(computer.time, "strftime", lambda fmt, *a: "2026-01-01 000000")
+    a = assistant(settings, conn, brains)
+    (desktop / "a.txt").write_text("first", encoding="utf-8")
+    await say(a, "tidy my desktop")
+    (desktop / "a.txt").write_text("second", encoding="utf-8")  # the same name again
+    await say(a, "tidy my desktop")
+    folders = [p for p in desktop.iterdir() if p.name.startswith("Tidied 2026-01-01 000000 ")]
+    assert len(folders) == 2
+    assert sorted(f.joinpath("Documents", "a.txt").read_text("utf-8") for f in folders) == ["first", "second"]
+
+
+async def test_a_file_with_a_percent_sign_in_its_name_stays_where_it_is_and_is_counted(
+    settings, conn, brains, laptop, desktop, monkeypatch
+):
+    monkeypatch.setenv("USERNAME", "someone-else")
+    (desktop / "report %USERNAME%.txt").write_text("mine", encoding="utf-8")
+    (desktop / "report someone-else.txt").write_text("not mine", encoding="utf-8")
+    out = await say(assistant(settings, conn, brains), "tidy my desktop")
+    assert out == [
+        "Done. I put 1 loose file in a new folder called Tidied on your desktop, sorted by kind. "
+        "I left 1 file alone because of its name."
+    ]
+    assert (desktop / "report %USERNAME%.txt").read_text("utf-8") == "mine"
+    (folder,) = [p for p in desktop.iterdir() if p.name.startswith("Tidied ")]
+    assert (folder / "Documents" / "report someone-else.txt").read_text("utf-8") == "not mine"
+
+
+async def test_a_desktop_with_only_odd_names_says_so_and_does_not_claim_to_be_tidy(
+    settings, conn, brains, laptop, desktop
+):
+    (desktop / "a %X% b.txt").write_text("x", encoding="utf-8")
+    (desktop / "c %Y%.png").write_text("y", encoding="utf-8")
+    out = await say(assistant(settings, conn, brains), "tidy my desktop")
+    assert out == ["I left 2 files alone because of their names. Nothing else needed moving."]
+    assert {p.name for p in desktop.iterdir()} == {"a %X% b.txt", "c %Y%.png"}
+
+
+async def test_a_tidy_stops_where_it_is_stopped_and_says_how_far_it_got(
+    settings, conn, brains, laptop, desktop, monkeypatch
+):
+    _clutter(desktop)
+    a = assistant(settings, conn, brains)
+    real = a.computer._step
+
+    async def step(kind, args):
+        if kind == "act.file" and args["path"].endswith("notes"):
+            raise computer.Stop(HALTED)
+        return await real(kind, args)
+
+    monkeypatch.setattr(a.computer, "_step", step)
+    out = await say(a, "tidy my desktop")
+    assert out[0].startswith(HALTED) and "moved 2 of 7 files by then" in out[0]
+    assert (desktop / "notes").exists() and (
+        desktop / "photo.PNG"
+    ).exists()  # nothing after the stop was touched
+
+
+async def test_asking_first_means_no_tidy(settings, conn, brains, laptop, desktop):
+    _clutter(desktop)
+    set_state(conn, "autonomy_paused", "1")
+    assert await say(assistant(settings, conn, brains), "tidy my desktop") == [ASK_FIRST]
+    assert (desktop / "cv.pdf").exists() and not any(p.name.startswith("Tidied") for p in desktop.iterdir())
+
+
+@pytest.mark.parametrize(
+    "said", ["tidy up the desktop", "tidy my desktop and delete the rest", "tidy my desktops"]
+)
+def test_only_the_plain_request_is_a_tidy(said):
+    assert computer._TIDY.fullmatch(computer.plain(said)) is None
