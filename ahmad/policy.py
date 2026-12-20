@@ -131,6 +131,19 @@ class Action:
     urgent: bool = False  # if it needs the owner's okay, alert their phone instead of waiting for the laptop
 
 
+def _urgent(a: Action) -> bool:
+    """The owner's rule (spec, "when an approval is urgent"): the request came from the owner, and a due time
+    the owner's own words gave (a reminder or timer) falls before the approval expires. Code decides; a flag a
+    caller sets on something Ahmad read never counts."""
+    if a.provenance != "owner":
+        return False
+    due = a.details.get("due")
+    if a.kind == "self.reminder" and isinstance(due, datetime):
+        now_ = datetime.now(due.tzinfo)
+        return now_ < due <= now_ + APPROVAL_TTL
+    return a.urgent
+
+
 def _dump(a: Action) -> str:
     return json.dumps(asdict(a), default=lambda o: {"__dt": o.isoformat()})
 
@@ -286,7 +299,7 @@ class Gate:
             reason = _reason(action, rules, paused)
             cur = self.conn.execute(
                 "INSERT INTO approvals(kind, action, reason, created, expires, urgent) VALUES (?,?,?,?,?,?)",
-                (action.kind, _dump(action), reason, now(), now(APPROVAL_TTL), int(action.urgent)),
+                (action.kind, _dump(action), reason, now(), now(APPROVAL_TTL), int(_urgent(action))),
             )
             n = cur.lastrowid
             audit(self.conn, actor, action.kind, "needs_approval", lvl, target=action.target, approval=n)

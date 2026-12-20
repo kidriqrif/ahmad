@@ -171,7 +171,9 @@ again after you resume. If Telegram refuses an alert (an HTTP 403 before you pre
 https, that approval is not alerted again, even after you fix the setting; only later urgent approvals alert. An
 approval nobody answers expires after 12 hours and drops out of "what's waiting". A phone "yes" never approves
 anything. Telegram has no alert priority, so an alert does not override Do Not Disturb: turn sound on for the bot's
-chat on the phone. Nothing creates an urgent approval yet; the first action that needs one will set `urgent=True`.
+chat on the phone. An approval counts as urgent only when you asked for it yourself and it has a due time within 12 hours: today
+that means a reminder or timer that has to wait for your okay (autonomy is paused, your rules file is broken, or
+your rules say to ask). Ahmad's code decides this, never a model, and nothing Ahmad read can make it urgent.
 `doctor` checks that the token and your id are set.
 
 **Ring (optional, ring only, not tested with a real account yet).** If an urgent approval is still unanswered at
@@ -179,8 +181,8 @@ the first repeat alert, a second Telegram account of yours (the "ringer") also r
 times for each approval; Ahmad does not speak on the call. Generate its four settings on your own terminal with
 `uv run python -m ahmad.core.ringer login` (it appends them to `%USERPROFILE%\.ahmad-staging\ahmad.env`), then run
 `import-env`; `uv run python -m ahmad.core.ringer ring` tries one call first. Allow calls from the ringer in
-Telegram's privacy settings. Telegram may ban the ringer, so never use your main account. Nothing creates an urgent
-approval yet, so nothing rings yet.
+Telegram's privacy settings. Telegram may ban the ringer, so never use your main account. It rings only for
+urgent approvals, as described above, and only on the repeat alert.
 
 **Texting Ahmad.** With the bot set up, text it from your phone. Only plain text from your own Telegram account
 in the private chat counts; anything else is ignored without a reply, and a text older than 10 minutes when core

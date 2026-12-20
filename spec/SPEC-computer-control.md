@@ -130,8 +130,12 @@ owner's rule), and a call or SMS through a paid service is out. The free ring is
 - **Decided 2026-12-09 (the owner chose "Ahmad decides"): when an approval is urgent.** Ahmad's code sets `urgent`,
   never a model, and only when both are true: the request came from the owner (`provenance` is `owner`, never
   something Ahmad read, so an email cannot make the phone buzz), and the task has a deadline that would pass
-  before the approval expires (a due time within the next 12 hours). Everything else waits at the laptop. Not
-  built, because no feature asks for an okay yet: each feature that does will say what its deadline is.
+  before the approval expires (a due time within the next 12 hours). Everything else waits at the laptop.
+  **Built 2026-12-20** in `policy._urgent`, applied when the gate queues an approval: the only due time that
+  counts today is the one on a `self.reminder` (a reminder or timer), which reaches the approvals when autonomy is
+  paused, the rules file is malformed, or an owner rule says to ask. A caller that sets `urgent` on an action
+  whose `provenance` is not `owner` is ignored. Each later feature that asks for an okay will say what its deadline
+  is, and gets the same check.
 
 ### Calling the owner (decided 2026-12-09; built 2026-12-20, ring only)
 A bot cannot place a call. The owner has a spare phone number, so a second Telegram account (the "ringer") calls
@@ -141,8 +145,8 @@ conversation.** Both need `pytgcalls` and its native `ntgcalls` binary, which is
 the owner's separate agreement.
 - **Not tested with a real Telegram account yet.** Every test replaces the call with a fake. The first real call
   will show whether the account, the settings and the owner's privacy settings work.
-- **Nothing rings today.** No feature marks an approval `urgent` yet (see the decision above), so no approval can
-  reach this code until one does.
+- **Rare by design.** Only an urgent approval can ring, and today the only urgent approvals are reminders and
+  timers that had to wait for the owner's okay (see the decision above), so most days nothing rings.
 - **When.** Ahmad's code decides, never a model. The first alert is the text only. If the approval is still
   unanswered at the next repeat (10 minutes later), that repeat is a ring plus the text, at most 3 rings
   (`RING_MAX`) for each approval, and one call at a time. A ring covers every urgent approval that is due at that
