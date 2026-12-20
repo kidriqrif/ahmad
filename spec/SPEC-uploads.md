@@ -31,6 +31,7 @@ Source key: "verified" means the official page said it. "unverified" means it di
 - The default quota is separate for uploads: 100 `videos.insert` calls per day, at a cost of 1 per call. Source: https://developers.google.com/youtube/v3/determine_quota_cost (verified on the live page, 2026-12-20)
 - Some third-party posts claim a private lock on unaudited uploads. The official page says otherwise, so this spec follows the official page.
 - Sign-in expiry: a Google Cloud project whose consent screen is "External" with publishing status "Testing" is issued refresh tokens that expire after 7 days (unless the scopes are only name, email and profile). An upload job on that setup would need the owner to sign in again every week; moving the app to "In production" avoids it. Source: https://developers.google.com/identity/protocols/oauth2 (verified on the live page, 2026-12-20)
+- Sign-in method: Google's "limited-input device" flow, which needs no local web address, allows only the broad `youtube` and `youtube.readonly` scopes, not `youtube.upload`. Source: https://developers.google.com/identity/protocols/oauth2/limited-input-device (verified on the live page, 2026-12-20). So the narrow upload scope needs the installed-app flow, where a one-time sign-in on the owner's own terminal opens a browser and listens briefly on a loopback address (127.0.0.1). That login would be a separate command the owner runs; Ahmad's core and hands would never open a listener.
 - Public apps that use user-data scopes must pass a verification process. Source: https://developers.google.com/youtube/v3/guides/auth/server-side-web-apps (verified)
 - Private value name for `privacyStatus`: unverified (the insert page only named `public` as default). `unlisted` is confirmed by the audit page above.
 - Scheduling with `publishAt`: unverified (not on the insert page).
@@ -81,6 +82,8 @@ Questions the owner must answer:
 1. Which platform first?
 2. Who owns the cloud project and the developer apps? (The owner, by the rules.)
 3. Where do the videos come from? (A folder on the laptop the owner chooses?)
+
+Decision 2026-12-20 (the owner said to choose the recommended path while away): nothing is coded yet. The code needs the owner's Google Cloud OAuth client and a live sign-in to be tested at all, and a first upload cannot be checked against a fake alone, so the build waits until the owner can do those two steps with Ahmad watching the result.
 
 Recommended first step: YouTube only. Upload as private with `videos.insert`. The owner publishes by hand in YouTube Studio. No public action is added.
 
