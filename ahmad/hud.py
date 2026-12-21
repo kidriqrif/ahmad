@@ -1,5 +1,5 @@
-"""The look of the owner's window: a dark navy and cyan palette, the ttk styles that apply it, and the two
-small widgets the window needs (a bordered panel and a thin bar).
+"""The look of the owner's window: a dark navy and cyan palette, the ttk styles that apply it, and the one
+small widget the window needs (a bordered panel).
 
 Tk and ttk from the standard library only. Nothing here talks to core, so it holds colours, fonts and shapes
 and no data. No image files are shipped and nothing moves. See spec/SPEC-window.md.
@@ -106,11 +106,6 @@ def font(size: int, bold: bool = False) -> tuple:
     return (_family, size, "bold") if bold else (_family, size)
 
 
-def share(today: int, cap: int) -> float:
-    """How much of a daily `cap` is used, from 0 to 1: nothing with no cap, never more than the whole."""
-    return min(max(today, 0) / cap, 1.0) if cap > 0 else 0.0
-
-
 def fit(text: str, px: int, measure: tkfont.Font) -> str:
     """`text` as it is when it fits in `px` pixels; otherwise cut short and ended with an ellipsis, so a long
     table cell shows that it goes on instead of stopping in the middle of a letter."""
@@ -133,27 +128,3 @@ class Panel(tk.Frame):
             )
         self.body = tk.Frame(self, bg=PANEL)
         self.body.pack(fill="both", expand=True, padx=12, pady=(6, 10))
-
-
-class Bar(tk.Frame):
-    """A thin bar filled to a share of its width, cyan, or amber once the whole cap is used."""
-
-    def __init__(self, parent):
-        super().__init__(parent, bg=BORDER, width=1, height=4)
-        self.inner = tk.Frame(self, bg=CYAN)
-        self.fraction = 0.0
-
-    def set(self, today: int, cap: int) -> None:
-        self.fraction = share(today, cap)
-        self.inner.configure(bg=AMBER if cap > 0 and today >= cap else CYAN)
-        self.draw()
-
-    def clear(self) -> None:
-        self.fraction = 0.0
-        self.draw()
-
-    def draw(self) -> None:
-        if self.fraction:
-            self.inner.place(x=0, y=0, relheight=1, relwidth=self.fraction)
-        else:
-            self.inner.place_forget()

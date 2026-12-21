@@ -18,14 +18,14 @@ from tkinter import ttk
 
 from ahmad import hud
 from ahmad.core.logfile import log_to
-from ahmad.hud import GREEN, GREY, RED  # running, halted, not reachable (or not set up)
+from ahmad.hud import AMBER, GREEN, GREY, RED  # status colours (grey: not reachable, or not set up)
 from ahmad.voice.client import CoreClient
 
 RETRY = 5  # seconds between tries to reach core, which may start after the window does
 MAX_TEXT = 2000  # core cuts a line off here (server.py), so a longer one is refused instead of half-sent
 TITLE = "AHMAD"
 DASH_EVERY = 5  # seconds between dashboard refreshes, while the Dashboard tab is showing
-NOT_UNDERSTOOD = "Dashboard data not understood"  # core answered, but with a shape the window cannot draw
+NOT_UNDERSTOOD = "Dashboard data not understood"  # core answered, but the window cannot draw it (amber)
 WAITING = "Waiting for Ahmad..."  # shown until core has answered the dashboard for the first time
 ON, OFF = "\u25cf", "\u25cb"  # a filled dot for a service that is set up, an empty one for one that is not
 PAD = 10
@@ -33,8 +33,8 @@ LINKS = (
     ("telegram", "Telegram"),
     ("calendar", "Calendar"),
     ("youtube", "YouTube"),
-    ("ringer", "Ringer"),
-    ("nvidia", "NVIDIA"),
+    ("ringer", "Phone ring"),
+    ("nvidia", "Image maker"),
 )
 
 
@@ -87,9 +87,9 @@ def fmt_posts(posts: dict | None) -> str:
 def status_of(data: dict | None) -> tuple[str, str]:
     """The ring colour and the words for the header. None means core did not answer."""
     if data is None:
-        return GREY, "Core not reachable"
-    if data["core"]["halted"]:
-        return RED, "Halted: 'stop everything' was used"
+        return GREY, "Ahmad's background service is not reachable"
+    if data["core"]["halted"]:  # no cause named: "stop everything" and the hands brake both halt
+        return RED, "Halted. Say 'carry on' to resume."
     return GREEN, "Running"
 
 
@@ -99,21 +99,20 @@ class Dashboard:
     waiting. It has no buttons; the one click is a double click on a video that opens its link."""
 
     def __init__(self, parent: tk.Frame):
-        hud.setup(parent)
         parent.configure(bg=hud.BG)
         self.links: dict[str, str] = {}  # video row -> link, opened on a double click
         self.v: dict[str, tk.Label] = {}  # the value labels, by their caption
         self.cell_font = tkfont.Font(root=parent, font=hud.font(9))  # measures a cell; Tk drops it if unheld
         head = hud.Panel(parent)
         head.pack(fill="x", padx=PAD, pady=(PAD, 0))
-        self.dot = self.label(head.body, 20, fg=hud.GREY, text=ON)
-        self.dot.pack(side="left")
-        words = tk.Frame(head.body, bg=hud.PANEL)
-        words.pack(side="left", padx=PAD)
-        self.status = self.label(words, 16, bold=True, wraplength=480)
-        self.status.pack(anchor="w")
+        words = tk.Frame(head.body, bg=hud.PANEL)  # the dot and the status share row 0, so they line up
+        words.pack(side="left")
+        self.dot = self.label(words, 20, fg=hud.GREY, text=ON)
+        self.dot.grid(row=0, column=0)
+        self.status = self.label(words, 16, bold=True, wraplength=560)  # wide enough for the longest status
+        self.status.grid(row=0, column=1, sticky="w", padx=PAD)
         self.uptime = self.label(words, 10, fg=hud.MUTED)
-        self.uptime.pack(anchor="w")
+        self.uptime.grid(row=1, column=1, sticky="w", padx=PAD)
         self.chips = {key: self.label(head.body, 9, fg=hud.GREY, text=name) for key, name in LINKS}
         for chip in reversed(self.chips.values()):  # packed from the right, so the first service is leftmost
             chip.pack(side="right", padx=6)
@@ -135,9 +134,7 @@ class Dashboard:
         videos = hud.Panel(grid, "Videos")
         videos.grid(row=0, column=1, sticky="nsew", padx=4)
         self.v["Uploaded today"] = self.label(videos.body, 16, bold=True, fg=hud.CYAN)
-        self.v["Uploaded today"].pack(anchor="w")
-        self.bar = hud.Bar(videos.body)
-        self.bar.pack(fill="x", pady=(2, PAD))
+        self.v["Uploaded today"].pack(anchor="w", pady=(0, PAD))
         for caption in ("Privacy", "Counts"):
             tk.Label(videos.body, text=caption.upper(), bg=hud.PANEL, fg=hud.MUTED, font=hud.font(8)).pack(
                 anchor="w"
@@ -149,6 +146,7 @@ class Dashboard:
             videos.body, ("id", "state", "title", "when"), (30, 72, 160, 100), 6, stretch=2
         )
         self.videos.hint = self.hint(self.videos, "No videos yet")
+        self.hint(self.videos, "Double-click a video to open it.").pack(anchor="w", pady=(6, 0))
         self.videos.bind("<Double-1>", self.open_link)
         activity = hud.Panel(grid, "Activity, last 24 h")
         activity.grid(row=0, column=2, sticky="nsew", padx=(4, 0))
@@ -232,9 +230,9 @@ class Dashboard:
         self.status.configure(text=WAITING, fg=hud.MUTED)
 
     def fill(self, data: dict | None, odd: bool = False) -> None:
-        colour, words = status_of(data)
+        colour, words = (AMBER, NOT_UNDERSTOOD) if odd else status_of(data)
         self.dot.configure(fg=colour)
-        self.status.configure(text=NOT_UNDERSTOOD if odd else words, fg=colour)
+        self.status.configure(text=words, fg=colour)
         links = data["links"] if data else {}
         for key, name in LINKS:
             on = bool(links.get(key))
@@ -248,7 +246,6 @@ class Dashboard:
             self.uptime.configure(text="")
             self.reminders.configure(text="-", fg=hud.GREY)
             self.posts.pack_forget()
-            self.bar.clear()
             for caption in self.v:
                 self.show(caption, "-", hud.GREY)
             return
@@ -268,7 +265,6 @@ class Dashboard:
             self.show("Privacy", "YouTube not set up", hud.GREY)
         full = vd["cap"] > 0 and vd["today"] >= vd["cap"]  # today's quota is used up
         self.show("Uploaded today", f"{vd['today']} of {vd['cap']} today", hud.AMBER if full else hud.CYAN)
-        self.bar.set(vd["today"], vd["cap"])
         self.show("Counts", ", ".join(f"{k} {n}" for k, n in vd["counts"].items()), hud.TEXT)
         if posts := fmt_posts(vd.get("posts")):  # an older core sends none
             self.posts.configure(text=posts)
@@ -310,7 +306,7 @@ class Chat:
         # core can ask the window to show a part of itself ("show the dashboard"): ("show", what)
         self.core.on_show = lambda what: self.inbox.put(("show", what))
         root.title(TITLE)
-        hud.setup(root)
+        hud.setup(root)  # once, before any widget is built: the fonts and the ttk styles come from it
         root.configure(bg=hud.BG)
         self.tabs = ttk.Notebook(root, style="HUD.TNotebook")
         chat_tab, self.dash_tab = tk.Frame(self.tabs, bg=hud.BG), tk.Frame(self.tabs, bg=hud.BG)
@@ -345,7 +341,10 @@ class Chat:
             fg=hud.TEXT,
             relief="flat",
             bd=0,
-            highlightthickness=0,
+            takefocus=True,  # Tab reaches it, so keys can scroll it; a disabled Text is skipped otherwise
+            highlightthickness=1,  # the same cyan edge as a table with the focus, and no edge without it
+            highlightbackground=hud.PANEL,
+            highlightcolor=hud.CYAN,
             padx=6,
             pady=4,
             font=hud.font(11),
@@ -366,6 +365,8 @@ class Chat:
         self.log.pack(side="left", fill="both", expand=True)
         bar = tk.Frame(tab, bg=hud.BG)
         bar.pack(fill="x", padx=PAD, pady=(0, PAD))
+        # Tab goes in stacking order: lowering the bar puts the entry before the transcript, as on screen
+        bar.lower(card)
         self.entry = tk.Entry(
             bar,
             bg=hud.PANEL,
@@ -490,13 +491,13 @@ class Chat:
 
     async def ask(self, text: str) -> None:
         if not self.core.connected:
-            self.inbox.put(("note", "I couldn't reach Ahmad's core. Is it running?"))
+            self.inbox.put(("note", "I couldn't reach Ahmad's background service. Is it running?"))
             return
         try:
             async for line in self.core.ask(text):
                 self.inbox.put(("say", line))
         except OSError:
-            self.inbox.put(("note", "I couldn't reach Ahmad's core. Is it running?"))
+            self.inbox.put(("note", "I couldn't reach Ahmad's background service. Is it running?"))
 
     async def fetch_dash(self) -> None:
         data = None  # stays None if core does not answer, which the dashboard shows as not reachable
@@ -518,11 +519,13 @@ class Chat:
                         self.inbox.put(("alert", await asyncio.wait_for(self.core.alerts.get(), 1)))
                     except TimeoutError:
                         pass
-                self.inbox.put(("note", "Lost the connection to Ahmad's core."))
+                self.inbox.put(("note", "Lost the connection to Ahmad's background service."))
                 said = True
             except OSError:  # core is not up yet, or the pipe was not made by its account
                 if not said:
-                    self.inbox.put(("note", "Ahmad's core is not reachable yet. I will keep trying."))
+                    self.inbox.put(
+                        ("note", "Ahmad's background service is not reachable yet. I will keep trying.")
+                    )
                     said = True
             await asyncio.sleep(RETRY)
 

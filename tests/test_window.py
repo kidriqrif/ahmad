@@ -79,7 +79,7 @@ async def test_a_message_with_no_core_running_says_so_and_nothing_crashes(root, 
     chat = Chat(root, CoreClient(settings.ahmad_pipe))  # nothing is serving this pipe
     chat.entry.insert(0, "anyone there")
     chat.on_enter()
-    await until(root, lambda: "couldn't reach Ahmad's core" in transcript(chat), "the note")
+    await until(root, lambda: "couldn't reach Ahmad's background service" in transcript(chat), "the note")
     chat.close()
 
 
@@ -241,8 +241,8 @@ def test_the_dashboard_helpers_say_things_plainly():
     assert window.fmt_posts({}) == "" and window.fmt_posts(None) == ""
     assert window.status_of(SAMPLE) == (window.GREEN, "Running")
     halted = {**SAMPLE, "core": {"halted": True, "uptime_s": 1}}
-    assert window.status_of(halted) == (window.RED, "Halted: 'stop everything' was used")
-    assert window.status_of(None) == (window.GREY, "Core not reachable")
+    assert window.status_of(halted) == (window.RED, "Halted. Say 'carry on' to resume.")  # it names no cause
+    assert window.status_of(None) == (window.GREY, "Ahmad's background service is not reachable")
 
 
 async def fake_core(replies):
@@ -304,8 +304,8 @@ async def test_the_dashboard_tab_shows_what_core_sent(root, settings, monkeypatc
         "\u25cf Telegram",
         "\u25cb Calendar",
         "\u25cf YouTube",
-        "\u25cb Ringer",
-        "\u25cf NVIDIA",
+        "\u25cb Phone ring",
+        "\u25cf Image maker",
     ]
     assert [d.v[k].cget("text") for k in ("Waiting", "Urgent", "Oldest waiting")] == ["2", "1", "4 min"]
     assert [str(d.v[k].cget("fg")) for k in ("Waiting", "Urgent", "Oldest waiting")] == [
@@ -320,7 +320,6 @@ async def test_the_dashboard_tab_shows_what_core_sent(root, settings, monkeypatc
     assert d.v["Privacy"].cget("text") == "unlisted"
     assert d.v["Uploaded today"].cget("text") == "1 of 3 today"
     assert str(d.v["Uploaded today"].cget("fg")) == hud.CYAN
-    assert d.bar.fraction == pytest.approx(1 / 3) and d.bar.inner.winfo_manager() == "place"
     assert d.v["Counts"].cget("text") == "making 0, rendered 1, uploaded 4, failed 2"
     assert d.posts.cget("text").splitlines()[0] == "Facebook: 3 posted, 1 waiting, 0 failed"
     assert d.posts.winfo_manager() == "pack"
@@ -337,6 +336,11 @@ async def test_the_dashboard_tab_shows_what_core_sent(root, settings, monkeypatc
     calm = {str(d.v[k].cget("fg")) for k in ("Urgent", "Refused", "Failed")}
     assert calm == {hud.CYAN}  # a zero is never a warning
     assert d.v["Oldest waiting"].cget("text") == "-"
+    d.fill({**SAMPLE, "videos": {**SAMPLE["videos"], "today": 3}})  # the daily cap is used up: amber text
+    assert d.v["Uploaded today"].cget("text") == "3 of 3 today"
+    assert str(d.v["Uploaded today"].cget("fg")) == hud.AMBER
+    d.fill({**SAMPLE, "videos": {**SAMPLE["videos"], "today": 2, "cap": 0}})  # no cap: nothing is used up
+    assert str(d.v["Uploaded today"].cget("fg")) == hud.CYAN
     d.fill(SAMPLE)
     noisy = {"ts": "2026-12-21T09:20:00+00:00", "actor": "ahmad", "kind": "text.send"}
     mixed = [
@@ -370,15 +374,14 @@ async def test_an_unreachable_core_shows_the_grey_state_and_blanks(root, setting
     chat.dash.fill(SAMPLE)
     chat.dash.fill(None)
     d = chat.dash
-    assert d.status.cget("text") == "Core not reachable" and str(d.dot.cget("fg")) == window.GREY
-    assert str(d.status.cget("fg")) == window.GREY
+    assert d.status.cget("text") == "Ahmad's background service is not reachable"
+    assert str(d.dot.cget("fg")) == str(d.status.cget("fg")) == window.GREY
     assert {str(chip.cget("fg")) for chip in d.chips.values()} == {window.GREY}
     assert all(chip.cget("text").startswith("\u25cb") for chip in d.chips.values())
     assert d.v["Waiting"].cget("text") == "-" and d.uptime.cget("text") == ""
     assert {d.v[k].cget("text") for k in d.v} == {"-"}  # every number, with no stale one left
     assert {str(d.v[k].cget("fg")) for k in d.v} == {window.GREY}  # and no amber or red left over either
     assert d.reminders.cget("text") == "-"
-    assert d.bar.fraction == 0 and d.bar.inner.winfo_manager() == ""
     assert not rows(d.videos) and not rows(d.activity) and not d.links and d.posts.winfo_manager() == ""
     chat.close()
 
@@ -432,13 +435,17 @@ async def test_a_shape_the_window_does_not_understand_says_so_and_logs_once(root
         chat.inbox.put(("dash", {"core": {}}))  # core answered, but this cannot be drawn
         chat.pump()
         assert d.status.cget("text") == "Dashboard data not understood" and not chat.dash_asked
-    assert traces == [1] and str(d.dot.cget("fg")) == window.GREY and d.v["Waiting"].cget("text") == "-"
+    # amber, not the grey of "not reachable": core did answer, so the window is what cannot cope
+    assert traces == [1] and str(d.dot.cget("fg")) == str(d.status.cget("fg")) == window.AMBER
+    assert d.v["Waiting"].cget("text") == "-"
+    assert {str(chip.cget("fg")) for chip in d.chips.values()} == {window.GREY}  # the chips stay grey
     chat.inbox.put(("dash", SAMPLE))
     chat.pump()  # and a good answer after that draws again
     assert d.status.cget("text") == "Running"
     chat.inbox.put(("dash", None))
     chat.pump()  # no answer at all is still "not reachable"
-    assert d.status.cget("text") == "Core not reachable"
+    assert d.status.cget("text") == "Ahmad's background service is not reachable"
+    assert str(d.status.cget("fg")) == window.GREY
     chat.close()
 
 
@@ -525,33 +532,6 @@ async def test_selecting_the_dashboard_tab_asks_core_and_fills_it(root, monkeypa
         chat.close()
 
 
-def test_the_bar_is_today_over_the_cap_and_never_breaks():
-    assert [hud.share(t, 3) for t in (0, 1, 2, 3)] == [0, pytest.approx(1 / 3), pytest.approx(2 / 3), 1]
-    assert hud.share(5, 3) == 1  # more uploads than the cap still fills the bar, no further
-    assert hud.share(1, 0) == 0 and hud.share(0, 0) == 0  # no cap, nothing to divide by
-    assert hud.share(-1, 3) == 0 and hud.share(1, -3) == 0  # nonsense from core draws nothing
-
-
-def test_the_bar_fills_in_cyan_and_turns_amber_when_the_cap_is_used(tk_root):
-    bar = hud.Bar(tk_root)
-    bar.set(1, 3)
-    assert bar.fraction == pytest.approx(1 / 3) and bar.inner.winfo_manager() == "place"
-    assert str(bar.inner.cget("bg")) == hud.CYAN
-    assert float(bar.inner.place_info()["relwidth"]) == pytest.approx(1 / 3, abs=1e-3)
-    bar.set(0, 3)
-    assert bar.inner.winfo_manager() == ""  # nothing uploaded yet: an empty trough
-    bar.set(3, 3)
-    assert bar.fraction == 1 and str(bar.inner.cget("bg")) == hud.AMBER
-    bar.set(9, 3)
-    assert bar.fraction == 1 and float(bar.inner.place_info()["relwidth"]) == 1
-    bar.set(2, 0)
-    assert bar.fraction == 0 and str(bar.inner.cget("bg")) == hud.CYAN  # cap 0: a blank bar, not a crash
-    bar.set(1, 3)
-    bar.clear()
-    assert bar.fraction == 0 and bar.inner.winfo_manager() == ""
-    bar.destroy()
-
-
 def luminance(colour):
     """The WCAG relative luminance of '#rrggbb'."""
     r, g, b = (int(colour[i : i + 2], 16) / 255 for i in (1, 3, 5))
@@ -609,6 +589,37 @@ async def test_table_cells_are_cut_to_their_column_and_whole_again_when_it_widen
     d.fit_rows(types.SimpleNamespace(winfo_exists=lambda: False))  # a closed table is left alone
 
 
+async def test_the_header_dot_lines_up_with_the_status_text_in_every_state(root, monkeypatch):
+    monkeypatch.setattr(window, "RETRY", 60)
+    chat = Chat(root, FakeCore())
+    d = chat.dash
+    chat.tabs.select(chat.dash_tab)
+    halted = {**SAMPLE, "core": {"halted": True, "uptime_s": 1}}
+    for data, odd in ((SAMPLE, False), (None, False), (None, True), (halted, False)):
+        d.fill(data, odd=odd)
+        root.update()
+        assert d.dot.grid_info()["row"] == d.status.grid_info()["row"]  # one row, whatever the uptime says
+        middle = lambda w: w.winfo_rooty() + w.winfo_height() / 2  # noqa: E731
+        assert abs(middle(d.dot) - middle(d.status)) <= 1, (data and data["core"], odd)
+    chat.close()
+
+
+async def test_the_videos_table_always_says_how_to_open_a_video(root, monkeypatch):
+    monkeypatch.setattr(window, "RETRY", 60)
+    chat = Chat(root, FakeCore())
+    d = chat.dash
+    nothing = {**SAMPLE, "videos": {**SAMPLE["videos"], "recent": []}}
+    for data in (None, SAMPLE, nothing):  # waiting or unreachable, full, and empty
+        d.fill(data)
+        (note,) = [
+            w
+            for w in d.videos.master.winfo_children()
+            if isinstance(w, tk.Label) and w.cget("text") == "Double-click a video to open it."
+        ]
+        assert note.winfo_manager() == "pack" and str(note.cget("fg")) == hud.MUTED
+    chat.close()
+
+
 async def test_an_empty_table_says_so_but_only_when_core_really_sent_nothing(root, monkeypatch):
     monkeypatch.setattr(window, "RETRY", 60)
     chat = Chat(root, FakeCore())
@@ -637,16 +648,19 @@ async def test_the_dashboard_waits_quietly_until_core_has_answered_once(root, mo
     assert {d.v[k].cget("text") for k in d.v} == {"-"} and d.uptime.cget("text") == ""  # blanks, no verdict
     chat.inbox.put(("dash", None))  # the first answer is a real failure: now it is "not reachable"
     chat.pump()
-    assert d.status.cget("text") == "Core not reachable" and str(d.status.cget("fg")) == hud.GREY
+    assert d.status.cget("text") == "Ahmad's background service is not reachable"
+    assert str(d.status.cget("fg")) == hud.GREY
     chat.inbox.put(("dash", SAMPLE))
     chat.pump()
     chat.inbox.put(("dash", None))
     chat.pump()  # and after an answer it never goes back to waiting
-    assert d.status.cget("text") == "Core not reachable"
+    assert d.status.cget("text") == "Ahmad's background service is not reachable"
     chat.close()
 
 
-async def test_the_status_dot_is_grey_whenever_nothing_is_known(root, monkeypatch):
+async def test_the_status_dot_is_grey_when_nothing_is_known_and_amber_for_data_it_cannot_read(
+    root, monkeypatch
+):
     monkeypatch.setattr(window, "RETRY", 60)
     chat = Chat(root, FakeCore())
     d = chat.dash
@@ -657,7 +671,7 @@ async def test_the_status_dot_is_grey_whenever_nothing_is_known(root, monkeypatc
     assert dot() == window.GREY and str(d.status.cget("fg")) == window.GREY
     d.fill(SAMPLE)
     d.fill(None, odd=True)  # core answered, but with something that cannot be drawn
-    assert dot() == window.GREY and d.status.cget("text") == window.NOT_UNDERSTOOD
+    assert dot() == window.AMBER and d.status.cget("text") == window.NOT_UNDERSTOOD
     d.fill({**SAMPLE, "core": {"halted": True, "uptime_s": 1}})
     assert dot() == window.RED
     d.loading()
@@ -720,6 +734,8 @@ def test_a_panel_is_one_plain_border_and_a_small_capital_title(tk_root):
 async def test_the_tabs_and_tables_can_be_reached_from_the_keyboard(root, monkeypatch):
     monkeypatch.setattr(window, "RETRY", 60)
     chat = Chat(root, FakeCore())
+    root.update()
+    assert str(root.focus_lastfor()) == str(chat.entry)  # the window opens with the typing focus in the entry
     assert "<Control-Key-Tab>" in root.bind() and "<Control-Shift-Key-Tab>" in root.bind()
     assert {"<Key-Left>", "<Key-Right>"} <= set(root.bind_class("TNotebook"))  # arrows on the focused tabs
     assert chat.tabs.cget("takefocus") in ("ttk::takefocus", "1", 1)
@@ -736,6 +752,14 @@ async def test_the_tabs_and_tables_can_be_reached_from_the_keyboard(root, monkey
     assert all(m["focus"] == hud.CYAN for m in focused.values())  # a table with the focus has a cyan edge
     assert style.lookup("HUD.TNotebook.Tab", "focuscolor") == hud.CYAN  # and so do the tabs
     assert chat.dash.videos.cget("takefocus") in ("", "ttk::takefocus")  # a table takes the focus by default
+    # the transcript can be reached by Tab, and shows a cyan edge while it has the focus, as a table does
+    assert chat.log.cget("takefocus") in ("1", 1, True) and str(chat.log.cget("highlightcolor")) == hud.CYAN
+    assert (
+        str(chat.log.cget("highlightbackground")) == hud.PANEL
+        and int(chat.log.cget("highlightthickness")) == 1
+    )
+    page = chat.entry.master.master  # Tab follows stacking order, and this window is not on screen to ask Tk
+    assert page.winfo_children()[0] is chat.entry.master and chat.log.master.master in page.winfo_children()
     assert chat.entry.bind("<Return>")  # Enter in the entry is still the window's own send handler
     assert "<Key-Return>" not in root.bind()  # and tab traversal did not claim Enter at the top level
     chat.close()
