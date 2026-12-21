@@ -1,6 +1,6 @@
 # SPEC: Video uploads to the owner's short-video accounts
 
-Status: scope only. Not built.
+Status: YouTube factory built on agent-staging, pending merge and first private upload; crossposting planned.
 
 ## 1. What was asked
 
@@ -12,11 +12,14 @@ Nothing here is coded. No account was tried.
 ## 2. Rules (set by the owner)
 
 - Every outside service must be free.
-- Anything public needs the owner's explicit yes for each post.
+- Anything public needs the owner's explicit yes. Changed 2026-12-20: for the video factory in section 7 the
+  owner gave one standing yes ("public B", "fully automatic, nothing on my end"), so those posts need no
+  per-post approval. Everything else public still needs a yes for each post.
 - Ahmad never creates accounts.
 - Ahmad never types the owner's passwords.
 - Ahmad never tries to evade a platform's detection.
-- A new dependency or a new action kind needs the owner's yes first.
+- A new dependency or a new action kind needs the owner's yes first. Given 2026-12-20 for the video factory
+  ("add whatever you need"): `imageio-ffmpeg` (a bundled ffmpeg), added to the new `video` extra (section 7), which core syncs.
 
 ## 3. Per-platform facts
 
@@ -60,6 +63,9 @@ Source key: "verified" means the official page said it. "unverified" means it di
 
 ## 4. How it would work with Ahmad
 
+Superseded by section 7 for YouTube (the owner chose that Ahmad makes the videos and posts them public by
+itself). The text below stays for Instagram and TikTok.
+
 1. The owner puts the video files in a folder that the owner picks. Ahmad does not generate or copy other people's videos.
 2. Ahmad uploads each file through the official API as private, unlisted, or scheduled (only where the platform allows scheduling; see section 3).
 3. Ahmad then asks the owner at the laptop, using the owner's voice key. Ahmad makes the post public only after a clear yes from the owner.
@@ -88,3 +94,216 @@ Decision 2026-12-20 (the owner said to choose the recommended path while away): 
 Recommended first step: YouTube only. Upload as private with `videos.insert`. The owner publishes by hand in YouTube Studio. No public action is added.
 
 Not tried against any real account.
+
+## 7. The video factory (YouTube, decided 2026-12-20)
+
+Owner decisions: "public B" (Ahmad writes and makes the videos itself, then posts them public with no
+per-post approval), "fully automatic, nothing on my end", "use the NVIDIA key for images", "add whatever you
+need", "voice stays as it is currently" (Ahmad's own Kokoro voice, `am_michael`, from `voice.env`).
+The channel promotes the owner's web app on a separate support Google account.
+
+Adopted design (2026-12-21): core renders and uploads everything, and nothing runs on the owner's voice side.
+An earlier draft split the work between core and the owner's voice side through a shared-folder file drop;
+that draft is dropped.
+
+### Who does what (core does all of it)
+
+- **Core (account `ahmad`, holds the NVIDIA key and the YouTube sign-in)** does the whole job: it writes the
+  script, draws the pictures, reads the script aloud with Kokoro, burns captions in, joins everything with
+  ffmpeg, uploads the finished file to YouTube, and texts the owner the link. Network calls use `httpx` only.
+- **New dependencies:** a new `video` extra in `pyproject.toml` holds `kokoro-onnx`, `numpy` and
+  `imageio-ffmpeg` (a bundled ffmpeg). `ops/ahmad-release.ps1` syncs that extra for core. The `voice` extra is
+  unchanged. This replaces the note in section 2, which said `imageio-ffmpeg` would go into the `voice` extra.
+- **The shared folder** `C:\ProgramData\Ahmad\work\video` holds `brief.md` (written by the owner) and a
+  `models` folder with the two Kokoro files, `kokoro-v1.0.int8.onnx` and `voices-v1.0.bin`. Core copies those
+  two files into its own `~/.ahmad/models` only if the SHA-256 of each matches the pin in `studio.MODEL_FILES`,
+  and loads the voice only from its own copy, so nobody can swap the model after the check. Core keeps its
+  scratch files for a job in `jobs/<id>` under the same folder and deletes them after a successful upload.
+- **The owner's voice side** has no part in the factory.
+
+### The flow for one video
+
+1. **Script.** Core asks the NVIDIA NIM chat model for a script as JSON. The prompt carries the brief and the
+   next angle, and asks for 4 to 6 scenes. Core then checks the reply, and a script that fails any check is
+   thrown away and asked for again, up to three times, after which the job fails. The checks are: 3 to 7 scenes;
+   each narration 10 to 200 characters and each picture description 5 to 300; at most 1000 characters of
+   narration in total (about 60 seconds spoken); a title of 3 to 100 characters and a description of at most 400;
+   no markup characters and no web addresses; none of the "never say" phrases; and every number in the script
+   must appear in the brief's name, "What it is" text, allowed claims or the chosen angle.
+2. **Pictures.** One picture per scene from the NVIDIA NIM image model. The default is
+   `black-forest-labs/flux.2-klein-4b`, and if it refuses, `stabilityai/stable-diffusion-3-medium` is tried.
+   Every picture prompt ends with a rule against text, letters, logos, watermarks, real people and faces.
+   A busy image service (HTTP 429 or 5xx) fails the job with a fixed reason.
+3. **Narration.** Kokoro reads each scene aloud with the voice `am_michael` (24 kHz, 0.45 seconds of quiet
+   after each scene).
+4. **Captions.** An ASS subtitle file, shown in bursts of five words spread over each scene.
+5. **Render.** ffmpeg (from `imageio-ffmpeg`) turns each picture into a slowly zooming clip, then joins the
+   clips with the narration and the captions into one 1080x1920 file at 30 frames per second, H.264 video and
+   AAC audio. It runs at below-normal priority, and each ffmpeg run may take at most 15 minutes. Core then
+   stores the file's SHA-256.
+6. **Upload.** YouTube resumable upload with `status.containsSyntheticMedia=true` and
+   `selfDeclaredMadeForKids=false`. The description says the video is made with AI.
+7. **Text.** Core texts the owner the link.
+
+### The brief (what stops Ahmad inventing claims)
+
+The flow does nothing until `brief.md` exists and is complete, and the owner is texted once about a missing
+or incomplete brief. The file has a first-level heading holding the app's name (`# Name`), then `## URL`
+(must start with `https://`), `## What it is`, `## Allowed claims` (a list), `## Never say` (a list),
+`## Angles` (a list; each video takes the next one in turn) and optionally `## Style` (for the pictures).
+The script may use only the allowed claims.
+
+### Rules the code keeps
+
+- At most 3 uploads a day (counted over the last 24 hours), and a new video only 8 hours after the last one
+  began. The same file (by SHA-256) is never uploaded twice. Nothing is made or uploaded while Ahmad is halted
+  ("stop" halts it).
+- A job that is still `making` after 2 hours is written off as failed (it died with the service). A render that
+  is ready is uploaded with up to 3 tries, and after the third failure the job fails.
+- A failure is texted once, with a fixed reason only: never a prompt, a script, a key or server text.
+- Pictures never ask for text, logos or real people.
+- Privacy comes from `YOUTUBE_PRIVACY`, which defaults to `private`. Only `private`, `unlisted` and `public`
+  are accepted. The first uploads stay private while the owner checks them, and the owner then sets
+  `YOUTUBE_PRIVACY=public`.
+- After each upload Ahmad texts the owner the link.
+- Sign-in: `python -m ahmad.core.youtube login` (the owner's terminal, scope `youtube.upload` only, like the
+  calendar login). Settings `YOUTUBE_CLIENT_ID`, `YOUTUBE_CLIENT_SECRET`, `YOUTUBE_REFRESH_TOKEN`.
+- The only file core uploads is the `video.mp4` it rendered itself in its own job folder.
+- Nothing is logged except ids, states, timings and error classes.
+
+### When it runs
+
+`video_loop` in `ahmad/server.py` runs every 10 minutes, and only when YouTube is configured. A pass that
+finishes a render goes straight on to upload it. There is no new scheduled task.
+
+### States (table `videos`)
+
+`making` (script, pictures, voice and render are in progress) -> `rendered` (the video exists and its hash is
+stored) -> `uploaded`, or `failed` (a step failed, the job was stuck as `making` for 2 hours, the same file had
+already been uploaded, or all 3 upload tries failed).
+
+### Not verified against live services
+
+NVIDIA image endpoints (the request shape of FLUX.2 klein is a documented guess; the first live run goes
+through core), the Kokoro voice and the ffmpeg render on core's account (the tests use fakes for them), YouTube
+upload against a real channel, and the first public video. First live upload: private.
+
+## 8. Crossposting (Instagram, Facebook, TikTok), asked for 2026-12-21
+
+The owner asked for the finished videos of section 7 to go to Instagram, Facebook and TikTok as well. The order
+is: YouTube first (section 7, built), then Facebook Page and Instagram together (they share one Meta developer
+app), then TikTok. Nothing in this section is coded, and no account or app was tried. As in section 3,
+"verified" means the official page named in the line said it; everything else is marked "unverified". Where this
+section disagrees with section 3, this section is newer. In particular, section 3 worried about a public hosting
+place for an Instagram `video_url`; that worry only applies if the resumable upload below does not work.
+
+### Rules for all three platforms
+
+- Nothing is posted to a platform until the owner lists it in `CROSSPOST_TO`, and nothing at all until
+  `YOUTUBE_PRIVACY=public`, so the owner has already checked the first video privately on YouTube. Facebook and
+  Instagram posts are public from the first one: a private or draft state for them is unverified (below) and is
+  not used. TikTok posts stay `SELF_ONLY` (visible only to the owner) until the app is audited and the owner
+  changes `PRIVACY`. The owner switches the platforms on one at a time.
+- Every post is labelled as made with AI. The caption always says so. Platform AI labels are used where the
+  platform offers one: TikTok has the `is_aigc` flag (below); for Facebook and Instagram the API field for an AI
+  label is unverified.
+- The same hash and caps as YouTube apply: core keeps the SHA-256 of every file it posts on each platform and
+  never posts the same file twice to the same platform; at most 3 posts a day per platform; nothing while Ahmad
+  is halted. These caps are far below each platform's own limit, so the platform limits below are for reference.
+- Each platform gets its own module, like `ahmad/core/youtube.py`, with a one-time login that the owner runs in
+  the owner's terminal. Ahmad never creates an account or a developer app and never types a password: the owner
+  creates every new account and developer app and types the secrets.
+- No new dependency: `httpx` only.
+- Every outside service must still be free (section 2). None of the pages read states a fee, but that does not
+  prove the services are free, so cost is unverified.
+- How the three posts of one video are tracked (for example one row per platform in a new table) is not decided.
+
+### Facebook Page Reels (verified: https://developers.facebook.com/docs/video-api/guides/reels-publishing)
+
+- Start: POST `graph.facebook.com/{page-id}/video_reels` with `upload_phase=start`. The answer holds a
+  `video_id` and an `upload_url`.
+- Upload: POST the file to `rupload.facebook.com/video-upload/{version}/{video-id}` with the headers
+  `Authorization: OAuth {page-token}`, `offset: 0` and `file_size`.
+- Finish: POST `video_reels` again with `upload_phase=finish` and `video_state=PUBLISHED`.
+- Permissions: `pages_show_list`, `pages_read_engagement` and `pages_manage_posts`, used with a Page access
+  token.
+- Video: 3 to 90 seconds, 9:16, at least 540x960, 24 to 60 frames per second. The factory's videos (up to about
+  60 seconds, 1080x1920, 30 frames per second) fit.
+- Limit: 30 API-published posts per 24 hours.
+- Unverified: how to post a Reel as a draft or private for the first check (values of `video_state` other than
+  `PUBLISHED`, or a Page audience setting).
+
+### Instagram Reels (verified: https://developers.facebook.com/docs/instagram-platform/content-publishing)
+
+- Needs an Instagram professional account connected to a Facebook Page.
+- Create a container: POST `/{IG_ID}/media` with `media_type=REELS` and `upload_type=resumable`.
+- Upload: POST the bytes to `rupload.facebook.com/ig-api-upload/{version}/{container-id}` with
+  `Authorization: OAuth`, `offset` and `file_size`.
+- Wait: poll `status_code` until it is `FINISHED`, about once a minute and for up to 5 minutes.
+- Publish: POST `/{IG_ID}/media_publish`.
+- The page says resumable upload is only for apps that have implemented Facebook Login for Business. The exact
+  call that starts the upload session was garbled in what was read, so it must be checked against the endpoint
+  reference before anything is built.
+- So a public video URL is not needed if resumable upload works, which replaces the earlier worry about public
+  hosting. To be verified on the first live post. If it does not work, the `video_url` method of section 3 needs
+  a public place for the file, and free public hosting is unverified.
+- Limit: 100 API-published posts per 24 hours. The carousel section of the same page says 50. This is
+  unresolved, and the 3-a-day cap makes it harmless.
+- Unverified: how to keep the first Reel private.
+
+### Meta, both platforms (unverified)
+
+- Whether an app in Development mode can publish for people who hold a role on the app, without App Review.
+- Token lifetimes and how to refresh them.
+- The owner creates one Meta developer app for both platforms, so one login may serve both modules. This is not
+  decided.
+
+### TikTok (verified: https://developers.tiktok.com/doc/content-posting-api-get-started and its reference pages)
+
+- Direct Post with `FILE_UPLOAD`: first POST `open.tiktokapis.com/v2/post/publish/creator_info/query/`. Then POST
+  `/v2/post/publish/video/init/` with `post_info` (`privacy_level`, `brand_content_toggle`,
+  `brand_organic_toggle`) and `source_info` (`FILE_UPLOAD`, `video_size`, `chunk_size`, `total_chunk_count`).
+- Upload: PUT the chunks to the `upload_url` with a `Content-Range` header. Chunks are 5 to 64 MB, the final chunk
+  may be up to 128 MB, and a file under 5 MB goes up whole.
+- Finish: poll `/v2/post/publish/status/fetch/` until the status is `PUBLISH_COMPLETE`.
+- Limit: 6 init requests per minute per token.
+- Unaudited apps can only post `SELF_ONLY` (private) and for up to 5 users per 24 hours, with about 15 posts per
+  day per account. Source: https://developers.tiktok.com/doc/content-sharing-guidelines. How long an audit takes
+  is unverified. The private-only rule fits the first-post rule above.
+- Tokens: the access token lasts 2 hours and the refresh token 180 days. Each refresh returns a new refresh
+  token that must be stored. Source: https://developers.tiktok.com/doc/oauth-user-access-token-management. The
+  existing Google sign-ins read a fixed refresh token from settings, so where a changing one is kept is an open
+  design point.
+- The optional `is_aigc` flag labels AI-generated content. Core sets it on every post.
+- The guidelines require a consent declaration and a manual choice of privacy with no default. How that fits a
+  poster that runs without anyone present is unverified, and it must be resolved before TikTok is built.
+
+### How crossposting is built (2026-12-21)
+- **Switch.** `CROSSPOST_TO` lists the platforms (`facebook`, `instagram`, `tiktok`). A platform is used only if it
+  is listed and all of its own settings are filled in. The default is empty, so nothing is posted anywhere until the
+  owner switches a platform on, after checking the first video privately on YouTube.
+- **Modules.** `ahmad/core/meta.py` (Facebook Page Reel and Instagram Reel, file upload, a one-time `login` that
+  turns a short-lived token from Meta's Graph API Explorer into the Page token and, when the Page has a linked
+  Instagram account, the Instagram id; without one it writes `META_INSTAGRAM_ID=none`, so Facebook alone is set
+  up and an older Instagram id is replaced on import),
+  `ahmad/core/tiktok.py` (Direct Post, file upload, always `SELF_ONLY` until the owner changes `PRIVACY` after an
+  audit; the rotating refresh token is kept in core's `state` table under `tiktok.refresh`), and
+  `ahmad/core/crosspost.py` (the list of platforms). Each platform offers `post(s, conn, path, title,
+  description, *, transport=None) -> id` and raises `oauth.Unreadable` with a fixed reason on failure.
+- **Only after YouTube is public.** Crossposting starts only once `YOUTUBE_PRIVACY=public`, so the first video is
+  checked privately on YouTube first, and videos made while it was private are never crossposted afterwards.
+  Waiting posts are not tried while the setting is back on private or unlisted, but a waiting post for a platform
+  that was removed from `CROSSPOST_TO` (or is no longer set up) is failed at once, in any state. Each platform also
+  takes at most 3 posts in any 24 hours (counted from when each post finished); a waiting post over that limit
+  stays waiting and does not use up a try. A platform that is switched on but
+  not set up gets one text ("... is switched on but not set up, so the video was not posted there"), and another
+  only if it was set up in between.
+- **Loop.** After a public YouTube upload, `videos.py` adds one `posts` row (schema 6) for each switched-on platform,
+  in the same transaction that marks the video uploaded, so a stop in between cannot lose them. Each
+  tick tries every waiting post once, up to 3 tries, 10 minutes apart. A post is marked `posting` first, so one cut
+  off by a restart is never retried blindly (the video may already be up); the owner is told to check the
+  platform. The video's work files are deleted when no post is waiting or running. The owner is texted once when a
+  post lands and once per run of failures per platform.
+- **Still unverified, to settle on the first real post:** whether Meta lets an app in Development mode publish
+  without App Review, how long the Page token lasts, the exact start call for Instagram's resumable upload,
+  whether TikTok accepts a loopback redirect, and TikTok's refresh-token response field names.

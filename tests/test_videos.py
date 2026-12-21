@@ -1,0 +1,430 @@
+"""The factory loop: when it makes a video, and the limits it keeps. The studio and YouTube are replaced by
+fakes, so no network, voice or ffmpeg is used; what is checked is the loop's own rules."""
+
+import sqlite3
+from datetime import timedelta
+
+import pytest
+from pydantic import SecretStr
+
+from ahmad.core import crosspost, notify, oauth, studio, videos, youtube
+from ahmad.core.store import audit, now, set_state
+
+BRIEF = (
+    "# Laree\n## URL\nhttps://laree.example\n## What it is\nA planner.\n## Allowed claims\n- plans\n"
+    "## Never say\n- guaranteed\n## Angles\n- one\n- two\n"
+)
+
+
+@pytest.fixture
+def s(settings):
+    s = settings.model_copy(
+        update={
+            "youtube_client_id": "id",
+            "youtube_client_secret": SecretStr("secret"),
+            "youtube_refresh_token": SecretStr("refresh"),
+            "telegram_bot_token": SecretStr("123456:" + "a" * 30),
+            "telegram_owner_chat_id": "42",
+        }
+    )
+    (s.video_dir).mkdir(parents=True)
+    (s.video_dir / "brief.md").write_text(BRIEF)
+    return s
+
+
+@pytest.fixture
+def fakes(monkeypatch):
+    """Stand-ins for every outside step. `log` records what happened; `texts` what the owner was told."""
+    state = {"log": [], "texts": [], "upload_fails": 0, "make_fails": None, "id": 0}
+
+    async def write_script(_s, brief, angle, *, transport=None):
+        state["log"].append(("script", angle))
+        if state["make_fails"]:
+            raise studio.Failed(state["make_fails"])
+        return studio.Script("Title", "About", (("Say one thing.", "a desk"),) * 3)
+
+    async def draw(_s, script, brief, folder, *, transport=None):
+        return []
+
+    def narrate(models, voice, lines, out):
+        state["log"].append(("voice", voice))
+        return [1.0] * len(lines)
+
+    def render(folder, lines, lengths):
+        state["id"] += 1
+        (folder / "video.mp4").write_bytes(b"video %d" % state["id"])  # a different file each time
+        return folder / "video.mp4"
+
+    async def upload(_s, path, title, description, tags=(), *, transport=None):
+        if state["upload_fails"]:
+            state["upload_fails"] -= 1
+            raise oauth.Unreadable("YouTube could not be reached")
+        state["log"].append(("upload", path.name))
+        return f"vid{state['id']:08d}"
+
+    async def send(_s, text):
+        state["texts"].append(text)
+
+    monkeypatch.setattr(studio, "write_script", write_script)
+    monkeypatch.setattr(studio, "draw", draw)
+    monkeypatch.setattr(studio, "narrate", narrate)
+    monkeypatch.setattr(studio, "render", render)
+    monkeypatch.setattr(studio, "ensure_models", lambda source, target: target)
+    monkeypatch.setattr(youtube, "upload", upload)
+    monkeypatch.setattr(notify, "send", send)
+    return state
+
+
+async def test_nothing_happens_until_youtube_is_signed_in(settings, conn, fakes):
+    assert await videos.tick(settings, conn) == "off" and not fakes["log"]
+
+
+async def test_nothing_happens_while_halted(s, conn, fakes):
+    set_state(conn, "halt", "1")
+    assert await videos.tick(s, conn) == "off" and not fakes["log"]
+
+
+async def test_a_missing_brief_makes_no_video_and_the_owner_is_told_once(s, conn, fakes):
+    (s.video_dir / "brief.md").unlink()
+    assert await videos.tick(s, conn) == "no brief" and await videos.tick(s, conn) == "no brief"
+    assert len(fakes["texts"]) == 1 and not fakes["log"]
+    (s.video_dir / "brief.md").write_text(BRIEF)
+    assert await videos.tick(s, conn) == "upload"  # the brief is there now: made and uploaded in one go
+    assert [x[0] for x in fakes["log"]] == ["script", "voice", "upload"]
+
+
+async def test_a_video_is_made_uploaded_and_the_owner_gets_the_link(s, conn, fakes):
+    assert await videos.tick(s, conn) == "upload"
+    assert fakes["log"] == [("script", "one"), ("voice", "am_michael"), ("upload", "video.mp4")]
+    row = tuple(conn.execute("SELECT state, youtube FROM videos").fetchone())
+    assert row == ("uploaded", "vid00000001")
+    assert fakes["texts"] == ["A new video is up (private): https://youtu.be/vid00000001"]
+    assert not (s.video_dir / "jobs" / "1").exists()  # its own work files are cleaned up
+    assert tuple(conn.execute("SELECT decision FROM audit WHERE kind='video.upload'").fetchone()) == (
+        "uploaded",
+    )
+
+
+async def test_the_next_video_waits_eight_hours_and_takes_the_next_angle(s, conn, fakes):
+    await videos.tick(s, conn)
+    assert await videos.tick(s, conn) == "waiting"
+    conn.execute("UPDATE videos SET created=?", (now(-timedelta(hours=9)),))
+    await videos.tick(s, conn)
+    assert [x[1] for x in fakes["log"] if x[0] == "script"] == ["one", "two"]
+
+
+async def test_never_more_than_three_uploads_a_day(s, conn, fakes):
+    for _ in range(3):
+        await videos.tick(s, conn)
+        conn.execute("UPDATE videos SET created=?", (now(-timedelta(hours=9)),))
+    assert await videos.tick(s, conn) == "waiting"
+    assert conn.execute("SELECT COUNT(*) FROM videos WHERE state='uploaded'").fetchone()[0] == 3
+
+
+async def test_a_failed_make_is_texted_once_with_a_fixed_reason(s, conn, fakes):
+    fakes["make_fails"] = "the script said something the brief forbids"
+    assert await videos.tick(s, conn) == "failed"
+    assert fakes["texts"] == ["A video did not get made: the script said something the brief forbids."]
+    assert tuple(conn.execute("SELECT state FROM videos").fetchone()) == ("failed",)
+    assert await videos.tick(s, conn) == "waiting"  # and it does not hammer: the next try is hours away
+
+
+async def test_a_failed_upload_is_retried_then_given_up(s, conn, fakes):
+    fakes["upload_fails"] = 3
+    assert await videos.tick(s, conn) == "upload"
+    assert tuple(conn.execute("SELECT state, tries FROM videos").fetchone()) == ("rendered", 1)
+    await videos.tick(s, conn)
+    await videos.tick(s, conn)
+    assert tuple(conn.execute("SELECT state, tries FROM videos").fetchone()) == ("failed", 3)
+    assert fakes["texts"] == ["A video did not get made: YouTube could not be reached."]
+
+
+async def test_a_job_that_died_with_the_service_is_written_off(s, conn, fakes):
+    conn.execute(
+        "INSERT INTO videos(created, angle, state) VALUES (?,0,'making')", (now(-timedelta(hours=3)),)
+    )
+    await videos.tick(s, conn)
+    assert tuple(conn.execute("SELECT state FROM videos WHERE id=1").fetchone()) == ("failed",)
+
+
+async def test_the_same_file_is_never_uploaded_twice(s, conn, fakes):
+    audit(conn, "core", "x", "x")
+    conn.execute(
+        "INSERT INTO videos(created, angle, state, sha, youtube, uploaded)"
+        " VALUES (?,0,'uploaded','abc','old',?)",
+        (now(-timedelta(hours=1)), now(-timedelta(hours=1))),
+    )
+    conn.execute(
+        "INSERT INTO videos(created, angle, state, title, sha) VALUES (?,1,'rendered','T','abc')", (now(),)
+    )
+    await videos.tick(s, conn)
+    assert not any(x[0] == "upload" for x in fakes["log"])
+    assert tuple(conn.execute("SELECT state FROM videos WHERE id=2").fetchone()) == ("failed",)
+
+
+async def test_an_upload_cut_off_by_a_restart_is_not_retried_and_the_owner_is_told(s, conn, fakes):
+    conn.execute(
+        "INSERT INTO videos(created, angle, state, title, sha) VALUES (?,0,'uploading','T','abc')", (now(),)
+    )
+    await videos.tick(s, conn)
+    assert tuple(conn.execute("SELECT state FROM videos WHERE id=1").fetchone()) == ("failed",)
+    assert not any(x[0] == "upload" for x in fakes["log"]) and "check the channel" in fakes["texts"][0]
+
+
+async def test_an_unexpected_upload_error_is_not_retried_and_its_text_stays_out_of_the_message(
+    s, conn, fakes, monkeypatch
+):
+    async def boom(*a, **k):
+        raise ValueError("https://upload.example/?upload_id=SECRET")
+
+    monkeypatch.setattr(youtube, "upload", boom)
+    await videos.tick(s, conn)
+    assert tuple(conn.execute("SELECT state FROM videos").fetchone()) == ("failed",)
+    assert fakes["texts"] and "SECRET" not in fakes["texts"][0] and "ValueError" in fakes["texts"][0]
+
+
+async def test_failures_are_texted_once_until_a_video_goes_up(s, conn, fakes):
+    fakes["make_fails"] = "the image service is busy"
+    for _ in range(3):
+        await videos.tick(s, conn)
+        conn.execute("UPDATE videos SET created=?", (now(-timedelta(hours=9)),))
+    assert len(fakes["texts"]) == 1  # three failures, one text
+    assert await videos.tick(s, conn) == "waiting"  # and now it waits a day, not 8 hours
+    conn.execute("UPDATE videos SET created=?", (now(-timedelta(hours=25)),))
+    fakes["make_fails"] = None
+    assert await videos.tick(s, conn) == "upload"
+    fakes["texts"].clear()
+    conn.execute("UPDATE videos SET created=?", (now(-timedelta(hours=9)),))
+    fakes["make_fails"] = "the image service is busy"
+    await videos.tick(s, conn)
+    assert len(fakes["texts"]) == 1  # a new run of failures is texted again
+
+
+@pytest.fixture
+def platforms(s, monkeypatch):
+    """Fake Facebook and TikTok. `calls` records each post; `fail` holds the platforms whose post fails."""
+    state = {"calls": [], "fail": set(), "boom": set()}
+
+    def make(name):
+        async def post(_s, _conn, path, title, description, *, transport=None):
+            state["calls"].append((name, path.name, title))
+            if name in state["boom"]:
+                raise ValueError("MARKER-SECRET")
+            if name in state["fail"]:
+                raise oauth.Unreadable(f"{name} could not be reached")
+            return f"{name}-id"
+
+        return post
+
+    table = {n: (lambda _s: True, make(n)) for n in ("facebook", "instagram", "tiktok")}
+    monkeypatch.setattr(crosspost, "platforms", lambda: table)
+    return state
+
+
+def on(s, names, privacy="public"):
+    """Switch platforms on. Crossposting starts only once YouTube is public, so that is the default here."""
+    return s.model_copy(update={"crosspost_to": names, "youtube_privacy": privacy})
+
+
+async def test_nothing_is_crossposted_until_a_platform_is_switched_on(s, conn, fakes, platforms):
+    await videos.tick(s, conn)
+    assert platforms["calls"] == [] and conn.execute("SELECT COUNT(*) FROM posts").fetchone()[0] == 0
+
+
+async def test_a_platform_that_is_switched_on_gets_the_video_and_the_files_are_cleaned_after(
+    s, conn, fakes, platforms
+):
+    s = on(s, "tiktok, Facebook, nonsense")
+    await videos.tick(s, conn)
+    assert [c[0] for c in platforms["calls"]] == [
+        "facebook",
+        "tiktok",
+    ]  # a fixed order, unknown names ignored
+    assert {tuple(r) for r in conn.execute("SELECT platform, state FROM posts")} == {
+        ("facebook", "posted"),
+        ("tiktok", "posted"),
+    }
+    assert [x for x in fakes["texts"] if "also on" in x] == [
+        "The video is also on Facebook.",
+        "The video is also on TikTok.",
+    ]
+    assert not (s.video_dir / "jobs" / "1").exists()
+
+
+async def test_a_platform_that_is_not_set_up_is_skipped(s, conn, fakes, platforms, monkeypatch):
+    monkeypatch.setattr(crosspost, "platforms", lambda: {"facebook": (lambda _s: False, None)})
+    await videos.tick(on(s, "facebook"), conn)
+    assert conn.execute("SELECT COUNT(*) FROM posts").fetchone()[0] == 0
+
+
+async def test_a_failing_post_is_retried_then_given_up_without_hurting_the_others(s, conn, fakes, platforms):
+    s = on(s, "facebook,tiktok")
+    platforms["fail"].add("facebook")
+    await videos.tick(s, conn)
+    assert {tuple(r) for r in conn.execute("SELECT platform, state, tries FROM posts")} == {
+        ("facebook", "waiting", 1),
+        ("tiktok", "posted", 1),
+    }
+    assert (s.video_dir / "jobs" / "1" / "video.mp4").exists()  # still needed for the retry
+    await videos.tick(s, conn)
+    await videos.tick(s, conn)
+    assert tuple(conn.execute("SELECT state, tries FROM posts WHERE platform='facebook'").fetchone()) == (
+        "failed",
+        3,
+    )
+    assert [x for x in fakes["texts"] if "did not reach" in x] == [
+        "The video did not reach Facebook: facebook could not be reached."
+    ]
+    assert not (s.video_dir / "jobs" / "1").exists()
+
+
+async def test_an_unexpected_post_error_is_not_retried_and_shows_only_its_type(s, conn, fakes, platforms):
+    platforms["boom"].add("tiktok")
+    await videos.tick(on(s, "tiktok"), conn)
+    assert tuple(conn.execute("SELECT state, tries FROM posts").fetchone()) == ("failed", 1)
+    texts = " ".join(fakes["texts"])
+    assert "ValueError" in texts and "MARKER-SECRET" not in texts
+
+
+async def test_a_post_cut_off_by_a_restart_is_not_retried(s, conn, fakes, platforms):
+    s = on(s, "facebook")
+    conn.execute(
+        "INSERT INTO videos(created, angle, state, title, sha) VALUES (?,0,'uploaded','T','x')", (now(),)
+    )
+    conn.execute("INSERT INTO posts(video, platform, state, tries) VALUES (1,'facebook','posting',1)")
+    await videos.tick(s, conn)
+    assert platforms["calls"] == [] and "check Facebook" in " ".join(fakes["texts"])
+    assert tuple(conn.execute("SELECT state FROM posts").fetchone()) == ("failed",)
+
+
+@pytest.mark.parametrize("privacy", ["private", "unlisted"])
+async def test_nothing_is_crossposted_while_youtube_is_not_public(s, conn, fakes, platforms, privacy):
+    await videos.tick(on(s, "facebook,tiktok", privacy), conn)
+    assert tuple(conn.execute("SELECT state FROM videos").fetchone()) == ("uploaded",)
+    assert platforms["calls"] == [] and conn.execute("SELECT COUNT(*) FROM posts").fetchone()[0] == 0
+
+
+async def test_waiting_posts_wait_for_youtube_to_be_public(s, conn, fakes, platforms):
+    platforms["fail"].add("facebook")
+    await videos.tick(on(s, "facebook"), conn)  # the post fails once and stays waiting, with its files
+    assert len(platforms["calls"]) == 1
+    platforms["fail"].clear()
+    await videos.tick(on(s, "facebook", "private"), conn)
+    assert len(platforms["calls"]) == 1  # not tried while YouTube is private
+    assert tuple(conn.execute("SELECT state, tries FROM posts").fetchone()) == ("waiting", 1)
+    assert (s.video_dir / "jobs" / "1" / "video.mp4").exists()
+    await videos.tick(on(s, "facebook"), conn)
+    assert tuple(conn.execute("SELECT state FROM posts").fetchone()) == ("posted",)
+    assert not (s.video_dir / "jobs" / "1").exists()
+
+
+async def test_a_switched_on_platform_that_is_not_set_up_is_texted_once(
+    s, conn, fakes, platforms, monkeypatch
+):
+    s = on(s, "facebook")
+    ready = {"facebook": False}
+    post = crosspost.platforms()["facebook"][1]
+    monkeypatch.setattr(crosspost, "platforms", lambda: {"facebook": (lambda _s: ready["facebook"], post)})
+    unset = "Facebook is switched on but not set up, so the video was not posted there."
+
+    async def next_video():
+        conn.execute(
+            "UPDATE videos SET created=?, uploaded=?", (now(-timedelta(days=2)),) * 2
+        )  # past the caps
+        await videos.tick(s, conn)
+
+    await videos.tick(s, conn)
+    await next_video()
+    assert fakes["texts"].count(unset) == 1  # two uploads, one text
+    assert conn.execute("SELECT COUNT(*) FROM posts").fetchone()[0] == 0
+    ready["facebook"] = True
+    await next_video()
+    assert tuple(conn.execute("SELECT state FROM posts").fetchone()) == ("posted",)
+    ready["facebook"] = False
+    await next_video()
+    assert fakes["texts"].count(unset) == 2  # set up once, broken again: texted again
+
+
+async def test_the_upload_and_its_waiting_posts_are_saved_together(s, conn, fakes, platforms):
+    conn.execute(
+        "CREATE TRIGGER no_tiktok BEFORE INSERT ON posts WHEN NEW.platform='tiktok'"
+        " BEGIN SELECT RAISE(ABORT, 'stop'); END"
+    )
+    with pytest.raises(sqlite3.IntegrityError):
+        await videos.tick(on(s, "facebook,tiktok"), conn)  # facebook's row goes in first, then tiktok's fails
+    assert tuple(conn.execute("SELECT state FROM videos").fetchone()) == ("uploading",)
+    assert conn.execute("SELECT COUNT(*) FROM posts").fetchone()[0] == 0 and not conn.in_transaction
+
+
+async def test_a_post_that_may_already_be_up_is_never_retried(s, conn, fakes, platforms, monkeypatch):
+    async def maybe(_s, _conn, path, title, description, *, transport=None):
+        platforms["calls"].append(("facebook", path.name, title))
+        raise crosspost.MaybePosted("Facebook may already have it, so check the page")
+
+    monkeypatch.setattr(crosspost, "platforms", lambda: {"facebook": (lambda _s: True, maybe)})
+    s = on(s, "facebook")
+    await videos.tick(s, conn)
+    await videos.tick(s, conn)
+    assert len(platforms["calls"]) == 1  # one try only: a second could post it twice
+    assert tuple(conn.execute("SELECT state, tries FROM posts").fetchone()) == ("failed", 1)
+    assert [x for x in fakes["texts"] if "did not reach" in x] == [
+        "The video did not reach Facebook: Facebook may already have it, so check the page."
+    ]
+
+
+async def test_a_post_waiting_for_a_platform_that_is_no_longer_listed_is_not_sent(s, conn, fakes, platforms):
+    s = on(s, "facebook, tiktok")
+    platforms["fail"].update({"facebook", "tiktok"})
+    await videos.tick(s, conn)  # both fail once and stay waiting
+    assert len(platforms["calls"]) == 2
+    await videos.tick(on(s, "tiktok"), conn)  # facebook was removed from the list
+    assert [c[0] for c in platforms["calls"]] == ["facebook", "tiktok", "tiktok"]
+    assert {tuple(r) for r in conn.execute("SELECT platform, state FROM posts")} == {
+        ("facebook", "failed"),
+        ("tiktok", "waiting"),
+    }
+
+
+async def test_a_waiting_post_is_tried_once_in_a_pass_even_when_a_new_video_is_made(
+    s, conn, fakes, platforms
+):
+    s = on(s, "tiktok")
+    platforms["fail"].add("tiktok")
+    await videos.tick(s, conn)  # video 1: uploaded, its TikTok post fails once and waits
+    conn.execute("UPDATE videos SET created=?", (now(-videos.EVERY - timedelta(minutes=1)),))
+    before = len(platforms["calls"])
+    await videos.tick(s, conn)  # video 2 is made in this pass
+    assert (
+        len(platforms["calls"]) - before == 2
+    )  # one try for video 1 and one for video 2, not two for video 1
+    assert {tuple(r) for r in conn.execute("SELECT video, tries FROM posts")} == {(1, 2), (2, 1)}
+
+
+async def test_a_post_for_a_removed_platform_is_failed_even_while_youtube_is_private(
+    s, conn, fakes, platforms
+):
+    platforms["fail"].add("facebook")
+    await videos.tick(on(s, "facebook"), conn)  # the post fails once and waits, with its files
+    assert (s.video_dir / "jobs" / "1").exists()
+    await videos.tick(on(s, "tiktok", "private"), conn)  # Facebook is dropped and YouTube is private
+    assert tuple(conn.execute("SELECT state FROM posts").fetchone()) == ("failed",)
+    assert not (s.video_dir / "jobs" / "1").exists()
+
+
+async def test_a_platform_takes_at_most_three_posts_a_day_and_a_wait_costs_no_try(s, conn, fakes, platforms):
+    s = on(s, "facebook")
+    platforms["fail"].add("facebook")
+    await videos.tick(s, conn)  # video 1 is up; its Facebook post fails once and waits
+    platforms["fail"].clear()
+    for n in (101, 102, 103):  # three earlier posts to Facebook inside the last day
+        conn.execute(
+            "INSERT INTO posts(video, platform, state, at) VALUES (?, 'facebook', 'posted', ?)",
+            (n, now(-timedelta(hours=n - 100))),
+        )
+    tried = len(platforms["calls"])
+    await videos.tick(s, conn)
+    assert len(platforms["calls"]) == tried  # Facebook is at its limit, so the post waits
+    assert tuple(conn.execute("SELECT state, tries FROM posts WHERE video=1").fetchone()) == ("waiting", 1)
+    conn.execute("UPDATE posts SET at=? WHERE video=103", (now(-timedelta(hours=25)),))  # one leaves the day
+    await videos.tick(s, conn)
+    assert tuple(conn.execute("SELECT state FROM posts WHERE video=1").fetchone()) == ("posted",)

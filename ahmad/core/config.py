@@ -40,6 +40,10 @@ class Settings(BaseSettings):
     ahmad_nim_url: str = "https://integrate.api.nvidia.com/v1"
     ahmad_nim_model: str = "nvidia/nemotron-3.5-super-vl-120b-a12b"
     ahmad_claude_model: str = "sonnet"
+    # the video factory's pictures: NVIDIA's free hosted image models, and Ahmad's own Kokoro voice
+    ahmad_image_url: str = "https://ai.api.nvidia.com/v1/genai"
+    ahmad_image_model: str = "black-forest-labs/flux.2-klein-4b"
+    ahmad_voice: str = "am_michael"
     # Singapore by default (Open-Meteo)
     ahmad_lat: float = 1.29
     ahmad_lon: float = 103.85
@@ -65,6 +69,23 @@ class Settings(BaseSettings):
     google_calendar_client_id: str = ""
     google_calendar_client_secret: SecretStr | None = None
     google_calendar_refresh_token: SecretStr | None = None
+    # the video factory's YouTube channel (see youtube.py); `python -m ahmad.core.youtube login` fills these.
+    # Videos go up as youtube_privacy says: private (the safe default), unlisted or public.
+    youtube_client_id: str = ""
+    youtube_client_secret: SecretStr | None = None
+    youtube_refresh_token: SecretStr | None = None
+    youtube_privacy: str = "private"
+    # Crossposting (spec/SPEC-uploads.md, section 8). Nothing is posted anywhere until a platform's name is in
+    # crosspost_to (comma separated: facebook, instagram, tiktok) AND its own settings below are filled in.
+    crosspost_to: str = ""
+    meta_app_id: str = ""
+    meta_app_secret: SecretStr | None = None
+    meta_page_id: str = ""
+    meta_page_token: SecretStr | None = None
+    meta_instagram_id: str = ""
+    tiktok_client_key: str = ""
+    tiktok_client_secret: SecretStr | None = None
+    tiktok_refresh_token: SecretStr | None = None
 
     @field_validator("telegram_ringer_api_id", "telegram_ringer_owner_access", mode="before")
     @classmethod
@@ -75,6 +96,16 @@ class Settings(BaseSettings):
             return value
         text = str(value).strip()
         return int(text) if re.fullmatch(r"[+-]?[0-9]{1,30}", text) else 0
+
+    @property
+    def video_dir(self) -> Path:
+        """Where the owner's brief goes, shared by both accounts (the voice files are placed in models/)."""
+        return self.ahmad_work / "video"
+
+    @property
+    def models_dir(self) -> Path:
+        """Core's own copy of the voice files, checked against their hashes before use."""
+        return self.ahmad_home / "models"
 
     @property
     def db_path(self) -> Path:

@@ -14,7 +14,7 @@ import httpx
 import pytest
 from pydantic import SecretStr
 
-from ahmad.core import freebusy
+from ahmad.core import freebusy, oauth
 
 CLIENT = "client-id-1.apps.example"
 SECRET = "client-secret-SECRET-0123"  # noqa: S105  (a fake)
@@ -195,8 +195,8 @@ def test_a_silent_connection_does_not_block_the_sign_in(monkeypatch):
     import http.server
     import socket
 
-    monkeypatch.setattr(freebusy._Callback, "timeout", 0.3)
-    server = http.server.HTTPServer(("127.0.0.1", 0), freebusy._Callback)
+    monkeypatch.setattr(oauth.Callback, "timeout", 0.3)
+    server = http.server.HTTPServer(("127.0.0.1", 0), oauth.Callback)
     server.state = "right"
     port = server.server_port
     silent = socket.create_connection(("127.0.0.1", port))  # like Chrome's spare connection: sends nothing
@@ -206,7 +206,7 @@ def test_a_silent_connection_does_not_block_the_sign_in(monkeypatch):
 
     threading.Timer(0.1, real).start()
     try:
-        assert freebusy._wait_for_code(server, 5) == "the-code"
+        assert oauth.wait_for_code(server, 5) == "the-code"
     finally:
         silent.close()
         server.server_close()

@@ -186,6 +186,26 @@ Calendar says you are busy, he texts and does not ring; run `uv run python -m ah
 your own terminal (then `import-env`, one after the other, never at the same time) to let him ask. With no
 calendar settings he rings as usual.
 
+**Dashboard.** In the Ahmad window, the Dashboard tab shows everything at a glance: whether core is running or
+halted, which services are connected, approvals and reminders waiting, the video factory (uploads today, the last
+videos, links) and the last 24 hours of activity. It is read-only and refreshes every 5 seconds while it is showing.
+
+**Video factory (optional).** Ahmad can make short faceless videos that promote your web app and post them to
+your YouTube channel (spec/SPEC-uploads.md, section 7). Sign in once on your own terminal with
+`uv run python -m ahmad.core.youtube login` (it can only upload videos), then `import-env`. Put a `brief.md`
+(name, URL, what it is, allowed claims, things never to say, angles) in `%PROGRAMDATA%\Ahmad\work\video`, and
+the two Kokoro voice files in its `models` folder; he does nothing until the brief is complete. Every 8 hours
+(3 a day at most) he writes a script that stays inside the brief, draws the pictures with your free NVIDIA key,
+reads it in his own voice, burns in captions and uploads it, then texts you the link. Videos are private until
+you set `YOUTUBE_PRIVACY=public`. "Stop" halts it. The videos say they are made with AI.
+Crossposting to Facebook, Instagram and TikTok works the same way: log in once per platform
+(`uv run python -m ahmad.core.meta login`, `uv run python -m ahmad.core.tiktok login`), `import-env`, then list the platforms in
+`CROSSPOST_TO`. Nothing is posted anywhere until a platform is listed. Unaudited TikTok apps post privately only.
+Crossposting starts only once `YOUTUBE_PRIVACY=public`, so you check the first video privately on YouTube first, and
+videos made while it was private are never crossposted afterwards. Facebook and Instagram posts are public from the
+first one (only TikTok is held private until it is audited), so switch the platforms on one at a time, and each
+platform takes at most 3 posts a day.
+
 **Texting Ahmad.** With the bot set up, text it from your phone. Only plain text from your own Telegram account
 in the private chat counts; anything else is ignored without a reply, and a text older than 10 minutes when core
 reads it (core was off) is not acted on. You can ask for what Ahmad does when you ask by voice. You can say "no"

@@ -1,0 +1,194 @@
+"""The studio: the brief, the checks that throw a bad script away, the picture answers, the voice-file hash
+check and the captions. Every request goes to a fake transport; the one real ffmpeg run is skipped when the
+video extra is not installed."""
+
+import base64
+import json
+import subprocess
+import wave
+
+import httpx
+import pytest
+
+from ahmad.core import studio
+
+BRIEF = """# Laree
+## URL
+https://laree.example
+## What it is
+A web app that keeps plans in one calm place.
+## Allowed claims
+- keeps all your plans in one place
+- free to start
+## Never say
+- guaranteed
+- best in the world
+## Angles
+- why plans never stick
+- a calm morning
+## Style
+soft watercolour
+"""
+PNG = b"\x89PNG\r\n\x1a\n" + b"x" * 2000
+
+
+def good(**over):
+    data = {
+        "title": "Plans that stick",
+        "description": "A calmer way to plan.",
+        "scenes": [
+            {"narration": "Tired of plans that never stick?", "picture": "a messy desk in soft light"},
+            {"narration": "Laree keeps all your plans in one place.", "picture": "a tidy notebook"},
+            {"narration": "It is free to start, so try it today.", "picture": "a sunrise over a desk"},
+        ],
+    }
+    data.update(over)
+    return json.dumps(data)
+
+
+@pytest.fixture
+def brief():
+    return studio.parse_brief(BRIEF)
+
+
+def test_the_brief_is_read_and_an_incomplete_one_is_not(brief):
+    assert brief.name == "Laree" and brief.url == "https://laree.example"
+    assert brief.allowed == ("keeps all your plans in one place", "free to start")
+    assert brief.never == ("guaranteed", "best in the world") and len(brief.angles) == 2
+    assert brief.style == "soft watercolour"
+    assert studio.parse_brief("") is None
+    assert studio.parse_brief(BRIEF).never == ("guaranteed", "best in the world")
+    assert (
+        studio.parse_brief(BRIEF.replace("- guaranteed\n", "-   \n- guaranteed\n")).never[0] == "guaranteed"
+    )
+    assert studio.parse_brief(BRIEF.replace("A web app", "REPLACE: a web app")) is None  # unfilled template
+    assert studio.parse_brief(BRIEF.replace("## Allowed claims", "## Other")) is None
+    assert studio.parse_brief(BRIEF.replace("https://laree.example", "laree.example")) is None
+
+
+def test_a_good_script_passes(brief):
+    script = studio.check_script(f"Here you go:\n```json\n{good()}\n```", brief, "why plans never stick")
+    assert script.title == "Plans that stick" and len(script.scenes) == 3
+    assert "https://laree.example" in studio.description(
+        script, brief
+    ) and "Made with AI" in studio.description(script, brief)
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        "not json at all",
+        good(scenes=good() and json.loads(good())["scenes"][:2]),  # too few scenes
+        good(title="The best in the world planner"),  # a forbidden phrase
+        good(description="Guaranteed to work."),  # a forbidden phrase, in a different part
+        good(title="Plan 10x faster"),  # a number the brief does not hold
+        good(description="Visit https://evil.example now"),  # an address
+        good(title="Use **Laree** today"),  # markdown
+        good(scenes=[{"narration": "x" * 300, "picture": "a desk"}] * 3),  # too long a scene
+    ],
+)
+def test_a_script_that_breaks_the_brief_is_thrown_away(brief, raw):
+    with pytest.raises(studio.Failed):
+        studio.check_script(raw, brief, "why plans never stick")
+
+
+async def test_a_bad_script_is_asked_for_again_then_given_up(settings, brief):
+    replies = iter(["nonsense", good()])
+
+    def handler(request):
+        return httpx.Response(200, json={"choices": [{"message": {"content": next(replies)}}]})
+
+    script = await studio.write_script(
+        settings, brief, "a calm morning", transport=httpx.MockTransport(handler)
+    )
+    assert script.title == "Plans that stick"
+    never = httpx.MockTransport(
+        lambda r: httpx.Response(200, json={"choices": [{"message": {"content": "no"}}]})
+    )
+    with pytest.raises(studio.Failed):
+        await studio.write_script(settings, brief, "a calm morning", transport=never)
+
+
+def test_a_picture_is_found_in_each_known_answer_shape_and_nothing_else():
+    b64 = base64.b64encode(PNG).decode()
+    assert studio._image_in({"image": b64}) == PNG
+    assert studio._image_in({"artifacts": [{"base64": f"data:image/png;base64,{b64}"}]}) == PNG
+    assert studio._image_in({"data": [{"b64_json": b64}]}) == PNG
+    assert studio._image_in({"image": base64.b64encode(b"not a picture" * 200).decode()}) is None
+    assert studio._image_in({"image": "!!!"}) is None and studio._image_in("text") is None
+
+
+async def test_the_other_image_model_is_tried_when_the_first_is_refused(settings):
+    seen = []
+    b64 = base64.b64encode(PNG).decode()
+
+    def handler(request):
+        seen.append(request.url.path)
+        if "flux" in request.url.path:
+            return httpx.Response(404)
+        assert "NEGATIVE" not in request.content.decode()
+        return httpx.Response(200, json={"image": b64})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        assert await studio.picture(settings, client, "a desk", 7, "") == PNG
+    assert [p.rsplit("/", 1)[-1] for p in seen] == ["flux.2-klein-4b", "stable-diffusion-3-medium"]
+    assert "nvapi-SECRET" not in " ".join(seen)
+
+
+async def test_a_busy_image_service_fails_with_a_fixed_reason(settings):
+    async with httpx.AsyncClient(transport=httpx.MockTransport(lambda r: httpx.Response(429))) as client:
+        with pytest.raises(studio.Failed, match="busy"):
+            await studio.picture(settings, client, "a desk", 7, "")
+
+
+def test_voice_files_are_copied_only_when_their_hash_matches(tmp_path, monkeypatch):
+    source, target = tmp_path / "src", tmp_path / "dst"
+    source.mkdir()
+    for name in studio.MODEL_FILES:
+        (source / name).write_bytes(name.encode())
+    with pytest.raises(studio.Failed):  # the files are there, but they are not the pinned ones
+        studio.ensure_models(source, target)
+    monkeypatch.setattr(studio, "MODEL_FILES", {n: studio._sha(source / n) for n in studio.MODEL_FILES})
+    assert studio.ensure_models(source, target) == target
+    (source / "voices-v1.0.bin").write_bytes(b"swapped afterwards")
+    assert studio.ensure_models(source, target) == target  # core keeps loading its own copy
+    (target / "voices-v1.0.bin").write_bytes(b"tampered")
+    with pytest.raises(studio.Failed):  # a changed copy is replaced only from a source that matches
+        studio.ensure_models(source, target)
+
+
+def test_captions_cover_the_whole_narration_in_bursts_and_carry_no_markup():
+    text = studio.captions(["One two three four five six seven {x}", "Eight nine."], [4.0, 2.5])
+    dialogue = [line for line in text.splitlines() if line.startswith("Dialogue")]
+    assert len(dialogue) == 3 and dialogue[0].endswith("One two three four five")
+    assert "{" not in "".join(dialogue) and "0:00:04.00" in dialogue[2]
+
+
+def test_a_real_render_makes_a_vertical_video_with_sound(tmp_path):
+    ffmpeg = pytest.importorskip("imageio_ffmpeg").get_ffmpeg_exe()
+    for i in range(2):
+        subprocess.run(  # noqa: S603
+            [ffmpeg, "-y", "-loglevel", "error", "-f", "lavfi", "-i", "color=c=0x3355aa:s=752x1392"]
+            + ["-frames:v", "1", "-f", "image2", "-c:v", "png", str(tmp_path / f"scene{i}.img")],
+            check=True,
+        )
+    with wave.open(str(tmp_path / "voice.wav"), "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(24000)
+        w.writeframes(b"\0\0" * 24000 * 2)
+    video = studio.render(tmp_path, ["Hello there friend.", "Try it today."], [1.0, 1.0])
+    info = subprocess.run([ffmpeg, "-hide_banner", "-i", str(video)], capture_output=True, text=True).stderr  # noqa: S603
+    assert (
+        "1080x1920" in info
+        and "h264" in info
+        and "aac" in info
+        and not (tmp_path / "video.part.mp4").exists()
+    )
+
+
+def test_a_number_must_be_a_whole_number_the_brief_holds():
+    brief = studio.parse_brief(BRIEF.replace("free to start", "ready in 10 minutes"))
+    studio.check_script(good(title="Ready in 10 minutes"), brief, "a calm morning")
+    with pytest.raises(studio.Failed):  # "1" is inside "10" but is not the number the brief holds
+        studio.check_script(good(title="Ready in 1 minute"), brief, "a calm morning")
