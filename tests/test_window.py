@@ -1,4 +1,5 @@
 import asyncio
+import gc
 import json
 import time
 import tkinter as tk
@@ -30,6 +31,15 @@ def tk_root():
     r.withdraw()
     yield r
     r.destroy()
+
+
+@pytest.fixture(autouse=True)
+def collect_tk_garbage():
+    """Free the widgets a test destroyed here, on the main thread. Left for later, Python frees them on whatever
+    thread allocates next, which can be a window's event-loop thread; their fonts and variables then call Tcl
+    from that thread, which waits for the main thread, and the main thread is waiting in `Chat.close`."""
+    yield
+    gc.collect()
 
 
 @pytest.fixture
