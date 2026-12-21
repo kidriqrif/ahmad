@@ -4,6 +4,7 @@ Frontend -> core:  {"type": "hear", "id": 1, "text": "what time is it"}
 Core -> frontend:  {"type": "say", "id": 1, "text": "It's 9 p.m."} ... then {"type": "done", "id": 1}
 Frontend -> core:  {"type": "hello", "alerts": true}   (subscribe to unprompted speech: reminders)
 Core -> frontend:  {"type": "say", "id": null, "text": "Reminder: ...", "alert": true}   (subscribers only)
+Core -> frontend:  {"type": "show", "what": "dashboard"}   (subscribers only: "show the dashboard")
 
 Only the owner's account may talk: the pipe's permissions keep others out, and core asks Windows who is on
 the other end, which also turns away the core account itself. A hotkey press is physical presence, so a
@@ -101,6 +102,9 @@ class Server:
                 verified = msg.get("verified") is not False and not self.a.computer.busy
                 if verified:
                     self.owner_seen = datetime.now().astimezone()
+                if intents.is_dashboard(text):  # handled inline too; it works while halted, it only displays
+                    await self.show_dashboard(writer, mid, verified)
+                    continue
                 task = asyncio.create_task(
                     self.respond(writer, mid, text, verified, msg.get("voice") is True)
                 )
@@ -121,6 +125,20 @@ class Server:
                 t = asyncio.ensure_future(self._show(w, {"type": "heard", "who": who, "text": text}))
                 self.pending.add(t)
                 t.add_done_callback(self.pending.discard)
+
+    async def show_dashboard(self, writer: asyncio.StreamWriter, mid, verified: bool) -> None:
+        """Open the Dashboard tab in every window, the one that asked included. Display only, like the dash
+        message: no audit row, and the phrase is never logged. Only a verified speaker gets it."""
+        if verified:
+            for w in list(self.clients):
+                t = asyncio.ensure_future(self._show(w, {"type": "show", "what": "dashboard"}))
+                self.pending.add(t)
+                t.add_done_callback(self.pending.discard)
+            text = "Opening the dashboard."
+        else:
+            text = "I can only show that to you, and I could not confirm it is you."
+        await self.send(writer, {"type": "say", "id": mid, "text": text})
+        await self.send(writer, {"type": "done", "id": mid})
 
     async def _show(self, writer: asyncio.StreamWriter, msg: dict) -> None:
         """Send one mirrored line, giving up on a window that does not take it within MIRROR_WAIT seconds."""

@@ -416,3 +416,226 @@ async def test_asking_by_voice_says_so_to_core():
         assert [x async for x in c.ask("hi", voice=True)] == []
         await c.close()
     assert seen == [{"type": "hear", "id": 1, "text": "hi", "voice": True}]
+
+
+SHOWN = {"type": "show", "what": "dashboard"}
+
+
+async def _take(r, n):
+    return [await _heard(r) for _ in range(n)]
+
+
+def _audit_rows(conn):
+    return conn.execute("SELECT count(*) FROM audit").fetchone()[0]
+
+
+@pytest.mark.parametrize("said", ["show the dashboard", "Hey Ahmad, please bring up the dashboard!"])
+async def test_asking_for_the_dashboard_opens_it_in_every_window_the_asker_too(settings, conn, brains, said):
+    srv = Server(settings, conn, Assistant(settings, conn, brains), owner_sid=ME)
+    async with await srv.start():
+        rw, ww = await _talk(settings.ahmad_pipe, {"type": "hello", "alerts": True})  # another window
+        await asyncio.sleep(0.05)
+        before = _audit_rows(conn)
+        ra, wa = await _talk(  # the window the owner typed in
+            settings.ahmad_pipe, {"type": "hello", "alerts": True}, {"type": "hear", "id": 1, "text": said}
+        )
+        asked = await _take(ra, 3)  # the order of the reply and the show is not promised
+        assert sorted(m["type"] for m in asked) == ["done", "say", "show"]
+        assert SHOWN in asked
+        assert {"type": "say", "id": 1, "text": "Opening the dashboard."} in asked
+        assert await _take(rw, 1) == [SHOWN]
+        for r in (ra, rw):
+            with pytest.raises(TimeoutError):
+                await asyncio.wait_for(r.readline(), 0.2)  # nothing more, and nothing twice
+        assert sum(b.calls for b in brains.values()) == 0  # it never reaches a brain
+        assert _audit_rows(conn) == before  # display only: no audit row, so the phrase is never logged
+        ww.close()
+        wa.close()
+
+
+async def test_a_speaker_who_is_not_verified_is_refused_and_nothing_is_shown(settings, conn, brains):
+    srv = Server(settings, conn, Assistant(settings, conn, brains), owner_sid=ME)
+    async with await srv.start():
+        rw, ww = await _talk(settings.ahmad_pipe, {"type": "hello", "alerts": True})
+        await asyncio.sleep(0.05)
+        before = _audit_rows(conn)
+        ra, wa = await _talk(  # a follow-up turn: heard without a key press
+            settings.ahmad_pipe,
+            {"type": "hello", "alerts": True},
+            {"type": "hear", "id": 1, "text": "show the dashboard", "verified": False},
+        )
+        assert await _take(ra, 2) == [
+            {
+                "type": "say",
+                "id": 1,
+                "text": "I can only show that to you, and I could not confirm it is you.",
+            },
+            {"type": "done", "id": 1},
+        ]
+        for r in (ra, rw):
+            with pytest.raises(TimeoutError):
+                await asyncio.wait_for(r.readline(), 0.3)  # no show, to anyone
+        assert sum(b.calls for b in brains.values()) == 0
+        assert _audit_rows(conn) == before
+        ww.close()
+        wa.close()
+
+
+async def test_nothing_is_shown_while_the_computer_is_being_worked(settings, conn, brains):
+    srv = Server(settings, conn, Assistant(settings, conn, brains), owner_sid=ME)
+    async with await srv.start():
+        rw, ww = await _talk(settings.ahmad_pipe, {"type": "hello", "alerts": True})
+        await asyncio.sleep(0.05)
+        async with srv.a.computer.lock:  # busy: what arrives may be Ahmad's own typing
+            ra, wa = await _talk(settings.ahmad_pipe, {"type": "hear", "id": 1, "text": "show the dashboard"})
+            msgs = await _until_done(ra, 1)
+        assert [m["text"] for m in msgs] == [
+            "I can only show that to you, and I could not confirm it is you."
+        ]
+        with pytest.raises(TimeoutError):
+            await asyncio.wait_for(rw.readline(), 0.3)
+        ww.close()
+        wa.close()
+
+
+async def test_the_dashboard_still_opens_while_halted(settings, conn, brains):
+    srv = Server(settings, conn, Assistant(settings, conn, brains), owner_sid=ME)
+    set_state(conn, "halt", "1")
+    async with await srv.start():
+        rw, ww = await _talk(settings.ahmad_pipe, {"type": "hello", "alerts": True})
+        await asyncio.sleep(0.05)
+        ra, wa = await _talk(settings.ahmad_pipe, {"type": "hear", "id": 1, "text": "dashboard"})
+        assert [m["text"] for m in await _until_done(ra, 1)] == ["Opening the dashboard."]
+        assert await _take(rw, 1) == [SHOWN]
+        assert is_halted(conn)  # it only displays; it does not resume anything
+        ww.close()
+        wa.close()
+
+
+@pytest.mark.parametrize(
+    "said",
+    ["what is on my dashboard tomorrow", "the dashboard looks ugly", "show the dashboard and open notepad"],
+)
+async def test_a_sentence_that_only_mentions_the_dashboard_opens_nothing(settings, conn, brains, said):
+    srv = Server(settings, conn, Assistant(settings, conn, brains), owner_sid=ME)
+    async with await srv.start():
+        rw, ww = await _talk(settings.ahmad_pipe, {"type": "hello", "alerts": True})
+        await asyncio.sleep(0.05)
+        ra, wa = await _talk(settings.ahmad_pipe, {"type": "hear", "id": 1, "text": said})
+        assert [m["text"] for m in await _until_done(ra, 1)] == ["from nim"]  # an ordinary question
+        with pytest.raises(TimeoutError):
+            await asyncio.wait_for(rw.readline(), 0.3)
+        ww.close()
+        wa.close()
+
+
+async def test_a_window_that_stops_reading_cannot_hold_up_opening_the_dashboard(
+    settings, conn, brains, monkeypatch
+):
+    monkeypatch.setattr("ahmad.server.MIRROR_WAIT", 0.2)
+    srv = Server(settings, conn, Assistant(settings, conn, brains), owner_sid=ME)
+    stuck = asyncio.Event()
+    real_send = srv.send
+
+    async def send(writer, msg):
+        if msg.get("type") == "show":
+            await stuck.wait()  # a window whose connection never drains
+        return await real_send(writer, msg)
+
+    monkeypatch.setattr(srv, "send", send)
+    async with await srv.start():
+        _rw, ww = await _talk(settings.ahmad_pipe, {"type": "hello", "alerts": True})
+        await asyncio.sleep(0.05)
+        ra, wa = await _talk(
+            settings.ahmad_pipe,
+            {"type": "hello", "alerts": True},
+            {"type": "hear", "id": 1, "text": "show the dashboard"},
+        )
+        msgs = await asyncio.wait_for(_until_done(ra, 1), 3)  # answered although the shows are stuck
+        assert [m["text"] for m in msgs] == ["Opening the dashboard."]
+        await asyncio.sleep(0.5)  # the stuck copies give up instead of piling up
+        assert not srv.pending
+        ww.close()
+        wa.close()
+
+
+async def test_the_client_hands_a_show_to_its_window_and_ignores_what_it_cannot_use():
+    async def core(r, w):
+        w.write(b'{"type": "show", "what": "dashboard"}\n')
+        w.write(b'{"type": "show", "what": 5}\n')  # not text
+        w.write(b'{"type": "show"}\n')
+        w.write(b'{"type": "show", "what": "dashboard", "id": 1}\n')  # an id never makes it an answer
+        w.write(b'{"type": "say", "id": null, "text": "stretch", "alert": true}\n')
+        await w.drain()
+        w.close()
+
+    pipe = rf"\\.\pipe\ahmad-test-{uuid.uuid4().hex}"
+    async with await pipes.serve(pipe, core, allow=ME, limit=1024):
+        c = CoreClient(pipe)
+        assert c.on_show is None  # unset: a show is read and dropped
+        shown = []
+        c.on_show = shown.append
+        await c.connect()
+        assert await asyncio.wait_for(c.alerts.get(), 1) == "stretch"  # everything before it has been read
+        assert shown == ["dashboard", "dashboard"]
+        assert c.alerts.empty()  # a show is never spoken as a reminder
+        await c.close()
+
+
+async def test_a_client_without_a_show_handler_or_with_a_broken_one_keeps_reading():
+    async def core(r, w):
+        w.write(b'{"type": "show", "what": "dashboard"}\n')
+        w.write(b'{"type": "say", "id": null, "text": "one", "alert": true}\n')
+        w.write(b'{"type": "show", "what": "dashboard"}\n')
+        w.write(b'{"type": "say", "id": null, "text": "two", "alert": true}\n')
+        await w.drain()
+        w.close()
+
+    pipe = rf"\\.\pipe\ahmad-test-{uuid.uuid4().hex}"
+    async with await pipes.serve(pipe, core, allow=ME, limit=1024):
+        c = CoreClient(pipe)
+        await c.connect()  # on_show unset
+        assert await asyncio.wait_for(c.alerts.get(), 1) == "one"
+        await c.close()
+    pipe = rf"\\.\pipe\ahmad-test-{uuid.uuid4().hex}"
+    async with await pipes.serve(pipe, core, allow=ME, limit=1024):
+        c = CoreClient(pipe)
+
+        def broken(what):
+            raise RuntimeError("boom")
+
+        c.on_show = broken
+        await c.connect()
+        assert await asyncio.wait_for(c.alerts.get(), 1) == "one"
+        assert await asyncio.wait_for(c.alerts.get(), 1) == "two"  # the reader outlived two raising calls
+        await c.close()
+
+
+async def test_a_show_in_the_middle_of_an_ask_or_a_dash_does_not_touch_the_answer():
+    async def core(r, w):
+        ask = json.loads(await r.readline())
+        w.write(b'{"type": "say", "id": 1, "text": "part one"}\n')
+        w.write(
+            b'{"type": "show", "what": "dashboard", "id": 1, "text": "WRONG"}\n'
+        )  # even one with the ask's id
+        w.write(b'{"type": "say", "id": 1, "text": "part two"}\n')
+        w.write(b'{"type": "show", "what": "dashboard"}\n')
+        w.write(b'{"type": "done", "id": 1}\n')
+        dash = json.loads(await r.readline())
+        w.write(json.dumps({"type": "show", "what": "dashboard", "id": dash["id"]}).encode() + b"\n")
+        w.write(json.dumps({"type": "dash", "id": dash["id"], "data": {"core": "ok"}}).encode() + b"\n")
+        assert ask["text"] == "hi"
+        await w.drain()
+        await r.read()
+        w.close()
+
+    pipe = rf"\\.\pipe\ahmad-test-{uuid.uuid4().hex}"
+    async with await pipes.serve(pipe, core, allow=ME, limit=1024):
+        c = CoreClient(pipe)
+        shown = []
+        c.on_show = shown.append
+        await c.connect()
+        assert [x async for x in c.ask("hi")] == ["part one", "part two"]
+        assert await c.dash() == {"core": "ok"}
+        assert shown == ["dashboard"] * 3
+        await c.close()

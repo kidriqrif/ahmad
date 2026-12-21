@@ -139,6 +139,22 @@ def is_kill(text: str) -> bool:
     return any(r.search(n) for r in _KILL_RE)
 
 
+# Opens the window on its Dashboard tab. Handled inline by the server, never by a brain. The whole utterance
+# must be one of these (plus "ahmad", "please" and the like), so "the dashboard looks ugly" does not match.
+DASHBOARD = [
+    "show the dashboard",
+    "open the dashboard",
+    "pull up the dashboard",
+    "bring up the dashboard",
+    "show me the dashboard",
+    "dashboard",
+]
+
+
+def is_dashboard(text: str) -> bool:
+    return _plain(text) in DASHBOARD
+
+
 @dataclass
 class Command:
     name: str

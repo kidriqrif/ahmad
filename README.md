@@ -187,8 +187,12 @@ your own terminal (then `import-env`, one after the other, never at the same tim
 calendar settings he rings as usual.
 
 **Dashboard.** In the Ahmad window, the Dashboard tab shows everything at a glance: whether core is running or
-halted, which services are connected, approvals and reminders waiting, the video factory (uploads today, the last
-videos, links) and the last 24 hours of activity. It is read-only and refreshes every 5 seconds while it is showing.
+halted, which services are set up, approvals and reminders waiting, the video factory (uploads today, the last
+videos, links) and the last 24 hours of activity. It is read-only and refreshes every 5 seconds while it is
+showing. Both tabs use a plain dark navy-and-cyan look with nothing animated (spec/SPEC-window.md, "Look"). Say or
+type "show the dashboard" (also "open", "pull up" or "bring up the dashboard") and the window comes forward on that
+tab, without a sound; by voice it needs the hotkey, like anything that is only
+for you.
 
 **Video factory (optional).** Ahmad can make short faceless videos that promote your web app and post them to
 your YouTube channel (spec/SPEC-uploads.md, section 7). Sign in once on your own terminal with
