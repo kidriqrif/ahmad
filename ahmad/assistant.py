@@ -190,6 +190,11 @@ class Assistant:
         self.tasks.add(task)
         task.add_done_callback(self.tasks.discard)
 
+    def close_question(self) -> None:
+        """For a turn the server answers itself, without `hear`: it still closes the question just asked.
+        A queued approval stays queued, so "what's waiting" can ask about it again."""
+        self.open = None
+
     def halt(self) -> str:
         set_state(self.conn, "halt", "1")
         me = asyncio.current_task() if _in_loop() else None

@@ -589,6 +589,55 @@ async def test_table_cells_are_cut_to_their_column_and_whole_again_when_it_widen
     d.fit_rows(types.SimpleNamespace(winfo_exists=lambda: False))  # a closed table is left alone
 
 
+async def test_letting_go_of_a_dragged_column_separator_cuts_the_cells_again(root, monkeypatch):
+    monkeypatch.setattr(window, "RETRY", 60)
+    chat = Chat(root, FakeCore())
+    d = chat.dash
+    long_title = "A very long title that will not fit " * 2
+    recent = [
+        {"id": 1, "state": "uploaded", "title": long_title, "link": "", "at": "2026-12-21T08:00:00+00:00"}
+    ]
+    d.fill({**SAMPLE, "videos": {**SAMPLE["videos"], "recent": recent}})
+    d.videos.column("title", width=900)  # as a drag does: the columns change, the table itself does not
+    root.update()
+    calls = []
+    real = d.fit_rows
+    monkeypatch.setattr(d, "fit_rows", lambda tree: (calls.append(tree), real(tree)))
+    d.videos.column("title", width=90)
+    root.update()
+    calls.clear()  # whatever the column change sent by itself does not count
+    d.videos.event_generate("<ButtonRelease-1>")
+    d.videos.event_generate("<ButtonRelease-1>")  # a burst waits for one fit
+    root.update()
+    assert calls == [d.videos]
+    shown = rows(d.videos)[0][2]
+    assert shown.endswith("\u2026") and d.cell_font.measure(shown) <= 90 - 12
+    chat.close()
+
+
+async def test_a_fit_still_waiting_when_the_window_closes_is_no_background_error(tk_root, monkeypatch):
+    monkeypatch.setattr(window, "RETRY", 60)
+    errors = []
+    tk_root.tk.createcommand("test_bgerror", lambda *args: errors.append(args))
+    default = tk_root.tk.call("interp", "bgerror", "")  # so a stray error is recorded, not shown in a dialog
+    tk_root.tk.call("interp", "bgerror", "", "test_bgerror")
+    top = tk.Toplevel(tk_root)
+    try:
+        chat = Chat(top, FakeCore())
+        tree = chat.dash.videos
+        chat.dash.fit_soon(tree)  # now waiting for Tk to be idle
+        waiting = tk_root.tk.splitlist(tk_root.tk.call("after", "info", tree.fit_id))[
+            0
+        ]  # the command it runs
+        chat.close()
+        top.destroy()
+        tk_root.update()  # the idle time comes
+        assert [e for e in errors if waiting in e[0]] == []  # no "invalid command name" for it
+    finally:
+        tk_root.tk.call("interp", "bgerror", "", default)
+        tk_root.tk.deletecommand("test_bgerror")
+
+
 async def test_the_header_dot_lines_up_with_the_status_text_in_every_state(root, monkeypatch):
     monkeypatch.setattr(window, "RETRY", 60)
     chat = Chat(root, FakeCore())

@@ -10,6 +10,7 @@ from conftest import FakeBrain
 from ahmad.assistant import Assistant
 from ahmad.core import pipes, win32
 from ahmad.core.store import is_halted, now, set_state
+from ahmad.policy import LEARN_AFTER, Action, load_rules
 from ahmad.server import Server
 from ahmad.voice.client import CoreClient
 
@@ -510,6 +511,68 @@ async def test_the_dashboard_still_opens_while_halted(settings, conn, brains):
         assert is_halted(conn)  # it only displays; it does not resume anything
         ww.close()
         wa.close()
+
+
+async def _say(r, w, text, **kw):
+    """One turn over the pipe, answered to the end: the lines Ahmad said."""
+    w.write(json.dumps({"type": "hear", "id": 1, "text": text, **kw}).encode() + b"\n")
+    await w.drain()
+    return [m["text"] for m in await _until_done(r, 1) if m["type"] == "say"]
+
+
+def _handle_messages(srv):
+    """Let messages be sent; the list says who was really messaged."""
+    ran = []
+
+    async def message(act):
+        ran.append(act.target)
+        return f"Sent to {act.target}."
+
+    srv.a.gate.register("message.contact", message)
+    return ran
+
+
+async def _queue(srv, who):
+    """A message waiting for the owner's yes."""
+    await srv.a.gate.run(Action("message.contact", target=who, summary=f"message {who}"))
+
+
+@pytest.mark.parametrize("verified", [True, False])
+async def test_asking_for_the_dashboard_closes_an_open_approval_but_keeps_it_queued(
+    settings, conn, brains, verified
+):
+    srv = Server(settings, conn, Assistant(settings, conn, brains), owner_sid=ME)
+    ran = _handle_messages(srv)
+    await _queue(srv, "Sam")
+    async with await srv.start():
+        r, w = await _talk(settings.ahmad_pipe)
+        assert (await _say(r, w, "what's waiting"))[0].startswith("One thing's waiting.")
+        await _say(
+            r, w, "show the dashboard", verified=verified
+        )  # refused or shown: not an answer either way
+        assert await _say(r, w, "yes") == ["from nim"]  # so the question is closed and "yes" is only a word
+        assert ran == []
+        assert (await _say(r, w, "what's waiting"))[0].startswith("One thing's waiting.")  # still queued
+        assert await _say(r, w, "yes") == ["Sent to Sam."]
+        assert ran == ["Sam"]
+        w.close()
+
+
+@pytest.mark.parametrize("verified", [True, False])
+async def test_asking_for_the_dashboard_closes_an_open_learning_offer(settings, conn, brains, verified):
+    srv = Server(settings, conn, Assistant(settings, conn, brains), owner_sid=ME)
+    _handle_messages(srv)
+    async with await srv.start():
+        r, w = await _talk(settings.ahmad_pipe)
+        for i in range(LEARN_AFTER):
+            await _queue(srv, f"p{i}")
+            await _say(r, w, "what's waiting")
+            reply = await _say(r, w, "yes")
+        assert "Want me to stop asking?" in reply[0]
+        await _say(r, w, "show the dashboard", verified=verified)
+        assert await _say(r, w, "yes") == ["from nim"]  # the offer is closed, so this accepts nothing
+        assert load_rules(settings.ahmad_home / "autonomy.yaml") == {}
+        w.close()
 
 
 @pytest.mark.parametrize(

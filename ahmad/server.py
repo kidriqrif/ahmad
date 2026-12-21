@@ -128,7 +128,9 @@ class Server:
 
     async def show_dashboard(self, writer: asyncio.StreamWriter, mid, verified: bool) -> None:
         """Open the Dashboard tab in every window, the one that asked included. Display only, like the dash
-        message: no audit row, and the phrase is never logged. Only a verified speaker gets it."""
+        message: no audit row, and the phrase is never logged. Only a verified speaker gets it. It is not an
+        answer, so it closes any open question first, whether the speaker is verified or not."""
+        self.a.close_question()
         if verified:
             for w in list(self.clients):
                 t = asyncio.ensure_future(self._show(w, {"type": "show", "what": "dashboard"}))

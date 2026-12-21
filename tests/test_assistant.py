@@ -28,6 +28,7 @@ from ahmad.assistant import (
 from ahmad.brains import Claude, Haiku, NimJudge, NimPlanner, footer, hide_keys, is_private, route
 from ahmad.core.store import is_halted, is_paused, set_state
 from ahmad.intents import is_about_me, match_fact, match_name, normalise
+from ahmad.policy import Action
 
 
 async def say(a, text, verified=False):
@@ -523,3 +524,19 @@ async def test_a_question_he_was_told_the_answer_to_is_no_laptop_task(settings, 
     assert brains["judge"].calls == 0
     await say(a, "where is my resume", True)  # nothing told about that: still asked
     assert brains["judge"].calls == 1
+
+
+async def test_a_turn_the_server_answers_itself_still_closes_the_question(settings, conn, brains):
+    a = Assistant(settings, conn, brains)
+    ran = []
+
+    async def message(act):
+        ran.append(act.target)
+        return "Sent."
+
+    a.gate.register("message.contact", message)
+    n = (await a.gate.run(Action("message.contact", target="Sam", summary="message Sam"))).approval
+    assert "message Sam" in (await say(a, "what's waiting", verified=True))[0]
+    a.close_question()
+    assert await say(a, "yes", verified=True) == ["from nim"]  # an ordinary word now, not an approval
+    assert ran == [] and a.gate.waiting() == [n]  # and the approval is still queued

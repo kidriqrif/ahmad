@@ -187,9 +187,24 @@ class Dashboard:
         tree.tag_configure("bad", foreground=hud.RED)
         tree.pack(fill="both", expand=True, pady=(PAD, 0))
         tree.full = {}  # row -> its whole cells: the table shows them cut to fit
-        # the columns get their final widths only when the table is laid out, so cut the cells then
-        tree.bind("<Configure>", lambda _e: tree.after_idle(self.fit_rows, tree))
+        tree.fit_id = None  # the idle fit still waiting to run, if any
+        # the columns get their final widths only when the table is laid out, or when a separator is dragged
+        # (which sends no <Configure>, so the end of the drag counts)
+        tree.bind("<Configure>", lambda _e: self.fit_soon(tree))
+        tree.bind("<ButtonRelease-1>", lambda _e: self.fit_soon(tree), add="+")
+        tree.bind("<Destroy>", lambda _e: self.fit_cancel(tree), add="+")  # an idle call must not outlive it
         return tree
+
+    def fit_soon(self, tree) -> None:
+        """Cut the cells when Tk is idle. A burst of resizes or drags waits for one fit, not one each."""
+        self.fit_cancel(tree)
+        tree.fit_id = tree.after_idle(self.fit_rows, tree)
+
+    @staticmethod
+    def fit_cancel(tree) -> None:
+        if tree.fit_id:
+            tree.after_cancel(tree.fit_id)
+            tree.fit_id = None
 
     @staticmethod
     def hint(tree, text) -> tk.Label:

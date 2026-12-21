@@ -61,9 +61,10 @@ answers in plain English.
   unless the owner named another. The audit log records only saved, cleared or refused.
 - **Brain override** is removed from the utterance and passed to the router with the rest.
 - **Approval replies** count only while Ahmad has just asked something: an approval (inline, or from "what's
-  waiting") or a learning offer. Any other turn closes the question. Elsewhere "yes" and "no" pass through to
-  the brains. A "yes" heard without a verified speaker is refused with "press the key and say yes", and the question
-  stays open; "no" works from any turn. "What's waiting" goes through items one at a time, oldest first.
+  waiting") or a learning offer. Any other turn closes the question, "show the dashboard" included (the server
+  answers it itself, but it still closes the question; a queued approval stays queued). Elsewhere "yes" and "no"
+  pass through to the brains. A "yes" heard without a verified speaker is refused with "press the key and say yes",
+  and the question stays open; "no" works from any turn. "What's waiting" goes through items one at a time, oldest first.
 - **Rule commands.** X is matched against an alias list per policy kind, such as "newsletters" →
   `organise.newsletter`. An unknown X gets "I don't know what that covers yet", and no rule is saved. "Always ask"
   works from any turn. "Just do X" needs a verified speaker, and for a floored kind it is refused with the reason.

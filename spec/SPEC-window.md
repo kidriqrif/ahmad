@@ -73,7 +73,9 @@ is a separate channel for alerts and texts when the owner is away (`spec/SPEC-co
   alerts, the asker included, each with the same short time limit as a mirrored voice line so a stuck client
   cannot hold the answer up, then replies "Opening the dashboard.". The window opens the Dashboard tab when it
   gets the message (`CoreClient.on_show`). It works while halted. It only displays, so there is no audit row, and
-  the phrase is never logged.
+  the phrase is never logged. It is not an answer, so, like any other turn, it closes a question Ahmad has just
+  asked (an approval or a learning offer), whether or not the speaker is verified. A queued approval stays queued,
+  and "what's waiting" asks about it again.
 - **Later.** The crossposting platforms (spec/SPEC-uploads.md, section 8) add rows to the video card. A stop
   button and approval buttons stay out of scope until the owner asks (this spec's "Ask first").
 
@@ -90,7 +92,9 @@ is a separate channel for alerts and texts when the owner is away (`spec/SPEC-co
 - **Readable.** Any text that carries meaning has a contrast of at least 4.5 to 1 against the colour behind it
   (tested for every text colour on every background it is used on). Only the thin border lines are dim.
 - **Tables.** A cell that is too long for its column ends in an ellipsis, and shows whole again when the column
-  gets wider. Tk has no row lines, so every second row is shaded instead.
+  gets wider, also after a column separator is dragged (the fit runs when the mouse button is let go). Bursts of
+  resizes make one fit, and a fit still waiting when the window closes is cancelled, so Tk reports no error.
+  Tk has no row lines, so every second row is shaded instead.
 - **Keyboard.** The tabs are the notebook's own: Ctrl+Tab and Ctrl+Shift+Tab switch tabs from anywhere, and Left and
   Right do it while the tabs have the focus. A table that has the focus gets a cyan edge, as do the tabs. Tab
   reaches the entry first and then the transcript, which also gets a cyan edge while it has the focus, so the
