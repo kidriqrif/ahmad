@@ -98,7 +98,7 @@ is a separate channel for alerts and texts when the owner is away (`spec/SPEC-co
 - **Keyboard.** The tabs are the notebook's own: Ctrl+Tab and Ctrl+Shift+Tab switch tabs from anywhere, and Left and
   Right do it while the tabs have the focus. A table that has the focus gets a cyan edge, as do the tabs. Tab
   reaches the entry first and then the transcript, which also gets a cyan edge while it has the focus, so the
-  keyboard can scroll it. Enter in the entry still sends.
+  keyboard can scroll it, and Shift+Tab goes back from the transcript to the entry. Enter in the entry still sends.
 - **Tk only.** The palette and the one small widget (the bordered panel) live in `ahmad/hud.py`. They use Tk and ttk from the
   standard library (the `clam` theme, so that table colours apply on Windows); no canvas, no image file, and
   nothing is added to the dependencies. The title bar stays the system's own (light).
@@ -112,7 +112,8 @@ is a separate channel for alerts and texts when the owner is away (`spec/SPEC-co
 - **The message** is the one described under "Opening it on request" in the Dashboard section above. The window
   hears it through `CoreClient.on_show`, which queues it for the main thread like every other line from core.
 - **What the window does.** It selects the Dashboard tab, asks core for fresh data at once (so it also refreshes
-  when the tab was already selected), and comes to the front: restored if minimized, raised above other windows
+  when the tab was already selected; if a request is already out, it asks once more when that one lands, so the
+  data shown is never older than the instruction), and comes to the front: restored if minimized, raised above other windows
   for 2 seconds, without the system sound and without switching to the Chat tab. Any other `what` is ignored,
   with no note in the transcript.
 - **Not the same as a reminder.** A reminder is text for the transcript, so it goes to the Chat tab and rings.

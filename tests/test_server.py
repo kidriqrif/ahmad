@@ -575,6 +575,30 @@ async def test_asking_for_the_dashboard_closes_an_open_learning_offer(settings, 
         w.close()
 
 
+async def test_a_yes_sent_just_before_the_dashboard_still_answers_the_open_approval(settings, conn, brains):
+    """Both lines arrive in one read: the dashboard line must not close the question under the yes."""
+    srv = Server(settings, conn, Assistant(settings, conn, brains), owner_sid=ME)
+    ran = _handle_messages(srv)
+    await _queue(srv, "Sam")
+    async with await srv.start():
+        r, w = await _talk(settings.ahmad_pipe)
+        assert (await _say(r, w, "what's waiting"))[0].startswith("One thing's waiting.")
+        yes = {"type": "hear", "id": 1, "text": "yes"}
+        show = {"type": "hear", "id": 2, "text": "show the dashboard"}
+        w.write(json.dumps(yes).encode() + b"\n" + json.dumps(show).encode() + b"\n")
+        await w.drain()
+        said, done = {}, set()
+        while done != {1, 2}:
+            msg = json.loads(await asyncio.wait_for(r.readline(), 5))
+            if msg["type"] == "done":
+                done.add(msg["id"])
+            elif msg["type"] == "say":
+                said[msg["id"]] = msg["text"]
+        assert said == {1: "Sent to Sam.", 2: "Opening the dashboard."}
+        assert ran == ["Sam"]
+        w.close()
+
+
 @pytest.mark.parametrize(
     "said",
     ["what is on my dashboard tomorrow", "the dashboard looks ugly", "show the dashboard and open notepad"],

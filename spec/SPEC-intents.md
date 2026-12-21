@@ -62,7 +62,8 @@ answers in plain English.
 - **Brain override** is removed from the utterance and passed to the router with the rest.
 - **Approval replies** count only while Ahmad has just asked something: an approval (inline, or from "what's
   waiting") or a learning offer. Any other turn closes the question, "show the dashboard" included (the server
-  answers it itself, but it still closes the question; a queued approval stays queued). Elsewhere "yes" and "no"
+  answers it itself, but it still closes the question, after a line sent just before it has had its turn, so a
+  "yes" right before it still answers; a queued approval stays queued). Elsewhere "yes" and "no"
   pass through to the brains. A "yes" heard without a verified speaker is refused with "press the key and say yes",
   and the question stays open; "no" works from any turn. "What's waiting" goes through items one at a time, oldest first.
 - **Rule commands.** X is matched against an alias list per policy kind, such as "newsletters" →

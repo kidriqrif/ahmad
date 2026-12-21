@@ -824,6 +824,32 @@ async def test_the_tabs_and_tables_can_be_reached_from_the_keyboard(root, monkey
     chat.close()
 
 
+async def test_shift_tab_leaves_the_transcript_for_the_entry(root, monkeypatch):
+    monkeypatch.setattr(window, "RETRY", 60)
+    chat = Chat(root, FakeCore())
+    root.update()
+    assert chat.log.bind("<Shift-Tab>")  # Tk's Text class would end it with a bare break, focus unmoved
+    chat.log.focus_set()
+    assert chat.leave_log_backwards(None) == "break"  # and the event goes no further
+    assert str(root.focus_lastfor()) == str(chat.entry)  # the entry comes just before the transcript
+    chat.close()
+
+
+async def test_a_show_that_arrives_while_a_request_is_out_asks_again_when_it_lands(root, monkeypatch):
+    monkeypatch.setattr(window, "RETRY", 60)
+    core = FakeCore(silent=True)  # holds each request until the core is closed
+    chat = Chat(root, core)
+    chat.refresh_dash()
+    await until(root, lambda: core.asked == 1, "the first request")
+    chat.open_dash()  # core said "show the dashboard"; the request already out may be older than that
+    assert core.asked == 1 and chat.dash_again
+    asyncio.run_coroutine_threadsafe(core.close(), chat.loop).result(5)  # the first answer lands
+    await until(root, lambda: core.asked == 2, "a second request after the first landed")
+    await settle(root, 0.3)
+    assert core.asked == 2 and not chat.dash_again  # once, not on every answer
+    chat.close()
+
+
 async def test_the_selected_tab_is_the_one_shown_after_every_switch(root, monkeypatch):
     monkeypatch.setattr(window, "RETRY", 60)
     chat = Chat(root, FakeCore())

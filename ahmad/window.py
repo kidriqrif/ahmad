@@ -333,6 +333,7 @@ class Chat:
         self.dash = Dashboard(self.dash_tab)
         self.fit_to_screen()
         self.dash_asked, self.closed = False, False  # one dashboard request at a time
+        self.dash_again = False  # a "show the dashboard" arrived while a request was out: ask once more
         self.traced = False  # a dashboard traceback is printed once per run, not on every refresh
         self.loop = asyncio.new_event_loop()
         threading.Thread(target=self.loop.run_forever, daemon=True).start()
@@ -368,6 +369,7 @@ class Chat:
             selectbackground=hud.SELECT,
             selectforeground=hud.BRIGHT,
         )
+        self.log.bind("<Shift-Tab>", self.leave_log_backwards)
         self.log.tag_configure("who", font=hud.font(11, True))
         self.log.tag_configure("you", foreground=hud.CYAN)
         self.log.tag_configure("ahmad", foreground=hud.BRIGHT)
@@ -466,6 +468,12 @@ class Chat:
         """The Dashboard tab is selected and on screen (not minimized)."""
         return self.tabs.select() == str(self.dash_tab) and bool(self.dash_tab.winfo_viewable())
 
+    def leave_log_backwards(self, _event) -> str:
+        """Shift+Tab out of the transcript. Tk's Text class binds it to a bare `break` (so that Tab inserts no
+        tab), which would keep the focus here; this moves it to the previous widget, the entry."""
+        self.log.tk_focusPrev().focus_set()
+        return "break"
+
     def dash_tick(self) -> None:
         if self.closed:
             return
@@ -476,6 +484,7 @@ class Chat:
     def open_dash(self) -> None:
         """The owner said "show the dashboard": select its tab, refresh it, raise the window quietly."""
         self.tabs.select(self.dash_tab)
+        self.dash_again = self.dash_asked  # the request already out may predate this: ask again when it lands
         self.refresh_dash()
         self.summon(bell=False)
 
@@ -493,6 +502,9 @@ class Chat:
                 self.traced = True
                 traceback.print_exc()
             self.dash.fill(None, odd=True)
+        if self.dash_again and not self.closed:
+            self.dash_again = False
+            self.refresh_dash()
 
     def summon(self, bell: bool = True) -> None:
         self.root.deiconify()

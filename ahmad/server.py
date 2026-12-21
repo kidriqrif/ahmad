@@ -130,6 +130,9 @@ class Server:
         """Open the Dashboard tab in every window, the one that asked included. Display only, like the dash
         message: no audit row, and the phrase is never logged. Only a verified speaker gets it. It is not an
         answer, so it closes any open question first, whether the speaker is verified or not."""
+        # A line read just before this one has a task that has not started: one turn of the loop lets it meet
+        # the open question first, so a "yes" sent right before "show the dashboard" still answers it.
+        await asyncio.sleep(0)
         self.a.close_question()
         if verified:
             for w in list(self.clients):
