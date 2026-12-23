@@ -225,8 +225,9 @@ next 6 hours of rings are plain rings, noted as `call unavailable` (`recent_fail
 connects clears the count, and a restart forgets it. Do not run the ringer's `login` or `ring` commands during a call.
 See `spec/SPEC-calls.md`.
 
-**The window.** It starts full screen (F11, or Escape on Home, turns that off). Behind it is Van
-Gogh's "The Starry Night". Home has Ahmad's state, your next reminders and a few figures, with a menu on the left.
+**The window.** It starts full screen (F11, or Escape on Home, turns that off). Closing it hides Ahmad in the system
+tray: click the moon there to open him again, or right-click it to quit. Behind it is Van Gogh's "The Starry Night".
+Home has Ahmad's state, your next reminders and a few figures, with a menu on the left.
 Ask something aloud and the answer fills the screen, then the page before it comes back.
 Pages also open by themselves when there is something to tell (an approval waiting, a reminder, a video, Ahmad
 stopped) and close by themselves. "Details" (or F2) has everything else (spec/SPEC-window.md). Say or type "show the
@@ -313,7 +314,7 @@ restarted itself under Python):
 ```powershell
 Get-CimInstance Win32_Process | Where-Object { $_.Name -match '^(ahmad-handsw|pythonw?)\.exe$' -and
     $_.CommandLine -match 'ahmad-handsw|-m ahmad\.hands\b' } | ForEach-Object { Stop-Process -Id $_.ProcessId -ErrorAction SilentlyContinue }
-``` Also close the Ahmad chat window if it is open: deleting the shortcut does not
+``` Also quit the Ahmad window from its tray icon: deleting the shortcut does not
 close it, and it keeps retrying core every 5 seconds until you do.
 
 ## Development

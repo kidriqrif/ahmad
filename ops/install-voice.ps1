@@ -74,6 +74,7 @@ function Install-Shortcut([string]$Name, [string]$Program, [string]$Arguments, [
     $shortcut.TargetPath = $Program
     $shortcut.Arguments = $Arguments
     $shortcut.WorkingDirectory = $Folder
+    $shortcut.IconLocation = Join-Path $Folder 'venv\Lib\site-packages\ahmad\ahmad.ico'
     $shortcut.Save()
     Write-Step "starts at sign-in: $link"
 }

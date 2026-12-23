@@ -7,6 +7,7 @@ spec/SPEC-window.md."""
 from __future__ import annotations
 
 import asyncio
+import ctypes
 import queue
 import re
 import sys
@@ -19,7 +20,7 @@ from datetime import date, datetime
 from tkinter import font as tkfont
 from tkinter import ttk
 
-from ahmad import hud
+from ahmad import hud, tray
 from ahmad.core.logfile import log_to
 from ahmad.hud import AMBER, GREEN, GREY, RED  # status colours (grey: not reachable, or not set up)
 from ahmad.speakable import sentences
@@ -884,6 +885,13 @@ class Chat:
             if kind == "dash":
                 self.show_dash(text)
                 continue
+            if kind == "tray":  # its icon was used
+                if text == "quit":
+                    self.close()
+                    self.root.destroy()
+                    return
+                self.summon(bell=False)
+                continue
             if kind == "show":  # core asked for a part of the window
                 self.show_page(text)
                 continue
@@ -1037,11 +1045,19 @@ def main() -> None:
         from ahmad.voice.cli import APP_DIR
 
         log_to(APP_DIR / "window.log")
+    if tray.wake():  # he is running already, perhaps out of sight: that window opens instead of a second one
+        return
+    # its own name for the taskbar, which would otherwise take it for Python and show Python's icon
+    ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("Ahmad.Window")
     root = tk.Tk()
+    root.iconbitmap(default=str(hud.ICON))
     chat = Chat(root)
     chat.full_screen(True)
-    root.protocol("WM_DELETE_WINDOW", lambda: (chat.close(), root.destroy()))
+    icon = tray.Tray("Ahmad", lambda what: chat.inbox.put(("tray", what)))
+    # closing hides him in the tray (owner, 2026-12-24); with no icon there, he must stay on the taskbar
+    root.protocol("WM_DELETE_WINDOW", lambda: root.withdraw() if icon.shown else root.iconify())
     root.mainloop()
+    icon.stop()
 
 
 if __name__ == "__main__":

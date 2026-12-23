@@ -31,7 +31,10 @@ is a separate channel for alerts and texts when the owner is away (`spec/SPEC-co
 - **Reconnecting.** If core is not up, or restarts, the window says so once and tries again every 5 seconds. A line
   typed while there is no connection is not sent; the window says it could not reach Ahmad's background service
   ("core" in this spec: the owner-facing text never says core).
-- **Closing it** closes the program. The shortcut starts it again at the next sign-in.
+- **Closing it** hides it in the system tray (owner, 2026-12-24). A click on the icon there opens it again, and a right
+  click offers Open and Quit. It also comes back by itself when there is something to tell, or on "show the dashboard".
+  A second start opens the one that is running. If Windows does not take the icon, closing puts it on the taskbar.
+- **The icon** is the moon of the painting (`ahmad/ahmad.ico`): tray, title bar, taskbar and startup shortcuts.
 
 ## Home and the tabs that come and go (changed 2026-12-23, owner request)
 - **Permanent pages.** Home, then Chat. Home shows Ahmad's state, what comes next and a few figures (see Look). The dot
@@ -141,11 +144,10 @@ is a separate channel for alerts and texts when the owner is away (`spec/SPEC-co
 
 ## Boundaries
 - Always: talk to core only through the pipe; Tk calls only on the main thread.
-- Ask first: a tray icon (needs a dependency), buttons that approve or loosen anything, any dependency, a
+- Ask first: buttons that approve or loosen anything, any dependency, a
   dashboard that shows anything beyond what the "Home and the tabs" section lists.
 - Never: import numpy or the speech models; send a line marked verified from anything but this keyboard.
 
 ## Out of scope (deferred)
 - A stop button and buttons for waiting approvals. "Stop everything" and "what's waiting" work typed.
-- A tray icon. The laptop is dedicated to Ahmad, so a plain window on the screen is enough.
 - Reaching the owner away from the laptop: see `spec/SPEC-computer-control.md`.

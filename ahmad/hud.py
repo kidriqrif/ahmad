@@ -21,6 +21,7 @@ TEXT, BRIGHT, MUTED, SELECT = "#e6e9f2", "#fffaf0", "#b4bfd6", "#26365c"
 GREEN, AMBER, RED, GREY = "#86dfa8", "#ffa95c", "#ff9a96", "#b0b7c6"  # running, warning, halted, not set up
 GLASS, SMOKE = "#0a1226", 0.82  # the tint of a pane and how much of it: text on it must stay readable
 PAINTING = Path(__file__).with_name("starry-night.jpg")
+ICON = Path(__file__).with_name("ahmad.ico")  # the moon of the painting
 EDGE = 18  # between the window's edge and what is on it
 LEFT = 186  # where a page starts when the menu is beside it
 
