@@ -102,6 +102,13 @@ async def test_a_stop_mid_clip_cancels_the_job_and_raises(settings, tmp_path):
     assert fake.sent("/interrupt") == [{"prompt_id": "job0"}]
 
 
+async def test_a_stop_during_the_last_download_raises_and_leaves_no_clip(settings, tmp_path):
+    fake = Comfy(tmp_path)
+    with pytest.raises(studio.Failed, match="stopped"):
+        await run(settings, tmp_path, fake, stop=lambda: len(fake.sent("/view")) == 2)
+    assert not list(tmp_path.glob("scene*.mp4"))
+
+
 async def test_a_clip_that_takes_too_long_is_cancelled(settings, tmp_path, monkeypatch):
     monkeypatch.setattr(comfy, "CLIP_SECONDS", -1)
     fake = Comfy(tmp_path, "wait")
@@ -137,6 +144,8 @@ def test_an_address_on_this_laptop_is_accepted():
         "http://user@127.0.0.1:8188",
         "http://127.0.0.1:8188@evil.com",
         "http://127.0.0.1",
+        "http://127.0.0.1:99999",
+        "http://127.0.0.1:0",
     ],
 )
 def test_any_other_address_counts_as_blank(url):

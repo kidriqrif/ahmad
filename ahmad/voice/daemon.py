@@ -212,15 +212,21 @@ class Voice:
             raise
         except OSError as e:  # no output device: core has marked it delivered, so it is ours to keep
             log(f"reminder not played ({e!r}); trying again in {SAY_AGAIN:.0f}s")
-            halts = self.halts
-
-            def again() -> None:
-                if self.halts == halts:  # "stop everything" drops it, like the others held back
-                    self.core.alerts.put_nowait(text)
-
-            asyncio.get_running_loop().call_later(SAY_AGAIN, again)
+            t = asyncio.create_task(self.again(text, self.halts))
+            self.presses.add(t)
+            t.add_done_callback(self.presses.discard)
         finally:
             self.sink.stop()
+
+    async def again(self, text: str, halts: int) -> None:
+        """Queue a reminder that could not be played once more. "Stop everything" said here drops it; while
+        core is halted from the window or by text, it waits."""
+        while self.halts == halts:
+            await asyncio.sleep(SAY_AGAIN)
+            data = await self.core.dash()
+            if self.halts == halts and not (data and data["core"]["halted"]):
+                self.core.alerts.put_nowait(text)
+                return
 
     async def alerts(self) -> None:
         while True:

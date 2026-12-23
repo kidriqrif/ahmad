@@ -59,7 +59,7 @@ class FakeEars:
 def voice(monkeypatch, tmp_path):
     """A Voice whose speech module is the fake one (the real one needs faster-whisper). Returns it."""
     fake = types.ModuleType("ahmad.voice.speech")
-    fake.Mouth, fake.Ears = FakeMouth, FakeEars
+    fake.Mouth, fake.Ears, fake.PHANTOMS = FakeMouth, FakeEars, {"", "bye", "okay"}
     monkeypatch.setitem(sys.modules, "ahmad.voice.speech", fake)
     return callaudio.Voice(tmp_path / "models", "am_michael")
 
@@ -298,3 +298,7 @@ def test_importing_the_audio_modules_costs_nothing():
         "'ntgcalls'} & set(sys.modules); assert not bad, bad"
     )
     subprocess.run([sys.executable, "-c", code], check=True)  # noqa: S603 - fixed code, our interpreter
+
+
+def test_a_call_hears_bye_but_still_drops_a_phantom_okay(voice):
+    assert voice._ears.phantoms == {"", "okay"}  # an "okay" made out of noise would approve something

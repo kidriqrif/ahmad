@@ -337,6 +337,7 @@ class _Call:
         self.inbox: asyncio.Queue[dict] = asyncio.Queue()  # decoded commands, in the order they came
         self.eof = False  # standard input is closed: core is gone
         self.hangup_asked = False
+        self.lines = 0  # fixed lines ("say") still waiting in the inbox: a hang-up lets them be heard
         self.breakable = False  # a long text or the listening is on: a hang-up need not wait for it
         self._job: asyncio.Future | None = None
 
@@ -383,6 +384,7 @@ class _Call:
                 continue
             if "hangup" in command:
                 self.hangup_asked = True
+            self.lines += "say" in command
             self.inbox.put_nowait(command)
         self.eof = True
 
@@ -398,7 +400,7 @@ class _Call:
             # (core sends "goodbye" and then "hangup", and the goodbye must be heard), before it, at once.
             if self.eof or (self.hangup_asked and self.connected_at is None):
                 return "hangup_by_core"
-            if self.breakable and self.hangup_asked and self.inbox.qsize() == 1:  # nothing to say before it
+            if self.breakable and self.hangup_asked and not self.lines:  # no goodbye to say before it
                 return "hangup_by_core"
             if self.connected_at is not None:
                 if now >= self.connected_at + callproto.MAX_CALL_SECONDS:
@@ -426,6 +428,7 @@ class _Call:
         self.emit({"event": "connected"})
         while True:
             command = await self.inbox.get()
+            self.lines -= "say" in command
             if "hangup" in command:
                 return "hangup_by_core"
             if "speak" in command:

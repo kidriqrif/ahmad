@@ -442,23 +442,43 @@ function Get-WhisperSnapshot([string]$Hub) {
         Select-Object -First 1 -ExpandProperty FullName
 }
 
+function Install-OwnerFolder([string]$Path) {
+    # A folder in the shared work folder that only you can change and ahmad can read. What you copy into it cannot
+    # be sent elsewhere by a link that ahmad put there: it is made with its access list in one step, and one that
+    # someone else made is refused. ahmad cannot rename or delete it either (Modify on the parent does not reach it).
+    $me = [Security.Principal.WindowsIdentity]::GetCurrent().User
+    if (-not (Test-Path -LiteralPath $Path)) {
+        $acl = New-Object Security.AccessControl.DirectorySecurity
+        $acl.SetAccessRuleProtection($true, $false)
+        $acl.SetOwner($me)
+        foreach ($entry in @($me.Value, 'FullControl'), @($LocalSystem, 'FullControl'), @($Administrators, 'FullControl'), @($UsersGroup, 'ReadAndExecute')) {
+            $sid = New-Object Security.Principal.SecurityIdentifier $entry[0]
+            $acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule $sid, $entry[1], 'ContainerInherit, ObjectInherit', 'None', 'Allow'))
+        }
+        [IO.Directory]::CreateDirectory($Path, $acl) | Out-Null
+    }
+    $isLink = [bool]((Get-Item -LiteralPath $Path -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)
+    $others = @(Get-OtherWriter $Path -AndInside | Where-Object { $_ -ne $me.Value })
+    if ($isLink -or $others.Count) {
+        throw "refusing: $Path was not made by this step, or others can change it ($($others -join ', ')). Look at it, remove it, run again."
+    }
+}
+
 function Install-CallModel([string]$Work, [string]$Hub, [string]$Voice) {
-    # The folders are made inside the shared work folder and take its access list, which already gives you and
-    # ahmad Modify. Core copies and hashes these files again before it loads them.
+    # Core copies and hashes these files again before it loads them.
     if (-not (Test-Path -LiteralPath $Work)) { throw 'run the user step first (elevated)' }
     $snapshot = Get-WhisperSnapshot $Hub
     if (-not $snapshot) {
         throw "the Whisper base.en model is not in the Hugging Face cache at $Hub. This step never downloads anything: put the model there first (spec/SPEC-calls.md, section 11.3), then run it again"
     }
     Write-Step "Whisper base.en: copying from the Hugging Face snapshot $(Split-Path -Leaf $snapshot)"
-    $folder = Join-Path $Work "calls\models\$WhisperDir"
+    $models = Join-Path $Work 'speech-models'
+    Install-OwnerFolder $models
+    $folder = Join-Path $models $WhisperDir
     New-Item -ItemType Directory -Force -Path $folder | Out-Null
     foreach ($name in $WhisperFiles.Keys) { Install-PinnedFile $snapshot $folder $name $WhisperFiles[$name] }
-    # the video factory needs the Kokoro files in the same place, so they are copied only if not already there
     Write-Step "Kokoro voice files: from $Voice (install-voice.ps1 puts them there)"
-    $folder = Join-Path $Work 'video\models'
-    New-Item -ItemType Directory -Force -Path $folder | Out-Null
-    foreach ($name in $KokoroFiles.Keys) { Install-PinnedFile $Voice $folder $name $KokoroFiles[$name] }
+    foreach ($name in $KokoroFiles.Keys) { Install-PinnedFile $Voice $models $name $KokoroFiles[$name] }
     Write-Step 'the speech models are in place. Core checks them when it starts: if it is running, restart it (elevated: svc restart)'
 }
 

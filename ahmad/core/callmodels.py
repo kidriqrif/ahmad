@@ -53,8 +53,8 @@ def _copy(source: Path, target: Path, files: dict[str, str]) -> None:
 def prepare(s: Settings) -> None:
     """Blocking, run in a thread by core at start. Copies the two Kokoro files and the four Whisper files from
     their shared folders into core's own folder and checks each copy. Raises studio.Failed."""
-    _copy(s.video_dir / "models", s.models_dir, studio.MODEL_FILES)
-    _copy(s.calls_dir / "models" / WHISPER_DIR, s.models_dir / WHISPER_DIR, WHISPER_FILES)
+    _copy(s.speech_dir, s.models_dir, studio.MODEL_FILES)
+    _copy(s.speech_dir / WHISPER_DIR, s.models_dir / WHISPER_DIR, WHISPER_FILES)
 
 
 def ready(s: Settings) -> bool:

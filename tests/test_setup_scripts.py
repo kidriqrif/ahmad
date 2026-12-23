@@ -271,7 +271,6 @@ def test_a_release_is_built_and_only_a_good_one_goes_live(tmp_path):
     assert (home / "app" / ".venv" / "Scripts" / "python.exe").is_file()
     assert (home / ".ahmad" / "ahmad.env").read_bytes().split() == [b"AHMAD_OWNER=o'wner"]
     assert (data / "Ahmad" / "work" / "notes").is_dir()
-    assert (data / "Ahmad" / "work" / "calls" / "models").is_dir()
 
     r = deploy(broken)
     assert r.returncode != 0 and "previous release is still live" in r.stderr
@@ -297,11 +296,6 @@ def test_a_release_is_built_and_only_a_good_one_goes_live(tmp_path):
 def test_release_syncs_the_calls_extra():
     sync = next(line for line in RELEASE.read_text(encoding="ascii").splitlines() if " sync --locked" in line)
     assert "--extra video" in sync and "--extra calls" in sync
-
-
-def test_release_makes_the_calls_folders():
-    names = re.search(r"foreach \(\$name in (.+?)\) \{", RELEASE.read_text(encoding="ascii")).group(1)
-    assert "'calls'" in names and "'calls\\models'" in names
 
 
 WHISPER_NAMES = ["config.json", "model.bin", "tokenizer.json", "vocabulary.txt"]
@@ -370,12 +364,12 @@ def test_the_calls_step_copies_both_sets_and_can_run_again(tmp_path, links):
     for _ in range(2):
         r, work = run_calls_step(tmp_path, links=links)
         assert r.returncode == 0, said(r)
-        whisper = work / "calls" / "models" / "faster-whisper-base.en"
+        whisper = work / "speech-models" / "faster-whisper-base.en"
         for name, data in WHISPER.items():
             assert (whisper / name).read_bytes() == data
             assert not (whisper / name).is_symlink()  # the content, not a link into the owner's profile
         for name, data in KOKORO.items():
-            assert (work / "video" / "models" / name).read_bytes() == data
+            assert (work / "speech-models" / name).read_bytes() == data
         assert not list(work.rglob("*.part"))
     assert "model.bin: OK, already in place" in said(r)  # the second run finds everything there
 
@@ -384,14 +378,14 @@ def test_a_file_with_the_wrong_hash_is_refused_and_never_left_behind(tmp_path):
     r, work = run_calls_step(tmp_path, whisper={**WHISPER, "model.bin": MARKER.encode()})
     assert r.returncode != 0 and "pinned hash" in said(r)
     assert "model.bin" in said(r) and MARKER not in said(r)  # the name only, never what is inside
-    assert not (work / "calls" / "models" / "faster-whisper-base.en" / "model.bin").exists()
+    assert not (work / "speech-models" / "faster-whisper-base.en" / "model.bin").exists()
     assert not list(work.rglob("*.part"))
 
 
 def test_a_kokoro_file_with_the_wrong_hash_is_refused_too(tmp_path):
     r, work = run_calls_step(tmp_path, kokoro={**KOKORO, "voices-v1.0.bin": MARKER.encode()})
     assert r.returncode != 0 and "voices-v1.0.bin" in said(r) and MARKER not in said(r)
-    assert not (work / "video" / "models" / "voices-v1.0.bin").exists()
+    assert not (work / "speech-models" / "voices-v1.0.bin").exists()
     assert not list(work.rglob("*.part"))
 
 
@@ -405,3 +399,32 @@ def test_the_calls_step_needs_the_work_folder_from_the_user_step(tmp_path):
     r = with_setup(f"Install-CallModel '{tmp_path / 'none'}' '{tmp_path}' '{tmp_path}'")
     assert r.returncode != 0 and "user step" in said(r)
     assert list(tmp_path.iterdir()) == []
+
+
+def test_the_calls_step_does_not_write_through_a_folder_someone_else_prepared(tmp_path):
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    (tmp_path / "work").mkdir()
+    link = tmp_path / "work" / "speech-models"
+    with_setup(f"New-Item -ItemType Junction -Path '{link}' -Target '{elsewhere}' | Out-Null")
+    assert link.is_junction()
+    r, _ = run_calls_step(tmp_path)
+    assert r.returncode != 0 and "refusing" in said(r) and list(elsewhere.iterdir()) == []
+    link.rmdir()  # the junction only
+    link.mkdir()
+    with_setup(f"icacls '{link}' /grant '*S-1-1-0:(OI)(CI)M' | Out-Null")
+    r, _ = run_calls_step(tmp_path)
+    assert r.returncode != 0 and "S-1-1-0" in said(r) and list(link.iterdir()) == []
+
+
+def test_only_the_owner_can_change_the_speech_models_folder(tmp_path):
+    r, work = run_calls_step(tmp_path)
+    assert r.returncode == 0, said(r)
+    r = with_setup(
+        f"$path = '{work / 'speech-models'}'; "
+        "$me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value; "
+        "@{ protected = (Get-Acl $path).AreAccessRulesProtected; "
+        "others = @(Get-OtherWriter $path -AndInside | Where-Object { $_ -ne $me }).Count } "
+        "| ConvertTo-Json -Compress"
+    )
+    assert json.loads(r.stdout) == {"protected": True, "others": 0}

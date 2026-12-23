@@ -32,7 +32,7 @@ if (-not (Test-Path -LiteralPath $marker)) {
 }
 
 # Everything that can fail comes before the switch.
-foreach ($name in 'notes', 'files', 'backups', 'calls', 'calls\models') {
+foreach ($name in 'notes', 'files', 'backups') {
     New-Item -ItemType Directory -Force -Path (Join-Path $work $name) | Out-Null
 }
 

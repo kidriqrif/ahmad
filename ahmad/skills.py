@@ -7,6 +7,7 @@ transcript to an Action, or None so the request goes to the brains.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import html
 import json
 import os
@@ -21,7 +22,7 @@ import httpx
 
 from ahmad import laptop, small
 from ahmad.core.config import Settings
-from ahmad.core.store import get_state, now, set_state
+from ahmad.core.store import get_state, is_halted, now, set_state
 from ahmad.intents import normalise
 from ahmad.mail import Letter, Mail, MailError
 from ahmad.policy import Action, Failed, Gate, journal
@@ -209,12 +210,13 @@ _LATER = (
     rf"|(?:on )?(?:the )?{_DAY} (?:of )?{_MONTH}|(?:on )?{_MONTH} (?:the )?{_DAY}"
     r"|on the \d{1,2}(?:st|nd|rd|th))"
 )
+# at most three in a row below: "11 11 11..." can be cut into slots in very many ways, and each would be tried
 _SLOT = rf"(?:(?:at )?{CLOCK}|{_AFTER}|tomorrow)"
 _MERELY = r"(?<!for )(?<!about )(?<!of )(?<!before )(?<!until )(?<!the )(?<!next )(?<!this )"
 _NOT_NOW = re.compile(
     r"^remind me (?!(?:of )?(?:what|whats|who|whos|how|hows|why|where|when|which)\b)"
-    rf"(?:(?:{_SLOT} )*{_LATER}\b"
-    rf"|.*\b(?:{_LATER}(?: {_SLOT})+$|{_LATER} at {CLOCK}\b|{_MERELY}{_REPEAT}$)"
+    rf"(?:(?:{_SLOT} ){{0,3}}{_LATER}\b"
+    rf"|.*\b(?:{_LATER}(?: {_SLOT}){{1,3}}$|{_LATER} at {CLOCK}\b|{_MERELY}{_REPEAT}$)"
     # after "in 20 minutes", a day at the very end belongs to the task
     rf"|(?!{_AFTER} ).*\b{_MERELY}{_LATER}$)"
 )
@@ -598,6 +600,8 @@ class Skills:
                         drafts.append((x, reply.strip()[:DRAFT_LEFT]))
 
                 async def save() -> tuple[list[str], list[str], bool]:
+                    if is_halted(self.conn):  # "stop" came between the last draft and here
+                        raise asyncio.CancelledError
                     kept, unwritable, stopped = (
                         await asyncio.to_thread(mail.save_drafts, drafts) if drafts else ([], [], False)
                     )
@@ -609,7 +613,9 @@ class Skills:
                 try:
                     kept, unwritable, stopped = await asyncio.shield(saving)
                 except asyncio.CancelledError:  # "stop": Gmail is still saving, so keep the lock until noted
-                    await asyncio.wait({saving})
+                    while not saving.done():
+                        with contextlib.suppress(asyncio.CancelledError):  # "stop" said again
+                            await asyncio.wait({saving})
                     raise
             except MailError as e:
                 raise Failed(str(e)) from None

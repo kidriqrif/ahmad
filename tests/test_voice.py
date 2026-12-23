@@ -71,6 +71,9 @@ class FakeCore:
         self.connected, self.hang, self.asked = connected, hang, []
         self.alerts = asyncio.Queue()
 
+    async def dash(self):
+        return None
+
     async def ask(self, text, verified=True, voice=False):
         self.asked.append((text, verified))
         if self.hang:
@@ -239,6 +242,25 @@ async def test_a_reminder_the_speaker_cannot_play_is_tried_again(monkeypatch, st
         v.halts += 1
     await asyncio.sleep(0.2)
     assert v.core.alerts.qsize() == (0 if stop else 1)
+
+
+async def test_a_reminder_that_could_not_be_played_waits_while_core_is_halted(monkeypatch):
+    monkeypatch.setattr(daemon, "SAY_AGAIN", 0.02)
+    v, halted = voice(), [True]
+
+    async def no_device(samples):
+        raise OSError("waveOutOpen failed")
+
+    async def dash():
+        return {"core": {"halted": halted[0]}}
+
+    v.sink.play, v.core.dash = no_device, dash
+    await v.announce("Reminder: stretch.")
+    await asyncio.sleep(0.15)
+    assert v.core.alerts.empty()  # "stop everything" was typed in the window
+    halted[0] = False
+    await asyncio.sleep(0.15)
+    assert v.core.alerts.qsize() == 1
 
 
 async def test_a_speaker_that_never_finishes_is_an_error(monkeypatch):

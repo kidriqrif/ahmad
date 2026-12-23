@@ -134,6 +134,8 @@ async def clips(
                 look = brief.style or "detailed digital painting, soft light, calm colours"
                 prompt = f"{shows}. {look}. scenery, no humans"
                 (folder / f"scene{i}.mp4").write_bytes(await _clip(client, prompt, seed_of(script) + i, stop))
+                if stop():  # said while the last answer or the download was on its way
+                    raise Failed("I was stopped")
             await _tidy(client, "/free", {"unload_models": True, "free_memory": True})
             return True
         except (Failed, httpx.HTTPError, ValueError, KeyError, IndexError, TypeError, AttributeError):

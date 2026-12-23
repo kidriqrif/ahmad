@@ -107,7 +107,7 @@ The numbers are in section 5. "Core" is `ahmad.server` plus `ahmad.core.callctl`
     after `connected`, core starts to close: it sends `{"say": "result_later"}` first if a turn is still running, then
     `goodbye`, then `hangup`. Each closing line is waited for up to `SPEAK_WAIT_SECONDS` (20 s). If a long text is still
     playing at that moment, core does not wait: it hangs up at once and holds the text not yet heard. A `hangup` with
-    nothing before it stops a `speak` or the listening at once; a `say` is always finished first. The child hangs
+    no `say` before it stops every `speak`, or the listening, at once; a `say` is always finished first. The child hangs
     up, disconnects and sends `ended`, then exits. The child also enforces `MAX_CALL_SECONDS` (420 s) on its own clock
     as a backstop and then ends with `max_time`. No stop word ends the call, and nothing halts Ahmad from the call
     itself (section 6.4).
@@ -268,7 +268,8 @@ being acted on. The one-word line `goodbye` is left out of that rule, since an o
 
 ### 6.2 Handling an owner turn (`callctl._heard`)
 Each owner utterance is checked in this order, and the first row that fits decides. Every turn is `verified=False`,
-`call=True`, `texted=False`. A phantom ("you", "thank you") arrives from the child as an empty text.
+`call=True`, `texted=False`. A phantom ("you", "thank you", "okay") arrives from the child as an empty text. "bye" does not. "okay" stays a
+phantom because Whisper also makes it out of noise, and a made-up "okay" would approve something: say "yes".
 
 | The owner said | Core does | Ahmad says |
 | --- | --- | --- |
@@ -422,7 +423,7 @@ Two-way calls add a `call` flag (owner, 2026-12-21):
 ### 7.5 `ahmad/core/config.py` and `ahmad.env.example`
 Add `ahmad_calls: bool = False` (`AHMAD_CALLS`; only `1`, `true`, `t`, `yes`, `y` or `on`, in any case, turn it
 on, and blank, unset or anything else means off, so a typo never stops core) and a property
-`calls_dir -> self.ahmad_work / "calls"`. Add a commented `#AHMAD_CALLS=1` to `ahmad.env.example`.
+`speech_dir -> self.ahmad_work / "speech-models"`. Add a commented `#AHMAD_CALLS=1` to `ahmad.env.example`.
 
 ### 7.6 `ahmad/core/studio.py`
 `ensure_models(source, target)` gets an optional third parameter `files`, so the Whisper files reuse the same
@@ -580,16 +581,15 @@ calls = [
 `uv.lock` is regenerated (`uv lock`) and reviewed: expect `aiohttp` and its helper packages (see the API notes)
 to appear. Licence note for the owner: `py-tgcalls` and `ntgcalls` are LGPL 3.0 or later; Ahmad only imports
 them unmodified for private use. `ops/ahmad-release.ps1` changes `uv sync --locked --python 3.12 --no-dev --extra
-video` to also pass `--extra calls`, and creates `work\calls` and `work\calls\models` next to `notes`, `files`
-and `backups`. `tests/test_voice_imports.py` is extended: core (`ahmad.server`, `callctl`, `calltext`,
+video` to also pass `--extra calls`. `tests/test_voice_imports.py` is extended: core (`ahmad.server`, `callctl`, `calltext`,
 `callproto`, `callmodels`) must not import `numpy`, `faster_whisper`, `kokoro_onnx`, `onnxruntime`, `pytgcalls`
 or `ntgcalls`.
 
 ### 11.2 Models and where they live
 | Set | Source (owner side) | Shared folder | Core's own copy (what the child loads) |
 | --- | --- | --- | --- |
-| Kokoro (2 files) | `%LOCALAPPDATA%\Ahmad\voice` | `work\video\models` (already used by the video factory) | `s.models_dir` (`~/.ahmad/models`) |
-| Whisper `base.en` (4 files) | the owner's Hugging Face cache | `work\calls\models\faster-whisper-base.en` | `s.models_dir\faster-whisper-base.en` |
+| Kokoro (2 files) | `%LOCALAPPDATA%\Ahmad\voice` | `work\speech-models` | `s.models_dir` (`~/.ahmad/models`) |
+| Whisper `base.en` (4 files) | the owner's Hugging Face cache | `work\speech-models\faster-whisper-base.en` | `s.models_dir\faster-whisper-base.en` |
 | Silero voice detector | none: `silero_vad_v6.onnx` ships inside the faster-whisper 1.2.1 wheel | | |
 
 Pinned hashes. Kokoro's two are the existing `studio.MODEL_FILES`. Whisper's four were computed on 2026-12-21
@@ -615,22 +615,22 @@ The owner runs `ahmad-setup.ps1 calls` once, as the owner, because only the owne
    (the folder with `model.bin`). If it is missing it says so in plain words and stops: it never downloads a
    model.
 2. For each of the four files: copies the CONTENT (the cache files are links, so `Copy-Item` on the resolved
-   target) to `work\calls\models\faster-whisper-base.en\<name>.part`, hashes the copy with
+   target) to `work\speech-models\faster-whisper-base.en\<name>.part`, hashes the copy with
    `Get-FileHash -Algorithm SHA256`, compares it with the pinned table, and renames it into place only when it
    matches. A mismatch deletes the part file and fails the step. This is the pattern `Get-VoiceFile` in
    `ops/install-voice.ps1` uses ("a file is only left in place if it matches the pinned hash").
-3. Does the same for the two Kokoro files from `%LOCALAPPDATA%\Ahmad\voice` into `work\video\models`, only if
-   they are not already there with the right hash (the video factory step already asks the owner for this).
-4. Prints what it did. It never changes the access list of the work folder (it already gives both accounts
-   Modify).
+3. Does the same for the two Kokoro files from `%LOCALAPPDATA%\Ahmad\voice` into `work\speech-models`.
+4. Prints what it did. `work\speech-models` belongs to the owner, and `ahmad` can only read it. The step makes it
+   with that access list in one go and refuses one that someone else made, so `ahmad` cannot put a link in the way
+   and have the owner write somewhere else.
 A test (`test_setup_calls_hashes_match_python`) checks that the hashes in the script equal the tables in
 `callmodels.py` and `studio.py`, and that the file stays plain ASCII like the other scripts.
 
 ### 11.4 What core does with them (`callctl.prepare`, run at start)
 Core cannot trust the shared folder (the owner can write there), so it copies from it into its own folder and
 loads only from its own copy, exactly as `videos.py` does for Kokoro:
-`callmodels.prepare(s)` runs `studio.ensure_models(s.video_dir / "models", s.models_dir)` for Kokoro and
-`studio.ensure_models(s.calls_dir / "models" / WHISPER_DIR, s.models_dir / WHISPER_DIR, WHISPER_FILES)` for
+`callmodels.prepare(s)` runs `studio.ensure_models(s.speech_dir, s.models_dir)` for Kokoro and
+`studio.ensure_models(s.speech_dir / WHISPER_DIR, s.models_dir / WHISPER_DIR, WHISPER_FILES)` for
 Whisper. Each copy goes to a `.part` file, is hashed, and replaces the target only when the hash matches. It
 runs in a thread (`asyncio.to_thread`), is skipped when the files are already in place, and a failure makes
 `callctl.usable` false with a fixed reason (`models_missing` or `prepare_failed`), never the exception text.
@@ -778,7 +778,7 @@ listed for the older files.
 - `tests/test_assistant.py` (call and offer rules): `test_a_cafe_locally_is_an_ordinary_question`, `test_offer_waiting_opens_the_oldest_approval`, `test_a_turn_after_offer_waiting_can_reject_but_never_approve_when_not_verified`, `test_whats_waiting_asks_through_offer_waiting_and_says_the_same_as_before`, `test_a_call_loosens_nothing`, `test_a_call_works_the_laptop_with_text_control_off`, `test_a_call_says_on_it_before_claude_answers`
 - `tests/test_approvals.py` (a call's yes and no, and the call question wording): `test_a_call_yes_runs_only_the_open_approval_and_only_once`, `test_a_call_yes_with_no_open_question_approves_nothing`, `test_a_call_yes_to_a_stale_approval_runs_nothing`, `test_a_call_yes_to_an_offer_is_refused_and_saves_no_rule`, `test_a_call_approval_never_offers_to_stop_asking`, `test_every_way_of_asking_on_a_call`, `test_off_a_call_the_question_is_worded_as_before_and_nothing_is_traced`, `test_no_sentence_of_a_call_question_reads_as_a_reply`
 - `tests/test_ring_alerts.py` (ring, call, failure counts): `test_a_halt_during_the_text_push_means_no_ring`, `test_two_approvals_due_a_moment_apart_give_one_call`, `test_a_failed_call_is_audited_and_the_text_is_still_counted`, `test_an_unexpected_error_in_the_call_does_not_escape_and_leaks_nothing`, `test_a_call_that_hangs_is_given_up_so_the_alert_loop_goes_on`, `test_a_halt_during_the_call_hangs_up_quietly_with_the_ring_already_counted`, `test_a_shutdown_during_the_call_is_not_swallowed`, `test_ring_owner_uses_callctl_when_usable`, `test_a_call_is_urgent_when_any_approval_due_is`, `test_ring_owner_uses_the_plain_ring_when_off`, `test_unavailable_extra_falls_back_to_plain_ring_and_audits_the_reason`, `test_two_failed_calls_in_a_row_make_the_next_ring_the_plain_one`, `test_a_call_that_never_rang_is_audited_as_a_failed_ring`, `test_caps_and_checks_are_unchanged_for_calls`, `test_call_wait_is_not_the_90s_ring_timeout`, `test_a_call_is_given_up_after_the_hard_limit_plus_the_grace`, `test_a_halt_during_a_call_cancels_it_with_the_ring_already_counted`
-- `tests/test_ringer.py` (ring lock and client, settings): `test_client_listen_flag_sets_receive_updates`, `test_client_builds_a_real_telethon_client_with_updates_on_or_off`, `test_ring_locked_runs_under_the_callers_lock`, `test_ring_locked_keeps_the_ring_behaviour`, `test_a_ring_that_cannot_work_does_not_wait_for_the_lock`, `test_owner_returns_id_and_access`, `test_owner_refuses_when_the_ringer_is_not_set_up`, `test_ahmad_calls_is_on_only_when_clearly_on`, `test_ahmad_calls_blank_or_unclear_is_off_and_never_stops_core`, `test_ahmad_calls_defaults_to_off_and_reads_from_the_env_file`, `test_calls_dir_is_next_to_notes_and_files_under_the_work_folder`, `test_the_example_file_shows_ahmad_calls_commented_out`
+- `tests/test_ringer.py` (ring lock and client, settings): `test_client_listen_flag_sets_receive_updates`, `test_client_builds_a_real_telethon_client_with_updates_on_or_off`, `test_ring_locked_runs_under_the_callers_lock`, `test_ring_locked_keeps_the_ring_behaviour`, `test_a_ring_that_cannot_work_does_not_wait_for_the_lock`, `test_owner_returns_id_and_access`, `test_owner_refuses_when_the_ringer_is_not_set_up`, `test_ahmad_calls_is_on_only_when_clearly_on`, `test_ahmad_calls_blank_or_unclear_is_off_and_never_stops_core`, `test_ahmad_calls_defaults_to_off_and_reads_from_the_env_file`, `test_the_example_file_shows_ahmad_calls_commented_out`
 - `tests/test_voice_imports.py` (core imports no heavy module): `test_core_never_imports_voice_deps`, `test_call_modules_import_no_heavy_dependency`, `test_callctl_has_no_telethon_or_phone_import_of_its_own`
 - `tests/test_setup_scripts.py` (calls step and release): `test_release_syncs_the_calls_extra`, `test_release_makes_the_calls_folders`, `test_setup_calls_hashes_match_python`, `test_the_calls_step_copies_both_sets_and_can_run_again`, `test_the_calls_step_never_downloads_and_makes_nothing_without_the_cache`, `test_the_calls_step_needs_the_work_folder_from_the_user_step`
 

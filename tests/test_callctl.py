@@ -802,7 +802,7 @@ async def test_a_child_that_ends_itself_follows_the_rule(env, reason, rang):
     prelude = [("ready", {"v": 1}), *([("ringing", {})] if rang else [])]
     child = FakeChild([], prelude=prelude)
     child.end(reason)
-    if not rang and reason not in cp.FALLBACK_REASONS:
+    if reason == "ring_failed" or (not rang and reason not in cp.FALLBACK_REASONS):
         with pytest.raises(ringer.RingFailed):
             await env.place(child)
     else:
@@ -823,7 +823,7 @@ async def test_fallback_runs_only_for_the_listed_reasons_and_only_before_ringing
 
     monkeypatch.setattr(callctl._Call, "run", run)
     expected = (not rang) and reason in cp.FALLBACK_REASONS
-    if not rang and not expected:
+    if reason == "ring_failed" or (not rang and not expected):
         with pytest.raises(ringer.RingFailed):
             await env.place(FakeChild())
     else:
@@ -847,6 +847,14 @@ async def test_not_signed_in_raises_ring_failed_and_does_not_fall_back(env, reas
         await env.place(child)
     assert str(e.value) == message and env.plain == []
     assert rows(env.conn, "call ended")[0][1]["reason"] == reason
+
+
+async def test_a_call_telegram_refuses_after_ringing_was_announced_is_a_failed_ring(env):
+    child = FakeChild([], prelude=[("ready", {"v": 1}), ("ringing", {})])  # as the real child does it
+    child.end("ring_failed")
+    with pytest.raises(ringer.RingFailed, match="refused"):
+        await env.place(child)
+    assert env.plain == []
 
 
 @pytest.mark.parametrize("reason", ["declined", "busy", "no_answer", "media_failed"])

@@ -1001,6 +1001,17 @@ async def test_a_hangup_from_core_cuts_a_long_text_short(settings):
     assert "spoke" not in call.names and phone.calls == ["dial", "hang_up", "close"]
 
 
+async def test_a_hangup_from_core_drops_the_texts_still_waiting(settings):
+    phone = FakePhone()
+    call = await Call(settings, phone=phone, voice=PartVoice(phone, chunks=300)).up()
+    for _ in range(3):
+        call.send({"speak": LONG, "listen": False})
+    await asyncio.sleep(0.05)
+    call.send({"hangup": True})
+    assert await call.finish(timeout=1) == "hangup_by_core"
+    assert "spoke" not in call.names
+
+
 async def test_a_hangup_from_core_ends_the_listening(settings):
     class Waiting(FakeVoice):
         async def listen(self, pcm_in, *, start_timeout, max_seconds):

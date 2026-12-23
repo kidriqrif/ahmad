@@ -828,24 +828,23 @@ async def test_a_halt_during_a_call_cancels_it_with_the_ring_already_counted(two
     assert row(conn, n)["rings"] == 1 and audits(conn, "rang") == [] and audits(conn, "ring failed") == []
 
 
-async def test_a_long_call_does_not_hold_up_the_text_for_a_new_approval(box, monkeypatch):
-    srv, _ = box
-    rounds, second = [], asyncio.Event()
+async def test_a_long_call_does_not_hold_up_the_text_for_a_new_approval(box, conn, monkeypatch):
+    srv, a = box
+    calling = asyncio.Event()
 
-    async def send_alerts():
-        rounds.append(1)
-        if len(rounds) > 1:
-            second.set()
-        await asyncio.Event().wait()  # a call that goes on and on
+    async def long_call(_settings):
+        calling.set()
+        await asyncio.Event().wait()
 
-    real = asyncio.sleep
-    monkeypatch.setattr(srv, "send_alerts", send_alerts)
-    monkeypatch.setattr(server_module, "RING_TIMEOUT", 0.01)
-    monkeypatch.setattr(asyncio, "sleep", lambda _s: real(0))
-    loop = asyncio.ensure_future(srv.alert_loop())
-    try:
-        await asyncio.wait_for(second.wait(), 5)
-    finally:
-        for t in (loop, *srv.pending):
-            t.cancel()
-        await asyncio.gather(loop, *srv.pending, return_exceptions=True)
+    monkeypatch.setattr(ringer, "ring", long_call)
+    first = await queue(a)
+    await srv.send_alerts(wait=False)
+    age_alert(conn, first)
+    await asyncio.wait_for(srv.send_alerts(wait=False), 2)
+    await asyncio.wait_for(calling.wait(), 2)
+    second = await queue(a)
+    await asyncio.wait_for(srv.send_alerts(wait=False), 2)
+    assert row(conn, second)["alerts"] == 1  # texted while the call is still on
+    for t in list(srv.pending):
+        t.cancel()
+    await asyncio.gather(*srv.pending, return_exceptions=True)

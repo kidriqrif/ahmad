@@ -655,7 +655,9 @@ async def place(
         call = _Call(s, conn, a, approvals, urgent, hold)
         out = await call.run(spawn)
         _record(out)  # before any branch below: a ring_failed call raises RingFailed from here on
-        if call.rang:  # the phone was asked to ring: that was this slot's ring, whatever came after
+        # the phone was asked to ring: that was this slot's ring, whatever came after. Only a request that
+        # Telegram refused never rang
+        if call.rang and out.reason != "ring_failed":
             return out
         if out.reason in cp.FALLBACK_REASONS:  # section 10, and the child is gone: once, inside the lock
             await ringer.ring_locked(s)

@@ -1,5 +1,6 @@
 import asyncio
 import threading
+import time
 from datetime import datetime, timedelta
 
 import pytest
@@ -262,6 +263,42 @@ def test_minutes_before_something_is_not_a_clock_time():
     assert m("remind me 10 minutes before my meeting").details["answer"] == skills.NEEDS_CLOCK
 
 
+async def test_a_stop_after_the_last_draft_saves_nothing(settings, conn, monkeypatch):
+    class Box:
+        def __init__(self, *_):
+            pass
+
+        def inbox(self, *_):
+            return 1, False, [mail.Letter("1", "Sam", "s@example.com", "Hi", body="Free?")]
+
+        def save_drafts(self, drafts):
+            raise AssertionError("saved after a stop")
+
+    async def write(*_):
+        # the stop is already queued when the model answers, so it runs before the save does
+        asyncio.get_running_loop().call_soon(stop)
+        return "Yes."
+
+    def stop():
+        store.set_state(conn, "halt", "1")
+        task.cancel()
+
+    monkeypatch.setattr(skills, "Mail", Box)
+    creds = {"gmail_address": "me@example.com", "gmail_app_password": SecretStr("x")}
+    sk = skills.Skills(settings.model_copy(update=creds), conn, None, write)
+    task = asyncio.create_task(sk.draft_replies(skills.Action("draft")))
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert store.get_state(conn, "mail.drafted", "[]") == "[]"
+
+
+def test_a_long_row_of_numbers_does_not_hang_the_reminder_patterns():
+    started = time.perf_counter()
+    for text in ("remind me " + "11 " * 600 + "x", "remind me to go friday " + "11 " * 600 + "x"):
+        assert not skills._NOT_NOW.match(text)
+    assert time.perf_counter() - started < 1
+
+
 async def test_stopping_drafts_mid_save_still_notes_them_and_saves_once(settings, conn, monkeypatch):
     saving, go, saved = threading.Event(), threading.Event(), []
 
@@ -290,6 +327,8 @@ async def test_stopping_drafts_mid_save_still_notes_them_and_saves_once(settings
     first = asyncio.create_task(sk.draft_replies(skills.Action("draft")))
     await asyncio.to_thread(saving.wait, 5)
     first.cancel()
+    await asyncio.sleep(0.01)
+    first.cancel()  # "stop" said twice: the lock still waits for the save
     second = asyncio.create_task(sk.draft_replies(skills.Action("draft")))
     await asyncio.sleep(0.05)
     go.set()

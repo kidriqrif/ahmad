@@ -216,11 +216,11 @@ class Server:
                 sent += 1
         return sent
 
-    async def send_alerts(self) -> int:
+    async def send_alerts(self, wait: bool = True) -> int:
         """Alert the owner's phone about approvals nobody has answered: the urgent ones at once, any other one
         once it has waited AWAY_AFTER at the laptop. One alert covers all of them, again every ALERT_EVERY, at
         most ALERT_MAX times each. Held while halted. A failed try counts, so a dead network cannot fill the
-        audit log."""
+        audit log. `wait`: return only when the call this places is over."""
         if not notify.configured(self.s) or is_halted(self.conn):
             return 0
         rows = self.conn.execute(
@@ -253,7 +253,11 @@ class Server:
         # already waited AWAY_AFTER); the text above never waits for the call
         ring = [r for r in rows if (r["alerts"] >= 1 or not r["urgent"]) and r["rings"] < RING_MAX]
         if ring and ringer.configured(self.s):
-            await self.ring_owner([r["id"] for r in ring])
+            call = asyncio.create_task(self.ring_owner([r["id"] for r in ring]))
+            self.pending.add(call)
+            call.add_done_callback(self.pending.discard)
+            if wait:
+                await call
         return len(ids)
 
     async def ring_owner(self, ids: list[int]) -> None:
@@ -387,19 +391,13 @@ class Server:
     async def alert_loop(self) -> None:
         while True:  # its own loop, so a slow or failing phone service can never hold up reminders
             await asyncio.sleep(30)
-            # a two-way call lasts minutes: past RING_TIMEOUT it runs on by itself, so that an approval that
-            # comes up meanwhile still gets its text. ring.last and ringer.lock keep it to one call.
-            t = asyncio.create_task(self.alert_once())
-            self.pending.add(t)
-            t.add_done_callback(self.pending.discard)
-            await asyncio.wait({t}, timeout=RING_TIMEOUT)
-
-    async def alert_once(self) -> None:
-        try:
-            await self.send_alerts()
-        except Exception as e:
-            audit(self.conn, "core", "core.error", "failed", error=repr(e)[:300])
-            await asyncio.sleep(60)
+            try:
+                # a call lasts minutes and runs on by itself, so that an approval that comes up meanwhile
+                # still gets its text at once. ring.last and ringer.lock keep it to one call.
+                await self.send_alerts(wait=False)
+            except Exception as e:
+                audit(self.conn, "core", "core.error", "failed", error=repr(e)[:300])
+                await asyncio.sleep(60)
 
     async def video_loop(self) -> None:
         while True:  # its own loop: a render takes minutes and must never hold up anything else

@@ -78,12 +78,15 @@ class Voice:
         """Loads both models: blocking, so the child runs it in a thread while the phone is not yet ringing.
         `models` is core's models folder. Whisper is given the folder of its files, never its name: a name
         makes faster-whisper look in the Hugging Face cache, and it may load only what core copied."""
-        from ahmad.voice.speech import Ears, Mouth
+        from ahmad.voice.speech import PHANTOMS, Ears, Mouth
 
         self._mouth = Mouth(models, voice)
         # it logs the phonemes of what is said at DEBUG; set here because its import sets the level itself
         logging.getLogger("kokoro_onnx").setLevel(logging.CRITICAL)
         self._ears = Ears(str(models / WHISPER_DIR))
+        # "bye" ends a call. "okay" stays a phantom: Whisper also makes it out of noise, and here it would
+        # approve what was just asked
+        self._ears.phantoms = PHANTOMS - {"bye"}
         self._cache: dict[str, bytes] = {}
         self._lock = threading.Lock()  # one render at a time: the phonemizer under Kokoro is not thread safe
 

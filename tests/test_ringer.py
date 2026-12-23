@@ -661,11 +661,6 @@ def test_ahmad_calls_defaults_to_off_and_reads_from_the_env_file(tmp_path, monke
     assert Settings(_env_file=env).ahmad_calls is False
 
 
-def test_calls_dir_is_next_to_notes_and_files_under_the_work_folder(settings):
-    assert settings.calls_dir == settings.ahmad_work / "calls"
-    assert settings.calls_dir.parent == settings.video_dir.parent
-
-
 def test_the_example_file_shows_ahmad_calls_commented_out():
     example = Path(__file__).parents[1] / "ops" / "ahmad.env.example"
     lines = example.read_text("utf-8").splitlines()

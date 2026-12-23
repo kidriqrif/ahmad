@@ -20,6 +20,8 @@ HINT = "Ahmad, Claude, NIM, Singapore."
 
 
 class Ears:
+    phantoms = PHANTOMS  # a call hears "bye" too: ahmad/core/callaudio.py
+
     def __init__(self, model: str = "base.en", threads: int = 4):
         self.model = WhisperModel(model, device="cpu", compute_type="int8", cpu_threads=threads)
 
@@ -82,7 +84,7 @@ class Ears:
             for s in segments
             if s.avg_logprob > -1.0 and not (s.no_speech_prob > 0.6 and s.avg_logprob < -0.5)
         ).strip()
-        return "" if normalise(text) in PHANTOMS else text
+        return "" if normalise(text) in self.phantoms else text
 
 
 class Mouth:

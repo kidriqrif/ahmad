@@ -54,7 +54,8 @@ _VAULT_TOOLS = {"bw", "op", "keepassxc-cli", "lpass", "dcli", "cmdkey", "vaultcm
 KEYS_HIDDEN = "(holds keys, not shown)"  # what a window shows instead
 # a line of a key file, as it shows in a file, a program's output or a window
 SECRET_LINE = re.compile(
-    r"[\s\ufeff]*(?:export\s+)?[A-Z0-9_]*(?:KEY|TOKEN|SECRET|PASSWORD|PASS|PWD)[A-Z0-9_]*\s*=\s*\S"
+    # the look ahead and "++" never go back over the name, so a very long line costs no more than its length
+    r"[\s\ufeff]*(?:export\s+)?(?=[A-Z0-9_]*?(?:KEY|TOKEN|SECRET|PASSWORD|PASS|PWD))[A-Z0-9_]++\s*=\s*\S"
 )
 
 # ---- what an action would do (section 4). A heuristic that errs towards "spend", not a guarantee. ----

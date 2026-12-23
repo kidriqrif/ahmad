@@ -108,7 +108,8 @@ class Settings(BaseSettings):
     def _comfy_only_on_this_laptop(cls, value: str) -> str:
         """Anything but an address on this laptop counts as blank: prompts go nowhere else."""
         value = value.strip().rstrip("/")
-        return value if re.fullmatch(r"http://127\.0\.0\.1:[0-9]{1,5}", value) else ""
+        found = re.fullmatch(r"http://127\.0\.0\.1:([0-9]{1,5})", value)
+        return value if found and 0 < int(found[1]) < 65536 else ""
 
     @field_validator("ahmad_calls", mode="before")
     @classmethod
@@ -125,10 +126,9 @@ class Settings(BaseSettings):
         return self.ahmad_work / "video"
 
     @property
-    def calls_dir(self) -> Path:
-        """Two-way calls: where the owner-run setup step puts the speech models (in its models folder), a
-        place both accounts can use, like video_dir."""
-        return self.ahmad_work / "calls"
+    def speech_dir(self) -> Path:
+        """The speech models the owner's `calls` step leaves for core. Only the owner can write in it."""
+        return self.ahmad_work / "speech-models"
 
     @property
     def models_dir(self) -> Path:
