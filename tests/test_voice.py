@@ -9,7 +9,7 @@ from typer.testing import CliRunner
 np = pytest.importorskip("numpy")
 pytest.importorskip("faster_whisper")
 
-from ahmad.voice import audio, daemon, wake  # noqa: E402
+from ahmad.voice import audio, daemon, speech, wake  # noqa: E402
 from ahmad.voice import cli as voice_cli  # noqa: E402
 from ahmad.voice.audio import MIC_RATE, WavSink, read_wav, resample, write_wav  # noqa: E402
 from ahmad.voice.speech import Ears  # noqa: E402
@@ -627,3 +627,21 @@ async def test_the_wake_word_cannot_be_turned_on_when_it_is_not_installed(tmp_pa
     v.ears = FakeEars("turn on the wake word")
     assert await v.turn()
     assert "isn't installed" in v.mouth.said[-1]
+
+
+async def test_the_longest_utterance_is_counted_from_its_first_word(monkeypatch):
+    def loud(audio, _options):
+        at = np.flatnonzero(audio)
+        return [{"start": int(at[0]), "end": int(at[-1]) + 1}] if len(at) else []
+
+    monkeypatch.setattr(speech, "get_speech_timestamps", loud)
+
+    async def thinking_then_talking(seconds):
+        for level, tenths in ((0, 40), (1, seconds * 10), (0, 20)):
+            for _ in range(tenths):
+                yield np.full(MIC_RATE // 10, level, np.float32)
+
+    kept = await Ears.capture(thinking_then_talking(5), start_timeout=5, max_seconds=6)
+    assert np.count_nonzero(kept) == 5 * MIC_RATE  # the 4 quiet seconds do not eat into the 6
+    cut = await Ears.capture(thinking_then_talking(9), start_timeout=5, max_seconds=6)
+    assert 6 * MIC_RATE <= np.count_nonzero(cut) < 7 * MIC_RATE

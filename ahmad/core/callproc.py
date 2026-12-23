@@ -337,6 +337,7 @@ class _Call:
         self.inbox: asyncio.Queue[dict] = asyncio.Queue()  # decoded commands, in the order they came
         self.eof = False  # standard input is closed: core is gone
         self.hangup_asked = False
+        self.breakable = False  # a long text or the listening is on: a hang-up need not wait for it
         self._job: asyncio.Future | None = None
 
     async def run(self) -> str:
@@ -397,6 +398,8 @@ class _Call:
             # (core sends "goodbye" and then "hangup", and the goodbye must be heard), before it, at once.
             if self.eof or (self.hangup_asked and self.connected_at is None):
                 return "hangup_by_core"
+            if self.breakable and self.hangup_asked and self.inbox.qsize() == 1:  # nothing to say before it
+                return "hangup_by_core"
             if self.connected_at is not None:
                 if now >= self.connected_at + callproto.MAX_CALL_SECONDS:
                     return "max_time"
@@ -427,6 +430,7 @@ class _Call:
                 return "hangup_by_core"
             if "speak" in command:
                 parts = speech_chunks(command["speak"])
+                self.breakable = True
                 await self._speak(callproto.SPEECH_KEY, self.voice.speak, parts)
             elif command["say"] in calltext.LINES:
                 await self._speak(command["say"], self.voice.render, [command["say"]])
@@ -434,7 +438,9 @@ class _Call:
                 self.emit({"event": "refused", "what": "say"})  # the key is never echoed
                 continue
             if command["listen"]:
+                self.breakable = True
                 await self._listen()
+            self.breakable = False
 
     async def _speak(self, key: str, render: Callable[[str], bytes], parts: list[str]) -> None:
         """Say the parts in order, then send one "spoke" with `key`. While one part plays, the next one is

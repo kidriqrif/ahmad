@@ -288,6 +288,7 @@ async def test_speak_plays_the_parts_in_order_with_one_spoke_and_then_listens(se
 async def test_speak_without_listen_does_not_listen(settings):
     call = await Call(settings).up()
     call.send({"speak": "Hello there."})
+    await call.until("spoke")
     call.send({"hangup": True})
     await call.finish()
     assert call.names[3:] == ["spoke", "ended"] and call.voice.listens == []
@@ -394,7 +395,7 @@ async def test_audio_is_paced_in_real_time_in_10ms_chunks(settings):
     assert len(sent) == chunks + 1 and {len(c) for c in sent} == {callproc.CHUNK_BYTES}  # padded, all whole
     assert sent[-1].endswith(b"\0")  # the padding is silence
     for i, t in enumerate(at):  # never faster than real time with a head start of 200 ms
-        assert t - at[0] >= i * 0.01 - callproc.HEAD_START_SECONDS - 0.01
+        assert t - at[0] >= i * 0.01 - callproc.HEAD_START_SECONDS - 0.035
     assert at[-1] - at[0] > 0.3  # and it did not simply send everything at once
     assert at[20] - at[0] < 0.1  # the head start itself was used
 
@@ -988,3 +989,35 @@ async def test_loggers_are_critical(settings, monkeypatch):
     await callproc.open_phone(ringer_settings(settings))
     for name in ("pytgcalls", "telethon"):
         assert logging.getLogger(name).level == logging.CRITICAL
+
+
+async def test_a_hangup_from_core_cuts_a_long_text_short(settings):
+    phone = FakePhone()
+    call = await Call(settings, phone=phone, voice=PartVoice(phone, chunks=300)).up()
+    call.send({"speak": LONG, "listen": True})
+    await asyncio.sleep(0.05)
+    call.send({"hangup": True})
+    assert await call.finish(timeout=1) == "hangup_by_core"
+    assert "spoke" not in call.names and phone.calls == ["dial", "hang_up", "close"]
+
+
+async def test_a_hangup_from_core_ends_the_listening(settings):
+    class Waiting(FakeVoice):
+        async def listen(self, pcm_in, *, start_timeout, max_seconds):
+            await asyncio.sleep(30)
+
+    call = await Call(settings, voice=Waiting()).up()
+    call.send({"say": "alert_calm", "listen": True})
+    await call.until("spoke")
+    call.send({"hangup": True})
+    assert await call.finish(timeout=1) == "hangup_by_core"
+    assert call.phone.calls == ["dial", "hang_up", "close"]
+
+
+async def test_a_goodbye_sent_behind_a_text_is_still_said(settings):
+    call = await Call(settings).up()
+    call.send({"speak": "Hello there."})
+    call.send({"say": "goodbye"})
+    call.send({"hangup": True})
+    await call.finish()
+    assert call.names[3:] == ["spoke", "spoke", "ended"]

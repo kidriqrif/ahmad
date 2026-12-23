@@ -207,7 +207,8 @@ async def spawn(s: Settings) -> Child:
 def _command() -> list[str]:
     import sys
 
-    return [sys.executable, "-X", "utf8", "-m", "ahmad.core.callproc"]
+    # -P: without it Python looks for modules in the working folder, which the owner can write to
+    return [sys.executable, "-P", "-X", "utf8", "-m", "ahmad.core.callproc"]
 
 
 # --- what is said -------------------------------------------------------------------------------------------
@@ -618,16 +619,18 @@ class _Call:
             self.over = True
             if self.ended_at is None:
                 self.ended_at = self.loop.time()
-            self._audit(
-                "call ended",
-                reason=self.reason or "internal_error",
-                seconds=self._seconds(),
-                exchanges=self.exchanges,
-            )
             try:
-                await self._reap()
-            finally:
-                self._keep_rest()
+                self._audit(
+                    "call ended",
+                    reason=self.reason or "internal_error",
+                    seconds=self._seconds(),
+                    exchanges=self.exchanges,
+                )
+            finally:  # even when the row cannot be written (a full disk)
+                try:
+                    await self._reap()
+                finally:
+                    self._keep_rest()
         return Outcome(self.reason, self._seconds(), self.exchanges, self.connected_at is not None)
 
 

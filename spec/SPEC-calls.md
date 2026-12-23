@@ -106,7 +106,8 @@ The numbers are in section 5. "Core" is `ahmad.server` plus `ahmad.core.callctl`
     then `{"hangup": true}`. At the soft limit, `soft_limit()` = `MAX_CALL_SECONDS - SPEAK_WAIT_SECONDS` = 400 seconds
     after `connected`, core starts to close: it sends `{"say": "result_later"}` first if a turn is still running, then
     `goodbye`, then `hangup`. Each closing line is waited for up to `SPEAK_WAIT_SECONDS` (20 s). If a long text is still
-    playing at that moment, core does not wait: it hangs up at once and holds the text not yet heard. The child hangs
+    playing at that moment, core does not wait: it hangs up at once and holds the text not yet heard. A `hangup` with
+    nothing before it stops a `speak` or the listening at once; a `say` is always finished first. The child hangs
     up, disconnects and sends `ended`, then exits. The child also enforces `MAX_CALL_SECONDS` (420 s) on its own clock
     as a backstop and then ends with `max_time`. No stop word ends the call, and nothing halts Ahmad from the call
     itself (section 6.4).
@@ -122,7 +123,8 @@ The numbers are in section 5. "Core" is `ahmad.server` plus `ahmad.core.callctl`
 ## 4. The child process and the protocol between core and child
 
 ### 4.1 Process rules
-- Command: `[sys.executable, "-X", "utf8", "-m", "ahmad.core.callproc"]`, started with
+- Command: `[sys.executable, "-P", "-X", "utf8", "-m", "ahmad.core.callproc"]` (`-P` keeps the shared work folder,
+  which the owner's programs can write to, off the import path), started with
   `asyncio.create_subprocess_exec`, `stdin=PIPE`, `stdout=PIPE`, `stderr=DEVNULL`,
   `creationflags=CREATE_NO_WINDOW`, `cwd=s.ahmad_work` (or the home folder if it is missing), and the minimal
   environment of section 8. Core never stores or logs the child's stderr.

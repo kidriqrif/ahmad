@@ -6,6 +6,7 @@ import asyncio
 import contextlib
 import json
 import logging
+import sqlite3
 import subprocess
 import sys
 from types import SimpleNamespace
@@ -675,6 +676,24 @@ async def test_a_second_halt_cannot_skip_the_cleanup(env):
     assert len(rows(env.conn, "call ended")) == 1
 
 
+async def test_a_full_disk_at_the_end_of_a_call_still_leaves_no_child(env, monkeypatch):
+    real = callctl.audit
+
+    def full(conn, actor, event, decision, *args, **kwargs):
+        if decision == "call ended":
+            raise sqlite3.OperationalError("database or disk is full")
+        return real(conn, actor, event, decision, *args, **kwargs)
+
+    monkeypatch.setattr(callctl, "audit", full)
+    child = FakeChild([])
+    task = asyncio.ensure_future(env.place(child))
+    await asyncio.sleep(0.05)
+    task.cancel()
+    with pytest.raises(sqlite3.OperationalError):
+        await task
+    assert child.killed == 1 and child.gone.is_set() and not ringer.lock.locked()
+
+
 async def test_hard_limit_kills_and_records_hard_limit(env, monkeypatch):
     monkeypatch.setattr(cp, "HARD_LIMIT_SECONDS", 0.3)
     child = FakeChild([])
@@ -1235,7 +1254,7 @@ async def test_spawn_starts_the_child_the_way_section_4_says(settings, monkeypat
     monkeypatch.setattr(asyncio, "create_subprocess_exec", fake_exec)
     monkeypatch.setenv("NVIDIA_API_KEY", "nvapi-secret")
     await callctl.spawn(settings)
-    assert seen["args"] == (sys.executable, "-X", "utf8", "-m", "ahmad.core.callproc")
+    assert seen["args"] == (sys.executable, "-P", "-X", "utf8", "-m", "ahmad.core.callproc")
     k = seen["kwargs"]
     assert k["stdin"] == asyncio.subprocess.PIPE and k["stdout"] == asyncio.subprocess.PIPE
     assert k["stderr"] == asyncio.subprocess.DEVNULL  # whatever it writes there could hold anything
