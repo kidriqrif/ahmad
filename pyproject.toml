@@ -69,6 +69,7 @@ packages = ["ahmad"]
 testpaths = ["tests"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
+tmp_path_retention_policy = "failed"  # a full run writes over 1 GB of test folders: keep only the failed ones
 
 [tool.ruff]
 line-length = 110
