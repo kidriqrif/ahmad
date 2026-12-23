@@ -366,7 +366,7 @@ class Server:
             return
         try:
             out = await callctl.place(self.s, self.conn, self.a, approvals=[], urgent=False, hold=self.hold)
-            if out.connected or out.reason not in callctl.FAILURE_REASONS:  # not picking up is no failure
+            if out.reason in callctl.ENDED_WELL:  # not picking up is no failure
                 return
         except ringer.RingFailed as e:  # a fixed short reason, never server text
             audit(self.conn, "core", "message.owner", "ring failed", 1, error=str(e))

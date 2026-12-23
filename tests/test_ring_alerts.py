@@ -1033,9 +1033,19 @@ async def test_a_halt_before_the_call_starts_does_not_block_the_next_one(taking)
 
 
 @pytest.mark.parametrize(
-    ("reason", "told"), [("no_answer", False), ("declined", False), ("media_failed", True), (None, True)]
+    ("reason", "connected", "told"),
+    [
+        ("no_answer", False, False),
+        ("declined", False, False),
+        ("owner_hung_up", True, False),
+        ("media_failed", False, True),
+        ("child_died", True, True),  # it broke off in the middle
+        (None, False, True),
+    ],
 )
-async def test_the_owner_is_told_when_the_call_they_asked_for_fails(taking, monkeypatch, reason, told):
+async def test_the_owner_is_told_when_the_call_they_asked_for_fails(
+    taking, monkeypatch, reason, connected, told
+):
     srv, _, _ = taking
     said = []
 
@@ -1045,7 +1055,7 @@ async def test_the_owner_is_told_when_the_call_they_asked_for_fails(taking, monk
     async def place(*_a, **_kw):
         if reason is None:
             raise ringer.RingFailed("the call was refused")
-        return callctl.Outcome(reason, 0, 0, False)
+        return callctl.Outcome(reason, 0, 0, connected)
 
     monkeypatch.setattr(callctl, "place", place)
     srv.call_me(say)

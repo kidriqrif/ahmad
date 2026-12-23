@@ -90,6 +90,20 @@ _failure: str | None = None  # why the last prepare() failed: "models_missing" o
 # Spec section 10, "Systematic failures". A call that ends before `connected` with one of these reasons counts
 # as a failure. The reasons that already fall back to the plain ring (callproto.FALLBACK_REASONS) never count.
 FAILURE_REASONS = frozenset({"ring_failed", "media_failed", "child_died"})
+# How a call may end with nothing wrong: whoever asked for it is told about any other ending
+ENDED_WELL = frozenset(
+    {
+        "owner_hung_up",
+        "said_bye",
+        "silence",
+        "declined",
+        "busy",
+        "no_answer",
+        "max_time",
+        "hangup_by_core",
+        "halted",
+    }
+)
 FAILURE_LIMIT = 2  # counted failures with no connected call between them, after which two-way calling pauses
 COOL_DOWN_SECONDS = 6 * 60 * 60  # the pause: from the last counted failure, then the next call is a probe
 # Memory of this core process only: a restart forgets it, which is as good a moment as any to try again.
