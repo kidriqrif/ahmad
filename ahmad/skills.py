@@ -215,7 +215,7 @@ _WHEN = re.compile(  # one word or two that say when: a day, a part of the day, 
 AMPM = _WHEN.groups  # CLOCK's hour, minute and am or pm are the last three groups
 _WHEN_LAST = re.compile(rf"(?<= ){_WHEN.pattern}$")
 _ABOUT = re.compile(
-    r"(?:^| )(?:for|of|about|before|until|from|to|past|till|the"
+    r"(?:^| )(?:for|of|about|before|until|from|to|past|till|the|or|and|after|around"
     r"|(?<!drop )(?<!stop )(?<!come )(?<!swing )(?<!pop )by)$"
 )  # "a table for tonight": tonight is the task
 _PLEASE = re.compile(r"^(?:(?:please|can you|could you|will you|would you) )+(?=remind me )")
@@ -233,6 +233,7 @@ _REPEAT = (
 _SPAN = rf"{_N} (?:day|week|month|year)s?"
 _LATER = (
     rf"(?:{_REPEAT}|(?:(?:on|this|next) )?(?:mon|tues|wednes|thurs|fri|satur|sun)days?"
+    r"(?: (?:week|morning|afternoon|evening|night))?"
     r"|(?:on|over|at) the weekend|on (?:christmas|boxing|new years) (?:day|eve)"
     rf"|(?:next|this) (?:week|weekend|month|year)|(?:in|after) {_SPAN}|{_SPAN} from now"
     r"|(?:the )?day after tomorrow"
