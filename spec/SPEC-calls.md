@@ -149,7 +149,7 @@ A ring for an approval goes first: `ring_owner` stops the waiting child and only
 owner is on the phone with Ahmad there is no ring, and it does not count as one; the text still goes out.
 
 ### 3.2 The owner texts "call me" (owner, 2026-12-23)
-A text to the bot that is, as a whole, one of `intents.CALL_ME` makes Ahmad call the owner. `Server.call_me` starts the
+A text to the bot that is, as a whole, a plain request to be called (`intents.is_call_me`) makes Ahmad call the owner. `Server.call_me` starts the
 call and `Texting` sends back its answer at once: calling, already on a call, calls not available, or stopped.
 
 - The owner asked, so the calendar check, the gap between rings, the 3 rings of an approval and the pause after failed
@@ -157,6 +157,7 @@ call and `Texting` sends back its answer at once: calling, already on a call, ca
 - `callctl.place` gets no approvals. It opens with `hello`, and a first "yes" approves nothing, as in section 3.1.
 - It never falls back to the plain ring, which would say nothing. If the call fails, the bot says so by text. If the
   owner does not pick up, nothing more happens.
+- A wording it misses goes to the chat brain, which is told (`CALL_HINT`) to answer with what to type.
 - Only the owner's own account can text the bot, and only the owner's own number is ever called.
 
 ## 4. The child process and the protocol between core and child

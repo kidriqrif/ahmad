@@ -200,7 +200,7 @@ he is stopped, or for a few seconds after a call. A small extra process waits fo
 it out. Whoever holds your unlocked phone, or is signed in to your Telegram account, can call him
 whenever they like, work the laptop, and approve what they ask for with a spoken "yes".
 
-**Ask him to call you.** With `AHMAD_CALLS=1`, text the bot "call me" (or `/call`) and he rings you from the ringer
+**Ask him to call you.** With `AHMAD_CALLS=1`, text the bot "call me" (or `/call`, "pls call me", "give me a call" and the like) and he rings you from the ringer
 account, then talks as above. He rings even when your calendar says you are busy, because you asked. If you do not pick
 up, he does not try again.
 

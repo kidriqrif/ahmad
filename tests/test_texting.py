@@ -13,6 +13,7 @@ from pydantic import SecretStr
 
 from ahmad import texting
 from ahmad.assistant import (
+    CALL_HINT,
     FACT_UNVERIFIED,
     FACTS_FORGOTTEN,
     LAPTOP_NOT_BY_TEXT,
@@ -408,7 +409,26 @@ async def test_a_held_question_says_how_to_answer_it_at_the_laptop(tx, conn):
 # --- "call me" --------------------------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("text", ["call me", "Call me please!", "/call", "Ahmad, can you call me now?"])
+@pytest.mark.parametrize(
+    "text",
+    [
+        "call me",
+        "Call me please!",
+        "/call",
+        "Ahmad, can you call me now?",
+        "pls call me",
+        "can u call me lah",
+        "hey call me",
+        "call me on tele",
+        "i want you to call me",
+        "call me rn bro",
+        "Give me a call",
+        "ring me",
+        "trigger a call",
+        "Call me \U0001f4de",
+        "call me again",
+    ],
+)
 async def test_call_me_starts_a_call_and_asks_no_brain(tx, text):
     calls = []
     tx.call = lambda say: calls.append(say) or texting.CALLING
@@ -417,11 +437,41 @@ async def test_call_me_starts_a_call_and_asks_no_brain(tx, text):
     assert len(calls) == 1 and tx.sent == [texting.CALLING] and tx.a.open_texted is None
 
 
-@pytest.mark.parametrize("text", ["call me a taxi", "remind me to call mum", "don't call me", "who called"])
+@pytest.mark.parametrize(
+    "text",
+    [
+        "call me a taxi",
+        "remind me to call mum",
+        "don't call me",
+        "who called",
+        "call me at 5",
+        "call me later",
+        "why did you call me",
+        "call me Mat",
+        "can i call you",
+        "did you call me",
+        "you can call the bank",
+    ],
+)
 async def test_other_words_about_calling_start_no_call(tx, text):
     tx.call = lambda _say: pytest.fail("no call was asked for")
     await feed(tx, msg(text))
     assert texting.CALLING not in tx.sent
+
+
+async def test_a_wording_that_is_missed_is_answered_with_what_to_type(tx, monkeypatch):
+    """Only a text is told so: the brain would otherwise claim to call, or that it cannot."""
+    prompts = []
+
+    async def think(_chain, _msgs, system=None):
+        prompts.append(system)
+        return "ok", None
+
+    monkeypatch.setattr(tx.a, "think", think)
+    await feed(tx, msg("i would love to hear your voice on the phone"))
+    async for _ in tx.a.hear("i would love to hear your voice", verified=False, call=True):
+        pass
+    assert [CALL_HINT in p for p in prompts] == [True, False]
 
 
 async def test_someone_else_cannot_make_ahmad_call(tx):

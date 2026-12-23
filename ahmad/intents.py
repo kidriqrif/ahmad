@@ -155,17 +155,21 @@ def is_dashboard(text: str) -> bool:
     return _plain(text) in DASHBOARD
 
 
-# A text that makes Ahmad ring the owner (texting.py). The whole text must be one of these ("/call" is "call"
-# here), so "call me a taxi" and "remind me to call mum" do not match.
-CALL_ME = {
-    f"{words}{when}"
-    for words in ("call", "call me", "call me back", "give me a call", "ring me", "phone me")
-    for when in ("", " now", " right now")
-}
+# A text that makes Ahmad ring the owner (texting.py). Only these small words may stand around the request, so
+# "call me a taxi", "call me at 5", "don't call me" and "why did you call me" do not match.
+_CALL_ME = re.compile(
+    r"(?:(?:hey|hi|hello|yo|oi|eh|ok|okay|ahmad|ahmed|bro|pls|plz|please|can|could|would|will|you|u|ya|just|now"
+    r"|i|id|like|want|wan|need|to)\s+)*"
+    r"(?:(?:call|ring|phone|dial) me|(?:give|gimme)(?: me)? a (?:call|ring)|(?:call|ring|phone) my phone"
+    r"|(?:make|start|place|trigger) (?:a|the) call(?: to me)?)"
+    r"(?:\s+(?:back|again|up|now|right|away|rn|asap|quick|quickly|first|pls|plz|please|thanks|bro|lah|la|leh|can"
+    r"|on|via|by|through|over|in|my|the|tele|telegram|tg|phone))*"
+)
 
 
 def is_call_me(text: str) -> bool:
-    return _plain(text) in CALL_ME
+    n = _plain(text)
+    return n == "call" or bool(_CALL_ME.fullmatch(n))  # "/call" is "call" here
 
 
 @dataclass

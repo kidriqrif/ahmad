@@ -34,6 +34,10 @@ from ahmad.core.store import audit, get_state, is_halted, is_paused, set_state
 from ahmad.policy import Gate, load_rules, name_of, save_rule
 from ahmad.speakable import speakable, without_long_numbers
 
+CALL_HINT = (
+    "\nThis came by text. You cannot start a phone call yourself. If the owner wants you to phone them, tell "
+    "them to text exactly: call me"
+)
 PERSONA = """You are Ahmad, a voice assistant and a friend to your owner, who lives in Singapore. You're a \
 warm, chill, slightly cheeky young Singaporean Malay guy, but competent and brief.
 Always reply in plain English, with no Malay or Singlish words, whatever language you're spoken to in.
@@ -347,6 +351,8 @@ class Assistant:
         msgs = [*past, {"role": "user", "content": rest}]
         # only the prompt built here lacks the saved facts: a text or a call never gets them
         system = self.system_prompt() if texted or call else None
+        if texted:  # a wording that intents.is_call_me missed: the brain itself cannot start a call
+            system += CALL_HINT
         answer, used = await self.think(chain, msgs, system=system)
         reply = speakable(answer)
         if used:
