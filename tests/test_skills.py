@@ -1,4 +1,5 @@
 import asyncio
+import itertools
 import threading
 import time
 from datetime import UTC, datetime, timedelta
@@ -249,6 +250,9 @@ def test_time_words_set_the_time_and_leave_the_task(said, due, task):
         "remind me tonight at 8 every day to take my pills",
         "remind me this evening at 7 every day to eat",
         "remind me today at 5 on friday to pay rent",
+        "remind me to take my pills every day tonight at 8",
+        "remind me to pay rent on friday this evening at 7",
+        "remind me about the meeting for friday at 3",
         "remind me at 8 in the evening on friday to eat",
         "remind me to eat on christmas day at 5",
         "remind me on friday to pay rent",
@@ -388,6 +392,7 @@ async def test_stopping_drafts_mid_save_still_notes_them_and_saves_once(settings
             datetime(2026, 11, 30, 8, 0),
             "call the bank",
         ),
+        ("remind me to swing by at 6 pm", datetime(2026, 11, 29, 18, 0), "swing by"),
         ("remind me to drop by tonight at 8", datetime(2026, 11, 29, 20, 0), "drop by"),
         (
             "remind me to get ready for monday tonight at 8",
@@ -428,6 +433,7 @@ def test_past_midnight_tomorrow_night_is_refused():
         "remind me tonight at 5 to call mum",
         "remind me at 20 to 5 to leave",
         "remind me at 5 or 6 to leave",
+        "remind me at 9 am to buy snacks tomorrow night",
         "remind me to leave at quarter to 5 pm",
         "remind me to leave at 10 past 5 pm",
         "remind me 3 people are coming at 6",
@@ -439,6 +445,40 @@ def test_past_midnight_tomorrow_night_is_refused():
 )
 def test_a_time_that_can_be_read_two_ways_is_not_guessed(said):
     assert m(said).details["answer"] == skills.WHICH_TIME
+
+
+def _said_in_every_order(*words):
+    for order in itertools.permutations(words):
+        for i in range(len(order) + 1):
+            yield " ".join(["remind me", *order[:i], "to eat", *order[i:]])
+
+
+@pytest.mark.parametrize(
+    "later", ["every day", "daily", "every night", "on friday", "next week", "in 3 days"]
+)
+def test_a_repeat_or_another_day_never_sets_a_reminder_wherever_it_is_said(later):
+    for day, clock in itertools.product(
+        ("tonight", "this evening", "today", "tomorrow morning"), ("at 8", "at noon")
+    ):
+        for said in _said_in_every_order(later, day, clock):
+            a = m(said)
+            assert a is None or a.kind != "self.reminder", said
+
+
+@pytest.mark.parametrize(
+    ("day", "clock", "due"),
+    [
+        ("tonight", "at 8 pm", datetime(2026, 11, 29, 20, 0)),
+        ("this evening", "at 7 pm", datetime(2026, 11, 29, 19, 0)),
+        ("today", "at 5 pm", datetime(2026, 11, 29, 17, 0)),
+        ("tomorrow", "at 9 am", datetime(2026, 11, 30, 9, 0)),
+        ("tomorrow morning", "at 8 am", datetime(2026, 11, 30, 8, 0)),
+    ],
+)
+def test_a_clear_time_is_set_in_whatever_order_it_is_said(day, clock, due):
+    for said in _said_in_every_order(day, clock):
+        a = m(said)
+        assert a.kind == "self.reminder" and a.details["due"].replace(tzinfo=None) == due, said
 
 
 def test_a_bare_hour_just_before_midnight_is_the_next_one_to_come():

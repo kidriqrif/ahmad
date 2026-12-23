@@ -215,7 +215,8 @@ _WHEN = re.compile(  # one word or two that say when: a day, a part of the day, 
 AMPM = _WHEN.groups  # CLOCK's hour, minute and am or pm are the last three groups
 _WHEN_LAST = re.compile(rf"(?<= ){_WHEN.pattern}$")
 _ABOUT = re.compile(
-    r"(?:^| )(?:for|of|about|before|until|from|to|past|till|the|(?<!drop )(?<!stop )(?<!come )by)$"
+    r"(?:^| )(?:for|of|about|before|until|from|to|past|till|the"
+    r"|(?<!drop )(?<!stop )(?<!come )(?<!swing )(?<!pop )by)$"
 )  # "a table for tonight": tonight is the task
 _PLEASE = re.compile(r"^(?:(?:please|can you|could you|will you|would you) )+(?=remind me )")
 _QUESTION = r"(?:of )?(?:what|whats|who|whos|how|hows|why|where|when|which)\b"
@@ -243,11 +244,15 @@ _SLOT = (
     rf"(?:(?:at )?(?:{CLOCK}|(?:12 )?(?:midnight|noon|midday))|{_AFTER}|tomorrow"
     r"|(?:tomorrow|in the|at) (?:morning|afternoon|evening|night))"
 )
+_SLOT_TODAY = rf"(?:{_SLOT}|today|tonight|this (?:morning|afternoon|evening|night))"
 _MERELY = r"(?<!for )(?<!about )(?<!of )(?<!before )(?<!until )(?<!the )(?<!next )(?<!this )"
 _NOT_NOW = re.compile(
     rf"^remind me (?!{_QUESTION})"
-    rf"(?:(?:(?:{_SLOT}|today|tonight|this (?:morning|afternoon|evening|night)) ){{0,3}}{_LATER}\b"
-    rf"|.*\b(?:{_LATER}(?: {_SLOT}){{1,3}}$|{_LATER} at {CLOCK}\b|{_MERELY}{_REPEAT}$)"
+    rf"(?:(?:{_SLOT_TODAY} ){{0,3}}{_LATER}\b"
+    # "get ready for monday tonight at 8" is a task for tonight; "on monday tonight" is not
+    rf"|.*\b(?:{_LATER}(?: {_SLOT}){{1,3}}$"
+    rf"|{_MERELY}{_LATER}(?: {_SLOT_TODAY}){{1,3}}$"
+    rf"|{_LATER} at {CLOCK}\b|{_MERELY}{_REPEAT}$)"
     # after "in 20 minutes", a day at the very end belongs to the task
     rf"|(?!{_AFTER} ).*\b{_MERELY}{_LATER}$)"
 )
@@ -399,6 +404,7 @@ def _due(said: list[re.Match], base: datetime) -> datetime | str | None:
         or (tomorrow and clock["name"] == "midnight")  # which end of tomorrow?
         or (ap == "pm" and "morning" in parts)
         or (ap == "am" and parts & {"afternoon", "evening"})
+        or (ap == "am" and "night" in parts and 5 < int(hour) < 12)
         or (not ap and "night" in parts and int(hour) in (4, 5))  # "tonight at 5"
     ):
         return WHICH_TIME
