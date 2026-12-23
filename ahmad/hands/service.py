@@ -1,6 +1,6 @@
 """`ahmad-handsw`: hands' pipe. One client (core), one request at a time. Closing the pipe stops the task.
 
-    {"id", "op": "hello", "watch": true}                        a task starts: real input will end it
+    {"id", "op": "hello", "watch": true}                        a task starts: a key press will end it
     {"id", "op": "identify", "kind", "args"}                    -> class, digest, summary; touches nothing
     {"id", "op": "perform", "kind", "args", "digest", "expires", "level"}  -> text
     {"id", "op": "halt"}
@@ -34,8 +34,8 @@ HUNG_LIMIT = 3  # after this many calls that never came back, start over
 SECONDS = {"act.shell": 70}  # how long a request may take before its worker is given up on
 OWNER_STOPPED = {
     "halted": "I stopped.",
-    "interrupted": "You touched the mouse or keyboard, so I stopped.",
-    "unwatched": "I can't watch your mouse and keyboard, so I won't start.",
+    "interrupted": "You pressed a key, so I stopped.",
+    "unwatched": "I can't watch your keyboard, so I won't start.",
 }
 
 
@@ -98,7 +98,7 @@ class Hands:
                     if msg.get("watch") and unwatch is None:
                         try:
                             unwatch = self.desktop.watch(
-                                lambda *_: loop.call_soon_threadsafe(end, "interrupted")
+                                lambda: loop.call_soon_threadsafe(end, "interrupted")
                             )
                         except OSError:  # never carry on unwatched: this connection is over
                             end("unwatched")

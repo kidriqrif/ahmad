@@ -16,7 +16,7 @@ rights, so it stays small, takes few dependencies and trusts nothing it is told.
 - Full access: everything is level 1 (reading) or level 2 (acting), except spending, which is level 3 and always
   needs a verified "yes" from the owner at the laptop. The owner can add "ask me before X" rules for a kind.
 - Never typed into: password managers and Windows security prompts. Nothing hides an action from the owner.
-- Kill switch: "stop everything", or moving the real mouse, halts Ahmad within 100 ms with every brain hanging:
+- Kill switch: "stop everything", or a real key press, halts Ahmad within 100 ms with every brain hanging:
   nothing new starts and held input is released. An action already issued to a program cannot be recalled.
 - The level comes from the effect, not the kind. A Send is held still from its last read to the send itself.
 - Claude keeps running with no tools. Only the gate runs a handler, and every action is audited before and after.
@@ -158,7 +158,7 @@ opened with `act.open`, and the page's controls are clicked and typed like any o
   asynchronously. So the `halted` answer names the action that was in flight, core's audit records it as "issued,
   outcome unknown", and Ahmad tells the owner which one it was. To keep that window small, each request is one
   pattern call or a few input events with a deadline, and no request starts once the flag is set.
-- **Real input aborts.** Hands listens for Raw Input from a real device while it acts. A real mouse move or key
+- **A real key press aborts.** Hands listens for Raw Input from a real keyboard while it acts. A key
   press halts the action and says why. Events it injects itself carry no device and are ignored. It does not use a
   low-level hook, because Windows silently removes a hook that answers too slowly, which would end the kill switch
   without a sound.
@@ -249,8 +249,8 @@ Decided by the owner, 2026-12-09:
   elevated copy and the `ahmad` account's password.
 - **Two consequences, recorded so the specs agree.** (1) The two limits in section 5 bind hands' own actions.
   A program started by `act.shell` is not watched, so it could type into a password manager or answer a Windows
-  security prompt: the owner accepted that gap with option (c). (2) The kill switch ("stop everything", moving the
-  mouse) is hands' own halt. If Ahmad changed or stopped hands, the switch might not stop it, and only the
+  security prompt: the owner accepted that gap with option (c). (2) The kill switch ("stop everything", a real
+  key press) is hands' own halt. If Ahmad changed or stopped hands, the switch might not stop it, and only the
   owner's own steps would: ending the process, or the `svc stop` and shortcut steps in the README.
 
 - **One new dependency: `comtypes`** (MIT licence, checked on PyPI), for UI Automation. It is an optional extra,
@@ -296,11 +296,11 @@ The first version is a strict subset of the design above. Each limit below only 
   A new file is made the same way, so a copy that fails leaves nothing half made under its name. A move that fails
   partway keeps what it copied under a `~ahmad-` name and says so. A request given up on for taking too long is
   stopped like a halted one, so it replaces nothing afterwards.
-- **Real input ends the task, not Ahmad.** Hands listens from the start of a task to its end: a key or button
-  going down, a wheel turn, or the mouse moving 30 units within half a second ends it (less is taken for
-  jitter, so a very slow drift does not count). Movement in the first second is not counted: that is the hand
-  leaving the mouse after asking. This holds for short requests too. If Windows will not report input, the
-  task does not start. "Stop everything" halts Ahmad as before.
+- **A real key press ends the task, not Ahmad.** Hands listens from the start of a task to its end, for short requests
+  too. The mouse does not (owner, 2026-12-24: "dont stop work when i touch mouse"; it did before): moving, clicking and
+  scrolling are the owner's to do meanwhile. Hands acts on elements by identity and never moves the pointer, so the
+  mouse cannot send a click elsewhere, but the owner can still change what a task is working on. If Windows will not
+  report the keyboard, the task does not start. "Stop everything" halts Ahmad as before.
 - **A control with lookalikes** (same role, name and id) is told apart by order, so it is refused once their number
   changes. A list that is reordered and keeps the same number is not noticed.
 - **Policy:** `see.*` is level 1 and `act.*` level 2. The floors and the other changes in the section above wait
@@ -363,7 +363,7 @@ The first version is a strict subset of the design above. Each limit below only 
 4. A client that is not the `ahmad` account gets nothing, and core refuses a pipe the owner did not make.
 5. A halt reaches a worker hung in a call within 100 ms, releases held input, names the action in flight, and
    its late result is discarded.
-6. A real mouse move or key press during an action aborts it; an injected one does not (checked by hand on the
+6. A real key press during an action aborts it; an injected one, or the mouse, does not (checked by hand on the
    laptop, not in CI).
 7. A broken pipe leaves hands idle and refusing until core reconnects.
 8. A send whose recipient, text or attachment changes between the last read and the send is refused, and so is

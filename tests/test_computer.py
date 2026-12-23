@@ -27,7 +27,7 @@ from ahmad.hands.service import Hands
 from ahmad.server import Server
 
 ME = win32.current_sid()
-TOUCHED = "You touched the mouse or keyboard, so I stopped."
+TOUCHED = "You pressed a key, so I stopped."
 
 
 class Script(FakeBrain):
@@ -723,7 +723,7 @@ async def test_every_task_is_watched_and_none_starts_unwatched(settings, conn, b
     assert d.watched == 1  # the short ones too
     d.unwatchable, d.log[:] = True, []
     out = await say(a, request_)
-    assert out[-1] == "I can't watch your mouse and keyboard, so I won't start." and d.log == []
+    assert out[-1] == "I can't watch your keyboard, so I won't start." and d.log == []
 
 
 async def _start_blocked_task(a, d, request="run the command git log"):
@@ -735,12 +735,12 @@ async def _start_blocked_task(a, d, request="run the command git log"):
     return task
 
 
-async def test_touching_the_mouse_ends_the_task_and_a_second_request_waits(settings, conn, brains, laptop):
+async def test_pressing_a_key_ends_the_task_and_a_second_request_waits(settings, conn, brains, laptop):
     d, _ = laptop
     a = assistant(settings, conn, brains)
     task = await _start_blocked_task(a, d)
     assert a.computer.busy and await say(a, "open notepad") == [BUSY]
-    d.watching()  # a real mouse or key, as hands' watcher would report it
+    d.watching()  # a real key, as hands' watcher would report it
     assert await asyncio.wait_for(task, 5) == [TOUCHED]
     assert not a.computer.busy
 

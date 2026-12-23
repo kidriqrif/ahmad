@@ -8,7 +8,6 @@ import threading
 import time
 from ctypes import wintypes as w
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 
@@ -37,11 +36,11 @@ def until(check) -> bool:
 
 def test_closing_an_older_watcher_leaves_the_newer_one_listening():
     d = desktop.Desktop()
-    older = d.watch(lambda device: None)
-    newer = d.watch(lambda device: None)
+    older = d.watch(lambda: None)
+    newer = d.watch(lambda: None)
     try:
         before = registered()
-        assert set(before) == {2, 6}
+        assert set(before) == {6}  # never the mouse: the owner may use it while Ahmad works
         older()
         time.sleep(0.5)  # it closes on its own thread: give it the chance to do harm
         assert registered() == before
@@ -53,7 +52,7 @@ def test_closing_an_older_watcher_leaves_the_newer_one_listening():
 def test_no_watch_if_windows_will_not_report_input(monkeypatch):
     monkeypatch.setattr(desktop, "_register_raw", lambda *args: 0)
     with pytest.raises(OSError):
-        desktop.Desktop().watch(lambda device: None)
+        desktop.Desktop().watch(lambda: None)
 
 
 def test_a_watcher_that_is_late_never_takes_the_input(monkeypatch):
@@ -64,14 +63,14 @@ def test_a_watcher_that_is_late_never_takes_the_input(monkeypatch):
     destroy = desktop._destroy_window
     monkeypatch.setattr(desktop, "_destroy_window", lambda window: (destroy(window), gone.set()))
     with pytest.raises(OSError):
-        desktop.Desktop().watch(lambda device: None)
+        desktop.Desktop().watch(lambda: None)
     assert gone.wait(3) and registered_by == []
 
 
 def noticed(monkeypatch, *events) -> list[str]:
-    """What the watcher reports when Windows hands it (seconds after it starts, "key" | "mouse", fields).
+    """What the watcher reports when Windows hands it ("key" | "mouse", fields).
     No real input is read."""
-    queue, seen, clock = list(events), [], [100.0]
+    queue, seen = list(events), []
 
     def get_message(msg, *args):
         if not queue:
@@ -80,41 +79,31 @@ def noticed(monkeypatch, *events) -> list[str]:
         return 1
 
     def raw_data(handle, command, buffer, size, header):
-        at, kind, fields = queue.pop(0)
-        clock[0] = 100.0 + at
+        kind, fields = queue.pop(0)
         head = desktop._RawHeader(dwType=1 if kind == "key" else 0, hDevice=fields.pop("device", 1))
-        body = desktop._RawKey(**fields) if kind == "key" else desktop._RawMouse(**fields)
+        body = desktop._RawKey(**fields)
         ctypes.memmove(buffer, bytes(head) + bytes(body), ctypes.sizeof(head) + ctypes.sizeof(body))
         return ctypes.sizeof(head) + ctypes.sizeof(body)
 
-    monkeypatch.setattr(desktop, "time", SimpleNamespace(monotonic=lambda: clock[0]))
     monkeypatch.setattr(desktop, "_register_raw", lambda *args: 1)
     monkeypatch.setattr(desktop, "_get_message", get_message)
     monkeypatch.setattr(desktop, "_raw_data", raw_data)
-    desktop._watch(seen.append, threading.Event(), [], threading.Event())
+    desktop._watch(lambda: seen.append("stop"), threading.Event(), [], threading.Event())
     return seen
 
 
 @pytest.mark.parametrize(
-    "event, device",
+    "event, stops",
     [
-        ((0.1, "key", {}), "keyboard"),  # keys and buttons count from the first moment
-        ((0.1, "mouse", {"ulButtons": 0x0001}), "mouse"),
-        ((0.1, "mouse", {"lLastX": 200}), None),  # the hand that asked is still leaving
-        ((1.5, "mouse", {"lLastX": 200}), "mouse"),
-        ((1.5, "mouse", {"lLastX": 3}), None),  # jitter
-        ((1.5, "key", {"Flags": 1}), None),  # a key coming up
-        ((1.5, "key", {"device": 0}), None),  # injected, not the owner
+        (("key", {}), True),
+        (("key", {"Flags": 1}), False),  # a key coming up
+        (("key", {"device": 0}), False),  # injected, not the owner
+        (("mouse", {}), False),
     ],
 )
-def test_what_counts_as_the_owner_touching_the_laptop(monkeypatch, event, device):
-    at, kind, fields = event
-    assert noticed(monkeypatch, (at, kind, dict(fields))) == ([device] if device else [])
-
-
-def test_movement_from_the_first_second_is_not_carried_over(monkeypatch):
-    moved = [(0.9, "mouse", {"lLastX": 200}), (1.1, "mouse", {"lLastX": 1})]
-    assert noticed(monkeypatch, *moved) == []
+def test_only_a_real_key_going_down_stops_a_task(monkeypatch, event, stops):
+    kind, fields = event
+    assert noticed(monkeypatch, (kind, dict(fields))) == (["stop"] if stops else [])
 
 
 def run(code: str, seconds: float = 20) -> tuple[int | None, str]:
