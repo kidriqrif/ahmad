@@ -138,12 +138,12 @@ class Server:
         t.add_done_callback(self.pending.discard)
         return t
 
-    async def mirror(self, origin: asyncio.StreamWriter, who: str, text: str) -> None:
+    async def mirror(self, origin: asyncio.StreamWriter, who: str, text: str, turn) -> None:
         """Show a voice turn in the other open windows. It is only shown: never spoken, held or logged."""
         for w in list(self.clients):
             if w is not origin:
                 # not awaited here: a window that stopped reading must not hold up the voice request
-                self._start(self._show(w, {"type": "heard", "who": who, "text": text}))
+                self._start(self._show(w, {"type": "heard", "who": who, "text": text, "turn": turn}))
 
     async def show_page(self, writer: asyncio.StreamWriter, mid, verified: bool, page: str) -> None:
         """Open a page in every window, the one that asked included. Display only, like the dash
@@ -174,12 +174,12 @@ class Server:
     ) -> None:
         try:
             if voice:
-                await self.mirror(writer, "you", hide_keys(text))
+                await self.mirror(writer, "you", hide_keys(text), mid)
             async for line in self.a.hear(text, verified=verified):
                 if line:
                     await self.send(writer, {"type": "say", "id": mid, "text": line})
                     if voice:
-                        await self.mirror(writer, "ahmad", line)
+                        await self.mirror(writer, "ahmad", line, mid)
         except Exception as e:  # one bad request must not take the service down
             audit(self.conn, "core", "core.error", "failed", error=type(e).__name__, where="answer")
             await self.send(writer, {"type": "say", "id": mid, "text": callctl.WENT_WRONG})
@@ -288,10 +288,15 @@ class Server:
                 ).fetchone()
             ]
 
+        # `ring.last` is written a little after the alert that the next round is timed from: wait those
+        # seconds out, or that round would lose its ring
+        if last := get_state(self.conn, "ring.last"):
+            left = (datetime.fromisoformat(last) + ALERT_EVERY - datetime.now(UTC)).total_seconds()
+            if 0 < left <= 60:
+                await asyncio.sleep(left)
         # the text push can take a while: ring only for approvals still waiting now, and not while halted;
         # one ring in any ALERT_EVERY for the whole phone, and a skipped ring uses up no approval's ring count
-        # (a minute less: `ring.last` is written a little after the alert that the next round is timed from)
-        since = now(timedelta(minutes=1) - ALERT_EVERY)
+        since = now(-ALERT_EVERY)
         if not waiting() or is_halted(self.conn) or get_state(self.conn, "ring.last") > since:
             return
         if self.on_call or self.calling or not await self.owner_is_free(waiting()):
@@ -372,7 +377,9 @@ class Server:
             return
         try:
             out = await callctl.place(self.s, self.conn, self.a, approvals=[], urgent=False, hold=self.hold)
-            if out.reason in callctl.ENDED_WELL:  # not picking up is no failure
+            # a call where nobody speaks ends as "silence", long before its time is up
+            stuck = out.reason == "max_time" and not out.exchanges
+            if out.reason in callctl.ENDED_WELL and not stuck:  # not picking up is no failure
                 return
         except ringer.RingFailed as e:  # a fixed short reason, never server text
             audit(self.conn, "core", "message.owner", "ring failed", 1, error=str(e))

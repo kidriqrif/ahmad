@@ -202,6 +202,8 @@ async def test_no_brain_is_shown_a_key_from_an_earlier_turn(settings, conn, brai
 def test_keys_are_hidden_and_the_rest_is_not():
     assert hide_keys("TOKEN=abcdefghijklmnop ok") == "[key hidden] ok"
     assert hide_keys("-----BEGIN RSA " + "PRIVATE KEY-----\nMIIEow") == "[private key hidden]"
+    assert hide_keys(f"a eyJ{'A' * 3000}.BBBBBBBB.CCCCCCCC b") == "a [key hidden] b"
+    assert hide_keys("eyJhbGciOiJI is how one starts") == "eyJhbGciOiJI is how one starts"
     assert hide_keys("two tokens left, the secret is out") == "two tokens left, the secret is out"
 
 

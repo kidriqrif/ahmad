@@ -198,7 +198,10 @@ class Texting:
         elif intents.is_call_me(text):  # at once too: it asks no brain
             audit(self.conn, "owner", "telegram.turn", "call me", chars=len(text))
             self.a.open_texted = None  # like any other text, it closes the question asked by text
-            await self._say(self.call(self._say))
+            # not awaited: a "stop" right behind it must not wait for Telegram
+            t = asyncio.create_task(self._say(self.call(self._say)))
+            self.turns.add(t)
+            t.add_done_callback(self.turns.discard)
         else:
             audit(self.conn, "owner", "telegram.turn", "received", chars=len(text))
             t = asyncio.create_task(self._turn(text))

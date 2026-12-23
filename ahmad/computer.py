@@ -52,7 +52,8 @@ PLAN_PROMPT = """You work the owner's Windows laptop for them. Reply with JSON o
 {"do": KIND, "args": {...}} to act, or {"say": "..."} to finish, with one or two short spoken sentences in \
 plain English.
 To be quick, write every step you are already sure of at once, one object per line, at most 5. They run in \
-order and stop at the first that fails. Stop after see.window or see.windows: you need its answer first. \
+order and stop at the first that fails. Stop after see.window, see.windows or act.shell: you need its \
+answer first. \
 After act.click or act.type you are shown that window again without asking. Never finish in the same reply \
 as a step: look at the results, then finish.
 KIND is a whole name from this list, such as {"do": "act.click", "args": {"element": "e3"}}.
@@ -237,14 +238,15 @@ def parse(answer: str) -> dict | None:
 def parse_all(answer: str) -> list[dict]:
     """The steps of one answer, in order: the first object, and those that follow it with nothing but space,
     commas or brackets between. Words in between end it: a model that goes on to imagine the results writes
-    steps for a screen it has not seen. So does a read of the windows, which gives the refs new meanings, and
-    so does a closing line after a step: nothing is called done before its result was looked at."""
+    steps for a screen it has not seen. So does a read of the windows, which gives the refs new meanings, a
+    program, which may have failed, and a closing line after a step: nothing is called done before its result
+    was looked at."""
     first = parse(answer)
     if first is None or "say" in first:
         return [first] if first else []
     steps, decoder = [first], json.JSONDecoder()
     _, at = decoder.raw_decode(answer, answer.find("{"))
-    while len(steps) < MAX_BATCH and steps[-1]["do"] not in ("see.window", "see.windows"):
+    while len(steps) < MAX_BATCH and steps[-1]["do"] not in ("see.window", "see.windows", "act.shell"):
         at += len(answer[at:]) - len(answer[at:].lstrip(" \t\r\n,[]"))
         if not answer.startswith("{", at):
             break

@@ -699,6 +699,7 @@ def test_a_web_shortcut_is_judged_by_the_address_in_it(tmp_path):
         "URL=microsoft-edge:https://example.com",
         "URL=file:///C:/Program Files/Bitwarden.exe",
         "nothing",
+        "URL=https://example.com/" + " " * 200_000 + "x",  # at once, not after minutes of matching
     ):
         f.write_text(held, encoding="utf-8")
         with pytest.raises(Refused):

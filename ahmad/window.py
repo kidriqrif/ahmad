@@ -465,7 +465,10 @@ class Chat:
         # (kind, text), or ("dash", the dashboard dict, or None when core did not answer)
         self.inbox: queue.Queue[tuple[str, str | dict | None]] = queue.Queue()
         # a voice turn is shown here as it happens: what was heard, then what Ahmad said
-        self.core.on_heard = lambda who, text: self.inbox.put(("spoken" if who == "ahmad" else "heard", text))
+        self.core.on_heard = lambda who, text, turn=None: self.inbox.put(
+            ("spoken" if who == "ahmad" else "heard", (text, turn))
+        )
+        self.turn: object = ""  # the voice turn on the answer page; an older core sends None for every turn
         # core can ask the window to show a part of itself ("show the dashboard"): ("show", what)
         self.core.on_show = lambda what: self.inbox.put(("show", what))
         root.title(TITLE)
@@ -705,17 +708,18 @@ class Chat:
         self.open_tab(self.answer)
         self.tabs.select(self.answer)
 
-    def heard(self, question: str) -> None:
+    def heard(self, question: str, turn: object = None) -> None:
         """The owner said something aloud: show it at once. A chat being typed is left alone, and the turn is
         in the transcript there."""
+        self.turn = turn
         if self.typing():
             self.close_tab(self.answer)  # an older answer must not take this one's words
         else:
             self.present(clip(question, 200), question, "Thinking\u2026")
 
-    def spoken(self, text: str) -> None:
+    def spoken(self, text: str, turn: object = None) -> None:
         """What Ahmad says to it: the first sentence large, the others as he gets to them."""
-        if not self.is_open(self.answer):  # closed by the owner, or never opened
+        if not self.is_open(self.answer) or turn != self.turn:  # closed, or the end of an earlier answer
             return
         if not self.said:
             question = self.answer.shown["title"]
@@ -895,12 +899,14 @@ class Chat:
             if kind == "show":  # core asked for a part of the window
                 self.show_page(text)
                 continue
+            if kind in ("heard", "spoken"):
+                text, turn = text
             names = {"say": "ahmad", "spoken": "ahmad", "alert": "ahmad", "heard": "you (voice)"}
             self.show(names.get(kind, "note"), text)
             if kind == "heard":
-                self.heard(text)
+                self.heard(text, turn)
             elif kind == "spoken":
-                self.spoken(text)
+                self.spoken(text, turn)
             if kind == "alert":
                 self.add_message(text)
                 self.summon()
@@ -946,6 +952,7 @@ class Chat:
         elif what == "details":
             self.open_details()
         elif what in ("reminders", "videos"):
+            self.turn = ""  # an answer still being spoken must not land on the list
             self.present(f"Your {what}", what)
             if not self.answer.shown["rows"]:
                 self.said = ["Nothing to show yet."]

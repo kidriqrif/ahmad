@@ -290,7 +290,7 @@ class Stage(Page):
         self.coords("time", x1, y, x1 + (x2 - x1) * self.part, y + 3)
         self.itemconfigure("time", state="normal" if self.part else "hidden")
 
-    def words(self, x: int, wide: int, scale: float, cut: int | None) -> int:
+    def words(self, x: int, wide: int, scale: float, cut: int | None, most: int | None = None) -> int:
         """Lay everything out from the top down and return where it ends."""
         s, y = self.shown, 0
 
@@ -308,7 +308,7 @@ class Stage(Page):
 
         put(short(s["kicker"]), 13, MUTED, 10)
         put(short(s["title"]), 32, s["colour"], 14)
-        for i, line in enumerate(s["lines"]):
+        for i, line in enumerate(s["lines"][:most]):
             put(short(line), 16, TEXT, 8, out=s["upto"] is None or i < s["upto"])
         face, tall = font(max(9, round(13 * scale))), round(42 * scale)
         measure = tkfont.Font(root=self, font=face)
@@ -337,6 +337,11 @@ class Stage(Page):
             cut = longest = longest * 4 // 5
             self.delete("words")
             tall = self.words(x, wide, scale, cut)
+        most = len(self.shown["lines"])
+        while tall > room and most > 1:  # many short lines: the last ones are only in the chat
+            most = most * 4 // 5
+            self.delete("words")
+            tall = self.words(x, wide, scale, cut, most)
         top = (h - tall) // 2
         self.move("words", 0, top)
         panes = [(x - pad, top - 28, x + wide + pad, top + tall + 34)]

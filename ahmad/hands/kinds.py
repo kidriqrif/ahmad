@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import math
 import os
-import re
 import secrets
 import shutil
 import threading
@@ -21,6 +20,7 @@ from ahmad.hands.rules import Refused
 MAX_SCREEN = 4000  # characters of one window. The on-laptop label reads all of it: about 4 per 15 ms
 MAX_TEXT = 16000  # characters of a file, the clipboard or a program's output
 MAX_ENTRIES = 200
+MAX_SHORTCUT = 65536  # bytes of a .url file; a real one holds a few lines
 DOCUMENT = 2000  # characters shown of a document's text; other values are cut at 200
 CLICKS = ("invoke", "toggle", "select", "expand")
 PROGRAMS = (".exe", ".lnk", ".cmd", ".bat", ".appref-ms")
@@ -256,12 +256,13 @@ class Kinds:
             raise Refused("unidentifiable", f"I can't find anything called {said}.")
         target, spoken = found
         if target.lower().endswith(".url") and os.path.isfile(target):  # judged by the address it holds
-            line = re.search(
-                r"^URL=(\S.*?)\s*$", Path(target).read_text("utf-8", errors="replace"), re.M | re.I
-            )
-            if line is None:
+            with open(target, "rb") as f:
+                held = f.read(MAX_SHORTCUT + 1)
+            lines = held.decode("utf-8", errors="replace").split("\n")
+            address = next((x[4:].strip() for x in lines if x[:4].lower() == "url="), "")
+            if not address or len(held) > MAX_SHORTCUT:
                 raise Refused("unidentifiable", f"I can't tell what {spoken} opens.")
-            target = line[1]
+            target = address
         # a password manager found by name is a program here, not an address
         program = target if rules.file_name(target).endswith(PROGRAMS) else ""
         if why := rules.never_touch(program=program, address=target):

@@ -115,7 +115,8 @@ _WEATHER = re.compile(
     r"\b(?:weather|going to rain|will it rain|is it raining|how hot (?:is it|will it be|is today)"
     r"|todays temperature"
     r"|temperature (?:like|outside|today|tonight|tomorrow|now|right now|is it|will it be))\b"
-    r"|^(?:(?:whats|what is) )?the temperature$"  # not an oven's or the sun's
+    r"|^(?:(?:whats|what is) )?the temperature"
+    r"(?: in (?!(?:the|my(?! area)|your|an?|this)\b)\w+(?: \w+){0,2})?$"  # not an oven's or the sun's
 )
 # another place or day than the forecast covers; "in the evening" and "in celsius" are neither
 _WEATHER_IN = re.compile(
@@ -390,6 +391,9 @@ def _clock_reminder(n: str, base: datetime) -> Action | None:
     return _reminder(due, rest, when, base)
 
 
+_PART_24 = {"morning": (), "afternoon": range(13, 19), "evening": range(16, 24), "night": range(18, 24)}
+
+
 def _due(said: list[re.Match], base: datetime) -> datetime | str | None:
     """The moment these words name, or what to say when they don't name one."""
     clock = next(m for m in said if _timed([m]))
@@ -407,6 +411,7 @@ def _due(said: list[re.Match], base: datetime) -> datetime | str | None:
         or (ap == "am" and parts & {"afternoon", "evening"})
         or (ap == "am" and "night" in parts and 5 < int(hour) < 12)
         or (not ap and "night" in parts and int(hour) in (4, 5))  # "tonight at 5"
+        or (int(hour) > 12 and any(int(hour) not in _PART_24[p] for p in parts))  # "in the morning at 19:00"
     ):
         return WHICH_TIME
     small = int(hour) < 6 or int(hour) == 12

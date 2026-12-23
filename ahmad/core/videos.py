@@ -168,8 +168,9 @@ async def _make(
             raise studio.Failed("the brief changed")
         script = studio.check_script(text, brief, angle)
     except (OSError, studio.Failed):  # a new video, or the brief it was written from has changed
-        shutil.rmtree(folder, ignore_errors=True)
-        folder.mkdir(parents=True, exist_ok=True)
+        if folder.exists():
+            shutil.rmtree(folder)  # an error ends this video: an old clip must not get into the new one
+        folder.mkdir(parents=True)
         script = await studio.write_script(s, brief, angle, transport=transport)
         scenes = [{"narration": n, "picture": p} for n, p in script.scenes]
         saved.write_text(
@@ -185,6 +186,7 @@ async def _make(
     # the voice first: a problem with it then shows before an hour of clips, not after
     lines = [n for n, _ in script.scenes]
     lengths = await asyncio.to_thread(studio.narrate, models, s.ahmad_voice, lines, folder / "voice.wav")
+    go_on()
     moving = await comfy.clips(s, script, brief, folder, stop=lambda: is_halted(conn), transport=transport)
     if not moving:
         await studio.draw(s, script, brief, folder, stop=lambda: is_halted(conn), transport=transport)

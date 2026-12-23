@@ -254,6 +254,35 @@ async def test_a_kept_script_is_thrown_away_with_its_clips_when_the_brief_change
     assert [x[0] for x in fakes["log"]].count("script") == 2
 
 
+async def test_an_old_clip_that_cannot_be_deleted_never_gets_into_the_new_video(s, conn, fakes, monkeypatch):
+    await cut_off(s, conn, monkeypatch)
+    (s.video_dir / "brief.md").write_text(BRIEF.replace("- plans", "- lists"))
+
+    def in_use(path, ignore_errors=False, **k):
+        if not ignore_errors:
+            raise PermissionError(13, "in use")
+
+    monkeypatch.setattr(videos.shutil, "rmtree", in_use)
+    await videos.tick(s, conn)
+    assert "upload" not in [x[0] for x in fakes["log"]]
+
+
+async def test_a_stop_while_the_voice_is_made_starts_no_clip(s, conn, fakes, monkeypatch):
+    halted = []
+    monkeypatch.setattr(videos, "is_halted", lambda conn: bool(halted))
+
+    def narrate(*a):
+        halted.append(1)
+        return [1.0] * 4
+
+    async def clips(*a, **k):
+        pytest.fail("stopped before the first clip")
+
+    monkeypatch.setattr(studio, "narrate", narrate)
+    monkeypatch.setattr(comfy, "clips", clips)
+    assert await videos.tick(s, conn) == "off"
+
+
 async def test_a_half_made_video_waits_a_day_for_comfyui_to_be_started(s, conn, fakes, monkeypatch):
     s = s.model_copy(update={"ahmad_comfy_url": "http://127.0.0.1:8188"})
     folder = await cut_off(s, conn, monkeypatch)

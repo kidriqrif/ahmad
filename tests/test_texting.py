@@ -485,6 +485,20 @@ async def test_a_wording_that_is_missed_is_answered_with_what_to_type(tx, monkey
     assert [CALL_HINT in p for p in prompts] == [True, False]
 
 
+async def test_a_stop_behind_call_me_does_not_wait_for_the_answer_to_go_out(tx, conn, monkeypatch):
+    slow = asyncio.Event()
+
+    async def send(_s, text):
+        if text == texting.CALLING:
+            await slow.wait()
+
+    monkeypatch.setattr(notify, "send", send)
+    tx.call = lambda _say: texting.CALLING
+    await asyncio.wait_for(tx.handle([msg("call me", 1), msg("stop everything", 2)]), 5)
+    assert is_halted(conn)
+    slow.set()
+
+
 async def test_someone_else_cannot_make_ahmad_call(tx):
     tx.call = lambda _say: pytest.fail("not the owner")
     await feed(tx, msg("call me", **{"from": {"id": SOMEONE, "is_bot": False}}))

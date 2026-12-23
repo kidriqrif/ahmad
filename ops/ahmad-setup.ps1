@@ -215,7 +215,7 @@ function Install-Account {
         $password = Read-Host -AsSecureString "Choose a password for the new '$AhmadUser' account"
         New-LocalUser -Name $AhmadUser -Password $password -PasswordNeverExpires -Description 'Runs Ahmad core. Standard user.' | Out-Null
     }
-    if ($UsersGroup -notin @(Get-GroupSid $AhmadUser)) { Add-LocalGroupMember -SID $UsersGroup -Member $AhmadUser }
+    if ($UsersGroup -notin @(Get-GroupSid $AhmadUser)) { Add-LocalGroupMember -SID $UsersGroup -Member (Get-LocalUser -Name $AhmadUser) }
     Assert-AhmadAccount
 }
 

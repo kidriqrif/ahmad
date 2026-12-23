@@ -351,8 +351,8 @@ async def test_a_voice_turn_is_shown_to_the_other_windows_and_never_to_the_one_t
         )
         mine = await _until_done(rv, 1)
         assert [(m["type"], m["text"]) for m in mine] == [("say", "from nim")]  # no copy of its own turn
-        assert await _heard(rw) == {"type": "heard", "who": "you", "text": "how are you"}
-        assert await _heard(rw) == {"type": "heard", "who": "ahmad", "text": "from nim"}
+        assert await _heard(rw) == {"type": "heard", "who": "you", "text": "how are you", "turn": 1}
+        assert await _heard(rw) == {"type": "heard", "who": "ahmad", "text": "from nim", "turn": 1}
         ww.close()
         wv.close()
 
@@ -433,7 +433,7 @@ async def test_the_client_hands_a_shown_turn_to_its_window_and_nothing_else():
     async with await pipes.serve(pipe, core, allow=ME, limit=1024):
         c = CoreClient(pipe)
         shown = []
-        c.on_heard = lambda who, text: shown.append((who, text))
+        c.on_heard = lambda who, text, _turn: shown.append((who, text))
         await c.connect()
         assert await asyncio.wait_for(c.alerts.get(), 1) == "stretch"  # everything before it has been read
         assert shown == [("you", "open notepad"), ("ahmad", "Opened notepad.")]

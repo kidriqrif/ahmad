@@ -24,7 +24,7 @@ class CoreClient:
         self.replies: dict[int, asyncio.Queue] = {}
         self.alerts: asyncio.Queue[str] = asyncio.Queue()  # reminders and other unprompted speech
         # called with ("you" or "ahmad", text) for a voice turn another frontend is having: shown, not spoken
-        self.on_heard: Callable[[str, str], None] | None = None
+        self.on_heard: Callable[[str, str, object], None] | None = None
         # called with what core asks to be shown (a page of intents.PAGES); unset means nothing happens
         self.on_show: Callable[[str], None] | None = None
         self.writer: asyncio.StreamWriter | None = None
@@ -58,7 +58,7 @@ class CoreClient:
                         and isinstance(msg.get("text"), str)
                         and msg.get("who") in ("you", "ahmad")
                     ):
-                        self.on_heard(msg["who"], msg["text"])
+                        self.on_heard(msg["who"], msg["text"], msg.get("turn"))
                 elif msg.get("type") == "show":  # no id: never an answer to an ask or a dash
                     if self.on_show and isinstance(msg.get("what"), str):
                         with contextlib.suppress(Exception):  # a broken callback must not stop the reader

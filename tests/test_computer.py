@@ -489,6 +489,7 @@ async def test_steps_in_one_answer_count_towards_the_limit(settings, conn, brain
 
 
 CLICK, READ = {"do": "act.click", "args": {"element": "e1"}}, {"do": "see.window", "args": {}}
+SHELL = {"do": "act.shell", "args": {"argv": ["backup"]}}
 
 
 @pytest.mark.parametrize(
@@ -498,6 +499,7 @@ CLICK, READ = {"do": "act.click", "args": {"element": "e1"}}, {"do": "see.window
         (f"```json\n[{json.dumps(CLICK)}, {json.dumps(CLICK)}]\n```", 2),
         (json.dumps(CLICK) * 9, computer.MAX_BATCH),
         (f"{json.dumps(READ)}\n{json.dumps(CLICK)}", 1),  # e1 would mean something it has not seen
+        (f"{json.dumps(SHELL)}\n{json.dumps(CLICK)}", 1),  # it may have failed
         (f"{json.dumps(CLICK)}\nResult of step 1:\n| Clicked.\n{json.dumps(CLICK)}", 1),  # imagined
         (f'{json.dumps(CLICK)}\n{{"say": "Done."}}', 1),  # not done before it was looked at
         (f'{json.dumps(CLICK)}\n{{"do": 5}}', 1),

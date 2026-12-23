@@ -3,7 +3,7 @@
 import asyncio
 import json
 import sqlite3
-from datetime import timedelta
+from datetime import datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
@@ -1040,6 +1040,7 @@ async def test_a_halt_before_the_call_starts_does_not_block_the_next_one(taking)
         ("owner_hung_up", True, False),
         ("media_failed", False, True),
         ("child_died", True, True),  # it broke off in the middle
+        ("max_time", True, True),  # it hung before a word was said
         (None, False, True),
     ],
 )
@@ -1105,9 +1106,12 @@ async def test_a_ring_that_began_a_little_late_does_not_cost_the_next_one(box, c
     n = await queue(a)
     await srv.send_alerts()
     age_alert(conn, n)
-    store.set_state(conn, "ring.last", store.now(-timedelta(minutes=9, seconds=50)))
+    before = store.now(-timedelta(minutes=9, seconds=59))
+    store.set_state(conn, "ring.last", before)
     await srv.send_alerts()
     assert row(conn, n)["rings"] == 1
+    gap = datetime.fromisoformat(store.get_state(conn, "ring.last")) - datetime.fromisoformat(before)
+    assert gap >= timedelta(minutes=10)  # it waited: one ring in any ten minutes
 
 
 async def test_a_call_that_is_up_is_never_cut_off_by_ahmad_calling(taking, conn, monkeypatch):

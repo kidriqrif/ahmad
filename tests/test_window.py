@@ -1164,6 +1164,35 @@ async def test_a_spoken_question_takes_the_screen_and_gives_it_back(root, monkey
     chat.close()
 
 
+async def test_the_end_of_an_earlier_answer_lands_on_no_newer_page(root, monkeypatch):
+    chat = await opened(root, monkeypatch)
+    chat.core.on_heard("you", "first", 1)
+    chat.core.on_heard("you", "second", 2)
+    chat.core.on_heard("ahmad", "Old words.", 1)
+    chat.pump()
+    assert chat.answer.shown["title"] == "second" and "ahmad: Old words." in transcript(chat)
+    chat.core.on_heard("ahmad", "New words.", 2)
+    chat.pump()
+    assert chat.answer.shown["title"] == "New words."
+    chat.show_page("videos")
+    shown = chat.answer.shown["title"], chat.answer.shown["lines"]
+    chat.core.on_heard("ahmad", "More new words.", 2)
+    chat.pump()
+    assert (chat.answer.shown["title"], chat.answer.shown["lines"]) == shown
+    chat.close()
+
+
+async def test_an_answer_of_many_short_lines_stays_on_the_page(root, monkeypatch):
+    chat = await opened(root, monkeypatch)
+    chat.heard("read me my notes")
+    chat.spoken(" ".join(["Buy some milk."] * 80))
+    chat.answer.show(upto=None)
+    root.update()
+    x1, y1, x2, y2 = chat.answer.bbox("words")
+    assert y1 >= 0 and y2 <= chat.answer.winfo_height()
+    chat.close()
+
+
 async def test_a_question_that_gets_no_answer_does_not_keep_the_screen(root, monkeypatch):
     chat = await opened(root, monkeypatch)
     now = [100.0]
