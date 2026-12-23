@@ -286,7 +286,7 @@ def test_max_call_is_within_hard_limit_with_ring_and_ready():
 
 def test_the_numbers_of_section_5():
     assert (cp.PROTOCOL_VERSION, cp.RING_SECONDS, cp.READY_SECONDS, cp.MAX_CALL_SECONDS) == (1, 30, 45, 420)
-    assert (cp.SILENCE_SECONDS, cp.LISTEN_MAX_SECONDS, cp.SETTLE_SECONDS) == (15, 20, 0.7)
+    assert (cp.SILENCE_SECONDS, cp.LISTEN_MAX_SECONDS, cp.SETTLE_SECONDS) == (15, 20, 0.3)
     assert (cp.HARD_LIMIT_SECONDS, cp.EXIT_GRACE_SECONDS, cp.MAX_SPEAK_CHARS) == (570, 10, 900)
     assert (cp.MAX_LINE_BYTES, cp.MAX_HEARD_CHARS) == (4096, 500)
 

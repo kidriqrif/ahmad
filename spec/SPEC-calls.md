@@ -265,7 +265,7 @@ Child to core:
 | `MAX_CALL_SECONDS` | 420 | from `connected` to hang-up: 7 minutes in all |
 | `SILENCE_SECONDS` | 15 | the owner has this long to start talking (and the call ends after it, with no turn running) |
 | `LISTEN_MAX_SECONDS` | 20 | longest single utterance |
-| `SETTLE_SECONDS` | 0.7 | silence after Ahmad stops speaking |
+| `SETTLE_SECONDS` | 0.3 | silence after Ahmad stops speaking (0.7 until 2026-12-23: it cut the start off quick replies on a real call) |
 | `HARD_LIMIT_SECONDS` | 570 | child's whole life, enforced by both sides; must hold `READY_SECONDS + RING_SECONDS + DIAL_SLACK_SECONDS + MAX_CALL_SECONDS + EXIT_GRACE_SECONDS` (section 13) |
 | `DIAL_SLACK_SECONDS` | 30 | time after `RING_SECONDS` for the key exchange and media after the answer (in `ahmad.core.callproc`, child only) |
 | `SPEAK_WAIT_SECONDS` | 20 | the most core waits for a closing line to be spoken before it hangs up |
@@ -693,7 +693,7 @@ Public names only; private helpers (leading underscore) are not listed. Heavy im
 # ahmad/core/callproto.py   standard library only; imported by core and by the child
 PROTOCOL_VERSION = 1
 RING_SECONDS = 30; READY_SECONDS = 45; MAX_CALL_SECONDS = 420; SILENCE_SECONDS = 15
-LISTEN_MAX_SECONDS = 20; SETTLE_SECONDS = 0.7
+LISTEN_MAX_SECONDS = 20; SETTLE_SECONDS = 0.3
 HARD_LIMIT_SECONDS = 570; EXIT_GRACE_SECONDS = 10; MAX_LINE_BYTES = 4096; MAX_HEARD_CHARS = 500
 MAX_SPEAK_CHARS = 900; SPEECH_KEY = "speech"
 CHILD_REASONS: frozenset[str]     # codes the child may send (section 4.2)
