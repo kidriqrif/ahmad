@@ -16,7 +16,7 @@ from pathlib import Path
 
 import httpx
 
-from ahmad.core import crosspost, notify, oauth, studio, youtube
+from ahmad.core import comfy, crosspost, notify, oauth, studio, youtube
 from ahmad.core.config import Settings
 from ahmad.core.store import audit, get_state, is_halted, now, set_state
 
@@ -145,7 +145,9 @@ async def _make(
     folder.mkdir(parents=True, exist_ok=True)
     models = await asyncio.to_thread(studio.ensure_models, s.video_dir / "models", s.models_dir)
     script = await studio.write_script(s, brief, angle, transport=transport)
-    await studio.draw(s, script, brief, folder, transport=transport)
+    moving = await comfy.clips(s, script, brief, folder, stop=lambda: is_halted(conn), transport=transport)
+    if not moving:
+        await studio.draw(s, script, brief, folder, transport=transport)
     lines = [n for n, _ in script.scenes]
     lengths = await asyncio.to_thread(studio.narrate, models, s.ahmad_voice, lines, folder / "voice.wav")
     video = await asyncio.to_thread(studio.render, folder, lines, lengths)
@@ -154,7 +156,17 @@ async def _make(
         "UPDATE videos SET state='rendered', title=?, description=?, sha=? WHERE id=?",
         (script.title, studio.description(script, brief), sha, job),
     )
-    audit(conn, "core", "video.make", "made", 1, job=job, scenes=len(lines), seconds=round(sum(lengths)))
+    audit(
+        conn,
+        "core",
+        "video.make",
+        "made",
+        1,
+        job=job,
+        scenes=len(lines),
+        seconds=round(sum(lengths)),
+        moving=moving,
+    )
 
 
 async def _upload(s: Settings, conn, row, name: str, folder: Path, transport) -> None:

@@ -118,6 +118,12 @@ def test_a_picture_is_found_in_each_known_answer_shape_and_nothing_else():
     assert studio._image_in({"image": "!!!"}) is None and studio._image_in("text") is None
 
 
+@pytest.mark.parametrize(("reason", "found"), [("CONTENT_FILTERED", None), ("ERROR", None), ("SUCCESS", PNG)])
+def test_a_refused_picture_is_not_taken_for_a_picture(reason, found):
+    art = {"base64": base64.b64encode(PNG).decode(), "finishReason": reason}
+    assert studio._image_in({"artifacts": [art]}) == found
+
+
 async def test_the_other_image_model_is_tried_when_the_first_is_refused(settings):
     seen = []
     b64 = base64.b64encode(PNG).decode()
@@ -233,6 +239,29 @@ def test_a_real_render_makes_a_vertical_video_with_sound(tmp_path):
         and "aac" in info
         and not (tmp_path / "video.part.mp4").exists()
     )
+
+
+def test_a_real_render_of_a_moving_clip_lasts_as_long_as_the_narration(tmp_path):
+    ffmpeg = pytest.importorskip("imageio_ffmpeg").get_ffmpeg_exe()
+    subprocess.run(  # noqa: S603
+        [ffmpeg, "-y", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc=s=96x168:r=8"]
+        + ["-frames:v", "16", "-pix_fmt", "yuv420p", str(tmp_path / "scene0.mp4")],
+        check=True,
+    )
+    with wave.open(str(tmp_path / "voice.wav"), "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(24000)
+        w.writeframes(b"\0\0" * 24000 * 5)
+    # 5 s is longer than one forward-and-back pass (4 s), so the clip has to loop
+    video = studio.render(tmp_path, ["Hello there friend."], [5.0])
+    info = subprocess.run(  # noqa: S603
+        [ffmpeg, "-hide_banner", "-i", str(video), "-map", "0:v", "-f", "null", "-"],
+        capture_output=True,
+        text=True,
+    ).stderr
+    assert "1080x1920" in info and "h264" in info and "aac" in info and "Duration: 00:00:05.0" in info
+    assert "frame=  150" in info  # the picture stream itself is that long, not only the sound
 
 
 def test_a_number_must_be_a_whole_number_the_brief_holds():

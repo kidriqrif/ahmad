@@ -44,6 +44,8 @@ class Settings(BaseSettings):
     ahmad_image_url: str = "https://ai.api.nvidia.com/v1/genai"
     ahmad_image_model: str = "black-forest-labs/flux.2-klein-4b"
     ahmad_voice: str = "am_michael"
+    # the owner's own ComfyUI, for moving pictures; used while it is running, blank means never (comfy.py)
+    ahmad_comfy_url: str = "http://127.0.0.1:8188"
     # Singapore by default (Open-Meteo)
     ahmad_lat: float = 1.29
     ahmad_lon: float = 103.85
@@ -100,6 +102,13 @@ class Settings(BaseSettings):
             return value
         text = str(value).strip()
         return int(text) if re.fullmatch(r"[+-]?[0-9]{1,30}", text) else 0
+
+    @field_validator("ahmad_comfy_url")
+    @classmethod
+    def _comfy_only_on_this_laptop(cls, value: str) -> str:
+        """Anything but an address on this laptop counts as blank: prompts go nowhere else."""
+        value = value.strip().rstrip("/")
+        return value if re.fullmatch(r"http://127\.0\.0\.1:[0-9]{1,5}", value) else ""
 
     @field_validator("ahmad_calls", mode="before")
     @classmethod

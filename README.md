@@ -221,8 +221,10 @@ your YouTube channel (spec/SPEC-uploads.md, section 7). Sign in once on your own
 `uv run python -m ahmad.core.youtube login` (it can only upload videos), then `import-env`. Put a `brief.md`
 (name, URL, what it is, allowed claims, things never to say, angles) in `%PROGRAMDATA%\Ahmad\work\video`, and
 the two Kokoro voice files in its `models` folder; he does nothing until the brief is complete. Every 8 hours
-(3 a day at most) he writes a script that stays inside the brief, draws the pictures with your free NVIDIA key,
-reads it in his own voice, burns in captions and uploads it, then texts you the link. Videos are private until
+(3 a day at most) he writes a script that stays inside the brief, makes a moving clip per scene on your own
+ComfyUI when it is running (you start it; spec section 7), or else draws pictures with your free NVIDIA key, reads it
+in his own voice, burns in captions and uploads it, then texts you the link. With ComfyUI a video takes about 1.5 to 2
+hours on a laptop without a GPU. Videos are private until
 you set `YOUTUBE_PRIVACY=public`. "Stop" halts it. The videos say they are made with AI.
 Crossposting to Facebook, Instagram and TikTok works the same way: log in once per platform
 (`uv run python -m ahmad.core.meta login`, `uv run python -m ahmad.core.tiktok login`), `import-env`, then list the platforms in

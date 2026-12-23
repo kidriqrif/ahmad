@@ -7,7 +7,7 @@ from datetime import timedelta
 import pytest
 from pydantic import SecretStr
 
-from ahmad.core import crosspost, notify, oauth, studio, videos, youtube
+from ahmad.core import comfy, crosspost, notify, oauth, studio, videos, youtube
 from ahmad.core.store import audit, now, set_state
 
 BRIEF = (
@@ -35,7 +35,15 @@ def s(settings):
 @pytest.fixture
 def fakes(monkeypatch):
     """Stand-ins for every outside step. `log` records what happened; `texts` what the owner was told."""
-    state = {"log": [], "texts": [], "upload_fails": 0, "make_fails": None, "id": 0}
+    state = {
+        "log": [],
+        "texts": [],
+        "upload_fails": 0,
+        "make_fails": None,
+        "id": 0,
+        "moving": False,
+        "drawn": 0,
+    }
 
     async def write_script(_s, brief, angle, *, transport=None):
         state["log"].append(("script", angle))
@@ -43,7 +51,11 @@ def fakes(monkeypatch):
             raise studio.Failed(state["make_fails"])
         return studio.Script("Title", "About", (("Say one thing.", "a desk"),) * 3)
 
+    async def clips(_s, script, brief, folder, *, stop, transport=None):
+        return state["moving"]  # never the real ComfyUI
+
     async def draw(_s, script, brief, folder, *, transport=None):
+        state["drawn"] += 1
         return []
 
     def narrate(models, voice, lines, out):
@@ -66,6 +78,7 @@ def fakes(monkeypatch):
         state["texts"].append(text)
 
     monkeypatch.setattr(studio, "write_script", write_script)
+    monkeypatch.setattr(comfy, "clips", clips)
     monkeypatch.setattr(studio, "draw", draw)
     monkeypatch.setattr(studio, "narrate", narrate)
     monkeypatch.setattr(studio, "render", render)
@@ -103,6 +116,13 @@ async def test_a_video_is_made_uploaded_and_the_owner_gets_the_link(s, conn, fak
     assert tuple(conn.execute("SELECT decision FROM audit WHERE kind='video.upload'").fetchone()) == (
         "uploaded",
     )
+
+
+@pytest.mark.parametrize(("moving", "drawn"), [(True, 0), (False, 1)])
+async def test_still_pictures_are_drawn_only_when_there_are_no_moving_clips(s, conn, fakes, moving, drawn):
+    fakes["moving"] = moving
+    assert await videos.tick(s, conn) == "upload"
+    assert fakes["drawn"] == drawn
 
 
 async def test_the_next_video_waits_eight_hours_and_takes_the_next_angle(s, conn, fakes):
