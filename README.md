@@ -200,6 +200,10 @@ he is stopped, or for a few seconds after a call. A small extra process waits fo
 it out. Whoever holds your unlocked phone, or is signed in to your Telegram account, can call him
 whenever they like, work the laptop, and approve what they ask for with a spoken "yes".
 
+**Ask him to call you.** With `AHMAD_CALLS=1`, text the bot "call me" (or `/call`) and he rings you from the ringer
+account, then talks as above. He rings even when your calendar says you are busy, because you asked. If you do not pick
+up, he does not try again.
+
 **Two-way calls (optional).** With `AHMAD_CALLS=1` in `ahmad.env`, when you answer the ring Ahmad says the alert,
 reads the first approval still waiting, and then talks with you. He listens to each reply and answers out loud, and
 reads the question again if you did not answer it. A spoken "no" rejects the approval he has just read. A spoken "yes"

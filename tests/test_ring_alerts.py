@@ -10,6 +10,7 @@ import pytest
 from pydantic import SecretStr
 
 from ahmad import server as server_module
+from ahmad import texting
 from ahmad.assistant import Assistant
 from ahmad.core import callctl, callproto, freebusy, notify, ringer, store, win32
 from ahmad.core.store import open_store
@@ -983,3 +984,70 @@ def test_a_pause_after_failed_calls_does_not_stop_ahmad_from_answering(settings,
         monkeypatch.setattr(callctl, "unavailable_reason", lambda _s, r=reason: r)
         assert callctl.can_answer(on) is answers
     assert not callctl.can_answer(settings)
+
+
+# --- the owner texts "call me" ----------------------------------------------------------------------------
+
+
+async def test_call_me_stops_the_waiting_and_calls_once_with_no_approval(taking, conn):
+    srv, a, calls = taking
+    said = []
+
+    async def say(text):
+        said.append(text)
+
+    await until(lambda: ringer.lock.locked())
+    store.set_state(conn, "ring.last", store.now())  # the gap between rings is for calls nobody asked for
+    assert srv.call_me(say) == texting.CALLING
+    assert srv.call_me(say) == texting.ON_A_CALL
+    await until(lambda: not srv.calling)
+    assert calls.stopped >= 1 and [(p["approvals"], p["tracked"]) for p in srv.placed] == [([], True)]
+    assert said == []
+    await until(lambda: ringer.lock.locked())  # and it listens again
+
+
+async def test_no_ring_for_an_approval_during_a_call_the_owner_asked_for(taking, conn, monkeypatch):
+    srv, a, _ = taking
+    n = await due(srv, a, conn)
+    placed = []
+
+    async def place(*_a, **kw):
+        placed.append(kw["approvals"])
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(callctl, "place", place)
+    srv.call_me(None)
+    await until(lambda: placed)
+    assert await srv.send_alerts() == 1  # the text still goes out
+    assert placed == [[]] and row(conn, n)["rings"] == 0
+    a.halt()  # hangs up
+    await until(lambda: not srv.calling)
+
+
+async def test_a_halt_before_the_call_starts_does_not_block_the_next_one(taking):
+    srv, a, _ = taking
+    srv.call_me(None)
+    a.halt()
+    await until(lambda: not srv.calling)
+    assert srv.placed == []
+
+
+@pytest.mark.parametrize(
+    ("reason", "told"), [("no_answer", False), ("declined", False), ("media_failed", True), (None, True)]
+)
+async def test_the_owner_is_told_when_the_call_they_asked_for_fails(taking, monkeypatch, reason, told):
+    srv, _, _ = taking
+    said = []
+
+    async def say(text):
+        said.append(text)
+
+    async def place(*_a, **_kw):
+        if reason is None:
+            raise ringer.RingFailed("the call was refused")
+        return callctl.Outcome(reason, 0, 0, False)
+
+    monkeypatch.setattr(callctl, "place", place)
+    srv.call_me(say)
+    await until(lambda: not srv.calling)
+    assert said == ([texting.CALL_FAILED] if told else [])

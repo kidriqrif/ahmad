@@ -47,7 +47,8 @@ CHUNK_BYTES = 480  # ... which is 240 samples of 16 bit mono at 24 kHz; whether 
 # chunks of this size is unverified (spec/SPEC-calls-api-notes.md, section 5)
 HEAD_START_SECONDS = 0.2  # the sender may be this far ahead of real time, never more
 HEARD_BACKLOG = 3000  # incoming frames kept while nobody listens (a minute or so); the oldest are dropped
-OPENING_KEYS = ("alert_urgent", "alert_calm")  # rendered before the phone rings: core says one of them first
+# rendered before the phone rings: core says one of them first
+OPENING_KEYS = ("alert_urgent", "alert_calm", "hello")
 ANSWER_KEYS = ("hello",)  # the same for a call from the owner
 
 # What the child may send before "ringing" (spec section 4.2). Anything else is turned into internal_error.

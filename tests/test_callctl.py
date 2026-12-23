@@ -1346,3 +1346,24 @@ async def test_a_child_that_never_picks_up_is_killed(env, monkeypatch):
     child = FakeChild(prelude=TAKEN[:2])
     out = await asyncio.wait_for(answer(env, child), 5)
     assert out.reason == "ready_timeout" and child.killed
+
+
+# --- a call the owner asked for ---------------------------------------------------------------------------
+
+
+async def test_a_call_with_no_approval_opens_with_hello_and_a_first_yes_approves_nothing(env):
+    n = await pending(env.a)
+    child = FakeChild(["yes", SILENCE])
+    await env.place(child, approvals=[])
+    assert child.says()[0] == ("hello", True) and env.handled == [] and n in env.a.gate.waiting()
+
+
+async def test_a_call_the_owner_asked_for_never_becomes_a_silent_ring(env):
+    async def broken(_s):
+        raise OSError
+
+    with pytest.raises(ringer.RingFailed):
+        await callctl.place(
+            env.s, env.conn, env.a, approvals=[], urgent=False, hold=env.held.append, spawn=broken
+        )
+    assert env.plain == []

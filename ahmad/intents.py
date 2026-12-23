@@ -155,6 +155,19 @@ def is_dashboard(text: str) -> bool:
     return _plain(text) in DASHBOARD
 
 
+# A text that makes Ahmad ring the owner (texting.py). The whole text must be one of these ("/call" is "call"
+# here), so "call me a taxi" and "remind me to call mum" do not match.
+CALL_ME = {
+    f"{words}{when}"
+    for words in ("call", "call me", "call me back", "give me a call", "ring me", "phone me")
+    for when in ("", " now", " right now")
+}
+
+
+def is_call_me(text: str) -> bool:
+    return _plain(text) in CALL_ME
+
+
 @dataclass
 class Command:
     name: str

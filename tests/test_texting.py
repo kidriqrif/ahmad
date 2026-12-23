@@ -42,7 +42,7 @@ def tx(settings, conn, brains, monkeypatch):
     s = settings.model_copy(update=WITH_BOT)
     a = Assistant(s, conn, brains)
     srv = Server(s, conn, a, owner_sid=win32.current_sid())
-    t = Texting(s, conn, a, srv.hold)
+    t = Texting(s, conn, a, srv.hold, srv.call_me)
     t.sent = []
 
     async def fake_send(_settings, text):
@@ -262,7 +262,7 @@ async def test_texts_that_are_not_requests(tx, over, reply):
 async def test_the_next_offset_is_kept_in_the_database(tx, conn, settings):
     await feed(tx, msg("hello", 41), msg("hello again", 42))
     assert get_state(conn, texting.OFFSET) == "43"
-    again = Texting(tx.s, conn, tx.a, tx.hold)  # a restart
+    again = Texting(tx.s, conn, tx.a, tx.hold, tx.call)  # a restart
     assert again.offset() == 43
 
 
@@ -403,3 +403,35 @@ async def test_a_held_question_says_how_to_answer_it_at_the_laptop(tx, conn):
     await feed(tx, msg("undo that"))
     assert tx.sent == [texting.WAITING]
     assert [r for r in reminders(conn) if r.endswith(texting.ASK_THERE)]
+
+
+# --- "call me" --------------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("text", ["call me", "Call me please!", "/call", "Ahmad, can you call me now?"])
+async def test_call_me_starts_a_call_and_asks_no_brain(tx, text):
+    calls = []
+    tx.call = lambda say: calls.append(say) or texting.CALLING
+    tx.a.open_texted = ("approval", 1)
+    await feed(tx, msg(text))
+    assert len(calls) == 1 and tx.sent == [texting.CALLING] and tx.a.open_texted is None
+
+
+@pytest.mark.parametrize("text", ["call me a taxi", "remind me to call mum", "don't call me", "who called"])
+async def test_other_words_about_calling_start_no_call(tx, text):
+    tx.call = lambda _say: pytest.fail("no call was asked for")
+    await feed(tx, msg(text))
+    assert texting.CALLING not in tx.sent
+
+
+async def test_someone_else_cannot_make_ahmad_call(tx):
+    tx.call = lambda _say: pytest.fail("not the owner")
+    await feed(tx, msg("call me", **{"from": {"id": SOMEONE, "is_bot": False}}))
+    assert tx.sent == []
+
+
+async def test_call_me_says_so_when_calls_are_off_or_ahmad_is_stopped(tx, conn):
+    await feed(tx, msg("call me", 1))
+    set_state(conn, "halt", "1")
+    await feed(tx, msg("call me", 2))
+    assert tx.sent == [texting.CANT_CALL, FIXED[HALTED]]

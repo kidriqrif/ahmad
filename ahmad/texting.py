@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import time
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 
 import httpx
 
@@ -51,7 +51,12 @@ NOT_DONE = "I couldn't do that. The details are on the laptop."
 STOPPED = "Okay, I've stopped everything. Only the laptop can bring me back."
 HELLO = (
     "Ahmad here. Text me what you would say out loud. A yes, carry on and loosening rules need the laptop."
+    ' Text "call me" and I\'ll ring you.'
 )
+CALLING = "Calling you now."
+ON_A_CALL = "We're already on a call, or I'm just ringing you."
+CANT_CALL = "I can't make calls right now. Calls may be switched off, or still starting up."
+CALL_FAILED = "Sorry, the call didn't work. Try again in a minute."
 NON_TEXT = "I only read text for now."
 TOO_LONG = f"That is too long for me (over {MAX_IN} characters)."
 MISSED = "I was off when you sent that, so I did not act on it. Send it again if you still need it."
@@ -71,9 +76,19 @@ FIXED = {
 FORWARDED = ("forward_origin", "forward_date", "forward_from", "forward_from_chat", "via_bot")
 
 
+Say = Callable[[str], Awaitable[None]]
+
+
 class Texting:
-    def __init__(self, s: Settings, conn, assistant: Assistant, hold: Callable[[str], None]):
-        self.s, self.conn, self.a, self.hold = s, conn, assistant, hold
+    def __init__(
+        self,
+        s: Settings,
+        conn,
+        assistant: Assistant,
+        hold: Callable[[str], None],
+        call: Callable[[Say], str],  # Server.call_me
+    ):
+        self.s, self.conn, self.a, self.hold, self.call = s, conn, assistant, hold, call
         self.owner = int(notify.chat_of(s))
         self.lock = asyncio.Lock()  # turns are answered in the order they arrived
         self.turns: set[asyncio.Task] = set()
@@ -180,6 +195,10 @@ class Texting:
             audit(self.conn, "owner", "telegram.turn", "stop", chars=len(text))
             self.a.halt()
             await self._say(STOPPED)
+        elif intents.is_call_me(text):  # at once too: it asks no brain
+            audit(self.conn, "owner", "telegram.turn", "call me", chars=len(text))
+            self.a.open_texted = None  # like any other text, it closes the question asked by text
+            await self._say(self.call(self._say))
         else:
             audit(self.conn, "owner", "telegram.turn", "received", chars=len(text))
             t = asyncio.create_task(self._turn(text))

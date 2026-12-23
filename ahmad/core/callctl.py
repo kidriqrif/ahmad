@@ -537,7 +537,7 @@ class _Call:
         self.connected_at = self.loop.time()
         self._audit("call answered")
         max_at = self.connected_at + soft_limit()
-        if self.picked:
+        if self.picked or not self.approvals:  # the owner called, or asked to be called
             self._say("hello")
         else:
             self._say(calltext.opening_key(self.urgent), listen=False)
@@ -673,11 +673,13 @@ async def place(
     hold: Callable[[str], None],
     spawn: Spawn = spawn,
 ) -> Outcome:
-    """Call the owner for these approvals, two-way. Holds ringer.lock until the child has gone (so the ringer
-    session has one holder), audits spec section 9, and rings the plain way once, inside the same lock, only
-    when the rule of section 10 allows. Raises ringer.RingFailed only when the owner's phone never rang;
-    returns the Outcome otherwise. A halt cancels it: the child is killed and "call ended" says "halted".
-    Every call that returns or raises RingFailed is counted by _record (spec section 10); a halt is not."""
+    """Call the owner for these approvals, two-way, or with none because the owner asked for a call: that
+    one never falls back to a plain ring, which would say nothing. Holds ringer.lock until the child has
+    gone (so the ringer session has one holder), audits spec section 9, and rings the plain way once, inside
+    the same lock, only when the rule of section 10 allows. Raises ringer.RingFailed only when the owner's
+    phone never rang; returns the Outcome otherwise. A halt cancels it: the child is killed and "call ended"
+    says "halted". Every call that returns or raises RingFailed is counted by _record (spec section 10); a
+    halt is not."""
     if not ringer.configured(s):  # before the lock, as ring() does: a call that cannot work never waits
         raise ringer.RingFailed("the ringer is not set up")
     async with ringer.lock:
@@ -688,7 +690,9 @@ async def place(
         # Telegram refused never rang
         if call.rang and out.reason != "ring_failed":
             return out
-        if out.reason in cp.FALLBACK_REASONS:  # section 10, and the child is gone: once, inside the lock
+        if (
+            approvals and out.reason in cp.FALLBACK_REASONS
+        ):  # section 10, and the child is gone: once, inside the lock
             await ringer.ring_locked(s)
             return out
         raise ringer.RingFailed(_NEVER_RANG.get(out.reason, "the call did not start"))

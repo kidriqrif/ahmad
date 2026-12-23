@@ -23,11 +23,12 @@ from datetime import UTC, datetime, timedelta
 from ahmad import intents, laptop, nudges
 from ahmad.assistant import Assistant
 from ahmad.brains import hide_keys
+from ahmad.computer import HALTED
 from ahmad.core import callctl, callproto, dash, freebusy, notify, pipes, ringer, videos, win32, youtube
 from ahmad.core.config import Settings
 from ahmad.core.store import audit, get_state, is_halted, now, open_store, set_state
 from ahmad.policy import Action
-from ahmad.texting import Texting
+from ahmad.texting import CALL_FAILED, CALLING, CANT_CALL, FIXED, ON_A_CALL, Say, Texting
 
 MAX_LINE = 64 * 1024
 LATE = timedelta(minutes=2)
@@ -63,6 +64,7 @@ class Server:
         self.pending: set[asyncio.Task] = set()  # done messages still being sent
         self.listening: asyncio.Task | None = None  # waits for the owner to call Ahmad
         self.on_call = False  # the owner called, and that call is not over
+        self.calling = False  # Ahmad is calling the owner
         self.not_taking: str | None = None  # why the last wait for a call broke off
         self.owner_seen: datetime | None = None  # the last turn that came from the owner at the laptop
         self.started = datetime.now(UTC)  # shown as uptime in the dashboard snapshot
@@ -286,13 +288,11 @@ class Server:
         # one ring in any ALERT_EVERY for the whole phone, and a skipped ring uses up no approval's ring count
         if not waiting() or is_halted(self.conn) or get_state(self.conn, "ring.last") > now(-ALERT_EVERY):
             return
-        if self.on_call or not await self.owner_is_free(waiting()):
+        if self.on_call or self.calling or not await self.owner_is_free(waiting()):
             return
-        if self.listening and not self.on_call:  # it holds the ringer session, which only one may use
-            self.listening.cancel()
-            await asyncio.wait({self.listening})
+        await self.stop_listening()
         # the calendar can take a while too, and the owner may have called meanwhile
-        if self.on_call or not (ids := waiting()) or is_halted(self.conn):
+        if self.on_call or self.calling or not (ids := waiting()) or is_halted(self.conn):
             return
         set_state(self.conn, "ring.last", now())
         for i in ids:
@@ -321,6 +321,7 @@ class Server:
             call = asyncio.ensure_future(ringer.ring(self.s))
             wait = RING_TIMEOUT
         self.a.track(call)  # a halt hangs up
+        self.calling = True
         try:
             await asyncio.wait_for(call, wait)
             audit(self.conn, "core", "message.owner", "rang", 1, approvals=ids)
@@ -331,6 +332,47 @@ class Server:
             audit(self.conn, "core", "message.owner", "ring failed", 1, approvals=ids, error=str(e))
         except Exception as e:  # the text alert has gone out; a ring problem must not reach the loop
             audit(self.conn, "core", "message.owner", "ring failed", 1, approvals=ids, error=type(e).__name__)
+        finally:
+            self.calling = False
+
+    async def stop_listening(self) -> None:
+        """The wait for the owner's call holds the ringer session, which only one may use: end it before
+        calling. A call that is already up is left alone."""
+        if self.listening and not self.on_call:
+            self.listening.cancel()
+            await asyncio.wait({self.listening})
+
+    def call_me(self, say: Say) -> str:
+        """The owner texted "call me": start the call and return the answer to that text. The calendar and the
+        ring caps are for calls nobody asked for. `say` texts the owner if the call fails."""
+        if is_halted(self.conn):
+            return FIXED[HALTED]
+        if self.on_call or self.calling:
+            return ON_A_CALL
+        if not callctl.can_answer(self.s):  # the pause after failed calls does not hold for a call asked for
+            return CANT_CALL
+        self.calling = True
+        task = asyncio.create_task(self._call_owner(say))
+        task.add_done_callback(self._called)  # not a finally: a halt may cancel the task before it starts
+        self.a.track(task)  # a halt hangs up
+        return CALLING
+
+    def _called(self, _task: asyncio.Task) -> None:
+        self.calling = False
+
+    async def _call_owner(self, say: Say) -> None:
+        await self.stop_listening()
+        if self.on_call:  # the owner called first
+            return
+        try:
+            out = await callctl.place(self.s, self.conn, self.a, approvals=[], urgent=False, hold=self.hold)
+            if out.connected or out.reason not in callctl.FAILURE_REASONS:  # not picking up is no failure
+                return
+        except ringer.RingFailed as e:  # a fixed short reason, never server text
+            audit(self.conn, "core", "message.owner", "ring failed", 1, error=str(e))
+        except Exception as e:
+            audit(self.conn, "core", "message.owner", "ring failed", 1, error=type(e).__name__)
+        await say(CALL_FAILED)
 
     async def owner_is_free(self, ids: list[int]) -> bool:
         """False, with the reason audited, when the calendar says the owner is busy or cannot be read: the
@@ -488,7 +530,7 @@ async def serve(s: Settings) -> None:
         if youtube.configured(s):  # the video factory runs only once the channel is signed in
             jobs.append(server.video_loop())
         if notify.configured(s):  # the same bot that alerts also takes texts
-            jobs.append(Texting(s, conn, server.a, server.hold).run())
+            jobs.append(Texting(s, conn, server.a, server.hold, server.call_me).run())
         # two-way calls copy their speech models first; prepare() never raises, a failure leaves a fixed code
         if callctl.enabled(s):
             jobs += [callctl.prepare(s), server.answer_loop()]
