@@ -132,3 +132,12 @@ def test_recycling_asks_for_the_recycle_bin(tmp_path, monkeypatch):
     monkeypatch.setattr(desktop, "_drive_type", lambda anchor: 3)
     desktop.Desktop().recycle(tmp_path / "not there")  # the shell is never reached
     assert asked[0] & 0x40  # FOF_ALLOWUNDO: without it the delete is for good
+
+
+def test_a_drive_without_a_recycle_bin_is_refused_before_the_shell_is_asked(tmp_path, monkeypatch):
+    asked = []
+    monkeypatch.setattr(desktop, "_file_operation", lambda op: asked.append(op) or 0)
+    monkeypatch.setattr(desktop, "_drive_type", lambda anchor: 2)  # a USB stick
+    with pytest.raises(OSError, match="Recycle Bin"):
+        desktop.Desktop().recycle(tmp_path / "a.txt")
+    assert not asked

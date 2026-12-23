@@ -87,8 +87,6 @@ class Settings(BaseSettings):
     # Crossposting (spec/SPEC-uploads.md, section 8). Nothing is posted anywhere until a platform's name is in
     # crosspost_to (comma separated: facebook, instagram, tiktok) AND its own settings below are filled in.
     crosspost_to: str = ""
-    meta_app_id: str = ""
-    meta_app_secret: SecretStr | None = None
     meta_page_id: str = ""
     meta_page_token: SecretStr | None = None
     meta_instagram_id: str = ""

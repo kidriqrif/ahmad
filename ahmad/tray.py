@@ -9,6 +9,7 @@ import threading
 from ctypes import wintypes as w
 
 from ahmad import hud
+from ahmad.core import win32
 
 CLASS = "AhmadTray"  # also how a second start finds the window that is already running
 ICON, PICK, QUIT = 0x8001, 0x8002, 0x8003  # our messages: the icon was clicked, open the window, go away
@@ -35,12 +36,7 @@ class _Icon(ctypes.Structure):  # NOTIFYICONDATAW
     ]  # fmt: skip
 
 
-def _api(dll, name, result, *args):
-    f = getattr(dll, name)
-    f.restype, f.argtypes = result, args
-    return f
-
-
+_api = win32.api
 _user, _shell = ctypes.WinDLL("user32"), ctypes.WinDLL("shell32")
 _register = _api(_user, "RegisterClassW", w.ATOM, ctypes.POINTER(_Class))
 _unregister = _api(_user, "UnregisterClassW", w.BOOL, w.LPCWSTR, w.HINSTANCE)
@@ -137,7 +133,10 @@ class Tray:
             _destroy(window)
             _post_quit(0)
         elif message == self.taskbar:
+            _notify(DELETE, ctypes.byref(self.data))  # if it is still there after all, adding it would fail
             self.shown = bool(_notify(ADD, ctypes.byref(self.data)))
+            if not self.shown:
+                self.on_pick("open")  # nothing else could bring a hidden window back
         else:
             return _default(window, message, wparam, lparam)
         return 0

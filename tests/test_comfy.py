@@ -190,3 +190,15 @@ async def test_a_cancel_stays_a_cancel_and_still_stops_the_clip(settings, tmp_pa
     with pytest.raises(asyncio.CancelledError):
         await comfy.clips(settings, script, brief, tmp_path, transport=httpx.MockTransport(handler))
     assert "/interrupt" in seen
+
+
+async def test_one_late_answer_does_not_throw_the_clips_away(settings, tmp_path):
+    fake, late = Comfy(tmp_path), []
+
+    def handler(request):
+        if request.url.path == "/history/job1" and not late:
+            late.append(1)
+            raise httpx.ReadTimeout("busy")
+        return fake(request)
+
+    assert await run(settings, tmp_path, handler) is True and late

@@ -104,6 +104,7 @@ ENDED_WELL = frozenset(
         "halted",
     }
 )
+WENT_WRONG = "Sorry, something went wrong on my side."
 FAILURE_LIMIT = 2  # counted failures with no connected call between them, after which two-way calling pauses
 COOL_DOWN_SECONDS = 6 * 60 * 60  # the pause: from the last counted failure, then the next call is a probe
 # Memory of this core process only: a restart forgets it, which is as good a moment as any to try again.
@@ -499,7 +500,8 @@ class _Call:
                     lines.append(line)
         except Exception as e:  # one bad turn must not end the call. Never repr(e): it may hold text
             audit(self.a.conn, "core", "core.error", "failed", error=type(e).__name__)
-            return "", None, ""
+            # not "didn't catch that": a yes may have been used up, so it must not be said again for nothing
+            return WENT_WRONG, f"Answer to your call: {WENT_WRONG}", ""
         finally:  # a question put on a call is not left open for a yes at the laptop to land on
             ours = [("approval", i) for i in (asked, trace.get("asked")) if i is not None]
             if self.a.open in ours:

@@ -140,14 +140,20 @@ async def test_a_failed_make_is_texted_once_with_a_fixed_reason(s, conn, fakes):
     assert await videos.tick(s, conn) == "waiting"  # and it does not hammer: the next try is hours away
 
 
-async def test_a_failed_upload_is_retried_then_given_up(s, conn, fakes):
-    fakes["upload_fails"] = 3
+async def test_a_failed_upload_is_kept_and_retried_later_then_given_up(s, conn, fakes):
+    fakes["upload_fails"] = videos.UPLOAD_LAST
     assert await videos.tick(s, conn) == "upload"
     assert tuple(conn.execute("SELECT state, tries FROM videos").fetchone()) == ("rendered", 1)
     await videos.tick(s, conn)
     await videos.tick(s, conn)
-    assert tuple(conn.execute("SELECT state, tries FROM videos").fetchone()) == ("failed", 3)
-    assert fakes["texts"] == ["A video did not get made: YouTube could not be reached."]
+    assert await videos.tick(s, conn) == "waiting"
+    assert tuple(conn.execute("SELECT state, tries FROM videos").fetchone()) == ("rendered", 3)
+    assert (s.video_dir / "jobs" / "1" / "video.mp4").exists()
+    for _ in range(videos.UPLOAD_LAST - videos.UPLOAD_TRIES):
+        set_state(conn, "video.upload_after", now(-timedelta(minutes=1)))
+        assert await videos.tick(s, conn) == "upload"
+    assert tuple(conn.execute("SELECT state, tries FROM videos").fetchone()) == ("failed", videos.UPLOAD_LAST)
+    assert len(fakes["texts"]) == 1 and "YouTube could not be reached. I'll keep it" in fakes["texts"][0]
 
 
 async def test_an_upload_that_may_have_arrived_is_not_retried(s, conn, fakes, monkeypatch):
@@ -163,12 +169,21 @@ async def test_an_upload_that_may_have_arrived_is_not_retried(s, conn, fakes, mo
     assert fakes["texts"] == [f"A video did not get made: {youtube.MAYBE}."]
 
 
-async def test_a_job_that_died_with_the_service_is_written_off(s, conn, fakes):
-    conn.execute(
-        "INSERT INTO videos(created, angle, state) VALUES (?,0,'making')", (now(-timedelta(hours=3)),)
-    )
-    await videos.tick(s, conn)
-    assert tuple(conn.execute("SELECT state FROM videos WHERE id=1").fetchone()) == ("failed",)
+async def test_a_render_cut_off_by_a_restart_or_a_stop_is_no_failure(s, conn, fakes, monkeypatch):
+    conn.execute("INSERT INTO videos(created, angle, state) VALUES (?,0,'making')", (now(),))
+    folder = s.video_dir / "jobs" / "1"
+    folder.mkdir(parents=True)
+
+    async def stopped(*a, **k):
+        set_state(conn, "halt", "1")
+        raise studio.Failed("I was stopped")
+
+    with monkeypatch.context() as m:
+        m.setattr(comfy, "clips", stopped)
+        assert await videos.tick(s, conn) == "off"
+    assert not conn.execute("SELECT 1 FROM videos").fetchall() and not folder.exists()
+    set_state(conn, "halt", "0")
+    assert await videos.tick(s, conn) == "upload" and "did not" not in " ".join(fakes["texts"])
 
 
 async def test_the_same_file_is_never_uploaded_twice(s, conn, fakes):

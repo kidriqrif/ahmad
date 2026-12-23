@@ -32,9 +32,7 @@ if (-not (Test-Path -LiteralPath $marker)) {
 }
 
 # Everything that can fail comes before the switch.
-foreach ($name in 'notes', 'files', 'backups') {
-    New-Item -ItemType Directory -Force -Path (Join-Path $work $name) | Out-Null
-}
+New-Item -ItemType Directory -Force -Path (Join-Path $work 'notes') | Out-Null
 
 # core has no built-in owner: record who deployed it
 $OutputEncoding = New-Object Text.UTF8Encoding($false)

@@ -153,6 +153,8 @@ class Voice:
                     self.on_said(line)
                     for s in chunks(line):
                         await q.put(await self.speak(s))
+            except ConnectionError:  # core went away: half an answer must not pass for a whole one
+                await q.put(await self.speak(CANT_REACH))
             finally:
                 await q.put(None)
 

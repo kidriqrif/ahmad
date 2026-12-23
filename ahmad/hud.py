@@ -208,6 +208,10 @@ class Home(Page):
         # rows: (left, right). cards: (name, figure, a few words, colour of the figure)
         self.state = {"colour": GREY, "greeting": "", "words": "", "rows": [], "cards": []}
         self.on_talk = on_talk
+        # once: every bind keeps its function until the window goes
+        self.tag_bind("talk", "<Button-1>", lambda _e: self.on_talk())
+        self.tag_bind("talk", "<Enter>", lambda _e: self.configure(cursor="hand2"))
+        self.tag_bind("talk", "<Leave>", lambda _e: self.configure(cursor=""))
 
     def draw(self, **state) -> None:
         if any(self.state[k] != v for k, v in state.items()):  # every refresh calls this: redraw on change
@@ -255,9 +259,6 @@ class Home(Page):
             text(bar[0] + 40, bar[1] + 11, "Talk to Ahmad", 11, BRIGHT, tags="talk")
             hit = self.create_rectangle(*bar, fill="", outline="", tags="talk")  # all of it takes the click
             self.tag_raise(hit)
-            self.tag_bind("talk", "<Button-1>", lambda _e: self.on_talk())
-            self.tag_bind("talk", "<Enter>", lambda _e: self.configure(cursor="hand2"))
-            self.tag_bind("talk", "<Leave>", lambda _e: self.configure(cursor=""))
         self.ground(w, h, panes=panes)
 
 

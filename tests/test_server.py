@@ -749,3 +749,24 @@ async def test_a_show_in_the_middle_of_an_ask_or_a_dash_does_not_touch_the_answe
         assert await c.dash() == {"core": "ok"}
         assert shown == ["dashboard"] * 3
         await c.close()
+
+
+async def test_the_client_says_when_a_turn_is_not_verified_and_when_core_goes_away():
+    got = []
+
+    async def core(r, w):
+        got.append(json.loads(await r.readline()))
+        w.write(b'{"type": "say", "id": 1, "text": "half"}\n')
+        await w.drain()
+        w.close()
+
+    pipe = rf"\\.\pipe\ahmad-test-{uuid.uuid4().hex}"
+    async with await pipes.serve(pipe, core, allow=ME, limit=1024):
+        c = CoreClient(pipe)
+        await c.connect()
+        said = []
+        with pytest.raises(ConnectionError):
+            async for line in c.ask("carry on", verified=False):
+                said.append(line)
+        assert said == ["half"] and got[0]["verified"] is False
+        await c.close()

@@ -23,8 +23,8 @@ from ahmad.core.store import audit, get_state, is_halted, now, set_state
 
 AFTER_FAIL = timedelta(hours=8)  # after a failed video, a new one no sooner than this after it began
 PAUSE = timedelta(hours=24)  # ... and this long after three failures in a row
-UPLOAD_TRIES = 3
-STUCK = timedelta(hours=2)  # a job still "making" after this died with the service
+UPLOAD_TRIES = 3  # one after the other; the video is kept, and later tries are AFTER_FAIL apart
+UPLOAD_LAST = 6  # a day or so in all, long enough for a day's quota to come back; then it is given up
 BRIEF = "brief.md"
 
 
@@ -50,6 +50,13 @@ async def _fail(s: Settings, conn, job: int, reason: str, step: str) -> None:
     shutil.rmtree(s.video_dir / "jobs" / str(job), ignore_errors=True)
     if _flag(conn, "video.failing", True):  # reset by the next upload that works
         await tell(s, f"A video did not get made: {reason}.")
+
+
+def _drop(s: Settings, conn, job: int) -> None:
+    """Forget a video that was stopped half made. It is no failure: nobody is told of it."""
+    conn.execute("DELETE FROM videos WHERE id=?", (job,))
+    audit(conn, "core", "video.make", "dropped", 1, job=job)
+    shutil.rmtree(s.video_dir / "jobs" / str(job), ignore_errors=True)
 
 
 def _tidy(s: Settings, conn, video: int) -> None:
@@ -181,8 +188,12 @@ async def _upload(s: Settings, conn, row, name: str, folder: Path, transport) ->
     except (oauth.Unreadable, OSError) as e:
         reason = str(e) if isinstance(e, oauth.Unreadable) else "the video file could not be read"
         audit(conn, "core", "video.upload", "failed", 1, job=job, reason=reason, tries=tries + 1)
-        if tries + 1 >= UPLOAD_TRIES:
+        if tries + 1 >= UPLOAD_LAST:
             return await _fail(s, conn, job, reason, "upload")
+        if tries + 1 >= UPLOAD_TRIES:
+            set_state(conn, "video.upload_after", now(AFTER_FAIL))
+            if _flag(conn, "video.failing", True):
+                await tell(s, f"A video is ready but did not go up: {reason}. I'll keep it and try later.")
         conn.execute("UPDATE videos SET state='rendered' WHERE id=?", (job,))
         return
     except Exception as e:  # type only: never the text (it can hold an upload address)
@@ -229,10 +240,8 @@ async def tick(
         await _fail(
             s, conn, job, "an upload was cut off, so check the channel before anything else", "upload"
         )
-    for (job,) in conn.execute(
-        "SELECT id FROM videos WHERE state='making' AND created < ?", (now(-STUCK),)
-    ).fetchall():
-        await _fail(s, conn, job, "a video job died with the service", "make")
+    for (job,) in conn.execute("SELECT id FROM videos WHERE state='making'").fetchall():
+        _drop(s, conn, job)  # the same for a render
     for vid, platform in conn.execute("SELECT video, platform FROM posts WHERE state='posting'").fetchall():
         name = crosspost.NAMES.get(platform, platform)
         await _post_fail(s, conn, vid, platform, f"a post was cut off, so check {name} before anything else")
@@ -244,12 +253,12 @@ async def tick(
     if row := conn.execute(
         "SELECT id, title, description, sha, tries FROM videos WHERE state='rendered' ORDER BY id LIMIT 1"
     ).fetchone():
+        if get_state(conn, "video.upload_after") > now():
+            return "waiting"
         brief = studio.parse_brief(_read(s))
         await _upload(s, conn, row, brief.name if brief else "Video", jobs / str(row[0]), transport)
         await _crosspost(s, conn, transport, video=row[0])
         return "upload"
-    if conn.execute("SELECT 1 FROM videos WHERE state='making'").fetchone():
-        return "busy"
     last = conn.execute("SELECT MAX(created) FROM videos").fetchone()[0]
     recent = [r[0] for r in conn.execute("SELECT state FROM videos ORDER BY id DESC LIMIT 3")]
     gap = PAUSE if len(recent) == 3 and set(recent) == {"failed"} else AFTER_FAIL
@@ -269,6 +278,9 @@ async def tick(
     try:
         await _make(s, conn, job, brief, brief.angles[n % len(brief.angles)], jobs / str(job), transport)
     except (studio.Failed, OSError) as e:
+        if is_halted(conn):
+            _drop(s, conn, job)
+            return "off"
         reason = str(e) if isinstance(e, studio.Failed) else "a file could not be written or read"
         await _fail(s, conn, job, reason, "make")
         return "failed"

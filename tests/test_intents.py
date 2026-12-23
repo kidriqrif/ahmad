@@ -1,6 +1,15 @@
 import pytest
 
-from ahmad.intents import COMMANDS, DASHBOARD, is_kill, match_command, normalise, page_asked, split_override
+from ahmad.intents import (
+    COMMANDS,
+    DASHBOARD,
+    is_kill,
+    match_command,
+    match_fact,
+    normalise,
+    page_asked,
+    split_override,
+)
 
 
 @pytest.mark.parametrize(
@@ -103,3 +112,14 @@ def test_dashboard_needs_the_whole_utterance(said):
 )
 def test_pages_that_can_be_asked_for(said, page):
     assert page_asked(said) == page
+
+
+@pytest.mark.parametrize(
+    "said", ["how do I use Claude Code", "how do I use Claude?", "should I ask Claude or ChatGPT about taxes"]
+)
+def test_a_question_about_a_brain_does_not_force_it(said):
+    assert split_override(said) == (None, said)
+
+
+def test_a_fact_after_a_colon_is_a_fact():
+    assert match_fact("remember: I am diabetic") == ("add", "I am diabetic")

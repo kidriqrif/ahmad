@@ -1,13 +1,13 @@
 # SPEC: Video uploads to the owner's short-video accounts
 
-Status: YouTube factory built on agent-staging, pending merge and first private upload; crossposting planned.
+Status: YouTube factory built on agent-staging, pending merge and first private upload; crossposting built (section 8), not tried live.
 
 ## 1. What was asked
 
 The owner wants Ahmad to help upload videos to the owner's own short-video accounts.
 This spec checks the official APIs for YouTube, Instagram and TikTok.
 It states what the owner must set up, what is free, what is restricted, and how Ahmad would work with them.
-Nothing here is coded. No account was tried.
+Sections 1 to 6 are the research from before it was built; section 7 describes the code.
 
 ## 2. Rules (set by the owner)
 
@@ -187,12 +187,11 @@ The script may use only the allowed claims.
   (by SHA-256) is never uploaded twice. Nothing is made or uploaded while Ahmad is halted
   ("stop" halts it). A halt that arrives during a pass also stops the next post and the next upload from
   starting; they wait, spend no try, and carry on after a resume.
-- A job that is still `making` after 2 hours is written off as failed (it died with the service). A render that
-  is ready is uploaded with up to 3 tries, and after the third failure the job fails.
+- A render cut off by a restart or by "stop" is dropped and is no failure: the next pass starts a new video. A
+  render that is ready is uploaded with 3 tries one after the other, then one every 8 hours; the video is kept
+  meanwhile, and after the sixth failure the job fails.
   If YouTube may already have the whole file (the reply was lost, or named no video), the job fails at once
   and is never sent again; the reason tells the owner to check the channel.
-  The 2 hours only matter after a restart: one loop makes one video at a time, so a running job, however slow,
-  is never checked against it.
 - A failure is texted once, with a fixed reason only: never a prompt, a script, a key or server text.
 - Pictures never ask for text, logos or real people, and clips ask for scenery with no humans
   (the fast LCM sampler ignores a negative prompt, so faces, letters or logos can still appear in a clip).
@@ -213,8 +212,8 @@ finishes a render goes straight on to upload it. There is no new scheduled task.
 ### States (table `videos`)
 
 `making` (script, pictures, voice and render are in progress) -> `rendered` (the video exists and its hash is
-stored) -> `uploaded`, or `failed` (a step failed, the job was stuck as `making` for 2 hours, the same file had
-already been uploaded, YouTube may already have it, or all 3 upload tries failed).
+stored) -> `uploaded`, or `failed` (a step failed, the same file had
+already been uploaded, YouTube may already have it, or all 6 upload tries failed).
 
 ### Not verified against live services
 
@@ -227,7 +226,7 @@ the first public video. First live upload: private.
 
 The owner asked for the finished videos of section 7 to go to Instagram, Facebook and TikTok as well. The order
 is: YouTube first (section 7, built), then Facebook Page and Instagram together (they share one Meta developer
-app), then TikTok. Nothing in this section is coded, and no account or app was tried. As in section 3,
+app), then TikTok. It is coded, and no account or app was tried. As in section 3,
 "verified" means the official page named in the line said it; everything else is marked "unverified". Where this
 section disagrees with section 3, this section is newer. In particular, section 3 worried about a public hosting
 place for an Instagram `video_url`; that worry only applies if the resumable upload below does not work.
@@ -283,7 +282,7 @@ place for an Instagram `video_url`; that worry only applies if the resumable upl
   hosting. To be verified on the first live post. If it does not work, the `video_url` method of section 3 needs
   a public place for the file, and free public hosting is unverified.
 - Limit: 100 API-published posts per 24 hours. The carousel section of the same page says 50. This is
-  unresolved, and the 3-a-day cap makes it harmless.
+  unresolved; a post over it is refused and given up after 3 tries.
 - Unverified: how to keep the first Reel private.
 
 ### Meta, both platforms (unverified)
@@ -328,9 +327,7 @@ place for an Instagram `video_url`; that worry only applies if the resumable upl
 - **Only after YouTube is public.** Crossposting starts only once `YOUTUBE_PRIVACY=public`, so the first video is
   checked privately on YouTube first, and videos made while it was private are never crossposted afterwards.
   Waiting posts are not tried while the setting is back on private or unlisted, but a waiting post for a platform
-  that was removed from `CROSSPOST_TO` (or is no longer set up) is failed at once, in any state. Each platform also
-  takes at most 3 posts in any 24 hours (counted from when each post finished); a waiting post over that limit
-  stays waiting and does not use up a try. A platform that is switched on but
+  that was removed from `CROSSPOST_TO` (or is no longer set up) is failed at once, in any state. A platform that is switched on but
   not set up gets one text ("... is switched on but not set up, so the video was not posted there"), and another
   only if it was set up in between.
 - **Loop.** After a public YouTube upload, `videos.py` adds one `posts` row (schema 6) for each switched-on platform,

@@ -8,7 +8,7 @@ import ctypes.wintypes as w
 import os
 import re
 import shutil
-import subprocess  # noqa: S404 (running programs is one of the things hands does)
+import subprocess
 import sys
 import threading
 import time
@@ -77,12 +77,7 @@ class Element:
     ref: object = field(default=None, repr=False)  # the live UI Automation element
 
 
-def _api(dll, name: str, restype, *argtypes):
-    f = getattr(dll, name)
-    f.restype, f.argtypes = restype, argtypes
-    return f
-
-
+_api = win32.api
 _ENUM = ctypes.WINFUNCTYPE(w.BOOL, w.HWND, w.LPARAM)
 _enum_windows = _api(user32, "EnumWindows", w.BOOL, _ENUM, w.LPARAM)
 _is_visible = _api(user32, "IsWindowVisible", w.BOOL, w.HWND)
@@ -288,7 +283,7 @@ class Desktop:
         try:
             pattern = e.GetCurrentPattern(U.UIA_TextPatternId).QueryInterface(U.IUIAutomationTextPattern)
             return pattern.DocumentRange.GetText(MAX_DOCUMENT)
-        except Exception:  # noqa: BLE001 (a control that will not say: carry on without its text)
+        except Exception:
             return ""
 
     def _pattern(self, element: Element, name: str):

@@ -36,7 +36,7 @@ def test_a_click_a_menu_choice_and_a_second_start_reach_the_window(icons, monkey
                 assert picks.empty()  # a click beside the menu is no choice
         tray._post(t.window, t.taskbar, 0, 0)  # Explorer started again
         tray._post(t.window, tray.PICK, 0, 0)
-        assert picks.get(timeout=3) == "open" and icons == [tray.ADD, tray.ADD]
+        assert picks.get(timeout=3) == "open" and icons == [tray.ADD, tray.DELETE, tray.ADD]
     finally:
         t.stop()
     assert icons[-1] == tray.DELETE and not t.shown and not t.thread.is_alive()
@@ -54,3 +54,12 @@ def test_the_icon_file_loads_at_the_sizes_windows_asks_for():
     for size in (16, 20, 24, 32, 48):
         icon = tray._load(None, str(hud.ICON), 1, size, size, 0x10)
         assert icon and tray._destroy_icon(icon), size
+
+
+def test_a_window_whose_icon_explorer_does_not_take_back_comes_up(icons, monkeypatch):
+    picks = queue.Queue()
+    t = tray.Tray("Ahmad", picks.put)
+    monkeypatch.setattr(tray, "_notify", lambda what, data: 0)
+    tray._post(t.window, t.taskbar, 0, 0)
+    assert picks.get(timeout=3) == "open" and not t.shown
+    t.stop()

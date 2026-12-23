@@ -255,7 +255,7 @@ async def test_a_failing_turn_audits_only_the_error_class_and_keeps_the_question
     monkeypatch.setattr(env.a, "hear", hear)
     child = FakeChild([MARKER, "yes", SILENCE])
     out = await env.place(child, approvals=[n])
-    assert child.says()[2] == ("didnt_catch", True)  # the call goes on
+    assert callctl.WENT_WRONG in child.words()  # and the call goes on
     assert out.reason == "silence" and env.handled == ["Sam"]  # and the yes still counts
     errors = env.conn.execute("SELECT detail FROM audit WHERE kind='core.error'").fetchall()
     assert [json.loads(r["detail"]) for r in errors] == [{"error": "RuntimeError"}]

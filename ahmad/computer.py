@@ -22,7 +22,7 @@ from ahmad import policy, quick
 from ahmad.brains import CHAINS, SIMPLE_TASK, TAKEOVER, hide_keys, is_private, route
 from ahmad.core import pipes, win32
 from ahmad.core.store import audit, is_halted, is_paused
-from ahmad.hands.rules import KEYS_HIDDEN, SECRET_LINE
+from ahmad.hands.rules import KEYS_HIDDEN, SECRET_LINE, password_manager
 from ahmad.speakable import speakable
 
 KINDS = (
@@ -45,7 +45,7 @@ HALTED = "I'm stopped right now. Say carry on when you want me back."
 MUDDLED = "I got muddled working that out, so I stopped."
 TOO_MANY = "That was taking too many steps, so I stopped."
 TOO_SLOW = "That was taking too long, so I stopped."
-# a refusal or the owner's hand ends the task; anything else goes back to the planner to try another way
+# a refusal or a stop ends the task; anything else goes back to the planner to try another way
 ENDS = {"refused", "send", "spend", "halted", "brake"}
 
 PLAN_PROMPT = """You work the owner's Windows laptop for them. Reply with JSON objects and nothing else: \
@@ -127,6 +127,7 @@ _MORE_TO_DO = re.compile(
     r"(?:open|show|close|send|email|print|read|move|copy|delete)\b",
     re.I,
 )
+TIDY_MAX = 100
 KEY_FILE_SEEN = "Done. What it returned is not shown: it looks like it holds keys."
 _SECRET_FILE = re.compile(r"\.(env|pem|key|pfx|p12|kdbx)\b|id_rsa|id_ed25519|[\\/]\.ssh\b", re.I)
 
@@ -161,7 +162,8 @@ def tidy_plan(listing: str) -> tuple[list[tuple[str, str]], int]:
         ext = os.path.splitext(name)[1].lower()
         if not name or name.endswith(os.sep) or ext in _STAY or name[0] in "~." or _LIST_NOTE.fullmatch(name):
             continue
-        if "%" in name or "$" in name:  # hands would read these as variables and move some other path
+        # hands reads the first two as variables (some other path) and refuses a password manager's files
+        if "%" in name or "$" in name or password_manager(name):
             odd += 1
             continue
         plan.append((next((k for k, exts in _KINDS.items() if ext in exts.split()), "Other"), name))
@@ -398,7 +400,9 @@ class Computer:
         overwritten, and putting it all back is one drag."""
         listing = await self._step("see.file", {"path": "~/Desktop"})
         plan, odd = tidy_plan(listing)
-        cut = bool(_LIST_NOTE.fullmatch(listing.rsplit("\n", 1)[-1]))  # the listing stopped before the end
+        # the listing stopped before the end, or there are more than hands may move in a minute (its BRAKE)
+        cut = bool(_LIST_NOTE.fullmatch(listing.rsplit("\n", 1)[-1])) or len(plan) > TIDY_MAX
+        plan = plan[:TIDY_MAX]
         # spoken without the names: they can say anything
         kept = (
             f" I left {odd} {'file' if odd == 1 else 'files'} alone because of "
@@ -429,7 +433,11 @@ class Computer:
         except (Stop, HandsError) as e:
             by_then = f" I'd moved {moved} of {len(plan)} files by then." if moved else ""
             return Result(f"{e}{by_then}", False, True)
-        more = " There are more on your desktop that I didn't look at, so ask me again." if cut else ""
+        more = (
+            " There are more on your desktop that I didn't get to, so ask me again in a minute."
+            if cut
+            else ""
+        )
         return Result(
             f"Done. I put {moved} loose {'file' if moved == 1 else 'files'} in a new folder called Tidied on "
             f"your desktop, sorted by kind.{kept}{more}",

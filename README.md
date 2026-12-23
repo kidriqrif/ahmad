@@ -62,8 +62,8 @@ action passes one policy gate and lands in an append-only audit log. See
   before a model sees it. What he reads is not shown to one when it was asked for by a key file's name (`.env`,
   `.pem`) or holds lines like `API_KEY=...` or `PASSWORD=...`; a key written any other way can get through.
   Everything else he reads, private or not, goes to NVIDIA or Claude. A longer request is planned a few steps at a
-  time (up to 5 in one answer, stopping at the first that fails), at most 15 steps and 5 minutes: a simple one by NVIDIA NIM (Claude takes over if NIM fails) and a
-  complex one by Claude. NIM's planning is not measured yet:
+  time (up to 5 in one answer, stopping at the first that fails), at most 15 steps and 5 minutes: a simple one by
+  NVIDIA NIM (Claude takes over if NIM fails) and a complex one by Claude. NIM's planning is not measured yet:
   watch it, and check what it did. You can use the mouse and keyboard while he works, but he brings
   windows to the front, so what you type can land in one of them. "Stop everything" is what stops him. The details are in
   [spec/SPEC-ahmad-hands.md](spec/SPEC-ahmad-hands.md).
@@ -305,6 +305,10 @@ The speaker model is [WeSpeaker ResNet34](https://huggingface.co/Wespeaker/wespe
   $ahmad = "$env:ProgramFiles\Ahmad"
   Copy-Item C:\Users\<you>\ahmad\ops\ahmad-setup.ps1 "$ahmad\ahmad-setup.new.ps1"
   fc.exe /L "$ahmad\ahmad-setup.ps1" "$ahmad\ahmad-setup.new.ps1"
+  ```
+  Only when you have read the differences and they are what you expect:
+  ```powershell
+  $ahmad = "$env:ProgramFiles\Ahmad"
   Move-Item -Force "$ahmad\ahmad-setup.new.ps1" "$ahmad\ahmad-setup.ps1"
   ```
 
@@ -314,8 +318,8 @@ restarted itself under Python):
 ```powershell
 Get-CimInstance Win32_Process | Where-Object { $_.Name -match '^(ahmad-handsw|pythonw?)\.exe$' -and
     $_.CommandLine -match 'ahmad-handsw|-m ahmad\.hands\b' } | ForEach-Object { Stop-Process -Id $_.ProcessId -ErrorAction SilentlyContinue }
-``` Also quit the Ahmad window from its tray icon: deleting the shortcut does not
-close it, and it keeps retrying core every 5 seconds until you do.
+```
+Also quit the Ahmad window from its tray icon: deleting the shortcut does not close it, and it keeps retrying core every 5 seconds until you do.
 
 ## Development
 ```powershell

@@ -70,7 +70,7 @@ class CoreClient:
                 # anything else answers a request we've given up on (a barge-in): drop it
         finally:
             for q in self.replies.values():  # wake anyone waiting on a reply
-                await q.put({"type": "done"})
+                await q.put({"type": "lost"})
 
     async def ask(self, text: str, verified: bool = True, voice: bool = False) -> AsyncIterator[str]:
         """Send one transcript and yield each line Ahmad says back. verified=False for speech heard
@@ -87,6 +87,8 @@ class CoreClient:
                 msg["voice"] = True
             await self._send(msg)
             while (msg := await q.get())["type"] != "done":
+                if msg["type"] == "lost":
+                    raise ConnectionError("core went away")
                 if msg.get("text"):
                     yield msg["text"]
         finally:

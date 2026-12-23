@@ -1269,3 +1269,48 @@ async def test_the_page_before_the_answer_comes_back(root, monkeypatch, before):
     root.update()
     assert chat.tabs.select() == str(page)
     chat.close()
+
+
+async def test_a_list_does_not_close_the_page_before_the_answer(root, monkeypatch):
+    chat = await opened(root, monkeypatch)
+    now = [100.0]
+    monkeypatch.setattr(window.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(window, "list_for", lambda about, last: [("a video", "failed", "red")])
+    chat.heard("why did my videos fail")
+    now[0] += window.THINKING_FOR - 1
+    chat.time_answer()
+    assert chat.is_open(chat.answer) and chat.answer.shown["note"]
+    chat.close()
+
+
+def test_closing_hides_the_window_only_behind_an_icon_and_a_second_start_only_wakes_it(monkeypatch):
+    done, running = [], [False]
+    root = types.SimpleNamespace(
+        iconbitmap=lambda default: None,
+        protocol=lambda _name, close: done.append(close),
+        withdraw=lambda: done.append("hidden"),
+        iconify=lambda: done.append("on the taskbar"),
+        mainloop=lambda: None,
+    )
+    inbox = []
+    chat = types.SimpleNamespace(full_screen=lambda on: None, inbox=types.SimpleNamespace(put=inbox.append))
+    icon = types.SimpleNamespace(shown=True, stop=lambda: done.append("icon gone"))
+    monkeypatch.setattr(window.tk, "Tk", lambda: root)
+    monkeypatch.setattr(window, "Chat", lambda r: chat)
+    monkeypatch.setattr(window.tray, "wake", lambda: running[0])
+    monkeypatch.setattr(window.tray, "Tray", lambda tip, pick: pick("open") or icon)
+    monkeypatch.setattr(window.ctypes, "WinDLL", lambda *a, **kw: types.SimpleNamespace(CreateMutexW=print))
+    monkeypatch.setattr(window.ctypes, "get_last_error", lambda: 0)
+    window.main()
+    close = done[0]
+    assert inbox == [("tray", "open")] and done[1:] == ["icon gone"]
+    close()
+    icon.shown = False
+    close()
+    assert done[2:] == ["hidden", "on the taskbar"]
+    monkeypatch.setattr(window.ctypes, "get_last_error", lambda: 183)  # one that is still starting
+    window.main()
+    monkeypatch.setattr(window.ctypes, "get_last_error", lambda: 0)
+    running[0] = True
+    window.main()
+    assert len(done) == 4

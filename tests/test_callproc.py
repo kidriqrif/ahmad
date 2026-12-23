@@ -15,12 +15,12 @@ import types
 from pathlib import Path
 
 import pytest
-from fakephone import FakeClient, install, ringer_settings
+from fakephone import FakeClient, FakePhone, install, ringer_settings
 
 import ahmad.core
 from ahmad import brains
 from ahmad.core import callproc, callproto, calltext, ringer
-from ahmad.core.callproc import CallFailed, FakePhone
+from ahmad.core.callproc import CallFailed
 
 ROOT = Path(__file__).resolve().parents[1]
 PCM = b"\x01\x00" * 240 * 3  # three 10 ms chunks of 24 kHz mono
@@ -817,6 +817,9 @@ DRIVER = r"""
 import asyncio, ctypes, functools, msvcrt, os, sys, time
 from ahmad.core import callproc, callproto
 
+sys.path.insert(0, "tests")  # it runs in the repository
+from fakephone import FakePhone
+
 mode = sys.argv[1]
 if mode not in ("dialogue", "answer"):
     callproto.HARD_LIMIT_SECONDS = 1.5
@@ -842,12 +845,12 @@ async def open_phone(s):
         kernel.GetStdHandle.restype, kernel.GetFileType.argtypes = ctypes.c_void_p, [ctypes.c_void_p]
         for handle in (kernel.GetStdHandle(-10), msvcrt.get_osfhandle(0)):
             print("STDIN-TYPE", kernel.GetFileType(handle), file=sys.stderr)
-        return callproc.FakePhone()
+        return FakePhone()
     if mode == "answer":
         callproto.EXIT_GRACE_SECONDS = 0.5
         callproto.HARD_LIMIT_SECONDS = 0.5  # must not count while it waits
 
-        class Phone(callproc.FakePhone):
+        class Phone(FakePhone):
             async def incoming(self):
                 await asyncio.sleep(1.5)
                 time.sleep(3600)  # wedged: only the thread that reads standard input can end the child

@@ -22,7 +22,7 @@ import httpx
 from ahmad.core import oauth
 from ahmad.core.config import Settings
 from ahmad.core.crosspost import MaybePosted
-from ahmad.core.importenv import append_lines
+from ahmad.core.importenv import STAGING, already_set, append_lines
 from ahmad.core.oauth import Unreadable
 
 # Some requests carry the access token in the query string, and httpx logs the address at INFO.
@@ -33,7 +33,6 @@ logging.getLogger("httpx").setLevel(logging.WARNING)
 GRAPH = "https://graph.facebook.com/v27.0"
 RUPLOAD = "https://rupload.facebook.com"
 VERSION = GRAPH.rsplit("/", 1)[1]
-DEFAULT_ENV = Path.home() / ".ahmad-staging" / "ahmad.env"
 SCOPES = (
     "pages_show_list, pages_read_engagement, pages_manage_posts, instagram_basic, instagram_content_publish"
 )
@@ -291,7 +290,7 @@ async def post_facebook(
 
 
 async def _start_instagram(
-    client: httpx.AsyncClient, ig: str, token: str, text: str, container_url: str
+    client: httpx.AsyncClient, token: str, text: str, container_url: str
 ) -> tuple[str, str]:
     """Make the upload container and say where its bytes go: (container id, upload address).
     UNVERIFIED: the docs say resumable upload is only for apps with Facebook Login for Business and the
@@ -325,9 +324,7 @@ async def post_instagram(
     size = _file(path)
     ig, token = s.meta_instagram_id.strip(), oauth.secret(s.meta_page_token)
     async with httpx.AsyncClient(timeout=START_TIMEOUT, transport=transport) as client:
-        container, where = await _start_instagram(
-            client, ig, token, caption(description), f"{GRAPH}/{ig}/media"
-        )
+        container, where = await _start_instagram(client, token, caption(description), f"{GRAPH}/{ig}/media")
         await _send(
             client, what, where, token, path, size
         )  # unverified: the answer is not checked, the poll decides
@@ -430,12 +427,9 @@ def _cmd_login(
     ask: Callable = input,
     ask_secret: Callable = getpass.getpass,
 ) -> int:
-    """Sign in once and append the four META_ settings to env_file (the Instagram id is NO_INSTAGRAM when the
+    """Sign in once and append the three META_ settings to env_file (the Instagram id is NO_INSTAGRAM when the
     Page has no Instagram account). Prints no secret. Returns an exit code."""
-    old = env_file.read_text("utf-8-sig", errors="replace") if env_file.exists() else ""
-    key = re.compile(r"\s*(?:export\s+)?META_\w*\s*=\s*\S", re.IGNORECASE)  # a non-blank value
-    if any(key.match(line) for line in old.splitlines()):
-        print(f"{env_file} already has META_ settings; delete those lines first, nothing changed")
+    if already_set(env_file, "META_"):
         return 1
     print(
         "In Meta's Graph API Explorer, pick your app, ask for these permissions and copy the access token:\n"
@@ -456,7 +450,6 @@ def _cmd_login(
         print(f"login failed: {type(e).__name__}")  # never str(e)
         return 1
     lines = [
-        f"META_APP_ID={app_id}",
         f"META_PAGE_ID={page_id}",
         f"META_PAGE_TOKEN={page_token}",
         f"META_INSTAGRAM_ID={ig or NO_INSTAGRAM}",
@@ -475,7 +468,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m ahmad.core.meta", description=__doc__.split("\n")[0])
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("login", help="log in to Meta and save the Facebook and Instagram settings").add_argument(
-        "--env-file", type=Path, default=DEFAULT_ENV
+        "--env-file", type=Path, default=STAGING
     )
     return _cmd_login(parser.parse_args(argv).env_file)
 

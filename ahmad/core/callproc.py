@@ -86,46 +86,6 @@ class Phone(Protocol):
     async def close(self) -> None: ...
 
 
-class FakePhone:
-    """A phone that talks to nobody, for tests (and for an in-process child). `fail` is the reason code that
-    dial() raises. The owner is played by the test: owner_says() puts audio in `heard`, owner_hangs_up() sets
-    `hung_up`."""
-
-    def __init__(self, fail: str | None = None) -> None:
-        self.heard: asyncio.Queue[bytes] = asyncio.Queue()
-        self.hung_up = asyncio.Event()
-        self.fail = fail
-        self.sent: list[bytes] = []
-        self.calls: list[str] = []  # "dial", "hang_up" and "close", in the order they happened
-        self.asked = asyncio.Event()
-
-    async def incoming(self) -> None:
-        await self.asked.wait()
-
-    async def dial(self) -> None:
-        self.calls.append("dial")
-        if self.fail:
-            raise CallFailed(self.fail)
-
-    async def send(self, pcm: bytes) -> None:
-        self.sent.append(pcm)
-
-    async def hang_up(self) -> None:
-        self.calls.append("hang_up")
-
-    async def close(self) -> None:
-        self.calls.append("close")
-
-    def owner_says(self, pcm: bytes) -> None:
-        self.heard.put_nowait(pcm)
-
-    def owner_calls(self) -> None:
-        self.asked.set()
-
-    def owner_hangs_up(self) -> None:
-        self.hung_up.set()
-
-
 def _quiet_loggers() -> None:
     """Both libraries log the owner's access hash and every update; their loggers are silenced."""
     for name in ("pytgcalls", "telethon"):

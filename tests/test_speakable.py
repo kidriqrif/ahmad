@@ -71,3 +71,7 @@ def test_long_numbers_are_not_said(shown, said):
 def test_short_numbers_and_decimals_stay():
     text = "EURUSD,H1; Document 3; 2026-12-13 12:30; 4096 rows; 1.08452; 100000.50; 123 456 789.01"
     assert without_long_numbers(text) == text
+
+
+def test_a_piece_with_nothing_to_say_is_not_given_to_the_voice():
+    assert chunks("Done.\n\n---") == ["Done."] and chunks("...") == []

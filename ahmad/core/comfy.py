@@ -7,6 +7,7 @@ log."""
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -91,7 +92,11 @@ async def _clip(client: httpx.AsyncClient, prompt: str, seed: int, stop: Callabl
     job = r.json()["prompt_id"]
     end = time.monotonic() + CLIP_SECONDS
     try:
-        while not (done := (await client.get(f"/history/{job}")).json().get(job)):
+        while True:
+            # a laptop busy with the clip may answer late: that costs one look, not every clip made so far
+            with contextlib.suppress(httpx.TimeoutException):
+                if done := (await client.get(f"/history/{job}")).json().get(job):
+                    break
             if stop():
                 raise Failed("I was stopped")
             if time.monotonic() > end:

@@ -78,14 +78,13 @@ def parse_brief(text: str) -> Brief | None:
         elif here != "name":
             parts.setdefault(here, []).append(line)
 
-    def block(*names: str) -> str:
-        return " ".join(x.strip() for n in names for x in parts.get(n, []) if x.strip())
+    def block(name: str) -> str:
+        return " ".join(x.strip() for x in parts.get(name, []) if x.strip())
 
-    def items(*names: str) -> tuple[str, ...]:
+    def items(name: str) -> tuple[str, ...]:
         return tuple(
             m.group(1).strip()
-            for n in names
-            for x in parts.get(n, [])
+            for x in parts.get(name, [])
             if (m := re.match(r"\s*[-*]\s+(.+)", x)) and m.group(1).strip()
         )
 

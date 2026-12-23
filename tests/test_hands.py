@@ -1,5 +1,6 @@
 """Hands: the rules, the kinds of action and the pipe service, all against a fake desktop."""
 
+import _winapi
 import asyncio
 import json
 import shutil
@@ -345,6 +346,21 @@ def test_delete_goes_to_the_recycle_bin_and_never_a_whole_drive(tmp_path):
         k.identify("act.delete", {"path": Path(tmp_path).anchor})
 
 
+def test_nothing_above_the_home_folder_is_deleted_or_moved(tmp_path, monkeypatch):
+    home = tmp_path / "users" / "me"
+    home.mkdir(parents=True)
+    monkeypatch.setattr(Path, "home", lambda: home)
+    k = Kinds(FakeDesktop())
+    for whole in (home, home.parent):
+        for kind, args in (
+            ("act.delete", {}),
+            ("act.file", {"op": "move", "to": str(tmp_path / "elsewhere")}),
+        ):
+            with pytest.raises(Refused) as e:
+                k.identify(kind, {"path": str(whole), **args})
+            assert e.value.code == "refused"
+
+
 def test_shell_runs_a_program_and_refuses_a_vault_tool(monkeypatch):
     d = FakeDesktop()
     k = Kinds(d)
@@ -648,3 +664,47 @@ async def test_a_copy_that_runs_out_of_time_is_never_put_there(settings, tmp_pat
         assert d.log == [] and (old.read_text(encoding="utf-8") == "old" if there else not old.exists())
         w.close()
     assert not list(tmp_path.glob("~ahmad-*"))
+
+
+def test_a_link_is_not_deleted_or_moved_in_place_of_what_it_points_at(tmp_path):
+    (tmp_path / "real").mkdir()
+    _winapi.CreateJunction(str(tmp_path / "real"), str(tmp_path / "link"))
+    k = Kinds(FakeDesktop())
+    for kind, args in (("act.delete", {}), ("act.file", {"op": "move", "to": str(tmp_path / "new")})):
+        with pytest.raises(Refused) as e:
+            k.identify(kind, {"path": str(tmp_path / "link"), **args})
+        assert e.value.code == "refused"
+
+
+def test_text_is_written_exactly_as_given(tmp_path):
+    f = tmp_path / "a.txt"
+    see(Kinds(FakeDesktop()), "act.file", {"op": "write", "path": str(f), "text": "a\r\nb\n"})
+    assert f.read_bytes() == b"a\r\nb\n"
+
+
+def test_a_program_given_by_its_place_is_found_from_the_folder_asked_for(tmp_path):
+    (tmp_path / "build.cmd").write_text("", encoding="utf-8")
+    d = FakeDesktop()
+    see(Kinds(d), "act.shell", {"argv": [r".\build.cmd"], "cwd": str(tmp_path)})
+    assert Path(d.log[0][1][0]).resolve() == (tmp_path / "build.cmd").resolve()
+
+
+def test_a_web_shortcut_is_judged_by_the_address_in_it(tmp_path):
+    d = FakeDesktop()
+    f = tmp_path / "link.url"
+    d.known["link"] = (str(f), "link")
+    f.write_text("[InternetShortcut]\nURL=https://example.com/a\n", encoding="utf-8")
+    assert Kinds(d).identify("act.open", {"target": "link"}).identity == {"opens": "https://example.com/a"}
+    for held in ("URL=microsoft-edge:https://example.com", "nothing"):
+        f.write_text(held, encoding="utf-8")
+        with pytest.raises(Refused):
+            Kinds(d).identify("act.open", {"target": "link"})
+
+
+def test_hands_starts_over_after_too_many_stuck_calls():
+    restarted = []
+    h = Hands(FakeDesktop(), {ME}, restart=lambda: restarted.append(1))
+    for _ in range(service.HUNG_LIMIT):
+        assert not restarted
+        h._abandon()
+    assert restarted == [1]

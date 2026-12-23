@@ -234,7 +234,7 @@ TAKEOVER = ["claude"]  # the rest of a task NIM failed: it is not asked again
 _KEY_SHAPED = re.compile(
     r"nvapi-[\w-]{12,}|\bsk-[\w-]{16,}|\b\d{8,10}:[\w-]{30,}|\bgh[pousr]_\w{20,}|github_pat_\w{20,}"
     r"|\bAKIA[0-9A-Z]{16}\b|\bAIza[\w-]{30,}|\bxox[abprs]-[\w-]{10,}"
-    r"|\beyJ[\w-]{8,}\.[\w-]{8,}\.[\w-]{8,}"
+    r"|\beyJ[\w-]{8,1000}\.[\w-]{8,}\.[\w-]{8,}"
     r"|(?:api[_-]?key|secret|token|passwd)['\"]?\s*[:=]\s*['\"]?[\w./+-]{12,}",
     re.I,
 )

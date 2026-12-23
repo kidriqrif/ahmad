@@ -13,6 +13,8 @@ from telethon.events import Raw
 from telethon.tl import types as tl
 from telethon.tl.functions.phone import ReceivedCallRequest
 
+from ahmad.core.callproc import CallFailed
+
 API_ID = 8675309
 API_HASH = "fake-api-hash-for-tests"
 SESSION = "1fake-session-string-never-used"
@@ -20,15 +22,15 @@ ACCESS = -4815162342
 OWNER_ID = 777000111
 
 
-class CallBusy(Exception):  # noqa: N818  (the names are pytgcalls' own)
+class CallBusy(Exception):
     pass
 
 
-class CallDeclined(Exception):  # noqa: N818
+class CallDeclined(Exception):
     pass
 
 
-class TimedOutAnswer(Exception):  # noqa: N818
+class TimedOutAnswer(Exception):
     pass
 
 
@@ -36,8 +38,48 @@ class TelegramServerError(Exception):
     pass
 
 
-class NotInCallError(Exception):  # noqa: N818
+class NotInCallError(Exception):
     pass
+
+
+class FakePhone:
+    """A callproc.Phone that talks to nobody. `fail` is the reason code that
+    dial() raises. The owner is played by the test: owner_says() puts audio in `heard`, owner_hangs_up() sets
+    `hung_up`."""
+
+    def __init__(self, fail: str | None = None) -> None:
+        self.heard: asyncio.Queue[bytes] = asyncio.Queue()
+        self.hung_up = asyncio.Event()
+        self.fail = fail
+        self.sent: list[bytes] = []
+        self.calls: list[str] = []  # "dial", "hang_up" and "close", in the order they happened
+        self.asked = asyncio.Event()
+
+    async def incoming(self) -> None:
+        await self.asked.wait()
+
+    async def dial(self) -> None:
+        self.calls.append("dial")
+        if self.fail:
+            raise CallFailed(self.fail)
+
+    async def send(self, pcm: bytes) -> None:
+        self.sent.append(pcm)
+
+    async def hang_up(self) -> None:
+        self.calls.append("hang_up")
+
+    async def close(self) -> None:
+        self.calls.append("close")
+
+    def owner_says(self, pcm: bytes) -> None:
+        self.heard.put_nowait(pcm)
+
+    def owner_calls(self) -> None:
+        self.asked.set()
+
+    def owner_hangs_up(self) -> None:
+        self.hung_up.set()
 
 
 class FakeSession:

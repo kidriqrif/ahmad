@@ -9,7 +9,6 @@ import base64
 import getpass
 import hashlib
 import http.server
-import re
 import secrets
 import time
 import urllib.parse
@@ -20,7 +19,7 @@ from typing import Any
 
 import httpx
 
-from ahmad.core.importenv import append_lines
+from ahmad.core.importenv import already_set, append_lines
 
 AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
 TOKEN_URL = "https://oauth2.googleapis.com/token"  # noqa: S105  (an address)
@@ -78,7 +77,7 @@ class Callback(http.server.BaseHTTPRequestHandler):
 
     timeout = 5  # seconds; Chrome opens spare connections that send nothing, and one must not hold the window
 
-    def do_GET(self) -> None:  # noqa: N802  (the name http.server calls)
+    def do_GET(self) -> None:
         query = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
         got = (query.get("state") or [""])[0]
         if not secrets.compare_digest(got.encode(), self.server.state.encode()) or not (
@@ -93,7 +92,7 @@ class Callback(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(b"Done. You can close this window.")
 
-    def log_message(self, format: str, *args: Any) -> None:  # noqa: A002  (the request line holds the code)
+    def log_message(self, format: str, *args: Any) -> None:  # the request line holds the code
         return
 
 
@@ -184,10 +183,7 @@ def login(
 ) -> int:
     """Sign in once and append PREFIX_CLIENT_ID, _CLIENT_SECRET and _REFRESH_TOKEN to env_file. `verify`
     proves the token works and returns one line to print. Prints no secret. Returns the exit code."""
-    old = env_file.read_text("utf-8-sig", errors="replace") if env_file.exists() else ""
-    key = re.compile(rf"\s*(?:export\s+)?{prefix}\w*\s*=\s*\S", re.IGNORECASE)  # a non-blank value
-    if any(key.match(line) for line in old.splitlines()):
-        print(f"{env_file} already has {prefix} settings; delete those lines first, nothing changed")
+    if already_set(env_file, prefix):
         return 1
     client_id = ask("Google OAuth client id (Desktop app): ").strip()
     client_secret = ask_secret("Google OAuth client secret: ").strip()

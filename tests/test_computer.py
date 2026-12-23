@@ -20,7 +20,7 @@ from ahmad.assistant import (
     Assistant,
 )
 from ahmad.computer import ASK_FIRST, BUSY, HALTED, MUDDLED, NO_HANDS, YOURS, parse, parse_all
-from ahmad.core import pipes, win32
+from ahmad.core import pipes, store, win32
 from ahmad.core.store import set_state
 from ahmad.hands import kinds
 from ahmad.hands.service import Hands
@@ -940,7 +940,7 @@ async def test_a_long_desktop_says_there_is_more(settings, conn, brains, laptop,
     out = await say(assistant(settings, conn, brains), "tidy my desktop")
     assert out == [
         "Done. I put 2 loose files in a new folder called Tidied on your desktop, sorted by kind. "
-        "There are more on your desktop that I didn't look at, so ask me again."
+        "There are more on your desktop that I didn't get to, so ask me again in a minute."
     ]
 
 
@@ -1028,3 +1028,30 @@ async def test_asking_first_means_no_tidy(settings, conn, brains, laptop, deskto
 )
 def test_only_the_plain_request_is_a_tidy(said):
     assert computer._TIDY.fullmatch(computer.plain(said)) is None
+
+
+async def test_a_very_full_desktop_is_tidied_without_tripping_the_brake(
+    settings, conn, brains, laptop, desktop
+):
+    for i in range(130):
+        (desktop / f"{i}.txt").write_text("x", encoding="utf-8")
+    (desktop / "Goal Keeper.png").write_text("x", encoding="utf-8")  # hands takes it for a password manager's
+    a = assistant(settings, conn, brains)
+    (out,) = await say(a, "tidy my desktop")
+    assert out.startswith("Done. I put 100 loose files") and "I left 1 file alone" in out
+    assert out.endswith("ask me again in a minute.") and not store.is_halted(conn)
+
+
+async def test_the_brake_halts_ahmad(settings, conn, brains):
+    a = assistant(settings, conn, brains)
+    with pytest.raises(computer.Stop):
+        a.computer._ended(computer.HandsError("brake", "too fast"))
+    assert store.is_halted(conn)
+
+
+async def test_what_the_planner_says_after_a_private_turn_stays_off_the_phone(settings, conn, brains, laptop):
+    brains["judge"], brains["claude"] = FakeBrain("yes"), Script('{"say": "Acme it is."}')
+    a = assistant(settings, conn, brains)
+    a._remember(a.epoch, "where do I work", "At Acme.", True)
+    trace: dict = {}
+    assert await say(a, "let me see my charts", trace=trace) == ["Acme it is."] and trace["private"] is True

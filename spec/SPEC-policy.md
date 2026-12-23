@@ -27,6 +27,8 @@ is also the only thing that runs actions.
 | `draft` (prepared, not sent) | 1 | |
 | `shell.safe`, `venv.install` | 1 | |
 | `message.owner` | 1 | Notifications, reminders, check-ins |
+| `see.*` (look at the laptop) | 1 | `spec/SPEC-ahmad-hands.md` |
+| `act.*` (work the laptop) | 2 | `spec/SPEC-ahmad-hands.md` |
 | `reply.routine` | 2 | Only to an approved contact with an approved template; otherwise 3 |
 | `calendar.accept` | 2 | Only from a trusted sender while the owner is free; otherwise 3 |
 | `file.write_outside_work` | 2 | Backup first, always |

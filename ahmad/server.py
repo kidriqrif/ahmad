@@ -18,6 +18,7 @@ from __future__ import annotations
 import asyncio
 import json
 import sqlite3
+from collections.abc import Coroutine
 from datetime import UTC, datetime, timedelta
 
 from ahmad import intents, laptop, nudges
@@ -130,14 +131,19 @@ class Server:
             self.clients.discard(writer)
             writer.close()
 
+    def _start(self, work: Coroutine) -> asyncio.Task:
+        """Run it on its own. asyncio holds tasks only weakly, so `pending` keeps it until it is done."""
+        t = asyncio.create_task(work)
+        self.pending.add(t)
+        t.add_done_callback(self.pending.discard)
+        return t
+
     async def mirror(self, origin: asyncio.StreamWriter, who: str, text: str) -> None:
         """Show a voice turn in the other open windows. It is only shown: never spoken, held or logged."""
         for w in list(self.clients):
             if w is not origin:
                 # not awaited here: a window that stopped reading must not hold up the voice request
-                t = asyncio.ensure_future(self._show(w, {"type": "heard", "who": who, "text": text}))
-                self.pending.add(t)
-                t.add_done_callback(self.pending.discard)
+                self._start(self._show(w, {"type": "heard", "who": who, "text": text}))
 
     async def show_page(self, writer: asyncio.StreamWriter, mid, verified: bool, page: str) -> None:
         """Open a page in every window, the one that asked included. Display only, like the dash
@@ -149,9 +155,7 @@ class Server:
         self.a.close_question()
         if verified:
             for w in list(self.clients):
-                t = asyncio.ensure_future(self._show(w, {"type": "show", "what": page}))
-                self.pending.add(t)
-                t.add_done_callback(self.pending.discard)
+                self._start(self._show(w, {"type": "show", "what": page}))
             text = f"Opening {'your' if page in ('reminders', 'videos') else 'the'} {page}."
         else:
             text = "I can only show that to you, and I could not confirm it is you."
@@ -178,14 +182,10 @@ class Server:
                         await self.mirror(writer, "ahmad", line)
         except Exception as e:  # one bad request must not take the service down
             audit(self.conn, "core", "core.error", "failed", error=repr(e)[:300])
-            await self.send(
-                writer, {"type": "say", "id": mid, "text": "Sorry, something went wrong on my side."}
-            )
+            await self.send(writer, {"type": "say", "id": mid, "text": callctl.WENT_WRONG})
 
     def _send_done(self, writer: asyncio.StreamWriter, mid) -> None:
-        t = asyncio.ensure_future(self.send(writer, {"type": "done", "id": mid}))
-        self.pending.add(t)
-        t.add_done_callback(self.pending.discard)
+        self._start(self.send(writer, {"type": "done", "id": mid}))
 
     async def send(self, writer: asyncio.StreamWriter, msg: dict) -> bool:
         """True if the frontend took it."""
@@ -264,11 +264,11 @@ class Server:
             self.conn.execute("UPDATE approvals SET alerts=?, alerted=? WHERE id=?", (n, now(), i))
         # an urgent approval rings from its first repeat on, any other one with its first alert (it has
         # already waited AWAY_AFTER); the text above never waits for the call
-        ring = [r for r in rows if (r["alerts"] >= 1 or not r["urgent"]) and r["rings"] < RING_MAX]
+        # with no text getting through, the call is all there is
+        refused = ALERT_MAX in tries.values()
+        ring = [r for r in rows if (r["alerts"] >= 1 or not r["urgent"] or refused) and r["rings"] < RING_MAX]
         if ring and ringer.configured(self.s):
-            call = asyncio.create_task(self.ring_owner([r["id"] for r in ring]))
-            self.pending.add(call)
-            call.add_done_callback(self.pending.discard)
+            call = self._start(self.ring_owner([r["id"] for r in ring]))
             if wait:
                 await call
         return len(ids)
@@ -288,7 +288,9 @@ class Server:
 
         # the text push can take a while: ring only for approvals still waiting now, and not while halted;
         # one ring in any ALERT_EVERY for the whole phone, and a skipped ring uses up no approval's ring count
-        if not waiting() or is_halted(self.conn) or get_state(self.conn, "ring.last") > now(-ALERT_EVERY):
+        # (a minute less: `ring.last` is written a little after the alert that the next round is timed from)
+        since = now(timedelta(minutes=1) - ALERT_EVERY)
+        if not waiting() or is_halted(self.conn) or get_state(self.conn, "ring.last") > since:
             return
         if self.on_call or self.calling or not await self.owner_is_free(waiting()):
             return
@@ -374,7 +376,7 @@ class Server:
             audit(self.conn, "core", "message.owner", "ring failed", 1, error=str(e))
         except Exception as e:
             audit(self.conn, "core", "message.owner", "ring failed", 1, error=type(e).__name__)
-        await say(CALL_FAILED)
+        self._start(say(CALL_FAILED))  # not awaited: a slow text must not count as a call still going on
 
     async def owner_is_free(self, ids: list[int]) -> bool:
         """False, with the reason audited, when the calendar says the owner is busy or cannot be read: the

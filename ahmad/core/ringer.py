@@ -17,7 +17,6 @@ import contextlib
 import getpass
 import hashlib
 import logging
-import re
 import secrets
 from collections.abc import Callable
 from pathlib import Path
@@ -40,7 +39,8 @@ from telethon.tl.types.messages import DhConfig
 
 from ahmad.core import notify
 from ahmad.core.config import Settings
-from ahmad.core.importenv import append_lines
+from ahmad.core.importenv import STAGING, already_set, append_lines
+from ahmad.core.oauth import secret
 
 # Telethon logs a request that failed to encode in full, and that request holds the owner's access hash
 logging.getLogger("telethon").setLevel(logging.CRITICAL)
@@ -48,8 +48,6 @@ logging.getLogger("telethon").setLevel(logging.CRITICAL)
 RING_SECONDS = 30
 CLEANUP_SECONDS = 10  # the most that hanging up or disconnecting may take
 REPLY_SECONDS = 5  # how long to wait for the answer to a call request that a halt or the time limit cut short
-DEFAULT_ENV = Path.home() / ".ahmad-staging" / "ahmad.env"
-_RINGER_KEY = re.compile(r"\s*(?:export\s+)?TELEGRAM_RINGER_\w*\s*=\s*\S", re.IGNORECASE)  # a non-blank value
 
 # One call at a time. A two-way call holds it for as long as its child process holds the ringer session
 # (spec/SPEC-calls.md, section 7.3): two connections with one session make Telegram invalidate it for good.
@@ -60,17 +58,13 @@ class RingFailed(Exception):
     """The call was not placed. The message is a fixed short reason, never server text or a secret."""
 
 
-def _secret(value: Any) -> str:
-    return value.get_secret_value().strip() if value else ""
-
-
 def _missing(s: Settings) -> list[str]:
     """The names of the settings that stop a call. Only names, never values. A hash that does not fit in
     64 bits cannot be sent: Telethon would fail with struct.error."""
     have = {
         "TELEGRAM_RINGER_API_ID": s.telegram_ringer_api_id > 0,
-        "TELEGRAM_RINGER_API_HASH": bool(_secret(s.telegram_ringer_api_hash)),
-        "TELEGRAM_RINGER_SESSION": bool(_secret(s.telegram_ringer_session)),
+        "TELEGRAM_RINGER_API_HASH": bool(secret(s.telegram_ringer_api_hash)),
+        "TELEGRAM_RINGER_SESSION": bool(secret(s.telegram_ringer_session)),
         "TELEGRAM_RINGER_OWNER_ACCESS": 0 < abs(s.telegram_ringer_owner_access) < 2**63,  # it can be negative
         "TELEGRAM_OWNER_CHAT_ID": bool(notify.chat_of(s)),
     }
@@ -85,9 +79,9 @@ def client(s: Settings, *, listen: bool = False) -> TelegramClient:
     """The real client. By default it receives no updates, so the ringer cannot hear anything: that is the
     plain ring. Only the two-way call child (ahmad.core.callproc) passes listen=True."""
     return TelegramClient(
-        StringSession(_secret(s.telegram_ringer_session)),
+        StringSession(secret(s.telegram_ringer_session)),
         s.telegram_ringer_api_id,
-        _secret(s.telegram_ringer_api_hash),
+        secret(s.telegram_ringer_api_hash),
         receive_updates=listen,
         connection_retries=1,
         request_retries=1,
@@ -240,9 +234,7 @@ def _cmd_login(
 ) -> int:
     """Sign the ringer in and append the four settings to env_file. Prints no value. Returns the exit code."""
     # Blank TELEGRAM_RINGER_ lines (as in ahmad.env.example) are fine. A line with a value is never replaced.
-    old = env_file.read_text("utf-8-sig", errors="replace") if env_file.exists() else ""
-    if any(_RINGER_KEY.match(line) for line in old.splitlines()):
-        print(f"{env_file} already has TELEGRAM_RINGER_ settings; delete those lines first, nothing changed")
+    if already_set(env_file, "TELEGRAM_RINGER_"):
         return 1
     try:
         api_id = int(ask("Ringer api id (from my.telegram.org): "))
@@ -320,7 +312,7 @@ def main(argv: list[str] | None = None) -> int:
         ("login", "sign the ringer in and save its settings"),
         ("ring", "place one test call"),
     ):
-        sub.add_parser(name, help=text).add_argument("--env-file", type=Path, default=DEFAULT_ENV)
+        sub.add_parser(name, help=text).add_argument("--env-file", type=Path, default=STAGING)
     args = parser.parse_args(argv)
     return (_cmd_login if args.command == "login" else _cmd_ring)(args.env_file)
 

@@ -56,6 +56,9 @@ def note(*fields):
         f.write(json.dumps(fields) + "\n")
 
 
+sys.path.insert(0, plan["tests"])
+from fakephone import FakePhone
+
 from ahmad.core import callaudio, callproc, callproto
 
 callproc.TICK = 0.01
@@ -85,7 +88,7 @@ class Voice:
         return plan["owner"].pop(0) if plan["owner"] else None  # None: nobody spoke
 
 
-class Phone(callproc.FakePhone):
+class Phone(FakePhone):
     async def incoming(self):
         note("incoming")  # and the owner calls at once
 
@@ -210,6 +213,7 @@ class Bench:
             "owner": list(owner),
             "wedge": wedge,
             "limits": limits or {},
+            "tests": str(ROOT / "tests"),
             "trace": str(self.dir / "trace.jsonl"),
             "stderr": str(self.dir / "stderr.txt"),
             "log": str(self.dir / "log.txt"),

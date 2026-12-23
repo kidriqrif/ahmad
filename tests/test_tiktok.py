@@ -19,8 +19,8 @@ from tests.test_freebusy import answers, browser
 MIB = 1024 * 1024
 KEY = "client-key-1"
 SECRET = "client-secret-SECRET-0123"  # noqa: S105  (a fake)
-REFRESH = "refresh-token-SECRET-0123"  # noqa: S105  (a fake)
-ACCESS = "access-token-SECRET-0123"  # noqa: S105  (a fake)
+REFRESH = "refresh-token-SECRET-0123"
+ACCESS = "access-token-SECRET-0123"
 MARKER = "MARKER-SECRET"
 UPLOAD = "https://open-upload.tiktokapis.com/video/?upload_id=u1"
 CONFIGURED = {
@@ -763,3 +763,12 @@ def test_tiktok_settings_already_there_are_never_replaced(tmp_path):
     env.write_text("TIKTOK_CLIENT_KEY=old\n")
     assert tiktok._cmd_login(env, ask=answers(), ask_secret=answers()) == 1
     assert env.read_text() == "TIKTOK_CLIENT_KEY=old\n"
+
+
+async def test_an_odd_server_error_on_the_last_chunk_is_maybe_posted(settings, conn, video):
+    fake = Tiktok(conn, puts=[httpx.Response(524)])
+    with pytest.raises(crosspost.MaybePosted):
+        await tiktok.post(
+            settings.model_copy(update=CONFIGURED), conn, video, "t", "d", transport=fake.transport
+        )
+    assert sent_once(fake)

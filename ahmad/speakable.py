@@ -28,25 +28,25 @@ def sentences(text: str) -> list[str]:
 _PAUSE = re.compile(r"(?<=[,;:])\s+")
 
 
-def chunks(text: str, long: int = 80, short: int = 25) -> list[str]:
+def chunks(text: str) -> list[str]:
     """What the voice makes and plays one at a time. A piece is made whole before its first sound, so a long
-    sentence is cut at its pauses, into pieces of at least `short` characters."""
+    sentence is cut at its pauses, into pieces of at least 25 characters."""
     out: list[str] = []
     for sentence in sentences(text):
-        if len(sentence) <= long:
+        if len(sentence) <= 80:
             out.append(sentence)
             continue
         piece, first = "", len(out)
         for part in _PAUSE.split(sentence):
             piece = f"{piece} {part}".strip()
-            if len(piece) >= short:
+            if len(piece) >= 25:
                 out.append(piece)
                 piece = ""
         if piece and len(out) > first:
             out[-1] += f" {piece}"  # a short tail alone comes out slurred
         elif piece:
             out.append(piece)
-    return out
+    return [p for p in out if any(map(str.isalnum, p))]  # the voice fails on a "---"
 
 
 # account, card and phone numbers: five or more digits, or digit groups. Not dates, times or decimals.

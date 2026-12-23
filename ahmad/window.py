@@ -732,7 +732,7 @@ class Chat:
         if not self.is_open(self.answer):
             return
         gone = time.monotonic() - self.asked_at
-        if not self.said and not self.answer.shown["rows"]:
+        if not self.said and (self.answer.shown["note"] or not self.answer.shown["rows"]):  # still thinking
             if gone > THINKING_FOR:
                 self.close_tab(self.answer)
             return
@@ -1046,6 +1046,10 @@ def main() -> None:
 
         log_to(APP_DIR / "window.log")
     if tray.wake():  # he is running already, perhaps out of sight: that window opens instead of a second one
+        return
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.CreateMutexW(None, False, "Ahmad.Window")  # Windows lets go of it when this program ends
+    if ctypes.get_last_error() == 183:  # it exists: another start, a moment ago, has no tray icon to wake yet
         return
     # its own name for the taskbar, which would otherwise take it for Python and show Python's icon
     ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("Ahmad.Window")

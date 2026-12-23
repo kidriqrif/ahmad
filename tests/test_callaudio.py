@@ -68,24 +68,6 @@ def pcm16(*samples):
     return np.array(samples, "<i2").tobytes()
 
 
-# --- resampling ---------------------------------------------------------------------------
-
-
-def test_resample_length():
-    one_second_48k = pcm16(*[i % 1000 for i in range(48000)])
-    assert len(callaudio.resample(one_second_48k, 48000, 16000)) == 16000 * 2
-    assert len(callaudio.resample(pcm16(*range(480)), 24000, 48000)) == 960 * 2
-    assert len(callaudio.resample(pcm16(*range(240)), 48000, 16000)) == 80 * 2  # one 10 ms frame
-    same = pcm16(1, 2, 3)
-    assert callaudio.resample(same, 16000, 16000) == same
-    assert callaudio.resample(b"", 48000, 16000) == b""
-    assert callaudio.resample(same + b"\x07", 48000, 16000) == callaudio.resample(
-        same, 48000, 16000
-    )  # odd byte
-    flat = np.frombuffer(callaudio.resample(pcm16(*[1000] * 480), 48000, 16000), "<i2")
-    assert (abs(flat.astype(int) - 1000) <= 1).all()  # a constant stays a constant (to_pcm truncates)
-
-
 # --- the mouth ----------------------------------------------------------------------------------------
 
 
@@ -196,14 +178,7 @@ async def test_listen_drops_audio_while_speaking(voice):
     asyncio.get_running_loop().call_later(0.01, queue.put_nowait, speech(800, 100))
     assert await listen(voice, queue, samples=800) == "no"
     assert np.allclose(voice._ears.heard_audio, np.full(800, 100 / 32768, np.float32))  # only the new audio
-    assert callaudio.drain(queue) == 0  # and it was all taken
-
-
-async def test_drain_counts_what_it_drops():
-    queue = asyncio.Queue()
-    for _ in range(3):
-        queue.put_nowait(b"x")
-    assert callaudio.drain(queue) == 3 and queue.empty() and callaudio.drain(queue) == 0
+    assert queue.empty()  # and it was all taken
 
 
 async def test_listen_joins_a_sample_split_across_two_frames(voice):

@@ -113,7 +113,6 @@ is a separate channel for alerts and texts when the owner is away (`spec/SPEC-co
   chat has it all. On Answer a small pane at the foot says "Thinking..." or "Ahmad is speaking". That Ahmad is
   listening is not shown: the voice program does not tell the window.
 - **Motion.** None, but for the line that shows the time a page has left.
-  and not at all when Windows' "show animations" setting is off.
 - **Type.** Bahnschrift, or Segoe UI. Sentence case. The pages that come and go hold one
   large text in the middle.
 - **Readable.** Any text that carries meaning has a contrast of at least 4.5 to 1 against the colour behind it

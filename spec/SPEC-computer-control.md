@@ -3,9 +3,8 @@
 > **2026-12-14, owner decision:** the local (Ollama) models are removed and every brain is online. What this
 > file says about a local model or the on-laptop privacy check is history. See `README.md`.
 
-Status: **approved by the owner on 2026-12-09 (full access, asked first only before spending). Nothing here is
-built, and nothing gives Claude any tool until the executor, specified in `spec/SPEC-ahmad-hands.md` (approved
-2026-12-09), is built.** Written 2026-12-07, revised 2026-12-09 (see Access), after the owner described the goal: an
+Status: **approved by the owner on 2026-12-09 (full access, asked first only before spending). Built:
+the executor is `spec/SPEC-ahmad-hands.md`.** Written 2026-12-07, revised 2026-12-09 (see Access), after the owner described the goal: an
 always-on assistant on the laptop that can reach the owner when it needs a decision, and can do what a person at
 the computer can do.
 Module map: `spec/phase1-capability-map.md`. Depends on `policy`, `intents` and `window`.
@@ -28,8 +27,7 @@ Two limits stay: Ahmad never types into a password manager or a Windows security
 hide an action from the owner.
 **Risk the owner accepted.** Because Ahmad also acts on what it reads, a booby-trapped web page or email can make it
 send messages or delete files, and a deletion cannot be undone. What remains to limit the damage: the audit log, the
-undo journal where an undo exists, the always-visible window, the kill switch ("stop everything", or moving the
-mouse) as long as Ahmad has not changed hands' own halt (the owner chose not to forbid that, see
+undo journal where an undo exists, the always-visible window, the kill switch ("stop everything") as long as Ahmad has not changed hands' own halt (the owner chose not to forbid that, see
 `spec/SPEC-ahmad-hands.md`), and the owner's own rules. The owner can say "ask me before sending messages" at any time, and the approval
 machinery below then applies to that kind too. The `policy` tables change with this spec (every floor but money goes),
 and until they do nothing acts.
@@ -140,7 +138,7 @@ owner's rule), and a call or SMS through a paid service is out. The free ring is
 
 ### Calling the owner (decided 2026-12-09; ring built 2026-12-20; two-way call decided 2026-12-21, stages 0 to 2 built)
 A bot cannot place a call. The owner has a spare phone number, so a second Telegram account (the "ringer") calls
-the owner's own account like any Telegram call. **Built: the ring, and the two-way call code (stages 0 to 2; no real call placed yet).** Without two-way calling the call has no voice: the phone
+the owner's own account like any Telegram call. **Built: the ring, and the two-way call code (stages 0 to 2; first real call 2026-12-23).** Without two-way calling the call has no voice: the phone
 rings, and the owner reads the text alert that arrives with it. **Decided 2026-12-21: Ahmad speaking
 on the call and listening to the owner's spoken reply** (owner: "i want 2 way calling"; the owner also approved
 downloading `pytgcalls` and its native `ntgcalls` binary). The full spec is `spec/SPEC-calls.md` (verified
@@ -245,8 +243,8 @@ Code: `ahmad/texting.py`, started by `ahmad/server.py` whenever the bot token an
   for the laptop, where it is spoken and shown at once or as soon as the window or voice daemon connects, and
   Telegram gets "The answer is waiting on the laptop." A two-way call says them (`spec/SPEC-calls.md`, section 6.2).
 - Open point for the executor: how a text may start level 1 and 2 computer actions is decided when the hands
-  are built, because the gate must then know that a turn came by text. Until then a text can do what Ahmad does
-  on request today (questions, notes, reminders, search), not computer actions.
+  are built, because the gate must then know that a turn came by text. Built: a text can start them once the
+  owner has turned text control on at the laptop.
 - Known limit: any turn that is not a "yes" or "no" closes the question Ahmad last asked, so a text sent while
   an approval question is open at the laptop closes the question. The approval itself still waits in the queue
   and "what's waiting" lists it.

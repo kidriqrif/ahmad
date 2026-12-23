@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from ahmad.core import crosspost, win32
+from ahmad.core import crosspost, importenv, win32
 from ahmad.core.config import Settings
 
 
@@ -94,3 +94,9 @@ def test_what_is_imported_is_what_core_reads(env_file, tmp_path, monkeypatch):
     code = "from ahmad.core.config import Settings; print(Settings().ahmad_owner)"
     r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, env=env)  # noqa: S603
     assert r.stdout.strip() == "somebody", r.stderr
+
+
+def test_a_value_with_a_line_break_cannot_add_a_setting(tmp_path):
+    with pytest.raises(SystemExit):
+        importenv.append_lines(tmp_path / "a.env", ["A_TOKEN=x\nAHMAD_OWNER=someone"])
+    assert not (tmp_path / "a.env").exists()

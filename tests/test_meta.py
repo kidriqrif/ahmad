@@ -15,7 +15,7 @@ from ahmad.core.config import Settings
 from tests.test_freebusy import answers
 
 TOKEN = "page-token-SECRET-0123"  # noqa: S105  (a fake)
-LONG = "long-token-SECRET"  # noqa: S105  (a fake)
+LONG = "long-token-SECRET"
 MARKER = "MARKER-SECRET"
 PAGE, IG, VIDEO, CONTAINER, MEDIA = "1111", "2222", "3333", "4444", "5555"
 UPLOAD = f"https://rupload.facebook.com/video-upload/{meta.VERSION}/{VIDEO}"
@@ -624,14 +624,14 @@ def meta_login(env, short="short-token-SECRET", *, accounts=None, instagram=None
     )
 
 
-def test_the_login_saves_four_meta_settings_and_prints_no_secret(tmp_path, capsys):
+def test_the_login_saves_three_meta_settings_and_prints_no_secret(tmp_path, capsys):
     env, seen = tmp_path / "ahmad.env", []
     assert meta_login(env, seen=seen) == 0
     assert env.read_text() == (  # the app secret is only used to sign in, never saved
-        f"META_APP_ID=app-id-1\nMETA_PAGE_ID={PAGE}\nMETA_PAGE_TOKEN={TOKEN}\nMETA_INSTAGRAM_ID={IG}\n"
+        f"META_PAGE_ID={PAGE}\nMETA_PAGE_TOKEN={TOKEN}\nMETA_INSTAGRAM_ID={IG}\n"
     )
     out = capsys.readouterr().out
-    assert "Facebook page and Instagram account found." in out and "saved 4 settings" in out
+    assert "Facebook page and Instagram account found." in out and "saved 3 settings" in out
     assert all(x not in out for x in ("app-secret-SECRET", "short-token-SECRET", LONG, TOKEN))
     exchange, accounts, found = seen
     assert dict(exchange.url.params) == {
@@ -647,9 +647,7 @@ def test_the_login_saves_four_meta_settings_and_prints_no_secret(tmp_path, capsy
 def test_with_several_pages_the_owner_types_the_id_of_the_one_to_use(tmp_path, capsys):
     env, seen = tmp_path / "ahmad.env", []
     assert meta_login(env, accounts=TWO, pick=("9",), seen=seen) == 0
-    assert env.read_text() == (
-        f"META_APP_ID=app-id-1\nMETA_PAGE_ID=9\nMETA_PAGE_TOKEN={OTHER}\nMETA_INSTAGRAM_ID={IG}\n"
-    )
+    assert env.read_text() == (f"META_PAGE_ID=9\nMETA_PAGE_TOKEN={OTHER}\nMETA_INSTAGRAM_ID={IG}\n")
     out = capsys.readouterr().out
     assert f"{PAGE}  First page" in out and "9  Second[31m page" in out  # ids and names are listed
     assert "\x1b" not in out and all(x not in out for x in (TOKEN, OTHER, LONG))
@@ -683,10 +681,10 @@ def test_a_page_without_instagram_still_logs_in_for_facebook_alone(tmp_path, cap
     env = tmp_path / "ahmad.env"
     assert meta_login(env, instagram={"id": PAGE}) == 0  # the Page has no Instagram account linked
     assert env.read_text() == (
-        f"META_APP_ID=app-id-1\nMETA_PAGE_ID={PAGE}\nMETA_PAGE_TOKEN={TOKEN}\nMETA_INSTAGRAM_ID={meta.NO_INSTAGRAM}\n"
+        f"META_PAGE_ID={PAGE}\nMETA_PAGE_TOKEN={TOKEN}\nMETA_INSTAGRAM_ID={meta.NO_INSTAGRAM}\n"
     )
     out = capsys.readouterr().out
-    assert "Instagram stays off" in out and "saved 4 settings" in out
+    assert "Instagram stays off" in out and "saved 3 settings" in out
     assert all(x not in out for x in ("app-secret-SECRET", "short-token-SECRET", LONG, TOKEN))
     s = Settings(_env_file=env)  # read back the way core reads it
     assert meta.facebook_configured(s) and not meta.instagram_configured(s)
