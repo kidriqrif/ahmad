@@ -305,6 +305,8 @@ async def test_the_next_video_waits_while_something_is_to_be_tried_again(s, conn
     assert not videos.settled(conn)
     await videos.tick(s, conn)
     assert videos.settled(conn)
+    conn.execute("INSERT INTO posts(video, platform, state) VALUES (1,'tiktok','waiting')")
+    assert not videos.settled(conn)
 
 
 async def test_the_same_file_is_never_uploaded_twice(s, conn, fakes):

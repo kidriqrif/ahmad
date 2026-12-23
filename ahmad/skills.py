@@ -246,7 +246,7 @@ _SLOT = (
 _MERELY = r"(?<!for )(?<!about )(?<!of )(?<!before )(?<!until )(?<!the )(?<!next )(?<!this )"
 _NOT_NOW = re.compile(
     rf"^remind me (?!{_QUESTION})"
-    rf"(?:(?:{_SLOT} ){{0,3}}{_LATER}\b"
+    rf"(?:(?:(?:{_SLOT}|today|tonight|this (?:morning|afternoon|evening|night)) ){{0,3}}{_LATER}\b"
     rf"|.*\b(?:{_LATER}(?: {_SLOT}){{1,3}}$|{_LATER} at {CLOCK}\b|{_MERELY}{_REPEAT}$)"
     # after "in 20 minutes", a day at the very end belongs to the task
     rf"|(?!{_AFTER} ).*\b{_MERELY}{_LATER}$)"

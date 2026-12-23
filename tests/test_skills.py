@@ -246,6 +246,9 @@ def test_time_words_set_the_time_and_leave_the_task(said, due, task):
     [
         "remind me at 5 on friday to pay rent",
         "remind me at noon every day to eat",
+        "remind me tonight at 8 every day to take my pills",
+        "remind me this evening at 7 every day to eat",
+        "remind me today at 5 on friday to pay rent",
         "remind me at 8 in the evening on friday to eat",
         "remind me to eat on christmas day at 5",
         "remind me on friday to pay rent",

@@ -103,6 +103,22 @@ async def test_a_clip_already_made_is_not_made_again(settings, tmp_path):
     assert fake.jobs == 1 and (tmp_path / "scene0.mp4").read_bytes() == mp4(7)
 
 
+@pytest.mark.parametrize("cut", ["download", "copy"])
+async def test_a_clip_cut_off_while_it_is_saved_does_not_count_as_made(settings, tmp_path, monkeypatch, cut):
+    def half(*to):
+        with open(to[-1], "wb") as f:
+            f.write(b"abc")
+        raise OSError("the disk is full")
+
+    if cut == "download":
+        monkeypatch.setattr(comfy.Path, "write_bytes", lambda path, data: half(path))
+    else:
+        monkeypatch.setattr(comfy.shutil, "copyfile", half)
+    with pytest.raises(OSError):
+        await run(settings, tmp_path, Comfy(tmp_path, "ok", "error"))
+    assert all(p.stat().st_size > 3 for p in tmp_path.glob("scene*.mp4"))
+
+
 async def test_switching_comfyui_off_leaves_no_old_clip_for_the_renderer(settings, tmp_path):
     (tmp_path / "scene0.mp4").write_bytes(mp4(7))
     off = settings.model_copy(update={"ahmad_comfy_url": ""})

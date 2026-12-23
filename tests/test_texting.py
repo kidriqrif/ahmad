@@ -81,6 +81,17 @@ async def test_a_plain_question_is_answered_on_telegram(tx):
     assert tx.sent == ["from nim"]
 
 
+async def test_an_error_while_answering_is_recorded_without_its_words(tx, conn, monkeypatch):
+    async def broken(text, **k):
+        raise ValueError(f"could not read {text}")
+        yield
+
+    monkeypatch.setattr(tx.a, "hear", broken)
+    await feed(tx, msg("my secret"))
+    ((detail,),) = conn.execute("SELECT detail FROM audit WHERE kind='core.error'").fetchall()
+    assert json.loads(detail) == {"error": "ValueError", "where": "text"} and tx.sent == [texting.FAILED]
+
+
 async def test_a_private_answer_stays_off_telegram(tx, conn):
     tx.a.brains["nim"].reply = "HELD-ANSWER-ABOUT-THE-PIN"
     await feed(tx, msg("what is my bank pin hint"))
