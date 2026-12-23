@@ -686,7 +686,13 @@ def main() -> int:
     keep = os.dup(1)
     os.dup2(2, 1)
     writer = _Writer(os.fdopen(keep, "wb"))
-    stdin = sys.stdin.buffer
+    # The same for standard input, and not only against stray reads: while the reader thread waits on a pipe,
+    # Windows blocks anyone who asks what kind of file that pipe is. The C libraries under numpy ask that of
+    # fd 0 as they load, so the speech models never loaded (seen on the first real call, 2026-12-23).
+    stdin = os.fdopen(os.dup(0), "rb")
+    null = os.open(os.devnull, os.O_RDONLY)
+    os.dup2(null, 0)
+    os.close(null)
     sys.stdin = open(os.devnull, encoding="utf-8")
     _quiet_loggers()
     timer = threading.Timer(callproto.HARD_LIMIT_SECONDS, _hard_stop, args=(writer,))

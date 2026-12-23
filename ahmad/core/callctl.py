@@ -533,7 +533,11 @@ class _Call:
             if is_halted(self.conn):
                 raise _End("halted")
             self.picked()
-        if (await self._next())["event"] != "connected":
+        # the child has its own, shorter limits: this one is for a child that is stuck
+        up = await self._next(self.loop.time() + cp.READY_SECONDS + 2 * cp.RING_SECONDS)
+        if up is None:
+            raise _End("ready_timeout", how="kill")
+        if up["event"] != "connected":
             raise _End("protocol_error")
         self.connected_at = self.loop.time()
         self._audit("call answered")

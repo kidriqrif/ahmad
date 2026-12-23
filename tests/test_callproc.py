@@ -814,7 +814,7 @@ async def test_the_stdin_reader_cuts_long_lines_and_marks_the_end(settings):
 # --- the real process: only on fakes ---
 
 DRIVER = r"""
-import asyncio, functools, os, sys, time
+import asyncio, ctypes, functools, msvcrt, os, sys, time
 from ahmad.core import callproc, callproto
 
 mode = sys.argv[1]
@@ -836,6 +836,12 @@ async def open_phone(s):
         sys.stdout.flush()  # os._exit() skips the flush that interpreter shutdown would do
         os.write(1, b"RAW FD WRITE\r\n")
         print("STDIN-EMPTY" if sys.stdin.read(1) == "" else "STDIN-HAS-DATA", file=sys.stderr)
+        # what a native library does as it loads; on the pipe itself this hangs while a thread reads from it
+        await asyncio.sleep(0.3)
+        kernel = ctypes.WinDLL("kernel32")
+        kernel.GetStdHandle.restype, kernel.GetFileType.argtypes = ctypes.c_void_p, [ctypes.c_void_p]
+        for handle in (kernel.GetStdHandle(-10), msvcrt.get_osfhandle(0)):
+            print("STDIN-TYPE", kernel.GetFileType(handle), file=sys.stderr)
         return callproc.FakePhone()
     if mode == "answer":
         callproto.EXIT_GRACE_SECONDS = 0.5
@@ -922,6 +928,7 @@ def test_stdout_is_protocol_only_even_after_a_stray_print_and_a_raw_fd_write(tmp
     err = err_path.read_bytes()
     assert b"STRAY PRINT" in err and b"STRAY WRITE" in err and b"RAW FD WRITE" in err  # they went to stderr
     assert b"STDIN-EMPTY" in err  # a stray input() would have got the end of the file, not protocol lines
+    assert err.count(b"STDIN-TYPE 2") == 2  # a device (NUL), not the protocol pipe: see main()
     assert b"zq-transcript-marker" not in err  # the transcript is not in the child's logs either
     heard = next(e for e in events if e["event"] == "heard")
     assert heard["text"] == "zq-transcript-marker no"
