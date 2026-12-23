@@ -873,7 +873,7 @@ async def taking(two_way, monkeypatch):
     monkeypatch.setattr(ringer, "lock", asyncio.Lock())
     monkeypatch.setattr(callctl, "answer", answer)
     monkeypatch.setattr(callctl, "can_answer", lambda _s: True)
-    for name in ("ANSWER_PAUSE", "ANSWER_IDLE", "ANSWER_RETRY"):
+    for name in ("ANSWER_FIRST", "ANSWER_PAUSE", "ANSWER_IDLE", "ANSWER_RETRY"):
         monkeypatch.setattr(server_module, name, 0.01)
     loop = asyncio.ensure_future(srv.answer_loop())
     yield srv, a, calls
@@ -951,6 +951,29 @@ async def test_a_wait_that_keeps_failing_leaves_one_row(taking, conn):
     seen = calls.waits
     await until(lambda: calls.waits > seen + 3)
     assert audits(conn, "not taking calls") == [{"reason": "OSError"}]
+
+
+async def test_an_error_in_the_loop_is_audited_and_ahmad_waits_again(taking, conn, monkeypatch):
+    srv, _, calls = taking
+    left = [1]
+
+    def can_answer(_s):
+        if left:
+            left.pop()
+            raise OSError("disk")
+        return True
+
+    await until(lambda: srv.listening)
+    monkeypatch.setattr(callctl, "can_answer", can_answer)
+    seen = calls.waits
+    srv.listening.cancel()
+    await until(lambda: calls.waits > seen)
+    (error,) = conn.execute("SELECT detail FROM audit WHERE kind='core.error'").fetchall()
+    assert json.loads(error["detail"]) == {"error": "OSError"}
+
+
+def test_after_a_restart_the_child_of_the_old_core_is_gone_before_a_new_one_connects():
+    assert server_module.ANSWER_FIRST > callproto.EXIT_GRACE_SECONDS  # two at once sign the ringer out
 
 
 def test_a_pause_after_failed_calls_does_not_stop_ahmad_from_answering(settings, monkeypatch):

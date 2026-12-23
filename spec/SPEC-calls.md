@@ -38,7 +38,8 @@ These are decided. Do not re-open them.
    the same `ahmad` account, with a hard time limit after which core kills it. Core and child talk by JSON lines
    on the child's standard input and output (section 4). Text to speech (Kokoro), speech to text
    (faster-whisper) and `pytgcalls` all live in the child, so the models and the native library are in memory
-   only while a call is running. Audio never touches the disk.
+   only while a call is running. (Since 2026-12-23 one light child also waits for the owner's call all the time:
+   it holds the native library and the ringer session, but no models. Section 3.1.) Audio never touches the disk.
 2. **Exactly one process holds the ringer's Telethon session at a time.** Two connections with one session
    make Telegram invalidate it for good (`AuthKeyDuplicatedError`), and the owner would have to log the ringer
    in again. So while two-way calling is on, every use of the ringer session, including the plain ring, goes
@@ -138,7 +139,8 @@ The owner calls the ringer account from their own Telegram account. (A bot canno
    asked on this call. No approval is read out at the start, so a first "yes" approves nothing.
 5. If the owner hangs up before Ahmad picks up, the child leaves and never calls back. pytgcalls would do that by
    itself (`play()` places a call when none is waiting), so the child takes away its means of placing one.
-6. After a call, core waits `ANSWER_PAUSE` (3 s) and starts the next child. A wait that breaks off by itself (no
+6. After a start, core waits `ANSWER_FIRST` (15 s) before the first child. That is longer than `EXIT_GRACE_SECONDS`, so a
+   child left by a core that crashed is gone by then (a test pins this). After a call, core waits `ANSWER_PAUSE` (3 s) and starts the next child. A wait that breaks off by itself (no
    internet, the ringer not signed in) is tried again after `ANSWER_RETRY` (60 s), and leaves one `not taking calls`
    row until the reason changes or a call comes in.
 
@@ -481,7 +483,7 @@ Always:
   `HOMEPATH`), and `Settings.ahmad_work` comes from `PROGRAMDATA`. A test starts the child with exactly this
   environment and a throwaway home folder and checks that `Settings()` finds the file. No key is passed in the
   environment or on the pipe: the child reads the ringer settings from the same env file core reads. The child
-  therefore holds the ringer session in its memory for the length of a call, and the session is as secret as it
+  therefore holds the ringer session in its memory for the length of a call (the waiting child: all the time), and the session is as secret as it
   is today (never printed, logged, written or put in an error).
 - The child loads the models only from core's own copy in `s.models_dir`, which was hash-checked after copying.
 - The child registers exactly two update handlers (incoming frames, hang-up), and with `--answer` two more (a call from

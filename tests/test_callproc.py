@@ -1121,7 +1121,7 @@ def test_a_waiting_child_that_is_stuck_still_leaves_when_core_is_gone(tmp_path):
         read_until(proc, b'"ready"')
         time.sleep(1.2)  # well past the shortened hard limit
         assert proc.poll() is None
-        time.sleep(0.8)  # and now it is stuck
+        time.sleep(2.5)  # and now it is stuck
         proc.stdin.close()
         assert proc.wait(timeout=30) == 4
     finally:

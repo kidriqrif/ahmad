@@ -191,12 +191,14 @@ your own terminal (then `import-env`, one after the other, never at the same tim
 calendar settings he rings as usual.
 
 **Call Ahmad (optional).** With `AHMAD_CALLS=1` you can also call him: call the ringer account from your own Telegram
-account (save it as a contact first; a bot cannot be called). He says "Hey, it's Ahmad. What do you need?" and then it
+account (save it as a contact first; a bot cannot be called). In the ringer's own Telegram privacy settings, allow calls
+from you. He says "Hey, it's Ahmad. What do you need?" and then it
 is a two-way call like the ones below. He picks up only for your account; to anyone else it just rings. It rings a few
 seconds longer than you may expect, because he loads his voice only then. He does not pick up while the laptop sleeps, while
 he is stopped, or for a few seconds after a call. A small extra process waits for your call all the time, so stop Ahmad
 (`svc stop`) before you use the ringer's own commands (`login` and `ring`): two programs using the ringer at once would sign
-it out. Whoever holds your unlocked phone can call him too, and work the laptop.
+it out. Whoever holds your unlocked phone, or is signed in to your Telegram account, can call him
+whenever they like, work the laptop, and approve what they ask for with a spoken "yes".
 
 **Two-way calls (optional).** With `AHMAD_CALLS=1` in `ahmad.env`, when you answer the ring Ahmad says the alert,
 reads the first approval still waiting, and then talks with you. He listens to each reply and answers out loud, and

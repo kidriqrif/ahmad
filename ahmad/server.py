@@ -34,6 +34,9 @@ LATE = timedelta(minutes=2)
 ALERT_EVERY = timedelta(minutes=10)  # an unanswered urgent approval is alerted again
 ALERT_MAX = 12  # two hours of that, then it stops; the approval still waits at the laptop
 RING_MAX = 3  # a repeat alert (never the first) also rings the phone, this many times for each approval
+# seconds after a start before Ahmad waits for calls: a child of a core that crashed is gone by then (it has
+# callproto.EXIT_GRACE_SECONDS), and only one process may use the ringer session
+ANSWER_FIRST = 15
 ANSWER_PAUSE = 3  # seconds before Ahmad waits for the next call from the owner ...
 ANSWER_IDLE = 15  # ... and before it looks again when it is halted, or calls cannot work
 ANSWER_RETRY = 60  # ... and after a wait that broke off by itself, such as a lost connection
@@ -60,6 +63,7 @@ class Server:
         self.pending: set[asyncio.Task] = set()  # done messages still being sent
         self.listening: asyncio.Task | None = None  # waits for the owner to call Ahmad
         self.on_call = False  # the owner called, and that call is not over
+        self.not_taking: str | None = None  # why the last wait for a call broke off
         self.owner_seen: datetime | None = None  # the last turn that came from the owner at the laptop
         self.started = datetime.now(UTC)  # shown as uptime in the dashboard snapshot
 
@@ -410,35 +414,43 @@ class Server:
 
     async def answer_loop(self) -> None:
         """Wait for calls from the owner, one after another (spec/SPEC-calls.md, section 3.1)."""
-        failed = None  # the last reason audited, so that a night without internet leaves one row
+        await asyncio.sleep(ANSWER_FIRST)
         while True:
-            pause = ANSWER_IDLE
-            if callctl.can_answer(self.s) and not is_halted(self.conn):
-                called = False
-
-                def picked() -> None:
-                    nonlocal called
-                    called = self.on_call = True
-                    self.a.track(self.listening)  # from now on a halt hangs up
-
-                self.listening = asyncio.create_task(
-                    callctl.answer(self.s, self.conn, self.a, hold=self.hold, picked=picked)
-                )
-                try:
-                    await asyncio.wait({self.listening})  # never raises what the task raised
-                    reason = _why(self.listening)
-                finally:
-                    self.listening.cancel()  # core is shutting down
-                    self.listening, self.on_call = None, False
-                pause = ANSWER_PAUSE
-                if called:
-                    failed = None
-                elif reason:
-                    pause = ANSWER_RETRY
-                    if reason != failed:
-                        failed = reason
-                        audit(self.conn, "core", "message.owner", "not taking calls", 1, reason=reason)
+            try:
+                pause = await self.take_call()
+            except Exception as e:
+                audit(self.conn, "core", "core.error", "failed", error=type(e).__name__)
+                pause = ANSWER_RETRY
             await asyncio.sleep(pause)
+
+    async def take_call(self) -> float:
+        """Wait for one call, and talk. Returns how long to pause before the next wait."""
+        if not callctl.can_answer(self.s) or is_halted(self.conn):
+            return ANSWER_IDLE
+        called = False
+
+        def picked() -> None:
+            nonlocal called
+            called = self.on_call = True
+            self.a.track(self.listening)  # from now on a halt hangs up
+
+        self.listening = asyncio.create_task(
+            callctl.answer(self.s, self.conn, self.a, hold=self.hold, picked=picked)
+        )
+        try:
+            await asyncio.wait({self.listening})  # never raises what the task raised
+            reason = _why(self.listening)
+        finally:
+            self.listening.cancel()  # core is shutting down
+            self.listening, self.on_call = None, False
+        if called:
+            self.not_taking = None
+        elif reason:
+            if reason != self.not_taking:  # a night without internet leaves one row
+                self.not_taking = reason
+                audit(self.conn, "core", "message.owner", "not taking calls", 1, reason=reason)
+            return ANSWER_RETRY
+        return ANSWER_PAUSE
 
     async def video_loop(self) -> None:
         while True:  # its own loop: a render takes minutes and must never hold up anything else
