@@ -64,8 +64,8 @@ action passes one policy gate and lands in an append-only audit log. See
   Everything else he reads, private or not, goes to NVIDIA or Claude. A longer request is planned a few steps at a
   time (up to 5 in one answer, stopping at the first that fails), at most 15 steps and 5 minutes: a simple one by NVIDIA NIM (Claude takes over if NIM fails) and a
   complex one by Claude. NIM's planning is not measured yet:
-  watch it, and check what it did. If you press a key, he stops at once. The mouse does not stop him, so you can go on
-  using it. "Stop everything" stops him too. The details are in
+  watch it, and check what it did. You can use the mouse and keyboard while he works, but he brings
+  windows to the front, so what you type can land in one of them. "Stop everything" is what stops him. The details are in
   [spec/SPEC-ahmad-hands.md](spec/SPEC-ahmad-hands.md).
 - **Volume, music and lock (instant, no model):** say "turn the volume up" or "down" (or "louder", "quieter", "volume
   to 40 percent"), "mute" (it flips mute on and off, like the key), "pause", "resume the music", "skip" or "previous

@@ -1,6 +1,6 @@
 """`ahmad-handsw`: hands' pipe. One client (core), one request at a time. Closing the pipe stops the task.
 
-    {"id", "op": "hello", "watch": true}                        a task starts: a key press will end it
+    {"id", "op": "hello"}                                       a task starts
     {"id", "op": "identify", "kind", "args"}                    -> class, digest, summary; touches nothing
     {"id", "op": "perform", "kind", "args", "digest", "expires", "level"}  -> text
     {"id", "op": "halt"}
@@ -34,8 +34,6 @@ HUNG_LIMIT = 3  # after this many calls that never came back, start over
 SECONDS = {"act.shell": 70}  # how long a request may take before its worker is given up on
 OWNER_STOPPED = {
     "halted": "I stopped.",
-    "interrupted": "You pressed a key, so I stopped.",
-    "unwatched": "I can't watch your keyboard, so I won't start.",
 }
 
 
@@ -61,12 +59,10 @@ class Hands:
     # ---- one connection ----------------------------------------------------------------------------------
 
     async def on_client(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
-        loop = asyncio.get_running_loop()
         stop = threading.Event()  # what the running request's worker watches: each request has its own
         stopped = asyncio.Event()  # the same, for the loop
         why = ["halted"]
         job: asyncio.Task | None = None
-        unwatch = None
         mine = False
 
         def end(reason: str) -> None:
@@ -95,13 +91,6 @@ class Hands:
                     end("halted")
                     await self._send(writer, {"id": mid, "ok": True})
                 elif op == "hello":
-                    if msg.get("watch") and unwatch is None:
-                        try:
-                            unwatch = self.desktop.watch(
-                                lambda: loop.call_soon_threadsafe(end, "interrupted")
-                            )
-                        except OSError:  # never carry on unwatched: this connection is over
-                            end("unwatched")
                     reply = {"ok": True}
                     if stopped.is_set():
                         reply = {"ok": False, "error": why[0], "why": OWNER_STOPPED[why[0]]}
@@ -116,8 +105,6 @@ class Hands:
             pass
         finally:
             end("halted")  # the pipe is gone: fail stopped
-            if unwatch is not None:
-                unwatch()
             if job is not None:
                 await asyncio.wait([job])
             if mine and self.client and self.client[0] is writer:

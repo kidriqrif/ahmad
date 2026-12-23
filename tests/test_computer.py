@@ -27,7 +27,6 @@ from ahmad.hands.service import Hands
 from ahmad.server import Server
 
 ME = win32.current_sid()
-TOUCHED = "You pressed a key, so I stopped."
 
 
 class Script(FakeBrain):
@@ -705,25 +704,10 @@ async def test_a_short_request_that_fails_is_kept_off_the_phone(settings, conn, 
     d.open = broken
     failed = await computer_.direct("open https://example.invalid/sk-" + "A" * 24)
     assert (failed.done, failed.private) == (False, True)
-    d.unwatchable = True
-    unwatched = await computer_.direct("open https://example.invalid/sk-" + "A" * 24)
     assert (refused.done, refused.private) == (False, True)
-    assert (unwatched.done, unwatched.private) == (False, True)
 
 
 # ---- stopping -------------------------------------------------------------------------------------------
-
-
-@pytest.mark.parametrize("request_", ["open notepad", "click save on my screen"])
-async def test_every_task_is_watched_and_none_starts_unwatched(settings, conn, brains, laptop, request_):
-    d, _ = laptop
-    brains["claude"] = Script('{"say": "done"}')
-    a = assistant(settings, conn, brains)
-    await say(a, request_)
-    assert d.watched == 1  # the short ones too
-    d.unwatchable, d.log[:] = True, []
-    out = await say(a, request_)
-    assert out[-1] == "I can't watch your keyboard, so I won't start." and d.log == []
 
 
 async def _start_blocked_task(a, d, request="run the command git log"):
@@ -735,13 +719,13 @@ async def _start_blocked_task(a, d, request="run the command git log"):
     return task
 
 
-async def test_pressing_a_key_ends_the_task_and_a_second_request_waits(settings, conn, brains, laptop):
+async def test_a_second_request_waits_for_the_first(settings, conn, brains, laptop):
     d, _ = laptop
     a = assistant(settings, conn, brains)
     task = await _start_blocked_task(a, d)
     assert a.computer.busy and await say(a, "open notepad") == [BUSY]
-    d.watching()  # a real key, as hands' watcher would report it
-    assert await asyncio.wait_for(task, 5) == [TOUCHED]
+    a.halt()
+    await asyncio.gather(task, return_exceptions=True)
     assert not a.computer.busy
 
 
@@ -801,8 +785,8 @@ async def test_nothing_counts_as_the_owner_while_the_laptop_is_being_worked(sett
         )
         assert [m["text"] for m in await _until_done(r, 1)] == [NOT_VERIFIED]
         w.close()
-    d.watching()
-    await task
+    a.halt()
+    await asyncio.gather(task, return_exceptions=True)
 
 
 # ---- the planner's answer -------------------------------------------------------------------------------

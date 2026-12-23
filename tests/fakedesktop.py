@@ -42,9 +42,6 @@ class FakeDesktop:
         self.known = {"notepad": (r"C:\Windows\notepad.exe", "notepad")}
         self.log: list[tuple] = []
         self.clipboard = "copied text"
-        self.watching = None
-        self.watched = 0
-        self.unwatchable = False
         self.output = (0, "ok")
         self.run_blocks = False
         self.started = threading.Event()
@@ -55,13 +52,6 @@ class FakeDesktop:
     # the worker thread
     def start_thread(self):
         self.threads += 1
-
-    def watch(self, on_input):
-        if self.unwatchable:
-            raise OSError("no raw input")
-        self.watched += 1
-        self.watching = on_input
-        return lambda: None
 
     def windows(self):
         return list(self.shown)

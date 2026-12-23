@@ -448,8 +448,7 @@ async def test_the_pipe_serves_core_and_a_new_connection_replaces_the_old(settin
     h = Hands(d, {ME})
     async with await pipes.serve(settings.ahmad_hands_pipe, h.on_client, allow=ME, limit=64 * 1024):
         r, w = await _connect(settings.ahmad_hands_pipe)
-        assert (await _ask(r, w, id=1, op="hello", watch=True))["ok"] is True
-        assert d.watching is not None
+        assert (await _ask(r, w, id=1, op="hello"))["ok"] is True
         info = await _ask(r, w, id=2, op="identify", kind="act.clipboard", args={"text": "zebra"})
         assert info["ok"] and info["class"] == "change" and "zebra" not in json.dumps(info)
         done = await _ask(
@@ -508,19 +507,6 @@ async def test_halt_stops_a_running_program(settings, monkeypatch):
         assert {m["id"] for m in replies} == {3, 4}
         assert next(m for m in replies if m["id"] == 3)["error"] == "halted"
         assert await loop.run_in_executor(None, d.ended.wait, 5) and d.saw_stop  # the worker did stop
-        w.close()
-
-
-async def test_a_task_that_cannot_be_watched_does_not_start(settings):
-    d = FakeDesktop()
-    d.unwatchable = True
-    h = Hands(d, {ME})
-    async with await pipes.serve(settings.ahmad_hands_pipe, h.on_client, allow=ME, limit=64 * 1024):
-        r, w = await _connect(settings.ahmad_hands_pipe)
-        hello = await _ask(r, w, id=1, op="hello", watch=True)
-        assert hello["ok"] is False and hello["error"] == "unwatched"
-        seen = await _ask(r, w, id=2, op="identify", kind="see.windows", args={})
-        assert seen["error"] == "unwatched"  # and nothing else is served on that connection
         w.close()
 
 

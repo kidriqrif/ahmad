@@ -1,5 +1,5 @@
-"""The real Windows desktop: UI Automation (comtypes), windows, the clipboard, the Recycle Bin, programs and
-real input. Nothing here decides anything: kinds.py and rules.py do. Tests use a fake in its place."""
+"""The real Windows desktop: UI Automation (comtypes), windows, the clipboard, the Recycle Bin and programs.
+Nothing here decides anything: kinds.py and rules.py do. Tests use a fake in its place."""
 
 from __future__ import annotations
 
@@ -156,88 +156,11 @@ def _clipboard_open(owner: int | None = None) -> None:
     raise OSError("the clipboard is busy")
 
 
-# ---- real input (section 8): injected events carry no device ---------------------------------------------
-
-
-class _RawDevice(ctypes.Structure):
-    _fields_ = [
-        ("usUsagePage", w.USHORT),
-        ("usUsage", w.USHORT),
-        ("dwFlags", w.DWORD),
-        ("hwndTarget", w.HWND),
-    ]
-
-
-class _RawHeader(ctypes.Structure):
-    _fields_ = [("dwType", w.DWORD), ("dwSize", w.DWORD), ("hDevice", w.HANDLE), ("wParam", w.WPARAM)]
-
-
-class _RawKey(ctypes.Structure):
-    _fields_ = [("MakeCode", w.USHORT), ("Flags", w.USHORT), ("Reserved", w.USHORT), ("VKey", w.USHORT),
-                ("Message", w.UINT), ("ExtraInformation", w.ULONG)]  # fmt: skip
-
-
 _create_window = _api(
     user32, "CreateWindowExW", w.HWND, w.DWORD, w.LPCWSTR, w.LPCWSTR, w.DWORD, ctypes.c_int, ctypes.c_int,
     ctypes.c_int, ctypes.c_int, w.HWND, w.HMENU, w.HINSTANCE, w.LPVOID,
 )  # fmt: skip
 _destroy_window = _api(user32, "DestroyWindow", w.BOOL, w.HWND)
-_register_raw = _api(user32, "RegisterRawInputDevices", w.BOOL, ctypes.c_void_p, w.UINT, w.UINT)
-_raw_data = _api(
-    user32, "GetRawInputData", w.UINT, w.HANDLE, w.UINT, ctypes.c_void_p, ctypes.POINTER(w.UINT), w.UINT
-)
-_get_message = _api(user32, "GetMessageW", w.BOOL, ctypes.POINTER(w.MSG), w.HWND, w.UINT, w.UINT)
-_dispatch = _api(user32, "DispatchMessageW", ctypes.c_ssize_t, ctypes.POINTER(w.MSG))
-_thread_message = _api(user32, "PostThreadMessageW", w.BOOL, w.DWORD, w.UINT, w.WPARAM, w.LPARAM)
-_thread_id = _api(kernel32, "GetCurrentThreadId", w.DWORD)
-
-WATCH_START = 2.0  # seconds Windows has to start reporting input
-
-
-# Windows gives a process one raw-input registration per kind of device: the newest watcher holds it, and an
-# older one that is closing must not take it away.
-_raw_lock = threading.Lock()
-_raw_window: list = [None]
-
-
-def _watch(on_input, ready: threading.Event, ids: list[int], cancelled: threading.Event) -> None:
-    window = _create_window(0, "Static", None, 0, 0, 0, 0, 0, w.HWND(-3), None, None, None)  # message-only
-    # the keyboard only: the owner may use the mouse meanwhile (owner, 2026-12-24), and hands never moves it
-    device = _RawDevice(1, 6, 0x100, window)  # INPUTSINK
-    with _raw_lock:  # so watch() cannot give up between the registering and the saying so
-        if (
-            not cancelled.is_set()
-            and window
-            and _register_raw(ctypes.byref(device), 1, ctypes.sizeof(_RawDevice))
-        ):
-            _raw_window[0] = window
-            ids.append(_thread_id())
-    if not ids:  # watch() says so
-        if window:
-            _destroy_window(window)
-        ready.set()
-        return
-    msg = w.MSG()
-    ready.set()
-    header = ctypes.sizeof(_RawHeader)
-    buffer = ctypes.create_string_buffer(128)
-    while _get_message(ctypes.byref(msg), None, 0, 0) > 0:
-        if msg.message != 0x00FF:  # WM_INPUT
-            _dispatch(ctypes.byref(msg))
-            continue
-        size = w.UINT(len(buffer))
-        if _raw_data(msg.lParam, 0x10000003, buffer, ctypes.byref(size), header) in (0, 0xFFFFFFFF):
-            continue
-        head = _RawHeader.from_buffer(buffer)
-        # a key going down, not coming up, from a real keyboard
-        if head.dwType == 1 and head.hDevice and not _RawKey.from_buffer(buffer, header).Flags & 1:
-            on_input()
-    with _raw_lock:
-        if _raw_window[0] == window:
-            device = _RawDevice(1, 6, 1, None)  # RIDEV_REMOVE
-            _register_raw(ctypes.byref(device), 1, ctypes.sizeof(_RawDevice))
-            _raw_window[0] = None
-    _destroy_window(window)
 
 
 class Desktop:
@@ -516,25 +439,6 @@ class Desktop:
             return code, bytes(tail).decode("utf-8", errors="replace")[-MAX_OUTPUT:]
         finally:
             _close_handle(job)
-
-    # ---- real input --------------------------------------------------------------------------------------
-
-    def watch(self, on_input):
-        """Call on_input() when the owner presses a key, until the returned function is run.
-        OSError if Windows will not say: a task the owner cannot interrupt must not start."""
-        ready, ids, cancelled = threading.Event(), [], threading.Event()
-        thread = threading.Thread(target=_watch, args=(on_input, ready, ids, cancelled), daemon=True)
-        thread.start()
-        if not ready.wait(WATCH_START):
-            with _raw_lock:
-                cancelled.set()  # one that is late must not take the input from the next watcher
-        if not ids:
-            raise OSError("Windows will not report the keyboard")
-
-        def stop() -> None:
-            _thread_message(ids[0], 0x0012, 0, 0)  # WM_QUIT
-
-        return stop
 
 
 def _app_path(name: str) -> str | None:

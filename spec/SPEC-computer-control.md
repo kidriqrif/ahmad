@@ -83,7 +83,7 @@ and until they do nothing acts.
    security prompts are never automated: the executor refuses them even if the owner asks. Banking sites can be used
    like any other site, but paying or transferring there is spending and needs a verified "yes".
 5. **Kill switch.** "Stop everything" halts the gate and tells the executor to drop its queue and release the
-   mouse and keyboard. Pressing a real key also stops it.
+   mouse and keyboard.
 6. **Models.** Heavy work and complex laptop planning go to Claude; simple chat goes to NIM, then the local model; a
    simple laptop task goes to NIM, then Claude (owner, 2026-12-13); anything private stays on the local model
    (`brains`). `brains` does not give the guarantee that computer actions need today, so these changes come first,
