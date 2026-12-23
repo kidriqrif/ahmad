@@ -61,8 +61,8 @@ action passes one policy gate and lands in an append-only audit log. See
   windows that run as administrator, or the lock screen. Text on screen that is shaped like an API key is hidden
   before a model sees it. What he reads is not shown to one when it was asked for by a key file's name (`.env`,
   `.pem`) or holds lines like `API_KEY=...` or `PASSWORD=...`; a key written any other way can get through.
-  Everything else he reads, private or not, goes to NVIDIA or Claude. A longer request is planned one step at a
-  time, at most 15 steps and 5 minutes: a simple one by NVIDIA NIM (Claude takes over if NIM fails) and a
+  Everything else he reads, private or not, goes to NVIDIA or Claude. A longer request is planned a few steps at a
+  time (up to 5 in one answer, stopping at the first that fails), at most 15 steps and 5 minutes: a simple one by NVIDIA NIM (Claude takes over if NIM fails) and a
   complex one by Claude. NIM's planning is not measured yet:
   watch it, and check what it did. If you touch the mouse or keyboard, he stops at once; keep your hands off while he
   works. "Stop everything" stops him too. The details are in
@@ -225,8 +225,9 @@ next 6 hours of rings are plain rings, noted as `call unavailable` (`recent_fail
 connects clears the count, and a restart forgets it. Do not run the ringer's `login` or `ring` commands during a call.
 See `spec/SPEC-calls.md`.
 
-**The window.** It starts full screen (F11, or Escape on Home, turns that off). Home shows only a glowing core; its
-colour is how things are. Ask something aloud and the answer fills the screen, then the page before it comes back.
+**The window.** It starts full screen (F11, or Escape on Home, turns that off). Behind it is Van
+Gogh's "The Starry Night". Home has Ahmad's state, your next reminders and a few figures, with a menu on the left.
+Ask something aloud and the answer fills the screen, then the page before it comes back.
 Pages also open by themselves when there is something to tell (an approval waiting, a reminder, a video, Ahmad
 stopped) and close by themselves. "Details" (or F2) has everything else (spec/SPEC-window.md). Say or type "show the
 dashboard" (also "open", "pull up" or "bring up the dashboard") and the window comes forward on Home. "Show my

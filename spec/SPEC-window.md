@@ -34,15 +34,14 @@ is a separate channel for alerts and texts when the owner is away (`spec/SPEC-co
 - **Closing it** closes the program. The shortcut starts it again at the next sign-in.
 
 ## Home and the tabs that come and go (changed 2026-12-23, owner request)
-- **Permanent tabs.** Home, then Chat. Home shows only the core: no figures, and no words in or around it. Its colour
-  is the state: cyan running, amber while an approval waits or the data is not understood, red halted, grey not
-  reachable or not heard from yet. The only text on the page is two small controls: "Details" (also
-  F2) and "Exit full screen" (also F11).
-- **Full screen** (owner, 2026-12-23). The program starts full screen. F11 or the control on Home turns it off and on;
+- **Permanent pages.** Home, then Chat. Home shows Ahmad's state, what comes next and a few figures (see Look). The dot
+  beside the state is green running, amber while an approval waits or the data is not understood, red halted, grey not
+  reachable. Details is in the menu (also F2), and so is "Exit full screen" (also F11).
+- **Full screen** (owner, 2026-12-23). The program starts full screen. F11 or the item in the menu turns it off and on;
   Escape closes the page in front, or leaves full screen from Home and Chat. Another program still opens over it.
 - **Answer** (owner, 2026-12-23) opens when the owner says something aloud at the laptop, and fills the window with no menu:
   first the question, then the answer, its first sentence large and the others one by one at about the speed Ahmad
-  speaks. A question about reminders or videos also gets their list, from the dashboard answer. A line along the top
+  speaks. A question about reminders or videos also gets their list, from the dashboard answer. A line along the foot
   shows how much of its time has gone; then it closes, and the page before it is back. With no answer it closes after
   60 seconds. It does not open while the owner types, and it never raises the window. Calls and texts do not show here.
 - **Your okay** is open while approvals wait: how many, whether any is urgent, and "Ask me what's waiting."
@@ -95,16 +94,22 @@ is a separate channel for alerts and texts when the owner is away (`spec/SPEC-co
 - **Later.** A stop
   button and approval buttons stay out of scope until the owner asks (this spec's "Ask first").
 
-## Look (changed 2026-12-23, owner request: the look of two videos, without their figures)
-- **The core.** A ball of light in rings, over a floor of lines that runs to a horizon, with circuit lines at the sides
-  and a bright bracket in each corner. The rings still mean something: a thick ring of ticks (lit as far as today's
-  uploads go; always a few), a bright broken arc (refused and failed in the last 24 hours at its end) and a 24 hour
-  dial with a mark for each reminder due. Cyan on deep blue. Drawn anti-aliased with Windows' GDI+ (`ahmad/gdip.py`)
-  into pictures that a Tk canvas shows. No image files, no new dependency.
-- **The menu.** The tabs stand down the left side under the name. Answer, Message and Video hide it.
-- **A stage** (`hud.Stage`) is a page for one thing over a beam of blue light. Long text gets smaller, and in the end is
-  cut; the chat has it all.
-- **Motion.** The inner ring turns and the ball breathes, about 6 frames a second, only while Home is on screen,
+## Look (changed 2026-12-24, owner: away from the Jarvis style; a painting and smoked glass, and some data is fine)
+- **The painting** is Van Gogh's "The Starry Night" (owner's choice), one JPEG in the package (`ahmad/starry-night.jpg`,
+  public domain, Google Art Project, from Wikimedia Commons). It fills the window, cut to fit. Without the file the
+  page is plain dark blue.
+- **Glass.** Everything to read is on a pane: the painting, softened, under a dark tint with a fine light edge. The tint
+  is strong enough for 4.5 to 1 contrast over white paint (tested). Drawn with Windows' GDI+ (`ahmad/gdip.py`) into
+  pictures that Tk shows; no new dependency. Tables and the transcript stand on a plain dark surface.
+- **Home** has a greeting with Ahmad's state, the next three reminders, a "Talk to Ahmad" bar that leads to the chat, and
+  four cards: your okay, videos today, the last 24 hours, connections. They sit low, so the sky stays open. With no
+  answer from core the cards show dashes, never old figures.
+- **The menu** is a pane down the left side: Home, Chat, Reminders, Videos, Details, then pages that came up by
+  themselves, and full screen at the foot. Mouse, or Tab to it, then Up, Down and Return. Answer, Message and Video hide it.
+- **A stage** (`hud.Stage`) is a page for one thing on one pane. Long text gets smaller, and in the end is cut; the
+  chat has it all. On Answer a small pane at the foot says "Thinking..." or "Ahmad is speaking". That Ahmad is
+  listening is not shown: the voice program does not tell the window.
+- **Motion.** None, but for the line that shows the time a page has left.
   and not at all when Windows' "show animations" setting is off.
 - **Type.** Bahnschrift, or Segoe UI. Sentence case. The pages that come and go hold one
   large text in the middle.
@@ -112,7 +117,7 @@ is a separate channel for alerts and texts when the owner is away (`spec/SPEC-co
   (tested).
 - **Tables.** A cell too long for its column ends in an ellipsis, and shows whole again when the column is wider.
 - **Keyboard.** Ctrl+Tab and Ctrl+Shift+Tab switch tabs; controls, tables and the transcript
-  take the focus and show a cyan edge. Enter in the entry sends.
+  take the focus and show a yellow edge. Enter in the entry sends.
 - **Size.** Out of full screen the window is 1180 by 760, or smaller on a smaller screen, and cannot be made smaller than the
   Details page needs.
 
