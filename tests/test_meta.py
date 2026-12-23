@@ -708,26 +708,25 @@ def test_meta_settings_already_there_are_never_replaced(tmp_path):
     assert env.read_text() == "META_PAGE_ID=old\n"
 
 
+@pytest.mark.parametrize("stop", [True, False])
 @pytest.mark.parametrize("post", [meta.post_instagram, meta.post_facebook])
-async def test_a_stop_while_the_video_is_sent_keeps_it_from_going_public(settings, conn, video, post):
+async def test_a_video_goes_public_unless_stop_was_said_while_it_was_sent(settings, conn, video, post, stop):
     seen = []
 
     def handler(request):
-        seen.append(
-            request.content if request.method == "POST" and "rupload" not in request.url.host else b""
-        )
+        if request.method == "POST" and "rupload" not in request.url.host:
+            seen.append(request.content)
         if request.method == "GET":
-            store.set_state(conn, "halt", "1")
-            return status("FINISHED")
+            store.set_state(conn, "halt", "1" if stop else "0")
+            done = {"publishing_phase": {"publish_status": "published"}}  # Facebook's words, then Instagram's
+            return httpx.Response(200, json={"status": done, "status_code": "FINISHED"})
         return httpx.Response(200, json={"id": "1", "video_id": "1", "success": True})
 
-    with pytest.raises(oauth.Unreadable, match="stopped") as e:
-        await post(
-            settings.model_copy(update=CONFIGURED),
-            conn,
-            video,
-            "t",
-            "d",
-            transport=httpx.MockTransport(handler),
-        )
-    assert type(e.value) is oauth.Unreadable and not any(b"creation_id" in x or b"finish" in x for x in seen)
+    s, web = settings.model_copy(update=CONFIGURED), httpx.MockTransport(handler)
+    if stop:
+        with pytest.raises(oauth.Unreadable, match="stopped") as e:
+            await post(s, conn, video, "t", "d", transport=web)
+        assert type(e.value) is oauth.Unreadable
+    else:
+        assert await post(s, conn, video, "t", "d", transport=web) == "1"
+    assert any(b"creation_id" in x or b"finish" in x for x in seen) is not stop
