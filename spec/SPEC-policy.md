@@ -44,6 +44,7 @@ is also the only thing that runs actions.
   - with autonomy paused, everything is Level 3.
 - **Floors** are a constant in code. No rule and no model can take a floored kind below Level 3.
 - **Rules.** `autonomy.yaml` holds plain-language rules: the owner's words, the kind (or `prefix.*`), and the level.
+  Saving an "always ask" rule for a `prefix.*` drops earlier lower rules for single kinds under it.
   A missing file means defaults. A malformed file means every action is Level 3 until it is fixed, and
   `ahmad doctor` reports it.
 - **Approval queue.** A Level 3 action is stored with the action, why it is Level 3 (rules file broken, autonomy

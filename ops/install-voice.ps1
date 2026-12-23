@@ -84,51 +84,68 @@ function Install-Voice([string]$Repo, [string]$App, [bool]$Autostart, [bool]$Sta
     New-Item -ItemType Directory -Force -Path $voice | Out-Null
     $wasRunning = Exit-Voice $venv
 
-    # A separate, non-editable venv: a plain `uv sync` in the repo drops the voice extra, and the running
-    # program should not change under you while you edit. The version rarely changes, so force the rebuild.
-    Write-Step "venv: $venv"
-    $before = $env:UV_PROJECT_ENVIRONMENT
-    Push-Location -LiteralPath $Repo
-    try {
-        $env:UV_PROJECT_ENVIRONMENT = $venv
-        Invoke-Tool 'uv' @('sync', '--locked', '--python', '3.12', '--no-dev', '--no-editable', '--extra', 'voice', '--extra', 'hands', '--reinstall-package', 'ahmad', '--quiet')
-    }
-    finally {
-        $env:UV_PROJECT_ENVIRONMENT = $before
-        Pop-Location
-    }
-
-    foreach ($name in $VoiceFiles.Keys) { Get-VoiceFile $voice $name $VoiceFiles[$name] }
-    Get-VoiceFile $voice $SpeakerModel $SpeakerSha256 $SpeakerUrl
-    foreach ($name in $WakeFiles.Keys) { Get-VoiceFile $voice $name $WakeFiles[$name] $WakeUrl }
-
-    Write-Step 'speech-to-text model'
-    Invoke-Tool (Join-Path $venv 'Scripts\ahmad-voice.exe') @('fetch')  # the one voice.env names
-
-    $settings = Join-Path $App 'voice.env'
-    if (-not (Test-Path -LiteralPath $settings)) {
-        @(
-            '# ahmad-voice settings; after editing, run this again from the repository:'
-            '#   powershell -NoProfile -ExecutionPolicy RemoteSigned -File ops\install-voice.ps1 -Start'
-            '#AHMAD_VOICE=am_michael'
-            '#AHMAD_STT_MODEL=base.en'
-            '#AHMAD_TTS_MODEL=kokoro-v1.0.int8.onnx'
-            '#AHMAD_HOTKEY=win+alt+a'
-            '# seconds of quiet before Ahmad decides you have finished; lower is snappier but may cut you off'
-            '#AHMAD_END_SILENCE=0.8'
-            '# "hey Jarvis" wakes Ahmad once he has learnt your voice; 0 turns it off'
-            '#AHMAD_WAKE=1'
-        ) | Set-Content -LiteralPath $settings -Encoding UTF8
-    }
-
     $program = Join-Path $venv 'Scripts\ahmad-voicew.exe'
     $window = Join-Path $venv 'Scripts\ahmad-window.exe'
     $hands = Join-Path $venv 'Scripts\ahmad-handsw.exe'
-    if ($Autostart) {
-        Install-Shortcut 'Ahmad voice' $program 'run' $App
-        Install-Shortcut 'Ahmad window' $window '' $App
-        Install-Shortcut 'Ahmad hands' $hands '' $App
+    try {
+        # A separate, non-editable venv: a plain `uv sync` in the repo drops the voice extra, and the running
+        # program should not change under you while you edit. The version rarely changes, so force the rebuild.
+        Write-Step "venv: $venv"
+        $before = $env:UV_PROJECT_ENVIRONMENT
+        Push-Location -LiteralPath $Repo
+        try {
+            $env:UV_PROJECT_ENVIRONMENT = $venv
+            Invoke-Tool 'uv' @('sync', '--locked', '--python', '3.12', '--no-dev', '--no-editable', '--extra', 'voice', '--extra', 'hands', '--reinstall-package', 'ahmad', '--quiet')
+        }
+        finally {
+            $env:UV_PROJECT_ENVIRONMENT = $before
+            Pop-Location
+        }
+
+        foreach ($name in $VoiceFiles.Keys) { Get-VoiceFile $voice $name $VoiceFiles[$name] }
+        Get-VoiceFile $voice $SpeakerModel $SpeakerSha256 $SpeakerUrl
+        foreach ($name in $WakeFiles.Keys) { Get-VoiceFile $voice $name $WakeFiles[$name] $WakeUrl }
+
+        Write-Step 'speech-to-text model'
+        Invoke-Tool (Join-Path $venv 'Scripts\ahmad-voice.exe') @('fetch')  # the one voice.env names
+
+        $settings = Join-Path $App 'voice.env'
+        if (-not (Test-Path -LiteralPath $settings)) {
+            @(
+                '# ahmad-voice settings; after editing, run this again from the repository:'
+                '#   powershell -NoProfile -ExecutionPolicy RemoteSigned -File ops\install-voice.ps1 -Start'
+                '#AHMAD_VOICE=am_michael'
+                '#AHMAD_STT_MODEL=base.en'
+                '#AHMAD_TTS_MODEL=kokoro-v1.0.int8.onnx'
+                '#AHMAD_HOTKEY=win+alt+a'
+                '# seconds of quiet before Ahmad decides you have finished; lower is snappier but may cut you off'
+                '#AHMAD_END_SILENCE=0.8'
+                '# "hey Jarvis" wakes Ahmad once he has learnt your voice; 0 turns it off'
+                '#AHMAD_WAKE=1'
+            ) | Set-Content -LiteralPath $settings -Encoding UTF8
+        }
+
+        if ($Autostart) {
+            Install-Shortcut 'Ahmad voice' $program 'run' $App
+            Install-Shortcut 'Ahmad window' $window '' $App
+            Install-Shortcut 'Ahmad hands' $hands '' $App
+        }
     }
+    catch {
+        # what was stopped for the update goes back up, and the update's own error is what gets reported
+        $failure = $_
+        if ($wasRunning) {
+            foreach ($path in $program, $window, $hands) {
+                if (-not (Test-Path -LiteralPath $path)) { continue }
+                $extra = @{}
+                if ($path -eq $program) { $extra.ArgumentList = 'run' }
+                try { Start-Process -FilePath $path -WorkingDirectory $App @extra }
+                catch { Write-Warning "could not start $path again: $_" }
+            }
+        }
+        throw $failure
+    }
+
     if ($StartNow -or $wasRunning) {
         Start-Process -FilePath $program -ArgumentList 'run' -WorkingDirectory $App
         Start-Process -FilePath $window -WorkingDirectory $App

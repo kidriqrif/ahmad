@@ -22,6 +22,7 @@ from ahmad import policy, quick
 from ahmad.brains import CHAINS, SIMPLE_TASK, TAKEOVER, hide_keys, is_private, route
 from ahmad.core import pipes, win32
 from ahmad.core.store import audit, is_halted, is_paused
+from ahmad.hands.rules import KEYS_HIDDEN, SECRET_LINE
 from ahmad.speakable import speakable
 
 KINDS = (
@@ -121,10 +122,6 @@ _MORE_TO_DO = re.compile(
 )
 KEY_FILE_SEEN = "Done. What it returned is not shown: it looks like it holds keys."
 _SECRET_FILE = re.compile(r"\.(env|pem|key|pfx|p12|kdbx)\b|id_rsa|id_ed25519|[\\/]\.ssh\b", re.I)
-# a key file read some other way (a wildcard, a script) still shows lines like these
-_SECRET_LINE = re.compile(
-    r"[\s\ufeff]*(?:export\s+)?[A-Z0-9_]*(?:KEY|TOKEN|SECRET|PASSWORD|PASS|PWD)[A-Z0-9_]*\s*=\s*\S"
-)
 
 
 @dataclass
@@ -465,13 +462,16 @@ class Computer:
                         kind = command["do"]
                         try:
                             seen = await self._step(kind, args)
-                            # split as the quoting below splits, so a lone \r starts a line too
-                            keys = any(map(_SECRET_LINE.match, seen.splitlines()))
+                            # a key file read some other way (a wildcard, a script) shows these lines.
+                            # Split as the quoting below splits, so a lone \r starts a line too
+                            keys = any(map(SECRET_LINE.match, seen.splitlines()))
                             if keys or _SECRET_FILE.search(json.dumps(args, default=str)):
                                 seen, private = KEY_FILE_SEEN, True
                         except HandsError as e:
                             seen = f"Failed: {e}"
-                        private = private or is_private(seen) or hide_keys(seen) != seen
+                        private = (
+                            private or KEYS_HIDDEN in seen or is_private(seen) or hide_keys(seen) != seen
+                        )
                         quoted = "\n".join(f"| {line}" for line in seen.splitlines())
                         seen = f"Result of step {step}:\n{quoted}"
                     msgs.append({"role": "assistant", "content": answer[:20_000]})

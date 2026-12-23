@@ -30,6 +30,7 @@ from ahmad.voice.wake import Detector
 
 FIRST_WORDS = 6.0  # after a key press, how long to wait for you to start talking
 FOLLOW_UP = 8.0
+SAY_AGAIN = 60.0  # seconds before a reminder that could not be played is tried again
 CANT_REACH = "I can't reach my core right now. Try again in a minute."
 NOT_YOU = "Sorry, I only answer my owner."
 WAKE_OFF = "wake_off"  # in the voice folder: the wake word was turned off by voice, and stays off
@@ -209,6 +210,15 @@ class Voice:
         except asyncio.CancelledError:
             self.core.alerts.put_nowait(text)  # cut off by the hotkey: say it again once that's over
             raise
+        except OSError as e:  # no output device: core has marked it delivered, so it is ours to keep
+            log(f"reminder not played ({e!r}); trying again in {SAY_AGAIN:.0f}s")
+            halts = self.halts
+
+            def again() -> None:
+                if self.halts == halts:  # "stop everything" drops it, like the others held back
+                    self.core.alerts.put_nowait(text)
+
+            asyncio.get_running_loop().call_later(SAY_AGAIN, again)
         finally:
             self.sink.stop()
 

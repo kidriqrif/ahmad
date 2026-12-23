@@ -159,6 +159,19 @@ async def test_a_failed_upload_is_retried_then_given_up(s, conn, fakes):
     assert fakes["texts"] == ["A video did not get made: YouTube could not be reached."]
 
 
+async def test_an_upload_that_may_have_arrived_is_not_retried(s, conn, fakes, monkeypatch):
+    async def maybe(*a, **k):
+        fakes["log"].append(("upload", "video.mp4"))
+        raise crosspost.MaybePosted(youtube.MAYBE)
+
+    monkeypatch.setattr(youtube, "upload", maybe)
+    await videos.tick(s, conn)
+    await videos.tick(s, conn)
+    assert sum(x[0] == "upload" for x in fakes["log"]) == 1
+    assert tuple(conn.execute("SELECT state FROM videos").fetchone()) == ("failed",)
+    assert fakes["texts"] == [f"A video did not get made: {youtube.MAYBE}."]
+
+
 async def test_a_job_that_died_with_the_service_is_written_off(s, conn, fakes):
     conn.execute(
         "INSERT INTO videos(created, angle, state) VALUES (?,0,'making')", (now(-timedelta(hours=3)),)
@@ -448,3 +461,51 @@ async def test_a_platform_takes_at_most_three_posts_a_day_and_a_wait_costs_no_tr
     conn.execute("UPDATE posts SET at=? WHERE video=103", (now(-timedelta(hours=25)),))  # one leaves the day
     await videos.tick(s, conn)
     assert tuple(conn.execute("SELECT state FROM posts WHERE video=1").fetchone()) == ("posted",)
+
+
+@pytest.mark.parametrize("during", ["facebook", "upload", "retry"])
+async def test_stop_during_a_pass_starts_nothing_more_and_a_resume_carries_on(
+    s, conn, fakes, platforms, monkeypatch, during
+):
+    s = on(s, "facebook,tiktok")
+    stop = {"at": None}
+    table = crosspost.platforms()
+    upload = youtube.upload
+
+    def halting(name, real):
+        async def call(*a, **k):
+            if stop["at"] == name:
+                set_state(conn, "halt", "1")
+            return await real(*a, **k)
+
+        return call
+
+    table["facebook"] = (lambda _s: True, halting("facebook", table["facebook"][1]))
+    monkeypatch.setattr(youtube, "upload", halting("upload", upload))
+    if during == "retry":  # a retry of video 1 is running while video 2 waits to be uploaded
+        platforms["fail"].add("facebook")
+        await videos.tick(s, conn)
+        platforms["fail"].clear()
+        conn.execute(
+            "INSERT INTO videos(created, angle, state, title, sha) VALUES (?,1,'rendered','T','y')", (now(),)
+        )
+        (s.video_dir / "jobs" / "2").mkdir(parents=True)
+        (s.video_dir / "jobs" / "2" / "video.mp4").write_bytes(b"two")
+    stop["at"] = "facebook" if during == "retry" else during
+    platforms["calls"].clear()
+    await videos.tick(s, conn)
+    if during == "facebook":
+        assert [c[0] for c in platforms["calls"]] == ["facebook"]
+        assert tuple(conn.execute("SELECT state, tries FROM posts WHERE platform='tiktok'").fetchone()) == (
+            "waiting",
+            0,
+        )
+    elif during == "upload":
+        assert platforms["calls"] == []
+    else:
+        assert tuple(conn.execute("SELECT state, tries FROM videos WHERE id=2").fetchone()) == ("rendered", 0)
+    stop["at"] = None
+    set_state(conn, "halt", "0")
+    await videos.tick(s, conn)
+    assert {r[0] for r in conn.execute("SELECT state FROM posts")} == {"posted"}
+    assert {r[0] for r in conn.execute("SELECT state FROM videos")} == {"uploaded"}

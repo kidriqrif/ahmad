@@ -350,7 +350,8 @@ class Server:
     def hold(self, text: str) -> None:
         """Keep an answer for the laptop: it is spoken and shown there like a reminder, now if a frontend is
         connected, or when one next connects. Used for answers that must not go through Telegram."""
-        self.conn.execute("INSERT INTO reminders(due, text, created) VALUES (?,?,?)", (now(), text, now()))
+        at = now()  # one reading: dash.py knows a held answer by due == created
+        self.conn.execute("INSERT INTO reminders(due, text, created) VALUES (?,?,?)", (at, text, at))
 
     async def nudge(self, t: datetime | None = None) -> int:
         """Say what is worth saying unasked (nudges.py), kept for the laptop like a reminder. Held while

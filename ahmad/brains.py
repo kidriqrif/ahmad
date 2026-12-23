@@ -90,7 +90,16 @@ class Nim:
                     if not content:
                         raise BrainError("empty reply")
                     return content
-        except (httpx.HTTPError, TimeoutError, KeyError, ValueError) as e:
+        # the last three: an answer of the wrong shape, e.g. "choices": [] or null
+        except (
+            httpx.HTTPError,
+            TimeoutError,
+            KeyError,
+            ValueError,
+            IndexError,
+            TypeError,
+            AttributeError,
+        ) as e:
             raise BrainError(_why(e)) from e
         raise BrainError("no reply")
 

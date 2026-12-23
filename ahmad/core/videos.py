@@ -80,6 +80,8 @@ async def _crosspost(s: Settings, conn, transport, video: int | None = None) -> 
     on = crosspost.enabled(s)  # still listed in CROSSPOST_TO and still set up
     public = youtube.privacy(s) == "public"
     for vid, platform, tries in rows:
+        if is_halted(conn):  # "stop" can arrive during an earlier post; the rest wait, with no try spent
+            return
         known = crosspost.platforms().get(platform)
         if known is None or platform not in on:  # dropped even while YouTube is not public
             await _post_fail(s, conn, vid, platform, "that platform is no longer switched on or set up")
@@ -180,6 +182,8 @@ async def _upload(s: Settings, conn, row, name: str, folder: Path, transport) ->
         video_id = await youtube.upload(
             s, folder / "video.mp4", title, text, [name, "AI", "Shorts"], transport=transport
         )
+    except crosspost.MaybePosted as e:  # it may be on the channel already, so a retry could upload it twice
+        return await _fail(s, conn, job, str(e), "upload")
     except (oauth.Unreadable, OSError) as e:
         reason = str(e) if isinstance(e, oauth.Unreadable) else "the video file could not be read"
         audit(conn, "core", "video.upload", "failed", 1, job=job, reason=reason, tries=tries + 1)
@@ -240,6 +244,8 @@ async def tick(
         await _post_fail(s, conn, vid, platform, f"a post was cut off, so check {name} before anything else")
     if not _again:  # the pass after a new render must not try the same waiting posts a second time
         await _crosspost(s, conn, transport)
+    if is_halted(conn):  # "stop" arrived during those posts or this render: start no upload and no new video
+        return "off"
     jobs = s.video_dir / "jobs"
     if row := conn.execute(
         "SELECT id, title, description, sha, tries FROM videos WHERE state='rendered' ORDER BY id LIMIT 1"

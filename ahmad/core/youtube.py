@@ -19,6 +19,7 @@ import httpx
 
 from ahmad.core import oauth
 from ahmad.core.config import Settings
+from ahmad.core.crosspost import MaybePosted
 from ahmad.core.oauth import Unreadable
 
 SCOPE = "https://www.googleapis.com/auth/youtube.upload"
@@ -33,6 +34,7 @@ TRIES = 3
 BACKOFF = 2.0  # seconds, doubled each try
 CATEGORY = "22"  # People & Blogs
 _ID = re.compile(r"[A-Za-z0-9_-]{6,32}")
+MAYBE = "YouTube may already have it, so check the channel"
 # what YouTube says when the channel or the day's quota is the problem: fixed words, so a reader can act on it
 REASONS = {
     "youtubeSignupRequired": "this Google account has no YouTube channel yet; create one first",
@@ -99,20 +101,24 @@ def _done(r: httpx.Response) -> str:
     except (ValueError, KeyError, TypeError):
         video = None
     if not isinstance(video, str) or not _ID.fullmatch(video):
-        raise Unreadable("YouTube did not say which video it made")
+        raise MaybePosted(MAYBE)
     return video
 
 
-async def _resume_point(client: httpx.AsyncClient, where: str, headers: dict, size: int) -> int | str:
-    """How many bytes YouTube already has (an int), or the video id if it already finished."""
+async def _resume_point(client: httpx.AsyncClient, where: str, headers: dict, size: int) -> int | str | None:
+    """How many bytes YouTube already has (an int), the video id if it already finished, or None if the
+    answer does not show that any of the file is still missing."""
     try:
         r = await client.put(where, headers={**headers, "Content-Range": f"bytes */{size}"}, content=b"")
     except httpx.HTTPError:
-        return 0
+        return None
     if r.status_code in (200, 201):
         return _done(r)
-    seen = re.fullmatch(r"bytes=0-(\d+)", r.headers.get("Range", "")) if r.status_code == 308 else None
-    return int(seen.group(1)) + 1 if seen else 0
+    if r.status_code != 308:
+        return None
+    seen = re.fullmatch(r"bytes=0-(\d+)", r.headers.get("Range", ""))
+    have = int(seen.group(1)) + 1 if seen else 0
+    return have if have < size else None
 
 
 async def upload(
@@ -124,7 +130,8 @@ async def upload(
     *,
     transport: httpx.AsyncBaseTransport | None = None,
 ) -> str:
-    """Upload the file as a new video and return its id. Raises Unreadable, with a fixed reason."""
+    """Upload the file as a new video and return its id. Raises Unreadable, with a fixed reason, or
+    MaybePosted (a kind of Unreadable) when YouTube may have the whole file, so it must not be sent again."""
     size = path.stat().st_size
     if not 0 < size <= MAX_BYTES:
         raise Unreadable("the video file is empty or too big")
@@ -166,25 +173,35 @@ async def upload(
             raise Unreadable(_why(r))
         where = _session_address(r)
         start = 0
+        maybe = False  # the last byte may have arrived and nothing has shown otherwise
         for attempt in range(TRIES):
             sent = {"Content-Type": "video/mp4", **headers}
             if start:
                 sent["Content-Range"] = f"bytes {start}-{size - 1}/{size}"
             try:
                 r = await client.put(where, content=data[start:], headers=sent, timeout=SEND_TIMEOUT)
-            except httpx.HTTPError:
+            except (httpx.ConnectError, httpx.ConnectTimeout):  # nothing was sent
                 r = None
+            except httpx.HTTPError:
+                r, maybe = None, True
             if r is not None and r.status_code in (200, 201):
                 return _done(r)
             if r is not None and r.status_code not in (500, 502, 503, 504):
-                raise Unreadable(_why(r))  # a 4xx will not get better by trying again
-            if attempt + 1 == TRIES:
-                break
+                # a 4xx will not get better by trying again; after a lost reply it can mean "already done"
+                if r.status_code != 308 and (maybe or r.is_success):
+                    raise MaybePosted(MAYBE)
+                raise Unreadable(_why(r))
+            maybe = maybe or r is not None
             await asyncio.sleep(BACKOFF * 2**attempt)
             where_now = await _resume_point(client, where, headers, size)
             if isinstance(where_now, str):
                 return where_now  # it had already arrived
-            start = where_now
+            if where_now is None:
+                start = 0
+            else:
+                start, maybe = where_now, False
+    if maybe:
+        raise MaybePosted(MAYBE)
     raise Unreadable("YouTube did not take the whole video")
 
 

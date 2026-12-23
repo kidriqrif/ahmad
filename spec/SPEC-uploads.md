@@ -154,8 +154,8 @@ Why: on 2026-12-22 NVIDIA's free FLUX.2 klein endpoint answered HTTP 200 with a 
 `CONTENT_FILTERED` for every harmless prompt tried. So the owner's own ComfyUI on this laptop makes the clips, and
 NVIDIA pictures are the fallback. Whether NVIDIA pictures work at all now is unverified.
 
-- Code: `ahmad/core/comfy.py`. Setting `AHMAD_COMFY_URL`, default `http://127.0.0.1:8188`. A blank value turns it
-  off. Only an `http://127.0.0.1:<port>` address is accepted; any other value counts as blank. Core uses `httpx`
+- Code: `ahmad/core/comfy.py`. Setting `AHMAD_COMFY_URL`, default `http://127.0.0.1:8188`. The value `off` turns it
+  off (a blank line in the staging file leaves the imported value as it was). Only an `http://127.0.0.1:<port>` address is accepted; any other value counts as blank. Core uses `httpx`
   only, with no proxy and no key, and nothing leaves the laptop.
 - ComfyUI lives in `C:\ComfyUI` on the owner's account. Ahmad does not start it: the owner starts
   `run_comfyui.bat`. It needs the custom nodes ComfyUI-AnimateDiff-Evolved and ComfyUI-VideoHelperSuite.
@@ -182,9 +182,12 @@ The script may use only the allowed claims.
 
 - At most 3 uploads a day (counted over the last 24 hours), and a new video only 8 hours after the last one
   began. The same file (by SHA-256) is never uploaded twice. Nothing is made or uploaded while Ahmad is halted
-  ("stop" halts it).
+  ("stop" halts it). A halt that arrives during a pass also stops the next post and the next upload from
+  starting; they wait, spend no try, and carry on after a resume.
 - A job that is still `making` after 2 hours is written off as failed (it died with the service). A render that
   is ready is uploaded with up to 3 tries, and after the third failure the job fails.
+  If YouTube may already have the whole file (the reply was lost, or named no video), the job fails at once
+  and is never sent again; the reason tells the owner to check the channel.
   The 2 hours only matter after a restart: one loop makes one video at a time, so a running job, however slow,
   is never checked against it.
 - A failure is texted once, with a fixed reason only: never a prompt, a script, a key or server text.
@@ -208,7 +211,7 @@ finishes a render goes straight on to upload it. There is no new scheduled task.
 
 `making` (script, pictures, voice and render are in progress) -> `rendered` (the video exists and its hash is
 stored) -> `uploaded`, or `failed` (a step failed, the job was stuck as `making` for 2 hours, the same file had
-already been uploaded, or all 3 upload tries failed).
+already been uploaded, YouTube may already have it, or all 3 upload tries failed).
 
 ### Not verified against live services
 
@@ -309,7 +312,7 @@ place for an Instagram `video_url`; that worry only applies if the resumable upl
 
 ### How crossposting is built (2026-12-21)
 - **Switch.** `CROSSPOST_TO` lists the platforms (`facebook`, `instagram`, `tiktok`). A platform is used only if it
-  is listed and all of its own settings are filled in. The default is empty, so nothing is posted anywhere until the
+  is listed and all of its own settings are filled in. The default is empty (`off` also means none), so nothing is posted anywhere until the
   owner switches a platform on, after checking the first video privately on YouTube.
 - **Modules.** `ahmad/core/meta.py` (Facebook Page Reel and Instagram Reel, file upload, a one-time `login` that
   turns a short-lived token from Meta's Graph API Explorer into the Page token and, when the Page has a linked

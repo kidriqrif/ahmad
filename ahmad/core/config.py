@@ -44,7 +44,7 @@ class Settings(BaseSettings):
     ahmad_image_url: str = "https://ai.api.nvidia.com/v1/genai"
     ahmad_image_model: str = "black-forest-labs/flux.2-klein-4b"
     ahmad_voice: str = "am_michael"
-    # the owner's own ComfyUI, for moving pictures; used while it is running, blank means never (comfy.py)
+    # the owner's own ComfyUI, for moving pictures; used while it is running, "off" means never (comfy.py)
     ahmad_comfy_url: str = "http://127.0.0.1:8188"
     # Singapore by default (Open-Meteo)
     ahmad_lat: float = 1.29

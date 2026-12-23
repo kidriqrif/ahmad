@@ -16,6 +16,8 @@ was then asked for: see new mail from people, and have replies drafted for the o
   A mail with no text to answer (only a picture, a PDF or an invite) is kept there too, so it does not take one of
   the five places on every run. If Gmail stops taking drafts half way, what was saved is kept and said ("I've saved
   1 of 3 drafts ... saving stopped early"), and asking again drafts only the rest.
+- One drafting run at a time: a second request waits for the first. "Stop" before saving starts saves nothing;
+  once saving has started it finishes and the drafted mails are still noted.
 - "From people" means the Primary tab (`X-GM-RAW "category:primary is:unread"`; any unread mail on a server that is
   not Gmail) minus anything with a List-Unsubscribe or List-Id header, a Precedence of bulk, list or junk, an
   Auto-Submitted header, or a no-reply style address (no-reply, no_reply, do.not.reply, donotreply and the like) in

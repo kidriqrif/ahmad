@@ -34,7 +34,8 @@ action passes one policy gate and lands in an append-only audit log. See
   He keeps it across restarts, and it goes with your requests to whichever model answers, online ones included.
   "Forget my name" removes it and starts a fresh chat.
 - **About you:** press the hotkey and say "remember that I …" or "remember my …". He keeps it across restarts, and it
-  goes with every chat request to whichever model answers, online ones included. "What do you know about me" reads it
+  goes with every chat request at the laptop to whichever model answers, online ones included, but never with a
+  text or a call. "What do you know about me" reads it
   back, and "forget everything about me" clears it and starts a fresh chat. He won't keep passwords, PINs or long
   numbers.
 - **Stop:** say "stop everything". He only hears you during a turn or after "hey Jarvis", so if he isn't listening, press the hotkey
@@ -123,7 +124,9 @@ Every step is safe to run again. The commands are for Windows PowerShell. Web se
 
 **1. Review the script that needs administrator rights.** Anything running as you can change your copy of the
 repository, so the `deps`, `user` and `svc` steps run only from a copy that only administrators can change.
-Replace `<you>` with your user folder, in an elevated PowerShell:
+An **elevated window** here always means one opened like this: press Win+R, type `powershell -NoProfile`, press
+Ctrl+Shift+Enter. An ordinary elevated PowerShell first runs your profile script, which any program running as you
+can write, so that script would get administrator rights. Replace `<you>` with your user folder, in an elevated window:
 ```powershell
 $ahmad = "$env:ProgramFiles\Ahmad"
 New-Item -ItemType Directory -Force $ahmad | Out-Null
@@ -153,7 +156,7 @@ powershell -NoProfile -ExecutionPolicy RemoteSigned -File ops\ahmad-setup.ps1 de
 `ops/ahmad.env.example`, and save the file as UTF-8 (Notepad does; `>` in Windows PowerShell writes UTF-16, which is
 refused). Then run the `import-env` step the same way. It merges them into `ahmad`'s own `ahmad.env` and deletes the
 staging file. A line it can't parse stops the import, and both files stay as they were. Core reads the keys when it
-starts, so if it is already running, run `svc restart` from the elevated copy.
+starts, so if it is already running, run `svc restart` from the elevated copy, in an elevated window (step 1).
 `NVIDIA_API_KEY` (free) keeps simple questions off your Claude plan: without it, Claude's Haiku answers them.
 
 **Phone alerts (free).** An approval marked urgent alerts your phone at once. Any other approval alerts it once
@@ -198,11 +201,11 @@ laptop or by text. A goodbye ends the call, and a call lasts at most 7 minutes. 
 answers, so one that looks private is not said: he tells you it is on the laptop, and keeps it there. He still reads
 out the approval question itself, whatever is in it. What you say goes to the same online models
 as anything else you ask him. No recording or transcript is saved. What a request does (a reminder, a note, a rule, an
-approval) is stored and audited like any other request. A chat answer may use your name and facts he keeps, and a
+approval) is stored and audited like any other request. A chat answer may use your name (never the facts he keeps), and a
 laptop task may read out what is on the screen. Separately, an answer you did not get to hear is kept on the laptop as
 a reminder, and the audit log records the call's timing and count. `deploy` installs the `calls` extra; run the
 `calls` step once, the same way as `deploy`, to copy the speech models from your own folders (nothing is downloaded),
-then `svc restart`. If anything fails before the phone rings you get the plain ring and the text. If two calls in a
+then `svc restart` (elevated window, step 1). If anything fails before the phone rings you get the plain ring and the text. If two calls in a
 row fail before you could talk (Telegram refuses the call, the audio never connects, or the call process dies), the
 next 6 hours of rings are plain rings, noted as `call unavailable` (`recent_failures`) in the audit log; a call that
 connects clears the count, and a restart forgets it. Do not run the ringer's `login` or `ring` commands during a call.
@@ -244,7 +247,7 @@ with laptop control by text off. If your request or the answer looks private (a
 list of words: passwords, bank, medical and the like), the answer is not sent to Telegram: the bot says it is waiting
 on the laptop, and the laptop speaks and shows it. A two-way call uses the same check.
 Turn on Telegram's two-step verification, because whoever controls the account can text Ahmad. Core reads the
-bot keys when it starts, so run `svc restart` after `deploy` to turn texting on.
+bot keys when it starts, so run `svc restart` (elevated window, step 1) after `deploy` to turn texting on.
 
 
 The pipe name has a default, and you should leave it. If you ever change it, set `AHMAD_PIPE` twice: in `ahmad`'s
@@ -254,7 +257,7 @@ daemon and the chat window. They run as you and cannot read `ahmad`'s file. Core
 **5. Claude.** Open a window as that account with `runas /user:ahmad powershell`, install the native Claude Code
 there so `claude.exe` is on its `PATH`, run `claude` once to sign in, and close the window.
 
-**6. Start core**, elevated:
+**6. Start core**, in an elevated window (step 1):
 ```powershell
 powershell -NoProfile -ExecutionPolicy RemoteSigned -File "$env:ProgramFiles\Ahmad\ahmad-setup.ps1" svc install
 powershell -NoProfile -ExecutionPolicy RemoteSigned -File "$env:ProgramFiles\Ahmad\ahmad-setup.ps1" svc start
@@ -277,11 +280,11 @@ The speaker model is [WeSpeaker ResNet34](https://huggingface.co/Wespeaker/wespe
 **8. Check:** run the `doctor` step from the repository, as in step 3. It says what is broken and how to fix it.
 
 ## Updating
-- **Core:** commit, run `deploy`, then `svc restart` from the elevated copy.
+- **Core:** commit, run `deploy`, then `svc restart` from the elevated copy, in an elevated window (step 1).
 - **Voice:** run `powershell -NoProfile -ExecutionPolicy RemoteSigned -File ops\install-voice.ps1` again.
   It restarts a running frontend.
 - **The elevated copy**, when `ops/ahmad-setup.ps1` changes: copy it next to the old one, review what changed,
-  then replace the old one. Elevated:
+  then replace the old one. In an elevated window (step 1):
   ```powershell
   $ahmad = "$env:ProgramFiles\Ahmad"
   Copy-Item C:\Users\<you>\ahmad\ops\ahmad-setup.ps1 "$ahmad\ahmad-setup.new.ps1"
@@ -289,7 +292,7 @@ The speaker model is [WeSpeaker ResNet34](https://huggingface.co/Wespeaker/wespe
   Move-Item -Force "$ahmad\ahmad-setup.new.ps1" "$ahmad\ahmad-setup.ps1"
   ```
 
-**To stop it running:** `svc disable` and `svc stop` (elevated), and delete `Ahmad voice`, `Ahmad window` and
+**To stop it running:** `svc disable` and `svc stop` (elevated window, step 1), and delete `Ahmad voice`, `Ahmad window` and
 `Ahmad hands` from your Startup folder (`shell:startup`). To close hands that is already running (it may have
 restarted itself under Python):
 ```powershell

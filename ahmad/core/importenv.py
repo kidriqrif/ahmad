@@ -47,7 +47,8 @@ def append_lines(path: Path, lines: list[str]) -> None:
 
 def merge(path: Path, new: dict[str, str]) -> dict[str, str]:
     cur = parse(path.read_bytes(), str(path)) if path.exists() else {}
-    cur.update(new)
+    # Settings ignores case, so one spelling per key or an old one can win over the new value
+    cur = {k.upper(): v for k, v in cur.items()} | {k.upper(): v for k, v in new.items()}
     win32.make_private_dir(path.parent)
     tmp = path.with_name(path.name + ".tmp")
     tmp.write_bytes(b"")
@@ -58,9 +59,14 @@ def merge(path: Path, new: dict[str, str]) -> dict[str, str]:
 
 
 def main() -> None:
-    new = parse(sys.stdin.buffer.read(), "staging file")
+    data = sys.stdin.buffer.read()
+    new = parse(data, "staging file")
     cur = merge(env_path(), new)
     print(f"imported {len(new)} key(s); ahmad.env now has {len(cur)}: " + ", ".join(sorted(cur)))
+    lines = (LINE.match(line) for line in data.decode("utf-8-sig").splitlines())
+    blank = {m.group(1).upper() for m in lines if m and not m.group(2)}
+    if kept := sorted((blank & cur.keys()) - {k.upper() for k in new}):
+        print("blank in the staging file, so left as they are in ahmad.env: " + ", ".join(kept))
 
 
 if __name__ == "__main__":

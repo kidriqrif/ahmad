@@ -18,6 +18,7 @@ OUT_RATE = 24000  # what Kokoro makes
 CHUNK = 512  # one Silero window at 16 kHz
 MIC_BUFFERS = 64  # about 2 s of slack, so nothing is lost while speech detection runs
 MIC_STALL = 3.0  # seconds without a single buffer means the device has gone
+PLAY_STALL = 5.0  # seconds past the expected end of playback that mean the same
 
 
 def to_pcm(samples: np.ndarray) -> bytes:
@@ -128,18 +129,24 @@ class Speaker:
     def __init__(self, player=winmm.Player):
         self.player = player
         self.p: winmm.Player | None = None
+        self.play_end = 0.0  # when everything written so far should have been heard
 
     async def play(self, samples: np.ndarray) -> None:
         if not len(samples):
             return
         if self.p is None:
             self.p = self.player(OUT_RATE)
+            self.play_end = 0.0
+        self.play_end = max(time.monotonic(), self.play_end) + len(samples) / OUT_RATE
         self.p.write(to_pcm(samples))
 
     async def done(self) -> None:
         """Wait until everything written so far has been heard."""
         p = self.p
         while p is not None and self.p is p and p.pending():  # a barge-in's stop() ends the wait too
+            if time.monotonic() > self.play_end + PLAY_STALL:
+                self.stop()
+                raise OSError("the speaker stopped playing audio")
             await asyncio.sleep(0.01)
         if self.p is p:
             self.stop()

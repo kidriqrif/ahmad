@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import math
 import os
 import secrets
 import shutil
@@ -47,7 +48,8 @@ def full_path(said: object) -> Path:
     if not path.is_absolute():
         raise Refused("unidentifiable", "I need the full path, such as ~/Documents/notes.txt.")
     path = win32.real_folder(path.resolve())
-    if any(rules.never_touch(program=part) for part in path.parts):
+    # only managers: a folder called Opera or Arc is just a folder
+    if any(map(rules.password_manager, path.parts)):
         raise Refused("refused", "I won't go into a password manager's files.")
     return path
 
@@ -58,6 +60,13 @@ def _discard(part: Path) -> None:
         shutil.rmtree(part, ignore_errors=True)
     else:
         part.unlink(missing_ok=True)
+
+
+def _shown(text: str, limit: int) -> str:
+    """Text off the screen as one line. Lines are checked before joining: after it, only one can match."""
+    if any(map(rules.SECRET_LINE.match, text.splitlines())):
+        return rules.KEYS_HIDDEN
+    return " ".join(text.split())[:limit]
 
 
 def _string(args: dict, key: str) -> str:
@@ -131,20 +140,17 @@ class Kinds:
             for e in elements:
                 key = (e.role, e.name, e.auto_id)
                 nth = seen[key] = seen.get(key, -1) + 1
-                value = (
-                    "(password)"
-                    if e.password
-                    else " ".join(e.value.split())[: DOCUMENT if e.role == "document" else 200]
-                )
+                limit = DOCUMENT if e.role == "document" else 200
+                value = "(password)" if e.password else _shown(e.value, limit)
                 if e.role == "text" and not e.can:
                     if e.name.strip():
-                        lines.append(f"  {' '.join(e.name.split())[:300]}")
+                        lines.append(f"  {_shown(e.name, 300)}")
                     continue
                 if not e.can and not value:
                     continue
                 ref = f"e{len(self.element_refs) + 1}"
                 self.element_refs[ref] = (window.handle, e.role, e.name, e.auto_id, nth, alike[key])
-                label = " ".join(e.name.split())[:120]
+                label = _shown(e.name, 120)
                 lines.append(f"{ref} {e.role} '{label}'" + (f" = '{value}'" if value else ""))
             return cap("\n".join(lines), MAX_SCREEN)
 
@@ -182,7 +188,7 @@ class Kinds:
         element, identity, place = self._element(args)
         if not any(p in element.can for p in CLICKS):
             raise Refused("unidentifiable", "I can't press that one.")
-        label = element.name or element.role
+        label = _shown(element.name, 120) or element.role
 
         def run(stop: threading.Event) -> str:
             self.desktop.click(element)
@@ -195,7 +201,7 @@ class Kinds:
         element, identity, place = self._element(args)
         if "value" not in element.can:
             raise Refused("unidentifiable", "I can't type into that one.")
-        label = element.name or element.role
+        label = _shown(element.name, 120) or element.role
 
         def run(stop: threading.Event) -> str:
             self.desktop.set_value(element, text)
@@ -283,9 +289,6 @@ class Kinds:
         if to.is_dir():
             raise Refused("unidentifiable", f"{to.name} is a folder.")
         to.parent.mkdir(parents=True, exist_ok=True)
-        if not to.exists():
-            make(to)
-            return
         # short whatever the destination is called: a long name of its own would not fit
         part = to.with_name(f"~ahmad-{secrets.token_hex(4)}.tmp")
         if part.exists():
@@ -294,10 +297,13 @@ class Kinds:
             make(part)
             if stop.is_set():  # it was said to have stopped: the old one stays
                 raise Refused("halted", "I stopped.")
-            self.desktop.recycle(to)
-            part.replace(to)
-        except BaseException:
+            if to.exists():
+                self.desktop.recycle(to)
+            part.rename(to)  # never over anything: Windows refuses
+        except BaseException as e:
             undo(part)
+            if part.exists():  # a move that half happened: this may be the only whole copy, so say where
+                raise Refused("failed", f"I couldn't finish that. Look in {part} for the copy.") from e
             raise
 
     def act_file(self, args: dict) -> Target:
@@ -364,6 +370,8 @@ class Kinds:
             raise Refused("refused", "I'm not running that: it hands out stored passwords.")
         cwd = full_path(args.get("cwd") or "~")
         seconds = args.get("seconds", 30)
+        if isinstance(seconds, float) and not math.isfinite(seconds):
+            raise Refused("unidentifiable", "That needs 'seconds' as a number.")
         seconds = min(max(seconds, 1), 60) if isinstance(seconds, (int, float)) else 30
 
         def run(stop: threading.Event) -> str:

@@ -184,18 +184,23 @@ class Assistant:
         self.tasks: set[asyncio.Task] = set()
         # the question Ahmad just asked: ("approval", id) or ("offer", kind). Any other turn closes it.
         self.open: tuple[str, int | str] | None = None
+        # the same for texts, kept apart: a yes at the laptop must not answer what only a text asked
+        self.open_texted: tuple[str, int | str] | None = None
 
-    def offer_waiting(self) -> bool:
+    def _set_open(self, texted: bool, question: tuple[str, int | str] | None) -> None:
+        setattr(self, "open_texted" if texted else "open", question)
+
+    def offer_waiting(self, texted: bool = False) -> bool:
         """Ask about the oldest approval still waiting: the next yes or no answers it. False when nothing
         waits (and then nothing is opened)."""
         waiting = self.gate.waiting()
         if waiting:
-            self.open = ("approval", waiting[0])
+            self._set_open(texted, ("approval", waiting[0]))
         return bool(waiting)
 
-    def _ask(self, approval: int, call: bool, trace: dict | None) -> str:
+    def _ask(self, approval: int, call: bool, trace: dict | None, texted: bool) -> str:
         """Put one approval to the owner. On a call, `trace["asked"]` says which one was read out."""
-        self.open = ("approval", approval)
+        self._set_open(texted, ("approval", approval))
         if call and trace is not None:
             trace["asked"] = approval
         return self.gate.ask(approval, call)
@@ -255,17 +260,17 @@ class Assistant:
         if not n:
             return
         said = intents.match_reply(text)
-        if said and self.open:
-            yield await self._reply(said, verified, call, trace)
+        if said and (self.open_texted if texted else self.open):
+            yield await self._reply(said, verified, call, trace, texted)
             return
-        self.open = None
+        self._set_open(texted, None)
         cmd = intents.match_command(text)
         if cmd:
             if trace is not None:
                 # on a call "what's waiting" is only a count and the question, which a call is there to ask
                 plain_on_call = call and cmd.name == "whats_waiting"
                 trace["private"] = cmd.name not in PLAIN_COMMANDS and not plain_on_call
-            yield await self._command(cmd, verified, call, trace)
+            yield await self._command(cmd, verified, call, trace, texted)
             return
         if (name := intents.match_name(text)) is not None:
             yield self._name(name, verified)
@@ -293,9 +298,9 @@ class Assistant:
             out = await self.gate.run(action)
             if out.status == "needs_approval":
                 # kept out of history, so a stray "yes" later can't lead a brain to say it was done
-                self.open = ("approval", out.approval)
+                self._set_open(texted, ("approval", out.approval))
                 if call:
-                    yield self._ask(out.approval, call, trace)
+                    yield self._ask(out.approval, call, trace, texted)
                     return
             else:
                 # the reply counts too: reading back a reminder can say what the question didn't
@@ -329,19 +334,27 @@ class Assistant:
             async for line in self._laptop(rest, override, verified, texted, trace, epoch, past, call):
                 yield line
             return
+        # the facts stay at the laptop, so say so rather than let a brain claim not to know
+        if (texted or call) and self._was_told(rest):
+            if trace is not None:
+                trace["private"] = False
+            yield FACT_UNVERIFIED
+            return
         chain, reason = route(rest, override)
         audit(self.conn, "core", "brain.route", "routed", chain=chain, reason=reason)
         if (texted or call) and chain[0] == "claude":
             yield ON_IT  # Claude takes a few seconds; say something first
         msgs = [*past, {"role": "user", "content": rest}]
-        answer, used = await self.think(chain, msgs)
+        # only the prompt built here lacks the saved facts: a text or a call never gets them
+        system = self.system_prompt() if texted or call else None
+        answer, used = await self.think(chain, msgs, system=system)
         reply = speakable(answer)
         if used:
             reply = f"{reply} {footer(chain, used)}".strip()
         private = (
             is_private(rest)
             or is_private(reply)
-            or bool(self.told() and intents.is_about_me(rest))  # the answer may say what the owner told him
+            or bool(system is None and self.told())  # the prompt held the saved facts: the answer may too
             or any(m["private"] for m in past)  # any earlier turn it saw may be repeated
         )
         self._remember(epoch, rest, reply, private)
@@ -450,13 +463,13 @@ class Assistant:
         self.history.append({"role": "user", "content": said, "private": private})
         self.history.append({"role": "assistant", "content": reply, "private": private})
 
-    async def _reply(self, said: str, verified: bool, call: bool = False, trace: dict | None = None) -> str:
-        what, ref = self.open
+    async def _reply(self, said: str, verified: bool, call: bool, trace: dict | None, texted: bool) -> str:
+        what, ref = self.open_texted if texted else self.open
         # a yes on a call answers an approval only, never an offer to stop asking
         if said == "yes" and not (verified or (call and what == "approval")):  # the question stays open
             audit(self.conn, "owner", f"{what}.reply", "refused_unverified")
             return YES_UNVERIFIED
-        self.open = None
+        self._set_open(texted, None)
         if what == "offer":
             self.gate.offered(ref)
             audit(self.conn, "owner", "policy.learn", "accepted" if said == "yes" else "declined", covers=ref)
@@ -478,13 +491,13 @@ class Assistant:
             if out.status == "halted":  # it stays waiting for after "carry on"; don't ask it again now
                 return text
             if out.status == "ran" and not call and self.gate.offer_due(kind):
-                self.open = ("offer", kind)
+                self._set_open(texted, ("offer", kind))
                 return (
                     f"{text} You've said yes to {name_of(kind)} a few times now. Want me to stop asking? "
                     "Press the key and say yes, or say no."
                 )
         if waiting := self.gate.waiting():
-            return f"{text} Next one. {self._ask(waiting[0], call, trace)}"
+            return f"{text} Next one. {self._ask(waiting[0], call, trace, texted)}"
         return text
 
     def _rule(self, verb: str, x: str, said: str, verified: bool) -> str | None:
@@ -535,7 +548,7 @@ class Assistant:
             if parts
             else "You haven't set any rules, so I'm on my defaults."
         )
-        return f"{head} Money, new contacts, deleting things and system changes always need your okay."
+        return f"{head} Money, new contacts, deleting for good and system changes always need your okay."
 
     def _recap(self) -> str:
         """Today so far, from the audit log. Counted here, never by a brain: the log stays on the laptop."""
@@ -629,7 +642,7 @@ class Assistant:
         return FACT_SAVED
 
     async def _command(
-        self, cmd: intents.Command, verified: bool, call: bool = False, trace: dict | None = None
+        self, cmd: intents.Command, verified: bool, call: bool, trace: dict | None, texted: bool
     ) -> str:
         if cmd.loosens and not verified:
             audit(self.conn, "owner", f"command.{cmd.name}", "refused_unverified")
@@ -656,23 +669,26 @@ class Assistant:
             case "start_fresh":
                 self.history.clear()
                 self.epoch += 1
+                if not texted:  # at the laptop it drops the texted question too; a text leaves the laptop's
+                    self.open_texted = None
                 return "Okay, fresh start."
             case "read_rules":
                 return self._read_rules()
             case "whats_waiting":
-                if not self.offer_waiting():
+                if not self.offer_waiting(texted):
                     return "Nothing's waiting for you."
                 count = len(self.gate.waiting())  # an approval can expire between the two reads, so not == 1
                 head = "One thing's waiting." if count <= 1 else f"{count} things are waiting. First one."
-                return f"{head} {self._ask(self.open[1], call, trace)}"
+                first = (self.open_texted if texted else self.open)[1]
+                return f"{head} {self._ask(first, call, trace, texted)}"
             case "recap":
                 return self._recap()
             case "undo":
                 out = await self.gate.undo()
                 if out.status == "needs_approval":
-                    self.open = ("approval", out.approval)
+                    self._set_open(texted, ("approval", out.approval))
                     if call:
-                        return self._ask(out.approval, call, trace)
+                        return self._ask(out.approval, call, trace, texted)
                 return out.text
             case "status":
                 if is_halted(self.conn):

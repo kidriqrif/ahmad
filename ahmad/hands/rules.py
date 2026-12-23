@@ -39,8 +39,23 @@ _SECURITY_TITLES = re.compile(r"^(windows security|credential manager|windows he
 _OTHER_BROWSERS = {
     "msedge", "firefox", "brave", "opera", "vivaldi", "iexplore", "arc", "chromium", "waterfox", "librewolf",
 }  # fmt: skip
+# their Start menu shortcuts (whole names, so "Arc Studio" is not one) and the addresses that open them
+_BROWSER_LINKS = re.compile(
+    r"(microsoft edge( beta| dev| canary)?|(mozilla )?firefox( private browsing| developer edition| nightly)?"
+    r"|brave( browser)?( beta| nightly)?|opera( gx)?( browser)?|vivaldi|internet explorer( \(64-bit\))?"
+    r"|arc|chromium|waterfox|librewolf)\.lnk"
+)
+_BROWSER_SCHEMES = re.compile(
+    r"\s*(microsoft-edge[a-z-]*|edge|firefox(url)?|brave|opera|vivaldi|chromium|arc|ie\.https?):", re.I
+)
 # command-line tools that hand out stored passwords
 _VAULT_TOOLS = {"bw", "op", "keepassxc-cli", "lpass", "dcli", "cmdkey", "vaultcmd"}
+
+KEYS_HIDDEN = "(holds keys, not shown)"  # what a window shows instead
+# a line of a key file, as it shows in a file, a program's output or a window
+SECRET_LINE = re.compile(
+    r"[\s\ufeff]*(?:export\s+)?[A-Z0-9_]*(?:KEY|TOKEN|SECRET|PASSWORD|PASS|PWD)[A-Z0-9_]*\s*=\s*\S"
+)
 
 # ---- what an action would do (section 4). A heuristic that errs towards "spend", not a guarantee. ----
 _SEND = re.compile(r"\b(send|post|reply|share|publish)\b|发送|发布|回复|分享", re.I)
@@ -75,6 +90,10 @@ def tool_name(path: str) -> str:
     return re.sub(r"\.(exe|cmd|bat|ps1)$", "", file_name(path))
 
 
+def password_manager(name: str) -> bool:
+    return bool(_MANAGERS.search(name))
+
+
 def never_touch(program: str = "", title: str = "", address: str = "") -> str | None:
     """Why hands keeps out of this, or None."""
     if _MANAGERS.search(file_name(program)) or _MANAGERS.search(title):
@@ -83,7 +102,11 @@ def never_touch(program: str = "", title: str = "", address: str = "") -> str | 
         return "that's a saved passwords page"
     if file_name(program) in _SECURITY_PROGRAMS or _SECURITY_TITLES.match(title.strip()):
         return "that's a Windows security prompt"
-    if tool_name(program) in _OTHER_BROWSERS:
+    if (
+        tool_name(program) in _OTHER_BROWSERS
+        or _BROWSER_LINKS.fullmatch(file_name(program))
+        or _BROWSER_SCHEMES.match(address)
+    ):
         return "Chrome is the only browser I use"
     return None
 

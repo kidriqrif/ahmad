@@ -245,6 +245,8 @@ def save_rule(path: Path, kind: str, lvl: int, said: str) -> bool:
     # shortcut: rewriting drops YAML comments and anchors; fine while the owner edits rules by voice
     data = (_read(path) if path.exists() else None) or {}
     rules = [r for r in data.get("rules", []) if r["kind"] != kind]
+    if lvl == 3 and kind.endswith(".*"):  # "always ask" also takes back an earlier "just do" for one of them
+        rules = [r for r in rules if not (r["kind"].startswith(kind[:-1]) and r["level"] < 3)]
     data["rules"] = [*rules, {"said": said, "kind": kind, "level": lvl}]
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(path.name + ".tmp")

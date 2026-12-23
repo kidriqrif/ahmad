@@ -491,7 +491,7 @@ async def test_what_the_owner_told_him_goes_with_every_chat_turn(settings, conn,
     assert await say(a, "remember that I like iced coffee", verified=True) == [FACT_SAVED]
     trace: dict = {}
     assert [line async for line in a.hear("tell me a joke", False, trace)]
-    assert "- I like iced coffee" in brains["nim"].system and trace["private"] is False
+    assert "- I like iced coffee" in brains["nim"].system and trace["private"] is True
     assert [line async for line in a.hear("what do I like to drink", False, trace)]
     assert trace["private"] is True  # the answer may say it, so it stays off the phone
     await a._summarise("is it open", "some page")
@@ -585,13 +585,16 @@ async def test_a_turn_after_offer_waiting_can_reject_but_never_approve_when_not_
 ):
     a = Assistant(settings, conn, brains)
     (first, second), ran = await queue_waiting(a, "Sam", "Mia")
-    assert a.offer_waiting()
+    assert a.offer_waiting(texted=True)
     refused = [x async for x in a.hear("yes", False, None, True)]  # a texted or spoken yes is not verified
     assert refused == [YES_UNVERIFIED] and ran == []
-    assert a.gate.waiting() == [first, second] and a.open == ("approval", first)  # still open, still asked
+    assert a.gate.waiting() == [first, second] and a.open_texted == (
+        "approval",
+        first,
+    )  # still open, still asked
     out = [x async for x in a.hear("no", False, None, True)]  # a no always works
     assert out and a.gate.waiting() == [second] and ran == []
-    assert a.open == ("approval", second)  # and the next one is now the open question
+    assert a.open_texted == ("approval", second)  # and the next one is now the open question
 
 
 async def test_whats_waiting_asks_through_offer_waiting_and_says_the_same_as_before(
@@ -600,7 +603,7 @@ async def test_whats_waiting_asks_through_offer_waiting_and_says_the_same_as_bef
     a = Assistant(settings, conn, brains)
     seen = []
     real = Assistant.offer_waiting
-    monkeypatch.setattr(Assistant, "offer_waiting", lambda self: seen.append(1) or real(self))
+    monkeypatch.setattr(Assistant, "offer_waiting", lambda self, *a: seen.append(1) or real(self, *a))
     assert await say(a, "whats waiting") == ["Nothing's waiting for you."] and a.open is None
     (first, _), _ = await queue_waiting(a, "Sam", "Mia")
     said = await say(a, "is anything waiting for me?")
@@ -662,3 +665,45 @@ async def test_a_call_says_on_it_before_claude_answers(settings, conn, brains):
     a = Assistant(settings, conn, brains)
     turn = a.hear("use claude for this, how are you", False, call=True)
     assert [line async for line in turn] == [ON_IT, "from claude"]
+
+
+@pytest.mark.parametrize(("texted", "call"), [(True, False), (False, True)])
+async def test_a_text_or_a_call_is_not_told_the_saved_facts(settings, conn, brains, texted, call):
+    brains["nim"] = Told("from nim")
+    a = Assistant(settings, conn, brains)
+    await say(a, "remember that I work at Acme", True)
+    assert [x async for x in a.hear("suggest a dinner place", False, None, texted, call)] == ["from nim"]
+    assert "Acme" not in brains["nim"].system
+
+
+@pytest.mark.parametrize("choices", [[], None, ["x"], [{"message": None}]])
+async def test_a_nim_answer_of_the_wrong_shape_is_a_brain_error(settings, monkeypatch, choices):
+    real = httpx.AsyncClient
+    odd = httpx.MockTransport(lambda request: httpx.Response(200, json={"choices": choices}))
+    monkeypatch.setattr(brains.httpx, "AsyncClient", lambda: real(transport=odd))
+    with pytest.raises(brains.BrainError):
+        await brains.Nim(settings).ask("be brief", [{"role": "user", "content": "hi"}])
+
+
+async def test_a_saved_fact_never_blocks_laptop_work_by_call(settings, conn, brains, monkeypatch):
+    a = Assistant(settings, conn, brains)
+    await say(a, "remember that I like a big screen", True)
+
+    async def direct(request):
+        return Result("A browser.", True, False)
+
+    monkeypatch.setattr(a.computer, "direct", direct)
+    assert [x async for x in a.hear("what's on my screen", False, None, call=True)][-1] == "A browser."
+
+
+async def test_the_rules_read_out_floor_only_deleting_for_good(settings, conn, brains):
+    said = (await say(Assistant(settings, conn, brains), "what are my rules"))[0]
+    assert "deleting for good" in said and "deleting things" not in said
+
+
+async def test_a_laptop_answer_written_with_the_saved_facts_never_reaches_a_text(settings, conn, brains):
+    brains["nim"] = Told("Somewhere near Acme.")
+    a = Assistant(settings, conn, brains)
+    await say(a, "remember that I work at Acme", True)
+    await say(a, "suggest a dinner place", True)
+    assert [m["private"] for m in a.history] == [True, True]

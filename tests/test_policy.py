@@ -1,7 +1,7 @@
 import pytest
 
 from ahmad.core.store import set_state
-from ahmad.policy import Action, Gate, level, load_rules
+from ahmad.policy import Action, Gate, level, load_rules, save_rule
 
 DEFAULTS = {}
 
@@ -163,3 +163,12 @@ async def test_halt_and_pause_refuse(gate, conn):
 
 async def test_unknown_kind_is_unavailable(gate):
     assert (await gate.run(Action("read.calendar"))).status == "unavailable"
+
+
+def test_always_ask_for_a_group_drops_earlier_lower_rules_under_it(tmp_path):
+    p = tmp_path / "autonomy.yaml"
+    save_rule(p, "act.delete", 2, "just delete")
+    save_rule(p, "act.open", 3, "ask before opening")
+    save_rule(p, "organise.newsletter", 1, "newsletters")
+    save_rule(p, "act.*", 3, "always ask about the laptop")
+    assert load_rules(p) == {"act.open": 3, "organise.newsletter": 1, "act.*": 3}

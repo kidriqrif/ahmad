@@ -56,9 +56,8 @@ answers in plain English.
   and added to the chat and planner system prompts, so the name goes to whichever model answers, NIM and Claude
   included. The audit log records only that it was saved or forgotten. Forgetting also starts a fresh chat.
 - **Facts about the owner.** Kept in the core's state, at most 30 of 160 characters; passwords, PINs and long numbers
-  are refused, and something to be done ("I have to ...", "tomorrow") is pointed to reminders instead. They are added to the chat prompt of the local model only: never to NIM, Claude or the planners. A
-  reply written with them is private, and with facts kept, a question about "my" or "do I" goes to the local model
-  unless the owner named another. The audit log records only saved, cleared or refused.
+  are refused, and something to be done ("I have to ...", "tomorrow") is pointed to reminders instead. They are added to the chat prompt at the laptop, whichever model answers: never to the planners, and
+  never for a text or a call. A reply written with them is private, so no later text or call sees it. The audit log records only saved, cleared or refused.
 - **Brain override** is removed from the utterance and passed to the router with the rest.
 - **Approval replies** count only while Ahmad has just asked something: an approval (inline, or from "what's
   waiting") or a learning offer. Any other turn closes the question, "show the dashboard" included (the server
@@ -71,6 +70,11 @@ answers in plain English.
   works from any turn. "Just do X" needs a verified speaker, and for a floored kind it is refused with the reason.
   "It", "that" and "this" are never X, so "just do it" stays an approval reply. "Just do/handle X" with an unknown
   X is an ordinary request ("just do the maths for me"), so it passes through to skills and the brains.
+- **Reminders and timers** (parsed in `ahmad/skills.py`). Today or tomorrow only, once. A weekday, a date or a
+  repeat that says when (next to the time, or ending the sentence) gets a fixed refusal and nothing is set; so does
+  a time over a year. "Cancel my timers" and "cancel my reminders" each cancel only their own kind; the
+  singular cancels only when there is exactly one. "Undo that" brings back what was cancelled, if still to come.
+  Answers held for the laptop are neither.
 - **Replies** are short plain-English sentences, such as "Okay, I've stopped everything."
 
 ## Success criteria (implemented and tested)

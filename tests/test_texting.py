@@ -123,10 +123,10 @@ async def test_a_yes_by_text_does_not_approve(tx, conn):
 
     tx.a.gate.register("message.contact", handler)
     out = await tx.a.gate.run(Action("message.contact", target="Sam", summary="message Sam"))
-    tx.a.open = ("approval", out.approval)
+    tx.a.open_texted = ("approval", out.approval)
     await feed(tx, msg("yes"))
     row = conn.execute("SELECT decided FROM approvals WHERE id=?", (out.approval,)).fetchone()
-    assert row["decided"] is None and tx.a.open == ("approval", out.approval)
+    assert row["decided"] is None and tx.a.open_texted == ("approval", out.approval)
     assert tx.sent == [FIXED[YES_UNVERIFIED]]
 
 
@@ -136,7 +136,7 @@ async def test_a_no_by_text_does_decline(tx, conn):
 
     tx.a.gate.register("message.contact", handler)
     out = await tx.a.gate.run(Action("message.contact", target="Sam", summary="message Sam"))
-    tx.a.open = ("approval", out.approval)
+    tx.a.open_texted = ("approval", out.approval)
     await feed(tx, msg("no"))
     assert conn.execute("SELECT decided FROM approvals WHERE id=?", (out.approval,)).fetchone()["decided"]
 
@@ -365,3 +365,41 @@ async def test_facts_by_text_are_not_taken_but_can_be_dropped(tx):
     await feed(tx, msg("remember that I like tea"))
     await feed(tx, msg("forget everything about me"))
     assert tx.sent == [FIXED[FACT_UNVERIFIED], FIXED[FACTS_FORGOTTEN]]
+
+
+async def test_a_yes_at_the_laptop_never_answers_what_a_text_asked(tx):
+    ran = []
+
+    async def message(act):
+        ran.append(act.target)
+        return "Sent."
+
+    tx.a.gate.register("message.contact", message)
+    a, b = [
+        (await tx.a.gate.run(Action("message.contact", target=who, summary=f"message {who}"))).approval
+        for who in ("Sam", "Mia")
+    ]
+    tx.a.open = ("approval", a)  # the laptop asked about Sam
+    tx.a.open_texted = ("approval", b)
+    await feed(tx, msg("what is the capital of France"))
+    assert tx.a.open == ("approval", a)  # a text never closes the laptop's question
+    await feed(tx, msg("what's waiting", 2))
+    [x async for x in tx.a.hear("yes", True)]
+    assert ran == ["Sam"] and tx.a.gate.waiting() == [b]
+
+
+async def test_a_texted_question_about_a_saved_fact_is_left_for_the_laptop(tx):
+    set_state(tx.conn, "owner.facts", json.dumps(["I work at Acme"]))
+    await feed(tx, msg("where do I work"))
+    assert tx.sent == [FIXED[FACT_UNVERIFIED]]
+
+
+async def test_a_held_question_says_how_to_answer_it_at_the_laptop(tx, conn):
+    async def undo():
+        return await tx.a.gate.run(Action("message.contact", target="Sam", summary="message Sam"))
+
+    tx.a.gate.register("message.contact", lambda act: None)
+    tx.a.gate.undo = undo
+    await feed(tx, msg("undo that"))
+    assert tx.sent == [texting.WAITING]
+    assert [r for r in reminders(conn) if r.endswith(texting.ASK_THERE)]

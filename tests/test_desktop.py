@@ -244,3 +244,11 @@ def test_typed_to_ahmad_the_front_window_is_the_one_behind_his_own(monkeypatch):
     assert d.front() == 1
     monkeypatch.setattr(desktop, "_foreground", lambda: 1)
     assert d.front() == 1
+
+
+def test_recycling_asks_for_the_recycle_bin(tmp_path, monkeypatch):
+    asked = []
+    monkeypatch.setattr(desktop, "_file_operation", lambda op: asked.append(op._obj.fFlags) or 0)
+    monkeypatch.setattr(desktop, "_drive_type", lambda anchor: 3)
+    desktop.Desktop().recycle(tmp_path / "not there")  # the shell is never reached
+    assert asked[0] & 0x40  # FOF_ALLOWUNDO: without it the delete is for good

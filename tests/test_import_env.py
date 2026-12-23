@@ -7,7 +7,8 @@ from pathlib import Path
 
 import pytest
 
-from ahmad.core import win32
+from ahmad.core import crosspost, win32
+from ahmad.core.config import Settings
 
 
 def run(env_file: Path, stdin: str | bytes) -> subprocess.CompletedProcess:
@@ -34,6 +35,27 @@ def test_result_is_private(env_file):
     assert run(env_file, "A=1\n").returncode == 0
     assert win32.others_with_access(env_file) == []
     assert win32.others_with_access(env_file.parent) == []
+
+
+def test_off_switches_calls_comfy_and_crossposting_off(env_file):
+    assert run(env_file, "AHMAD_CALLS=off\nAHMAD_COMFY_URL=off\nCROSSPOST_TO=off\n").returncode == 0
+    s = Settings(_env_file=env_file)
+    assert not s.ahmad_calls and not s.ahmad_comfy_url
+    assert crosspost.wanted(s) == [] and crosspost.enabled(s) == []
+
+
+def test_a_blank_key_is_left_as_it_was_and_named_without_its_value(env_file):
+    assert run(env_file, "AHMAD_CALLS=MARKER\nB=keep\n").returncode == 0
+    r = run(env_file, "ahmad_calls=\nUNSET=\n#B=\n")
+    assert r.returncode == 0 and env_file.read_text() == "AHMAD_CALLS=MARKER\nB=keep\n"
+    assert r.stdout.splitlines()[1].endswith("left as they are in ahmad.env: AHMAD_CALLS")
+    assert "MARKER" not in r.stdout
+
+
+def test_a_new_value_wins_over_the_same_key_in_another_case(env_file):
+    assert run(env_file, "youtube_privacy=public\n").returncode == 0
+    assert run(env_file, "YOUTUBE_PRIVACY=private\n").returncode == 0
+    assert env_file.read_text() == "YOUTUBE_PRIVACY=private\n"
 
 
 def test_a_byte_order_mark_is_not_part_of_the_first_key(env_file):

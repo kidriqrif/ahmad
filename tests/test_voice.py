@@ -1,4 +1,4 @@
-"""Voice frontend tests. Need the `voice` extra (skipped in CI's core-only sync); the round trip also
+"""Voice frontend tests. Need the `voice` extra (the whole file is skipped without it); the round trip also
 needs the Kokoro files in %LOCALAPPDATA%\\Ahmad\\voice. Nothing here touches a real mic or speaker."""
 
 import asyncio
@@ -224,6 +224,34 @@ async def test_barge_in_stops_audio_still_playing():
     assert [p.closed for p in StuckPlayer.made] == [True]
 
 
+@pytest.mark.parametrize("stop", [False, True], ids=["kept", "stop_everything"])
+async def test_a_reminder_the_speaker_cannot_play_is_tried_again(monkeypatch, stop):
+    monkeypatch.setattr(daemon, "SAY_AGAIN", 0.05)
+    v = voice()
+
+    async def no_device(samples):
+        raise OSError("waveOutOpen failed")
+
+    v.sink.play = no_device
+    await v.announce("Reminder: stretch.")
+    assert v.core.alerts.empty()  # not at once: that would be a busy loop
+    if stop:
+        v.halts += 1
+    await asyncio.sleep(0.2)
+    assert v.core.alerts.qsize() == (0 if stop else 1)
+
+
+async def test_a_speaker_that_never_finishes_is_an_error(monkeypatch):
+    monkeypatch.setattr(audio, "PLAY_STALL", 0.05)
+    StuckPlayer.made.clear()
+    sp = audio.Speaker(StuckPlayer)
+    await sp.play(np.zeros(240, np.float32))
+    with pytest.raises(OSError, match="speaker"):
+        async with asyncio.timeout(2):
+            await sp.done()
+    assert StuckPlayer.made[0].closed
+
+
 async def test_the_mic_is_closed_when_the_turn_is_done(monkeypatch):
     opened = []
 
@@ -386,6 +414,18 @@ def test_a_voice_learnt_from_two_people_is_not_trusted(tmp_path):
     for who in (1, 2, 3, 4, 5, 6):
         check(clip(who), True)
     assert not (tmp_path / "owner.npy").exists()
+
+
+@pytest.mark.parametrize("keep", [0, 0.5], ids=["empty", "cut_short"])
+def test_a_half_written_partial_print_is_learnt_again(tmp_path, keep):
+    check = FakePrint(tmp_path)
+    check(clip(1), True)
+    partial = tmp_path / "owner-partial.npy"
+    data = partial.read_bytes()
+    partial.write_bytes(data[: int(len(data) * keep)])
+    for _ in range(6):
+        check(clip(1), True)
+    assert (tmp_path / "owner.npy").exists() and not partial.exists()
 
 
 def test_a_broken_model_never_blocks_the_key(tmp_path):
