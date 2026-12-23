@@ -215,7 +215,7 @@ _WHEN = re.compile(  # one word or two that say when: a day, a part of the day, 
 AMPM = _WHEN.groups  # CLOCK's hour, minute and am or pm are the last three groups
 _WHEN_LAST = re.compile(rf"(?<= ){_WHEN.pattern}$")
 _ABOUT = re.compile(
-    r"(?:^| )(?:for|of|about|before|until|from|by|the)$"
+    r"(?:^| )(?:for|of|about|before|until|from|to|past|till|the|(?<!drop )(?<!stop )(?<!come )by)$"
 )  # "a table for tonight": tonight is the task
 _PLEASE = re.compile(r"^(?:(?:please|can you|could you|will you|would you) )+(?=remind me )")
 _QUESTION = r"(?:of )?(?:what|whats|who|whos|how|hows|why|where|when|which)\b"
@@ -240,8 +240,8 @@ _LATER = (
 )
 # at most three in a row below: "11 11 11..." can be cut into slots in very many ways, and each would be tried
 _SLOT = (
-    rf"(?:(?:at )?(?:{CLOCK}|(?:12 )?(?:midnight|noon|midday))|{_AFTER}|today|tonight|tomorrow"
-    r"|(?:tomorrow|this|in the|at) (?:morning|afternoon|evening|night))"
+    rf"(?:(?:at )?(?:{CLOCK}|(?:12 )?(?:midnight|noon|midday))|{_AFTER}|tomorrow"
+    r"|(?:tomorrow|in the|at) (?:morning|afternoon|evening|night))"
 )
 _MERELY = r"(?<!for )(?<!about )(?<!of )(?<!before )(?<!until )(?<!the )(?<!next )(?<!this )"
 _NOT_NOW = re.compile(
@@ -376,7 +376,8 @@ def _clock_reminder(n: str, base: datetime) -> Action | None:
     if _timed(head) and parted(tail):  # "at 9 to call about dinner this evening": is that when, or the task?
         if due != _due(head, base):
             return _say(WHICH_TIME)
-        rest = whole
+        if not any("tomorrow" in m[0] for m in tail):  # it would be read out tomorrow
+            rest = whole
     if not isinstance(due, datetime):
         return due and _say(due)
     when = ("tomorrow at " if due.date() > base.date() else "at ") + _spoken_clock(due)
