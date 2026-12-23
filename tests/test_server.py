@@ -8,7 +8,7 @@ import pytest
 from conftest import FakeBrain
 
 from ahmad.assistant import Assistant
-from ahmad.core import pipes, win32
+from ahmad.core import pipes, videos, win32
 from ahmad.core.store import is_halted, now, set_state
 from ahmad.policy import LEARN_AFTER, Action, load_rules
 from ahmad.server import Server
@@ -289,8 +289,48 @@ async def test_one_failed_delivery_does_not_stop_the_reminder_loop(settings, con
     with contextlib.suppress(asyncio.CancelledError):
         await task
     assert len(calls) >= 2, "the loop ended after the first failure"
-    assert conn.execute("SELECT count(*) FROM audit WHERE kind='core.error'").fetchone()[0] == 1
+    ((detail,),) = conn.execute("SELECT detail FROM audit WHERE kind='core.error'").fetchall()
+    assert json.loads(detail) == {"error": "ValueError", "where": "reminder"}  # never the error's own words
     assert 60 in waits, "a failing loop must back off, or a lasting fault fills the audit log"
+
+
+async def test_an_error_while_answering_is_recorded_without_its_words(settings, conn):
+    class Broken:
+        async def hear(self, text, verified):
+            raise ValueError(f"could not read {text}")
+            yield
+
+    srv, said = Server(settings, conn, assistant=Broken(), owner_sid=ME), []
+
+    async def send(writer, msg):
+        said.append(msg)
+
+    srv.send = send
+    await srv.respond(None, 1, "my secret")
+    ((detail,),) = conn.execute("SELECT detail FROM audit WHERE kind='core.error'").fetchall()
+    assert json.loads(detail) == {"error": "ValueError", "where": "answer"} and "secret" not in str(said)
+
+
+async def test_the_next_video_starts_soon_only_when_nothing_waits_for_another_try(
+    settings, conn, monkeypatch
+):
+    srv = Server(settings, conn, assistant=object(), owner_sid=ME)
+    waits, settled = [], iter([True, False])
+
+    async def tick(*a):
+        return "upload"
+
+    async def quick(seconds):
+        waits.append(seconds)
+        if len(waits) == 3:
+            raise asyncio.CancelledError
+
+    monkeypatch.setattr(videos, "tick", tick)
+    monkeypatch.setattr(videos, "settled", lambda conn: next(settled))
+    monkeypatch.setattr(asyncio, "sleep", quick)
+    with pytest.raises(asyncio.CancelledError):
+        await srv.video_loop()
+    assert waits == [600, 5, 600]
 
 
 async def _heard(r):

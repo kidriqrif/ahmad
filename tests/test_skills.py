@@ -245,6 +245,9 @@ def test_time_words_set_the_time_and_leave_the_task(said, due, task):
     "said",
     [
         "remind me at 5 on friday to pay rent",
+        "remind me at noon every day to eat",
+        "remind me at 8 in the evening on friday to eat",
+        "remind me to eat on christmas day at 5",
         "remind me on friday to pay rent",
         "remind me to pay rent on friday",
         "remind me to take pills every day at 8",
@@ -365,7 +368,22 @@ async def test_stopping_drafts_mid_save_still_notes_them_and_saves_once(settings
             "book a table for tonight at 8",
         ),
         ("remind me at 9 in the morning tomorrow to eat", datetime(2026, 11, 30, 9, 0), "eat"),
-        ("remind me at 9 to eat tomorrow morning", datetime(2026, 11, 30, 9, 0), "eat"),
+        ("remind me at 9 to eat tomorrow", datetime(2026, 11, 30, 9, 0), "eat"),
+        (
+            "remind me at 9 to put the bins out tonight",
+            datetime(2026, 11, 29, 21, 0),
+            "put the bins out tonight",
+        ),
+        (
+            "remind me at 5 to join the 6 o'clock call",
+            datetime(2026, 11, 29, 17, 0),
+            "join the 6 oclock call",
+        ),
+        ("remind me at 7 o'clock pm to eat", datetime(2026, 11, 29, 19, 0), "eat"),
+        ("remind me at half past 5 to leave", datetime(2026, 11, 29, 17, 30), "leave"),
+        ("remind me to run at 07:00", datetime(2026, 11, 30, 7, 0), "run"),
+        ("remind me to call mum tomorrow 9 am", datetime(2026, 11, 30, 9, 0), "call mum"),
+        ("Ahmad, can you remind me to call mum at 5 please?", datetime(2026, 11, 29, 17, 0), "call mum"),
         ("remind me at 12 noon tomorrow to eat", datetime(2026, 11, 30, 12, 0), "eat"),
         ("remind me at 7 o'clock tonight to eat", datetime(2026, 11, 29, 19, 0), "eat"),
         ("remind me at 5 today to eat", datetime(2026, 11, 29, 17, 0), "eat"),
@@ -392,10 +410,29 @@ def test_past_midnight_tomorrow_night_is_refused():
         "remind me at 5 to buy wine tonight",
         "remind me at 9 pm to run tomorrow morning",
         "remind me tomorrow at midnight to eat",
+        "remind me at 9 to ask about the party tomorrow night",
+        "remind me tonight at 5 to call mum",
+        "remind me at 20 to 5 to leave",
+        "remind me at 5 or 6 to leave",
+        "remind me 3 people are coming at 6",
+        "remind me midnight mass starts at 11",
+        "remind me to call mum at 5 and dad at 6",
+        "remind me to finish the report by tomorrow at 5",
+        "remind me at 5 to check the oven in 10 minutes",
     ],
 )
 def test_a_time_that_can_be_read_two_ways_is_not_guessed(said):
     assert m(said).details["answer"] == skills.WHICH_TIME
+
+
+def test_a_bare_hour_just_before_midnight_is_the_next_one_to_come():
+    late = datetime(2026, 11, 29, 23, 50).astimezone()
+    due = skills.match("remind me to call mum at 7", base=late).details["due"]
+    assert due.replace(tzinfo=None) == datetime(2026, 11, 30, 7, 0)
+
+
+def test_a_question_that_ends_in_a_time_sets_nothing():
+    assert m("remind me what i said at 5") is None
 
 
 def test_a_time_already_past_today_is_said_so():

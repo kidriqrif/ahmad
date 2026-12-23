@@ -79,6 +79,18 @@ def graph(prompt: str, seed: int) -> dict:
     }
 
 
+class Paused(Failed):
+    """The work is put down, not failed: its script and finished clips stay for the next try."""
+
+
+async def awake(s: Settings, transport: httpx.AsyncBaseTransport | None = None) -> bool:
+    try:
+        async with httpx.AsyncClient(timeout=5, transport=transport, trust_env=False) as client:
+            return (await client.get(f"{s.ahmad_comfy_url.rstrip('/')}/system_stats")).is_success
+    except httpx.HTTPError:
+        return False
+
+
 async def _tidy(client: httpx.AsyncClient, path: str, body: dict) -> None:
     """A clean-up request. Its failure must not lose finished clips or hide why the work stopped."""
     try:
@@ -99,7 +111,7 @@ async def _clip(client: httpx.AsyncClient, prompt: str, seed: int, stop: Callabl
                 if done := (await client.get(f"/history/{job}")).json().get(job):
                     break
             if stop():
-                raise Failed("I was stopped")
+                raise Paused("I was stopped")
             if time.monotonic() > end:
                 raise Failed("a clip took too long")
             await asyncio.sleep(POLL_SECONDS)
@@ -127,9 +139,11 @@ async def clips(
 ) -> bool:
     """Save one moving clip per scene in `folder` as scene<i>.mp4; one already there is kept. When ComfyUI
     fails with at least half of them made, those are used again for the rest. False, with no clip left behind,
-    when it is switched off, not running or failed before that. Raises Failed when `stop()` says so, and the
+    when it is switched off, not running or failed before that. Raises Paused when `stop()` says so, and the
     finished clips stay for the next try."""
     if not s.ahmad_comfy_url:
+        for path in folder.glob("scene*.mp4"):  # the renderer would take these before the new pictures
+            path.unlink()
         return False
     # trust_env=False: a proxy setting must never carry this off the laptop
     async with httpx.AsyncClient(
@@ -147,18 +161,21 @@ async def clips(
                 part.write_bytes(await _clip(client, prompt, seed_of(script) + i, stop))
                 part.replace(folder / f"scene{i}.mp4")
                 if stop():  # said while the last answer or the download was on its way
-                    raise Failed("I was stopped")
+                    raise Paused("I was stopped")
             await _tidy(client, "/free", {"unload_models": True, "free_memory": True})
             return True
+        except Paused:
+            raise
         except (Failed, httpx.HTTPError, ValueError, KeyError, IndexError, TypeError, AttributeError):
             if stop():
-                raise Failed("I was stopped") from None
+                raise Paused("I was stopped") from None
             made = sorted(folder.glob("scene*.mp4"))
             if 2 * len(made) < len(script.scenes):
                 for path in made:
                     path.unlink()
                 return False
             for i in range(len(made), len(script.scenes)):  # they are made in order, so the last ones miss
-                shutil.copyfile(made[i - len(made)], folder / f"scene{i}.mp4")
+                shutil.copyfile(made[i - len(made)], folder / "scene.part")
+                (folder / "scene.part").replace(folder / f"scene{i}.mp4")
             await _tidy(client, "/free", {"unload_models": True, "free_memory": True})
             return True

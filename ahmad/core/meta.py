@@ -239,8 +239,8 @@ async def post_facebook(
     *,
     transport: httpx.AsyncBaseTransport | None = None,
 ) -> str:
-    """Post the file as a Page Reel and return its video id. `conn` is not used; it keeps the signature
-    the same as post_instagram. Raises Unreadable, with a fixed reason; MaybePosted (a kind of Unreadable)
+    """Post the file as a Page Reel and return its video id. `conn` says whether the owner
+    said stop meanwhile. Raises Unreadable, with a fixed reason; MaybePosted (a kind of Unreadable)
     once the finish call was sent and the video may be up."""
     what = "Facebook"
     size = _file(path)

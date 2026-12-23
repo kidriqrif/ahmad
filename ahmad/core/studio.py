@@ -12,6 +12,7 @@ import re
 import shutil
 import subprocess
 import wave
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -290,13 +291,16 @@ async def draw(
     brief: Brief,
     folder: Path,
     *,
+    stop: Callable[[], bool] = lambda: False,
     transport: httpx.AsyncBaseTransport | None = None,
 ) -> list[Path]:
-    """Save one picture file per scene in folder."""
+    """Save one picture file per scene in folder. Raises Failed when `stop()` says so."""
     seed = seed_of(script)
     files = []
     async with httpx.AsyncClient(timeout=120, transport=transport) as client:
         for i, (_, shows) in enumerate(script.scenes):
+            if stop():
+                raise Failed("I was stopped")
             path = folder / f"scene{i}.img"
             path.write_bytes(await picture(s, client, shows, seed + i, brief.style))
             files.append(path)
@@ -415,7 +419,11 @@ def render(folder: Path, lines: list[str], lengths: list[float]) -> Path:
         centre = "x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)'"
         zoom = f"zoompan=z='min(1+0.0006*on,1.12)':{centre}:d=1:s={WIDTH}x{HEIGHT}:fps={FPS}"
         source = ("-loop", "1", "-framerate", str(FPS), "-i", f"scene{i}.img")
-        look = f"scale=1296:2304:force_original_aspect_ratio=increase,crop=1296:2304,{zoom},format=yuv420p"
+        # a JPEG uses the full brightness range, and a video does not
+        look = (
+            "scale=1296:2304:force_original_aspect_ratio=increase:out_range=tv,format=yuv420p,"
+            f"crop=1296:2304,{zoom},format=yuv420p"
+        )
         if (folder / f"scene{i}.mp4").exists():
             source = ("-i", f"scene{i}.mp4")
             # 16 frames are two seconds: forward, then back. That 4 s cycle is smoothed from 8 to 30 a second

@@ -147,6 +147,17 @@ async def test_a_busy_image_service_fails_with_a_fixed_reason(settings):
             await studio.picture(settings, client, "a desk", 7, "")
 
 
+async def test_a_stop_between_two_pictures_asks_for_no_more(settings, brief, tmp_path, monkeypatch):
+    async def picture(*a):
+        return b"a picture"
+
+    monkeypatch.setattr(studio, "picture", picture)
+    script, said = studio.Script("Title", "About", (("One.", "a desk"),) * 3), iter([False, True])
+    with pytest.raises(studio.Failed, match="stopped"):
+        await studio.draw(settings, script, brief, tmp_path, stop=lambda: next(said))
+    assert [p.name for p in tmp_path.glob("scene*")] == ["scene0.img"]
+
+
 def test_voice_files_are_copied_only_when_their_hash_matches(tmp_path, monkeypatch):
     source, target = tmp_path / "src", tmp_path / "dst"
     source.mkdir()
@@ -299,3 +310,36 @@ def test_a_render_past_two_cycles_with_a_still_scene_keeps_every_frame(tmp_path,
         text=True,
     ).stderr
     assert "frame=  311" in info  # 281 + 30
+
+
+def test_a_jpeg_scene_keeps_its_brightness(tmp_path):
+    ffmpeg = pytest.importorskip("imageio_ffmpeg").get_ffmpeg_exe()
+    subprocess.run(  # noqa: S603
+        [ffmpeg, "-y", "-loglevel", "error", "-f", "lavfi", "-i", "color=white:s=752x1392"]
+        + [
+            "-frames:v",
+            "1",
+            "-pix_fmt",
+            "yuvj420p",
+            "-f",
+            "image2",
+            "-c:v",
+            "mjpeg",
+            str(tmp_path / "scene0.img"),
+        ],
+        check=True,
+    )
+    with wave.open(str(tmp_path / "voice.wav"), "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(24000)
+        w.writeframes(b"\0\0" * 12000)
+    video = studio.render(tmp_path, ["Hello."], [0.2])
+    look = "crop=100:100:0:0,signalstats,metadata=print"
+    out = subprocess.run(  # noqa: S603
+        [ffmpeg, "-hide_banner", "-i", str(video), "-vf", look, "-frames:v", "1", "-f", "null", "-"],
+        capture_output=True,
+        text=True,
+    ).stderr
+    white = float(out.split("signalstats.YAVG=")[1].split()[0])
+    assert 233 <= white <= 237  # white in a video is 235, not 255

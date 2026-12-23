@@ -181,7 +181,7 @@ class Server:
                     if voice:
                         await self.mirror(writer, "ahmad", line)
         except Exception as e:  # one bad request must not take the service down
-            audit(self.conn, "core", "core.error", "failed", error=type(e).__name__)
+            audit(self.conn, "core", "core.error", "failed", error=type(e).__name__, where="answer")
             await self.send(writer, {"type": "say", "id": mid, "text": callctl.WENT_WRONG})
 
     def _send_done(self, writer: asyncio.StreamWriter, mid) -> None:
@@ -446,7 +446,7 @@ class Server:
             try:
                 await self.nudge()
             except Exception as e:
-                audit(self.conn, "core", "core.error", "failed", error=type(e).__name__)
+                audit(self.conn, "core", "core.error", "failed", error=type(e).__name__, where="nudge")
                 await asyncio.sleep(60)
 
     async def alert_loop(self) -> None:
@@ -457,7 +457,7 @@ class Server:
                 # still gets its text at once. ring.last and ringer.lock keep it to one call.
                 await self.send_alerts(wait=False)
             except Exception as e:
-                audit(self.conn, "core", "core.error", "failed", error=type(e).__name__)
+                audit(self.conn, "core", "core.error", "failed", error=type(e).__name__, where="alert")
                 await asyncio.sleep(60)
 
     async def answer_loop(self) -> None:
@@ -467,7 +467,7 @@ class Server:
             try:
                 pause = await self.take_call()
             except Exception as e:
-                audit(self.conn, "core", "core.error", "failed", error=type(e).__name__)
+                audit(self.conn, "core", "core.error", "failed", error=type(e).__name__, where="call")
                 pause = ANSWER_RETRY
             await asyncio.sleep(pause)
 
@@ -518,7 +518,7 @@ class Server:
             try:
                 await self.deliver_due()
             except Exception as e:  # like respond(): one bad reminder must not take the service down
-                audit(self.conn, "core", "core.error", "failed", error=type(e).__name__)
+                audit(self.conn, "core", "core.error", "failed", error=type(e).__name__, where="reminder")
                 await asyncio.sleep(60)  # a fault that stays must not add a row to the audit log every second
 
 

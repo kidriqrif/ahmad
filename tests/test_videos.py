@@ -1,7 +1,6 @@
 """The factory loop: when it makes a video, and the limits it keeps. The studio and YouTube are replaced by
 fakes, so no network, voice or ffmpeg is used; what is checked is the loop's own rules."""
 
-import json
 import sqlite3
 from datetime import timedelta
 
@@ -55,7 +54,10 @@ def fakes(monkeypatch):
     async def clips(_s, script, brief, folder, *, stop, transport=None):
         return state["moving"]  # never the real ComfyUI
 
-    async def draw(_s, script, brief, folder, *, transport=None):
+    async def awake(*a):
+        return True
+
+    async def draw(_s, script, brief, folder, *, stop, transport=None):
         state["drawn"] += 1
         return []
 
@@ -80,6 +82,7 @@ def fakes(monkeypatch):
 
     monkeypatch.setattr(studio, "write_script", write_script)
     monkeypatch.setattr(comfy, "clips", clips)
+    monkeypatch.setattr(comfy, "awake", awake)
     monkeypatch.setattr(studio, "draw", draw)
     monkeypatch.setattr(studio, "narrate", narrate)
     monkeypatch.setattr(studio, "render", render)
@@ -221,16 +224,67 @@ async def test_a_render_cut_off_by_a_restart_or_a_stop_carries_on(s, conn, fakes
     assert conn.execute("SELECT COUNT(*) FROM videos").fetchone()[0] == 1
 
 
-async def test_a_kept_script_the_brief_now_forbids_is_thrown_away_with_its_clips(s, conn, fakes):
-    conn.execute("INSERT INTO videos(created, angle, state) VALUES (?,0,'making')", (now(),))
+async def cut_off(s, conn, monkeypatch, n=1):
+    """A video put down with `n` of its 3 clips made."""
     folder = s.video_dir / "jobs" / "1"
-    folder.mkdir(parents=True)
-    scenes = [{"narration": "It is guaranteed.", "picture": "a desk"}] * 3
-    (folder / "script.json").write_text(json.dumps({"title": "Old", "description": "x", "scenes": scenes}))
-    (folder / "scene0.mp4").write_bytes(b"old")
-    fakes["moving"] = True
-    assert await videos.tick(s, conn) == "upload" and fakes["log"][0] == ("script", "one")
-    assert conn.execute("SELECT title FROM videos").fetchone()[0] == "Title"
+
+    async def paused(*a, **k):
+        for i in range(n):
+            (folder / f"scene{i}.mp4").write_bytes(b"a clip")
+        raise comfy.Paused("I was stopped")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(comfy, "clips", paused)
+        assert await videos.tick(s, conn) == "off" and get_state(conn, "video.cut") == "0"
+    return folder
+
+
+async def test_a_kept_script_is_thrown_away_with_its_clips_when_the_brief_changes(
+    s, conn, fakes, monkeypatch
+):
+    folder = await cut_off(s, conn, monkeypatch)
+    (s.video_dir / "brief.md").write_text(BRIEF.replace("- plans", "- lists"))
+
+    async def clips(*a, **k):
+        assert not list(folder.glob("scene*.mp4"))
+        return True
+
+    monkeypatch.setattr(comfy, "clips", clips)
+    assert await videos.tick(s, conn) == "upload"
+    assert [x[0] for x in fakes["log"]].count("script") == 2
+
+
+async def test_a_half_made_video_waits_a_day_for_comfyui_to_be_started(s, conn, fakes, monkeypatch):
+    s = s.model_copy(update={"ahmad_comfy_url": "http://127.0.0.1:8188"})
+    folder = await cut_off(s, conn, monkeypatch)
+
+    async def asleep(*a):
+        return False
+
+    monkeypatch.setattr(comfy, "awake", asleep)
+    assert await videos.tick(s, conn) == "off" and (folder / "scene0.mp4").exists()
+    assert [x[0] for x in fakes["log"]] == ["script", "voice"]  # nothing is made while it waits
+    conn.execute("UPDATE videos SET created=?", (now(-timedelta(days=2)),))
+    assert await videos.tick(s, conn) == "upload"
+
+
+async def test_a_video_with_all_its_clips_needs_no_comfyui(s, conn, fakes, monkeypatch):
+    s = s.model_copy(update={"ahmad_comfy_url": "http://127.0.0.1:8188"})
+    await cut_off(s, conn, monkeypatch, 3)
+    monkeypatch.setattr(comfy, "awake", None)  # not asked
+    assert await videos.tick(s, conn) == "upload"
+
+
+async def test_a_stop_while_the_script_is_written_makes_nothing_more(s, conn, fakes, monkeypatch):
+    write = studio.write_script
+
+    async def stopped(*a, **k):
+        set_state(conn, "halt", "1")
+        return await write(*a, **k)
+
+    monkeypatch.setattr(studio, "write_script", stopped)
+    assert await videos.tick(s, conn) == "off"
+    assert [x[0] for x in fakes["log"]] == ["script"] and not fakes["drawn"]
 
 
 async def test_a_voice_that_fails_costs_no_clips(s, conn, fakes, monkeypatch):

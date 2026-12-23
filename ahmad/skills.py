@@ -58,7 +58,7 @@ _ONE = rf"{_N}\s*(?:second|sec|minute|min|hour|hr)s?"
 DUR = rf"(half an hour|{_N}\s*(?:hour|hr)s? and a half|{_ONE}(?:(?: and | (?!an? )){_ONE})*)"
 _PART = re.compile(rf"\b({_N})\s*(second|sec|minute|min|hour|hr)s?( and a half)?")
 _LONGEST = 366 * 86400  # seconds; far bigger numbers overflow a date
-CLOCK = r"(\d{1,2})(?::|\s)?(\d{2})?\s*(am|pm|a m|p m)?"
+CLOCK = r"(\d{1,2})(?::|\s)?(\d{2})?(?: ?o ?clock)?\s*(am|pm|a m|p m)?"
 
 _TIME = re.compile(
     r"^(?:what(?:s| is) the time(?: now)?|what time is it(?: now)?|time now|what time now|"
@@ -215,8 +215,10 @@ _WHEN = re.compile(  # one word or two that say when: a day, a part of the day, 
 AMPM = _WHEN.groups  # CLOCK's hour, minute and am or pm are the last three groups
 _WHEN_LAST = re.compile(rf"(?<= ){_WHEN.pattern}$")
 _ABOUT = re.compile(
-    r"(?:^| )(?:for|of|about|before|until|from)$"
+    r"(?:^| )(?:for|of|about|before|until|from|by|the)$"
 )  # "a table for tonight": tonight is the task
+_PLEASE = re.compile(r"^(?:(?:please|can you|could you|will you|would you) )+(?=remind me )")
+_QUESTION = r"(?:of )?(?:what|whats|who|whos|how|hows|why|where|when|which)\b"
 # Days, dates and repeats, which reminders can't do. Refused only where they say when: next to the time, or
 # ending the sentence. "buy the friday paper" is a task.
 _MONTH = r"(?:january|february|march|april|may|june|july|august|september|october|november|december)"
@@ -230,16 +232,20 @@ _REPEAT = (
 _SPAN = rf"{_N} (?:day|week|month|year)s?"
 _LATER = (
     rf"(?:{_REPEAT}|(?:(?:on|this|next) )?(?:mon|tues|wednes|thurs|fri|satur|sun)days?"
+    r"|(?:on|over|at) the weekend|on (?:christmas|boxing|new years) (?:day|eve)"
     rf"|(?:next|this) (?:week|weekend|month|year)|(?:in|after) {_SPAN}|{_SPAN} from now"
     r"|(?:the )?day after tomorrow"
     rf"|(?:on )?(?:the )?{_DAY} (?:of )?{_MONTH}|(?:on )?{_MONTH} (?:the )?{_DAY}"
     r"|on the \d{1,2}(?:st|nd|rd|th))"
 )
 # at most three in a row below: "11 11 11..." can be cut into slots in very many ways, and each would be tried
-_SLOT = rf"(?:(?:at )?{CLOCK}|{_AFTER}|tomorrow)"
+_SLOT = (
+    rf"(?:(?:at )?(?:{CLOCK}|(?:12 )?(?:midnight|noon|midday))|{_AFTER}|today|tonight|tomorrow"
+    r"|(?:tomorrow|this|in the|at) (?:morning|afternoon|evening|night))"
+)
 _MERELY = r"(?<!for )(?<!about )(?<!of )(?<!before )(?<!until )(?<!the )(?<!next )(?<!this )"
 _NOT_NOW = re.compile(
-    r"^remind me (?!(?:of )?(?:what|whats|who|whos|how|hows|why|where|when|which)\b)"
+    rf"^remind me (?!{_QUESTION})"
     rf"(?:(?:{_SLOT} ){{0,3}}{_LATER}\b"
     rf"|.*\b(?:{_LATER}(?: {_SLOT}){{1,3}}$|{_LATER} at {CLOCK}\b|{_MERELY}{_REPEAT}$)"
     # after "in 20 minutes", a day at the very end belongs to the task
@@ -327,66 +333,84 @@ def _you(task: str) -> str:
     return " ".join(swap.get(w, w) for w in task.split())
 
 
+def _timed(ms: list[re.Match]) -> bool:
+    return any(m["clock"] or m["name"] for m in ms)
+
+
 def _clock_reminder(n: str, base: datetime) -> Action | None:
     """ "remind me [when] to [task] [when]". What says when is read off the two ends, never from inside the
     task. When it can be read two ways nothing is set, because a reminder at the wrong time is worse."""
-    rest = re.sub(r"(?<=\d) ?o ?clock\b", "", n.removeprefix("remind me "))
-    timed = lambda ms: any(m["clock"] or m["name"] for m in ms)  # noqa: E731
+    rest = re.sub(r"\bhalf past (\d{1,2})\b", r"\1:30", n.removeprefix("remind me "))
     dated = lambda ms: any(m["word"] or m["day"] in ("tomorrow", "this") for m in ms)  # noqa: E731
-    parted = lambda ms: any(m["part"] or m["word"] == "tonight" or m[AMPM] for m in ms)  # noqa: E731
+    parted = lambda ms: any(m["part"] or m["word"] == "tonight" for m in ms)  # noqa: E731
     head, tail = [], []
-    while (m := _WHEN.match(rest)) and not (timed(head) and timed([m])):
+    while (m := _WHEN.match(rest)) and not (_timed(head) and _timed([m])):
         head.append(m)
         rest = rest[m.end() :].lstrip()
+    if _timed(head) and re.match(r"(?:to|past|till|or|and) \d|(?:fifteen|thirty|forty five)\b", rest):
+        return _say(WHICH_TIME)  # "at 5 to 6", "at 5 or 6", "at 5 thirty"
+    # "3 people are coming at 6": without "at" or "to", the first number may be the task
+    loose = _timed(head) and not rest.startswith("to ") and not any(m[0].startswith("at ") for m in head)
     whole = rest = rest.removeprefix("to ")
     while m := _WHEN_LAST.search(rest):
-        if timed([m]) and (timed(tail) or not m[0].startswith("at ")):
-            if timed(tail) and len(tail) > 1:
+        if _timed([m]) and (_timed(tail) or not (m[0].startswith("at ") or m[AMPM])):
+            if _timed(tail) and len(tail) > 1:
                 return _say(WHICH_TIME)  # "come at 8 in the evening at 10"
             break
         if _ABOUT.search(rest[: m.start()].rstrip()):
-            if timed([*tail, m]) and not timed(head):
+            if _timed([*tail, m]) and not _timed(head):
                 return _say(WHICH_TIME)  # "book a table for tonight at 8" says when the table is
             break
         tail.append(m)
         rest = rest[: m.start()].rstrip()
-    # with the time said first, the end says when only if it adds to it: "at 9 to lock up tomorrow night"
-    if timed(head) and (timed(tail) or (dated(head) and dated(tail)) or (parted(head) and not dated(tail))):
+    if _timed(tail) and (loose or not head and re.search(rf"\bat {CLOCK} and ", rest)):
+        return _say(WHICH_TIME)  # "call mum at 5 and dad at 6"
+    # with the time said first, the end says when only if it adds to it: "at 5 pm to call mum tomorrow"
+    if _timed(head) and (_timed(tail) or (dated(head) and dated(tail)) or (parted(head) and not dated(tail))):
         tail, rest = [], whole
-    said = head + tail
-    if not timed(said) or not rest:
+    if not _timed(head + tail) or not rest:
         return None
     if re.match(r"(?:second|sec|minute|min|hour|hr)s?\b", rest) and " at " not in n:
         return _say(NEEDS_CLOCK)  # "10 minutes before my meeting" is not 10 o'clock
-    clock = next(m for m in said if m["clock"] or m["name"])
+    due = _due(head + tail, base)
+    if _timed(head) and parted(tail):  # "at 9 to call about dinner this evening": is that when, or the task?
+        if due != _due(head, base):
+            return _say(WHICH_TIME)
+        rest = whole
+    if not isinstance(due, datetime):
+        return due and _say(due)
+    when = ("tomorrow at " if due.date() > base.date() else "at ") + _spoken_clock(due)
+    return _reminder(due, rest, when, base)
+
+
+def _due(said: list[re.Match], base: datetime) -> datetime | str | None:
+    """The moment these words name, or what to say when they don't name one."""
+    clock = next(m for m in said if _timed([m]))
     hour, minute, ap = clock[AMPM - 2] or "12", clock[AMPM - 1], (clock[AMPM] or "").replace(" ", "")
     if clock["name"]:
         ap = "am" if clock["name"] == "midnight" else "pm"
     parts = {m["part"] or "night" for m in said if m["part"] or m["word"] == "tonight"}
     tomorrow = any("tomorrow" in (m["word"], m["day"]) for m in said)
     today = any(m["word"] in ("today", "tonight") or m["day"] == "this" for m in said)
-    small = int(hour) < 6 or int(hour) == 12
     if (
         len(parts) > 1
         or (tomorrow and today)
         or (tomorrow and clock["name"] == "midnight")  # which end of tomorrow?
         or (ap == "pm" and "morning" in parts)
         or (ap == "am" and parts & {"afternoon", "evening"})
-        or (not ap and small and "night" in parts and timed(head) and tail)  # "at 5 to buy wine tonight"
+        or (not ap and "night" in parts and int(hour) in (4, 5))  # "tonight at 5"
     ):
-        return _say(WHICH_TIME)
+        return WHICH_TIME
+    small = int(hour) < 6 or int(hour) == 12
     late = "night" in parts and small and ap != "pm" or "evening" in parts and int(hour) == 12
     if late and tomorrow:
-        return _say(ONCE_ONLY)  # past midnight, so the day after tomorrow
+        return ONCE_ONLY  # past midnight, so the day after tomorrow
     if parts and not ap and int(hour) < 13:
         ap = "am" if late or "morning" in parts else "pm"
     due = _at(hour, minute, ap, tomorrow, base)
-    if due is None:
-        return None
-    if today and not late and ap + hour != "am12" and due.date() > base.date():
-        return _say(PASSED)
-    when = ("tomorrow at " if due.date() > base.date() else "at ") + _spoken_clock(due)
-    return _reminder(due, rest, when, base)
+    if due and today and not late and ap + hour != "am12" and due.date() > base.date():
+        return PASSED
+    return due
 
 
 def _at(hour: str, minute: str | None, ampm: str | None, tomorrow: bool, base: datetime) -> datetime | None:
@@ -403,10 +427,9 @@ def _at(hour: str, minute: str | None, ampm: str | None, tomorrow: bool, base: d
         if not ap and 1 <= h <= 5 and hour[0] != "0":
             t += timedelta(hours=12)  # "tomorrow at 3" is the afternoon; "03:00" is not
         return t + timedelta(days=1)
-    if t <= base and not ap and h < 12:
-        t += timedelta(hours=12)  # "7" at 3 pm means 7 pm
+    either = not ap and h < 12 and hour[0] != "0"  # "7" at 3 pm means 7 pm; "07:00" does not
     while t <= base:
-        t += timedelta(days=1)
+        t += timedelta(hours=12 if either else 24)
     return t
 
 
@@ -462,6 +485,8 @@ def match(n: str, base: datetime | None = None, raw: str = "") -> Action | None:
             },
             summary=f"start a {_spoken_dur(sec, True)} timer",
         )
+    if (asked := _PLEASE.sub("", n)).startswith("remind me "):
+        n = re.sub(r"(?<! say) please(?=$| to )", "", asked)
     if _NOT_NOW.match(n):
         return _say(ONCE_ONLY)
     if (m := _IN.match(n)) or (m := _IN_END.match(n)):
@@ -469,10 +494,12 @@ def match(n: str, base: datetime | None = None, raw: str = "") -> Action | None:
             sec, task = _seconds(m[1] or m[2]), m[3]
         else:
             sec, task = _seconds(m[2] or m[3]), m[1]
+            if (first := _WHEN.match(task)) and _timed([first]):
+                return _say(WHICH_TIME)  # "at 5 to check the oven in 10 minutes"
         if sec > _LONGEST:
             return _say(TOO_LONG)
         return _reminder(base + timedelta(seconds=sec), task, f"in {_spoken_dur(sec)}", base)
-    if n.startswith("remind me ") and (a := _clock_reminder(n, base)):
+    if re.match(rf"remind me (?!{_QUESTION})", n) and (a := _clock_reminder(n, base)):
         return a
     if _LIST.match(n):
         return Action("read.reminders", summary="read out your reminders")

@@ -26,6 +26,7 @@ AFTER_FAIL = timedelta(hours=8)  # after a failed video, a new one no sooner tha
 PAUSE = timedelta(hours=24)  # ... and this long after three failures in a row
 UPLOAD_TRIES = 3  # one after the other; the video is kept, and later tries are AFTER_FAIL apart
 UPLOAD_LAST = 6  # a day or so in all, long enough for a day's quota to come back; then it is given up
+COMFY_WAIT = timedelta(days=1)  # how long a half-made video waits for ComfyUI to be started again
 CUT_LAST = 3  # a render cut off this many times in a row is a failure: it may be what stops the service
 BRIEF = "brief.md"
 
@@ -148,28 +149,46 @@ async def _crosspost(s: Settings, conn, transport, video: int | None = None) -> 
 
 
 async def _make(
-    s: Settings, conn, job: int, brief: studio.Brief, angle: str, folder: Path, transport
+    s: Settings, conn, job: int, brief: studio.Brief, angle: str, folder: Path, wait: bool, transport
 ) -> None:
+    """Make one video. With `wait`, clips already made are kept for a ComfyUI that is not running yet."""
+
+    def go_on() -> None:
+        if is_halted(conn):
+            raise comfy.Paused("I was stopped")
+
     models = await asyncio.to_thread(studio.ensure_models, s.video_dir / "models", s.models_dir)
     saved = (
         folder / "script.json"
     )  # there when a stop or a restart cut this video off: its clips are kept too
+    mark = hashlib.sha256(repr(brief).encode()).hexdigest()
     try:
-        script = studio.check_script(saved.read_text("utf-8", errors="replace"), brief, angle)
-    except (OSError, studio.Failed):  # a new video, or the brief no longer allows that script
+        text = saved.read_text("utf-8", errors="replace")
+        if mark not in text:
+            raise studio.Failed("the brief changed")
+        script = studio.check_script(text, brief, angle)
+    except (OSError, studio.Failed):  # a new video, or the brief it was written from has changed
         shutil.rmtree(folder, ignore_errors=True)
         folder.mkdir(parents=True, exist_ok=True)
         script = await studio.write_script(s, brief, angle, transport=transport)
         scenes = [{"narration": n, "picture": p} for n, p in script.scenes]
         saved.write_text(
-            json.dumps({"title": script.title, "description": script.description, "scenes": scenes}), "utf-8"
+            json.dumps(
+                {"title": script.title, "description": script.description, "scenes": scenes, "brief": mark}
+            ),
+            "utf-8",
         )
+    go_on()
+    made = len(list(folder.glob("scene*.mp4")))
+    if wait and s.ahmad_comfy_url and 0 < made < len(script.scenes) and not await comfy.awake(s, transport):
+        raise comfy.Paused("ComfyUI is not running")
     # the voice first: a problem with it then shows before an hour of clips, not after
     lines = [n for n, _ in script.scenes]
     lengths = await asyncio.to_thread(studio.narrate, models, s.ahmad_voice, lines, folder / "voice.wav")
     moving = await comfy.clips(s, script, brief, folder, stop=lambda: is_halted(conn), transport=transport)
     if not moving:
-        await studio.draw(s, script, brief, folder, transport=transport)
+        await studio.draw(s, script, brief, folder, stop=lambda: is_halted(conn), transport=transport)
+    go_on()
     video = await asyncio.to_thread(studio.render, folder, lines, lengths)
     sha = await asyncio.to_thread(lambda: hashlib.sha256(video.read_bytes()).hexdigest())
     conn.execute(
@@ -289,20 +308,22 @@ async def tick(
         )
     if brief is None:
         return "no brief"
-    if row := conn.execute("SELECT id, angle FROM videos WHERE state='making'").fetchone():
-        job, n = row
+    if row := conn.execute("SELECT id, angle, created FROM videos WHERE state='making'").fetchone():
+        job, n, created = row
     else:
+        created = now()
         n = conn.execute("SELECT COUNT(*) FROM videos").fetchone()[0] % len(brief.angles)
         job = conn.execute(
-            "INSERT INTO videos(created, angle, state) VALUES (?,?,'making')", (now(), n)
+            "INSERT INTO videos(created, angle, state) VALUES (?,?,'making')", (created, n)
         ).lastrowid
     set_state(conn, "video.cut", str(int(get_state(conn, "video.cut", "0")) + 1))  # 0 again once it ends
     try:
-        await _make(s, conn, job, brief, brief.angles[n % len(brief.angles)], jobs / str(job), transport)
+        angle, wait = brief.angles[n % len(brief.angles)], created > now(-COMFY_WAIT)
+        await _make(s, conn, job, brief, angle, jobs / str(job), wait, transport)
     except (studio.Failed, OSError) as e:
-        if is_halted(conn):
+        if is_halted(conn) or isinstance(e, comfy.Paused):
             set_state(conn, "video.cut", "0")
-            return "off"  # the row stays "making", so it carries on after a resume
+            return "off"  # the row stays "making", so a later pass carries on with it
         reason = str(e) if isinstance(e, studio.Failed) else "a file could not be written or read"
         await _fail(s, conn, job, reason, "make")
         return "failed"

@@ -103,6 +103,18 @@ async def test_a_clip_already_made_is_not_made_again(settings, tmp_path):
     assert fake.jobs == 1 and (tmp_path / "scene0.mp4").read_bytes() == mp4(7)
 
 
+async def test_switching_comfyui_off_leaves_no_old_clip_for_the_renderer(settings, tmp_path):
+    (tmp_path / "scene0.mp4").write_bytes(mp4(7))
+    off = settings.model_copy(update={"ahmad_comfy_url": ""})
+    assert await run(off, tmp_path, Comfy(tmp_path)) is False and not list(tmp_path.glob("scene*"))
+
+
+@pytest.mark.parametrize(("status", "up"), [(200, True), (500, False)])
+async def test_awake_says_whether_comfyui_answers(settings, status, up):
+    web = httpx.MockTransport(lambda request: httpx.Response(status))
+    assert await comfy.awake(settings, web) is up
+
+
 async def test_an_answer_that_is_not_a_video_is_refused(settings, tmp_path):
     assert await run(settings, tmp_path, Comfy(tmp_path, "html")) is False
     assert not list(tmp_path.glob("scene*"))
@@ -110,8 +122,9 @@ async def test_an_answer_that_is_not_a_video_is_refused(settings, tmp_path):
 
 async def test_a_stop_mid_clip_cancels_the_job_and_raises(settings, tmp_path):
     fake = Comfy(tmp_path, "wait")
-    with pytest.raises(studio.Failed, match="stopped"):
-        await run(settings, tmp_path, fake, stop=lambda: fake.polled)
+    once = iter([True])  # said, then taken back at once: still a stop, not a clip that failed
+    with pytest.raises(comfy.Paused):
+        await run(settings, tmp_path, fake, stop=lambda: next(once, False))
     assert fake.sent("/queue") == [{"delete": ["job0"]}]
     assert fake.sent("/interrupt") == [{"prompt_id": "job0"}]
 

@@ -970,7 +970,7 @@ async def test_an_error_in_the_loop_is_audited_and_ahmad_waits_again(taking, con
     srv.listening.cancel()
     await until(lambda: calls.waits > seen)
     (error,) = conn.execute("SELECT detail FROM audit WHERE kind='core.error'").fetchall()
-    assert json.loads(error["detail"]) == {"error": "OSError"}
+    assert json.loads(error["detail"]) == {"error": "OSError", "where": "call"}
 
 
 def test_after_a_restart_the_child_of_the_old_core_is_gone_before_a_new_one_connects():
