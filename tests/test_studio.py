@@ -269,3 +269,33 @@ def test_a_number_must_be_a_whole_number_the_brief_holds():
     studio.check_script(good(title="Ready in 10 minutes"), brief, "a calm morning")
     with pytest.raises(studio.Failed):  # "1" is inside "10" but is not the number the brief holds
         studio.check_script(good(title="Ready in 1 minute"), brief, "a calm morning")
+
+
+def test_a_render_past_two_cycles_with_a_still_scene_keeps_every_frame(tmp_path, monkeypatch):
+    ffmpeg = pytest.importorskip("imageio_ffmpeg").get_ffmpeg_exe()
+    subprocess.run(  # noqa: S603
+        [ffmpeg, "-y", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc=s=96x168:r=8"]
+        + ["-frames:v", "16", "-pix_fmt", "yuv420p", str(tmp_path / "scene0.mp4")],
+        check=True,
+    )
+    subprocess.run(  # noqa: S603
+        [ffmpeg, "-y", "-loglevel", "error", "-f", "lavfi", "-i", "color=c=0x3355aa:s=752x1392"]
+        + ["-frames:v", "1", "-f", "image2", "-c:v", "png", str(tmp_path / "scene1.img")],
+        check=True,
+    )
+    with wave.open(str(tmp_path / "voice.wav"), "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(24000)
+        w.writeframes(b"\0\0" * 24000 * 11)
+    runs, real = [], studio._ffmpeg
+    monkeypatch.setattr(studio, "_ffmpeg", lambda args, cwd: (runs.append(args), real(args, cwd)))
+    video = studio.render(tmp_path, ["Hello there friend.", "Try it today."], [9.37, 1.01])
+    second = next(a for a in runs if a[-1] == "clip1.mp4")
+    assert "setpts=PTS+281/(30*TB),subtitles=" in second[second.index("-vf") + 1]  # its own captions
+    info = subprocess.run(  # noqa: S603
+        [ffmpeg, "-hide_banner", "-i", str(video), "-map", "0:v", "-f", "null", "-"],
+        capture_output=True,
+        text=True,
+    ).stderr
+    assert "frame=  311" in info  # 281 + 30

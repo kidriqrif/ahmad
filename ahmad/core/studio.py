@@ -409,7 +409,7 @@ def render(folder: Path, lines: list[str], lengths: list[float]) -> Path:
     """Turn the scenes, voice.wav and the captions into video.mp4 (1080x1920, H.264 and AAC). A scene is a
     moving clip (scene0.mp4, from comfy.py) or else a still picture (scene0.img), which is slowly zoomed."""
     (folder / "captions.ass").write_text(captions(lines, lengths), "utf-8")
-    listing = []
+    listing, start = [], 0
     for i, length in enumerate(lengths):
         frames = max(int(length * FPS), 1)
         centre = "x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)'"
@@ -418,29 +418,35 @@ def render(folder: Path, lines: list[str], lengths: list[float]) -> Path:
         look = f"scale=1296:2304:force_original_aspect_ratio=increase,crop=1296:2304,{zoom},format=yuv420p"
         if (folder / f"scene{i}.mp4").exists():
             source = ("-i", f"scene{i}.mp4")
-            # 16 frames are two seconds: forward, then back, again and again, smoothed from 8 to 30 a second
+            # 16 frames are two seconds: forward, then back. That 4 s cycle is smoothed from 8 to 30 a second
+            # once (plus 4 frames of the next, for the smoothing to look ahead at), then its 120 frames repeat
             look = (
-                "split[a][b];[b]reverse[r];[a][r]concat,loop=loop=-1:size=32,setpts=N/(8*TB),"
+                "split[a][b];[b]reverse[r];[a][r]concat,loop=loop=1:size=32,trim=end_frame=36,setpts=N/(8*TB),"
                 f"minterpolate=fps={FPS}:mi_mode=mci,"
+                f"trim=end_frame={4 * FPS},loop=loop=-1:size={4 * FPS},setpts=N/({FPS}*TB),"
                 f"scale={WIDTH}:{HEIGHT}:force_original_aspect_ratio=increase:flags=lanczos,"
                 f"crop={WIDTH}:{HEIGHT},setsar=1,format=yuv420p"
             )
+        # captions are burned in here, at the scene's place in the whole video, so the picture is encoded once
+        look += f",setpts=PTS+{start}/({FPS}*TB),subtitles=captions.ass,setpts=PTS-STARTPTS"
+        # the video is copied below, not encoded again, so every scene must carry the same colour tags
+        look += ",setparams=range=tv:color_primaries=bt709:color_trc=bt709:colorspace=bt709"
         _ffmpeg(
             [
                 *source,
                 *("-an", "-vf", look),
-                *("-frames:v", str(frames), "-c:v", "libx264", "-preset", "veryfast", "-crf", "22"),
+                *("-frames:v", str(frames), "-c:v", "libx264", "-preset", "veryfast", "-crf", "23"),
                 f"clip{i}.mp4",
             ],
             folder,
         )
         listing.append(f"file 'clip{i}.mp4'")
+        start += frames
     (folder / "clips.txt").write_text("\n".join(listing) + "\n", "utf-8")
     _ffmpeg(
         [
             *("-f", "concat", "-safe", "0", "-i", "clips.txt", "-i", "voice.wav"),
-            *("-vf", "subtitles=captions.ass", "-map", "0:v", "-map", "1:a"),
-            *("-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p"),
+            *("-map", "0:v", "-map", "1:a", "-c:v", "copy"),
             *("-c:a", "aac", "-b:a", "128k", "-shortest", "-movflags", "+faststart"),
             "video.part.mp4",
         ],

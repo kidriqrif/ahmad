@@ -140,8 +140,8 @@ that draft is dropped.
    after each scene).
 4. **Captions.** An ASS subtitle file, shown in bursts of five words spread over each scene.
 5. **Render.** ffmpeg (from `imageio-ffmpeg`) turns each scene into a clip (a ComfyUI clip is played forward and
-   back and smoothed to 30 frames per second; a picture is slowly zoomed), then joins the
-   clips with the narration and the captions into one 1080x1920 file at 30 frames per second, H.264 video and
+   back and smoothed to 30 frames per second; a picture is slowly zoomed) with its captions
+   burned in, then joins the clips with the narration, without encoding the picture again, into one 1080x1920 file at 30 frames per second, H.264 video and
    AAC audio. It runs at below-normal priority, and each ffmpeg run may take at most 15 minutes. Core then
    stores the file's SHA-256.
 6. **Upload.** YouTube resumable upload with `status.containsSyntheticMedia=true` and
