@@ -1356,3 +1356,11 @@ async def test_the_waiting_child_is_started_with_its_switch(settings, monkeypatc
     await callctl.spawn(settings)
     await callctl.spawn_waiting(settings)
     assert seen[1] == (*seen[0], "--answer")
+
+
+async def test_a_child_that_never_picks_up_is_killed(env, monkeypatch):
+    monkeypatch.setattr(cp, "READY_SECONDS", 0.1)
+    monkeypatch.setattr(cp, "RING_SECONDS", 0.05)
+    child = FakeChild(prelude=TAKEN[:2])
+    out = await asyncio.wait_for(answer(env, child), 5)
+    assert out.reason == "ready_timeout" and child.killed

@@ -1,7 +1,8 @@
 # SPEC: Two-way phone calls (Ahmad speaks on the call and listens to the owner)
 
 Status: stages 0 to 2 are built, with the failure pause of section 10. No real call has been placed yet (stage 3).
-The owner can also call Ahmad (owner, 2026-12-23; section 3.1): built, and not tried with a real call either.
+The owner can also call Ahmad (owner, 2026-12-23; section 3.1): built. On the first real call
+(2026-12-23) Telegram delivered the call, and the child hung while it loaded its voice (section 4.1, fixed).
 Decided 2026-12-21 (owner: "i want 2 way calling"): the call is two-way. The owner's conversation change of the
 same day also applies: no stop words on a call, no turn limit, and a spoken yes can approve the one approval
 Ahmad has just asked (sections 2, 6 and 8). The owner also approved downloading `py-tgcalls` and `ntgcalls`.
@@ -159,6 +160,8 @@ owner is on the phone with Ahmad there is no ring, and it does not count as one;
 - Standard output is the protocol and nothing else. At startup the child saves the real output with
   `os.dup(1)`, then `os.dup2(2, 1)`, so a stray `print` or a write by native code goes to standard error
   (which core discards) and cannot corrupt the protocol. The protocol is written to the saved copy.
+- Standard input is moved off fd 0 in the same way (fd 0 becomes `NUL`), or the speech libraries hang as they load
+  while the thread below waits on the pipe (seen on the first real call, 2026-12-23).
 - Standard input is read by a thread that puts each line on an asyncio queue. **End of input means hang up**:
   if core dies, the pipe closes and the child ends the call and exits.
 - The child also keeps its own clock and exits by itself at `HARD_LIMIT_SECONDS` after it started (with `--answer`:
@@ -221,7 +224,8 @@ Child to core:
   `ringing` the child can only send `not_signed_in`, `not_configured`, `models_missing`, `audio_failed` or
   `internal_error` (a failed import of `pytgcalls` is `internal_error`).
 - Codes only core assigns. When the child never sent `ended`: `child_start_failed` (the process did not start),
-  `ready_timeout` (no `ready` within `READY_SECONDS`; killed), `child_died_early` (it exited before `ringing`),
+  `ready_timeout` (no `ready` within `READY_SECONDS`, or no `connected` within `READY_SECONDS` + 2 x `RING_SECONDS`
+  after `ringing` or `incoming`; killed), `child_died_early` (it exited before `ringing`),
   `child_died` (it exited after `ringing`), `hard_limit`, `halted`, `protocol_error`.
   When core itself ended a healthy call, it records its own reason instead of the child's `hangup_by_core`:
   `silence` (the owner said nothing, with no turn running) or `said_bye` (the owner said goodbye).
