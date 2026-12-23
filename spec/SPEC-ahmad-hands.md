@@ -325,13 +325,20 @@ The first version is a strict subset of the design above. Each limit below only 
 - **Long numbers are not said.** In a laptop reply, five or more digits in a row, or grouped digits such as a card
   number, are replaced by "a number": a window title can hold an account number. This changes the reply only, not
   what the planner reads.
-- **Everything else is planned one step at a time.** A simple task goes to NIM first, the fast free model, and Claude
+- **Everything else is planned a few steps at a time.** A simple task goes to NIM first, the fast free model, and Claude
   takes over for the rest of the task if NIM fails or writes something unreadable. A complex one (the chat split's
-  words, or over 25 words) goes to Claude first. Owner, 2026-12-13; how well NIM plans is not measured yet. The planning model has no tools: it answers with one JSON object, either
-  `{"do": kind, "args": {...}}` or `{"say": "..."}` to finish. Core checks it, asks hands to identify the target,
-  runs it through the gate, and gives the model the result for the next step. At most 15 steps and 5 minutes. Output that is not one of the two shapes ends the task
+  words, or over 25 words) goes to Claude first. Owner, 2026-12-13; how well NIM plans is not measured yet. The planning model has no tools: it answers with JSON objects, either
+  `{"do": kind, "args": {...}}` or `{"say": "..."}` to finish. Core checks each one, asks hands to identify the target,
+  runs it through the gate, and gives the model the results. At most 15 steps and 5 minutes. Output that is not one of the two shapes ends the task
   after one retry; NIM's is not retried: Claude answers the same turn instead, without seeing it. A halt, a real
   input or a refusal ends it.
+- **Several steps in one answer** (owner, 2026-12-24: make laptop work faster, after OpenUltron's Pilot). One answer may
+  hold up to 5 steps. They run in order, each identified and gated by itself and each counted towards the 15; the first
+  that fails stops the rest, and the model is told how many did not run. A read of the windows ends an answer, because it
+  gives the refs new meanings. So do words between the objects (a model imagining the results) and a closing line after
+  a step: nothing is called done before its result was looked at. After a click or typing, core reads the same window again
+  and shows it, which saves the model asking. Measured once on a pretend form with Claude Haiku, two runs each: 40 and 49 s
+  with 4 and 5 answers, against 79 and 86 s with 9 and 10 before.
 - **No offline model** (owner, 2026-12-14: "get rid of this local model", then "2", send everything online). The
   owner's request and what hands reads go to NIM or Claude, private or not. What is held back is decided in code, not
   by a model: text shaped like an API key, a bot token or a private key is hidden before a brain sees it (a request

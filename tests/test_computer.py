@@ -19,7 +19,7 @@ from ahmad.assistant import (
     ON_IT,
     Assistant,
 )
-from ahmad.computer import ASK_FIRST, BUSY, HALTED, MUDDLED, NO_HANDS, YOURS, parse
+from ahmad.computer import ASK_FIRST, BUSY, HALTED, MUDDLED, NO_HANDS, YOURS, parse, parse_all
 from ahmad.core import pipes, win32
 from ahmad.core.store import set_state
 from ahmad.hands import kinds
@@ -54,6 +54,7 @@ async def say(a, text, verified=True, **kw):
 @pytest.fixture
 async def laptop(settings, monkeypatch):
     monkeypatch.setattr("shutil.which", lambda name: rf"C:\tools\{name}.exe")
+    monkeypatch.setattr(computer, "SETTLE", 0)
     d = FakeDesktop()
     d.screen[1] = [e for e in d.screen[1] if not e.password]  # a screen with nothing private on it
     service = Hands(d, {ME})
@@ -442,6 +443,70 @@ async def test_a_step_that_fails_goes_back_to_the_planner(settings, conn, brains
     out = await say(assistant(settings, conn, brains), "click that on my screen")
     assert out == ["That control is not there."]
     assert "Failed:" in brains["claude"].seen[1][-1]["content"]
+
+
+async def test_several_steps_in_one_answer_run_in_order_and_the_window_is_shown_again(
+    settings, conn, brains, laptop
+):
+    d, _ = laptop
+    both = act("act.type", element="e1", text="milk") + "\n" + act("act.click", element="e2")
+    brains["claude"] = Script(act("see.window"), both, '{"say": "Saved it."}')
+    a = assistant(settings, conn, brains)
+    assert await say(a, "type milk in notepad and click save") == ["Saved it."]
+    assert d.log == [("set_value", "Text editor", "milk"), ("click", "Save")]
+    assert brains["claude"].calls == 3  # one answer for both
+    result = brains["claude"].seen[2][-1]["content"]
+    assert "Result of step 2:" in result and "Result of step 3:" in result
+    assert "The window now:\n| Window: Untitled - Notepad" in result
+    kinds_run = [r[0] for r in conn.execute("SELECT kind FROM audit WHERE kind LIKE 'act.%' ORDER BY id")]
+    assert {"act.type", "act.click"} <= set(kinds_run)  # each one passed the gate by itself
+
+
+async def test_a_step_that_fails_stops_the_ones_after_it(settings, conn, brains, laptop):
+    d, _ = laptop
+    three = "\n".join(act("act.click", element=e) for e in ("e2", "e9", "e1"))
+    brains["claude"] = Script(act("see.window"), three, '{"say": "Only the first worked."}')
+    await say(assistant(settings, conn, brains), "click save on my screen")
+    assert d.log == [("click", "Save")]
+    result = brains["claude"].seen[2][-1]["content"]
+    assert "Failed:" in result and "Not run because of that: the 1 after it." in result
+    assert "The window now" not in result
+
+
+async def test_a_sending_press_among_several_steps_still_ends_the_task(settings, conn, brains, laptop):
+    d, _ = laptop
+    both = act("act.click", element="e3") + act("act.click", element="e2")
+    brains["claude"] = Script(act("see.window"), both)
+    assert await say(assistant(settings, conn, brains), "click it on my screen") == [YOURS]
+    assert d.log == []
+
+
+async def test_steps_in_one_answer_count_towards_the_limit(settings, conn, brains, laptop):
+    d, _ = laptop
+    five = "\n".join([act("act.clipboard", text="x")] * 5)
+    brains["claude"] = Script(*[five] * 10)
+    out = await say(assistant(settings, conn, brains), "copy x on my laptop again and again")
+    assert out[-1] == computer.TOO_MANY and len(d.log) == computer.MAX_STEPS
+
+
+CLICK, READ = {"do": "act.click", "args": {"element": "e1"}}, {"do": "see.window", "args": {}}
+
+
+@pytest.mark.parametrize(
+    ("answer", "steps"),
+    [
+        (f"{json.dumps(CLICK)}\n{json.dumps(CLICK)}", 2),
+        (f"```json\n[{json.dumps(CLICK)}, {json.dumps(CLICK)}]\n```", 2),
+        (json.dumps(CLICK) * 9, computer.MAX_BATCH),
+        (f"{json.dumps(READ)}\n{json.dumps(CLICK)}", 1),  # e1 would mean something it has not seen
+        (f"{json.dumps(CLICK)}\nResult of step 1:\n| Clicked.\n{json.dumps(CLICK)}", 1),  # imagined
+        (f'{json.dumps(CLICK)}\n{{"say": "Done."}}', 1),  # not done before it was looked at
+        (f'{json.dumps(CLICK)}\n{{"do": 5}}', 1),
+        ("no json", 0),
+    ],
+)
+def test_which_steps_of_an_answer_count(answer, steps):
+    assert len(parse_all(answer)) == steps
 
 
 # ---- privacy --------------------------------------------------------------------------------------------
