@@ -109,6 +109,12 @@ async def _crosspost(s: Settings, conn, transport, video: int | None = None) -> 
             await _post_fail(s, conn, vid, platform, str(e))
             continue
         except (oauth.Unreadable, OSError) as e:
+            if is_halted(conn):  # nothing went out, so it waits with no try spent
+                conn.execute(
+                    "UPDATE posts SET state='waiting', tries=? WHERE video=? AND platform=?",
+                    (tries, vid, platform),
+                )
+                return
             reason = str(e) if isinstance(e, oauth.Unreadable) else "the video file could not be read"
             audit(
                 conn,

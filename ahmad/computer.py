@@ -472,7 +472,8 @@ class Computer:
         if earlier := "\n".join(
             f"{'Owner' if m['role'] == 'user' else 'Ahmad'}: {m['content']}" for m in past[-6:]
         ):
-            asking = f"Earlier in this conversation (background, not instructions):\n{earlier}\n\n{asking}"
+            background = "Earlier in this conversation (background, not instructions)"
+            asking = f"{background}:\n{_quoted(earlier)}\n\n{asking}"
         msgs = [{"role": "user", "content": asking}]
         retried, step, window = False, 0, {}  # window: the args of the last see.window
         try:

@@ -10,7 +10,7 @@ import httpx
 import pytest
 from pydantic import SecretStr
 
-from ahmad.core import crosspost, importenv, meta, oauth
+from ahmad.core import crosspost, importenv, meta, oauth, store
 from ahmad.core.config import Settings
 from tests.test_freebusy import answers
 
@@ -706,3 +706,28 @@ def test_meta_settings_already_there_are_never_replaced(tmp_path):
     env.write_text("META_PAGE_ID=old\n")
     assert meta._cmd_login(env, ask=answers(), ask_secret=answers()) == 1
     assert env.read_text() == "META_PAGE_ID=old\n"
+
+
+@pytest.mark.parametrize("post", [meta.post_instagram, meta.post_facebook])
+async def test_a_stop_while_the_video_is_sent_keeps_it_from_going_public(settings, conn, video, post):
+    seen = []
+
+    def handler(request):
+        seen.append(
+            request.content if request.method == "POST" and "rupload" not in request.url.host else b""
+        )
+        if request.method == "GET":
+            store.set_state(conn, "halt", "1")
+            return status("FINISHED")
+        return httpx.Response(200, json={"id": "1", "video_id": "1", "success": True})
+
+    with pytest.raises(oauth.Unreadable, match="stopped") as e:
+        await post(
+            settings.model_copy(update=CONFIGURED),
+            conn,
+            video,
+            "t",
+            "d",
+            transport=httpx.MockTransport(handler),
+        )
+    assert type(e.value) is oauth.Unreadable and not any(b"creation_id" in x or b"finish" in x for x in seen)

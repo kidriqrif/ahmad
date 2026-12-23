@@ -111,7 +111,7 @@ class Texting:
                     delay = 300 if isinstance(e, notify.Refused) else min(delay * 2, 60)
                     await asyncio.sleep(delay)
                 except Exception as e:  # one bad message must not stop the listener
-                    audit(self.conn, "core", "core.error", "failed", error=repr(e)[:300])
+                    audit(self.conn, "core", "core.error", "failed", error=type(e).__name__)
                     await asyncio.sleep(60)
 
     def offset(self) -> int | None:
@@ -219,7 +219,7 @@ class Texting:
                     elif line:
                         lines.append(line)
             except Exception as e:  # like respond() in server.py: one bad request must not stop the service
-                audit(self.conn, "core", "core.error", "failed", error=repr(e)[:300])
+                audit(self.conn, "core", "core.error", "failed", error=type(e).__name__)
                 await self._say(FAILED)
                 return
             if not lines:

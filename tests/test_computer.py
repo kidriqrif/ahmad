@@ -136,7 +136,7 @@ async def test_a_task_is_planned_with_what_was_said_before_it(settings, conn, br
     assert await say(a, "let me see my charts") == ["Done."]
     [first] = brains["claude"].seen[0]  # one message: the planner is asked for commands, not for speech
     assert first["role"] == "user"
-    assert "Owner: the support one is my work account\nAhmad: Okay, the support one." in first["content"]
+    assert "| Owner: the support one is my work account\n| Ahmad: Okay, the support one." in first["content"]
     assert first["content"].endswith("The owner asks: let me see my charts")
 
 

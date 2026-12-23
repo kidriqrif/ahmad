@@ -24,6 +24,7 @@ from ahmad.core.config import Settings
 from ahmad.core.crosspost import MaybePosted
 from ahmad.core.importenv import STAGING, already_set, append_lines
 from ahmad.core.oauth import Unreadable
+from ahmad.core.store import is_halted
 
 # Some requests carry the access token in the query string, and httpx logs the address at INFO.
 logging.getLogger("httpx").setLevel(logging.WARNING)
@@ -278,6 +279,7 @@ async def post_facebook(
         }
         if title := re.sub(r"[<>]", "", title).strip()[:100]:  # Meta's title limit is unchecked
             finish["title"] = title
+        _not_stopped(conn)
         done = await _call(  # not repeated: it could post twice
             client, what, "POST", reels, data=finish, timeout=FINISH_TIMEOUT, maybe=FACEBOOK_MAYBE
         )
@@ -308,6 +310,12 @@ async def _start_instagram(
     return container, _address(what, made.get("uri"), f"{RUPLOAD}/ig-api-upload/{VERSION}/{container}")
 
 
+def _not_stopped(conn: sqlite3.Connection | None) -> None:
+    """Called just before a video goes public: "stop" may have been said while it was sent."""
+    if conn is not None and is_halted(conn):
+        raise Unreadable("I was stopped")
+
+
 async def post_instagram(
     s: Settings,
     conn: sqlite3.Connection,
@@ -317,8 +325,8 @@ async def post_instagram(
     *,
     transport: httpx.AsyncBaseTransport | None = None,
 ) -> str:
-    """Post the file as an Instagram Reel and return its media id. `conn` and `title` are not used (a reel
-    has only a caption); they keep the signature the same as post_facebook. Raises Unreadable; MaybePosted
+    """Post the file as an Instagram Reel and return its media id. `title` is not used (a reel has
+    only a caption); it keeps the signature the same as post_facebook. Raises Unreadable; MaybePosted
     (a kind of Unreadable) once the publish call was sent and the reel may be up."""
     what = "Instagram"
     size = _file(path)
@@ -344,6 +352,7 @@ async def post_instagram(
             await asyncio.sleep(POLL_SECONDS)
         else:
             raise Unreadable("Instagram took too long to process the video")
+        _not_stopped(conn)
         made = await _call(  # not repeated: a second one could post twice
             client,
             what,

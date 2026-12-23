@@ -573,3 +573,13 @@ async def test_stop_during_a_pass_starts_nothing_more_and_a_resume_carries_on(
     await videos.tick(s, conn)
     assert {r[0] for r in conn.execute("SELECT state FROM posts")} == {"posted"}
     assert {r[0] for r in conn.execute("SELECT state FROM videos")} == {"uploaded"}
+
+
+async def test_a_post_stopped_on_its_way_waits_with_no_try_spent(s, conn, fakes, monkeypatch):
+    async def stopped(*a, **k):
+        set_state(conn, "halt", "1")
+        raise oauth.Unreadable("I was stopped")
+
+    monkeypatch.setattr(crosspost, "platforms", lambda: {"facebook": (lambda _s: True, stopped)})
+    await videos.tick(s.model_copy(update={"crosspost_to": "facebook", "youtube_privacy": "public"}), conn)
+    assert tuple(conn.execute("SELECT state, tries FROM posts").fetchone()) == ("waiting", 0)

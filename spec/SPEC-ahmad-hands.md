@@ -159,7 +159,8 @@ opened with `act.open`, and the page's controls are clicked and typed like any o
   outcome unknown", and Ahmad tells the owner which one it was. To keep that window small, each request is one
   pattern call or a few input events with a deadline, and no request starts once the flag is set.
 - A request stops at its `expires` time. A program started by `act.shell` runs inside a Windows job object, so a
-  halt ends it and everything it started.
+  halt while it runs ends it and everything it started. What it left running after it finished (an app a script
+  opened) is not ended by a later halt.
 - If the pipe breaks or core goes silent, hands fails stopped: it lets go of everything, drops the request and
   refuses until core connects again. It starts idle and acts only on a valid request.
 - On start it releases every modifier key, in case it died between a key down and its key up.
