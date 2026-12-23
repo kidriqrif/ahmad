@@ -1,6 +1,7 @@
 # SPEC: Two-way phone calls (Ahmad speaks on the call and listens to the owner)
 
 Status: stages 0 to 2 are built, with the failure pause of section 10. No real call has been placed yet (stage 3).
+The owner can also call Ahmad (owner, 2026-12-23; section 3.1): built, and not tried with a real call either.
 Decided 2026-12-21 (owner: "i want 2 way calling"): the call is two-way. The owner's conversation change of the
 same day also applies: no stop words on a call, no turn limit, and a spoken yes can approve the one approval
 Ahmad has just asked (sections 2, 6 and 8). The owner also approved downloading `py-tgcalls` and `ntgcalls`.
@@ -120,6 +121,30 @@ The numbers are in section 5. "Core" is `ahmad.server` plus `ahmad.core.callctl`
     failure at any point is mapped by section 10. A halt from anywhere else (the laptop, a texted kill word, the
     window) cancels the call task, and `place` kills the child (sections 4.1 and 6.4).
 
+### 3.1 The owner calls Ahmad (owner, 2026-12-23)
+The owner calls the ringer account from their own Telegram account. (A bot cannot be called.) The same switch,
+`AHMAD_CALLS`, turns it on.
+
+1. While `callctl.can_answer(s)` is true and Ahmad is not halted, `Server.answer_loop` keeps one child waiting,
+   started with `--answer`. The pause after failed calls (section 10) does not count here. The child connects,
+   sends `ready` and waits with no time limit. It has not loaded the speech models, so it is light.
+2. When Telegram reports a call from the owner's user id, the child tells Telegram that the call has arrived, sends
+   `incoming`, and only then loads the models: the owner hears it ring meanwhile. A call from anyone else is ignored:
+   it is not picked up, refused or audited.
+3. Core writes `call received`. If Ahmad is halted it hangs up. From here on the task is tracked, so a halt hangs up,
+   and every time limit of section 5 counts from this moment.
+4. The child picks up and sends `connected`. Core sends `hello` with `listen: true`, and from there the call is the
+   dialogue of section 3, with the same rules: a turn is not verified, and a yes approves only what Ahmad has just
+   asked on this call. No approval is read out at the start, so a first "yes" approves nothing.
+5. If the owner hangs up before Ahmad picks up, the child leaves and never calls back. pytgcalls would do that by
+   itself (`play()` places a call when none is waiting), so the child takes away its means of placing one.
+6. After a call, core waits `ANSWER_PAUSE` (3 s) and starts the next child. A wait that breaks off by itself (no
+   internet, the ringer not signed in) is tried again after `ANSWER_RETRY` (60 s), and leaves one `not taking calls`
+   row until the reason changes or a call comes in.
+
+A ring for an approval goes first: `ring_owner` stops the waiting child and only then calls (section 7.3). While the
+owner is on the phone with Ahmad there is no ring, and it does not count as one; the text still goes out.
+
 ## 4. The child process and the protocol between core and child
 
 ### 4.1 Process rules
@@ -134,7 +159,8 @@ The numbers are in section 5. "Core" is `ahmad.server` plus `ahmad.core.callctl`
   (which core discards) and cannot corrupt the protocol. The protocol is written to the saved copy.
 - Standard input is read by a thread that puts each line on an asyncio queue. **End of input means hang up**:
   if core dies, the pipe closes and the child ends the call and exits.
-- The child also keeps its own clock and exits by itself at `HARD_LIMIT_SECONDS` after it started.
+- The child also keeps its own clock and exits by itself at `HARD_LIMIT_SECONDS` after it started (with `--answer`:
+  after the owner called; and a waiting child whose input has ended is gone within `EXIT_GRACE_SECONDS`).
   `HARD_LIMIT_SECONDS` (570) plus `EXIT_GRACE_SECONDS` (10) and 5 seconds is shorter than `ALERT_EVERY` (600), so
   a child that outlives a crashed core can never overlap with the next ring (a test pins this).
 - Core's limits: `READY_SECONDS` for the first event, `HARD_LIMIT_SECONDS` for the whole child. At the hard
@@ -169,6 +195,7 @@ Child to core:
 ```json
 {"event": "ready", "v": 1}
 {"event": "ringing"}
+{"event": "incoming"}
 {"event": "connected"}
 {"event": "spoke", "key": "alert_urgent"}
 {"event": "spoke", "key": "speech"}
@@ -182,6 +209,8 @@ Child to core:
 - `ended` is always the last line. `seconds` is the time from `connected` (0 when never connected).
 - `ready` means the child has everything a call needs: Telegram connected and signed in, the owner seeded,
   `PyTgCalls` started, and the models loaded. `ringing` means it is about to ask Telegram to ring.
+  With `--answer`, `ready` comes before the models are loaded, and `incoming` (the owner is calling) stands in the
+  place of `ringing`.
 - A command without `listen` means `listen: false` (the decoder fills it in).
 - Reason codes the child may send: `owner_hung_up`, `declined`, `busy`, `no_answer`, `ring_failed`,
   `not_signed_in`, `not_configured`, `media_failed`, `max_time`, `hangup_by_core`, `models_missing`,
@@ -246,6 +275,7 @@ Child to core:
 | --- | --- |
 | `alert_urgent` | Hey, it's Ahmad. I've got something urgent for you. |
 | `alert_calm` | Hey, it's Ahmad. I've got a quick one for you. |
+| `hello` | Hey, it's Ahmad. What do you need? (the owner called him) |
 | `sorted` | Never mind, that one's been answered already. Anything else? |
 | `on_it` | Sure, give me a moment. (same as `assistant.ON_IT`) |
 | `still_on_it` | Still working on it. |
@@ -390,7 +420,12 @@ and the call goes on.
 - At start, when `callctl.enabled(s)`, `serve()` starts `callctl.prepare(s)` in a thread (section 11). A failure
   is logged with a fixed reason and leaves `usable` false: the owner gets the plain ring.
 
+- `answer_loop` waits for the owner's calls (section 3.1). `ring_owner` cancels that wait, and waits until its child
+  is gone, right before it places a call. It does nothing while the owner is on a call they made themselves.
+
 ### 7.3 One holder of the session
+`callctl.answer` holds `ringer.lock` for as long as its child waits or talks, which is nearly always. So whoever wants
+to ring must cancel it first.
 `callctl.place` is the only code that decides between the child and the plain ring, and it does so under
 `ringer.lock`: it takes the lock, starts the child, and releases the lock only after the child has exited (or
 been killed and awaited). The fallback ring runs inside the same lock through `ringer.ring_locked`, and only
@@ -398,8 +433,8 @@ under the exact rule of section 10 (the child never sent `ringing`, and it has e
 core's own Telethon session and the child's are never open together. A turn still running after the child has exited holds no lock and never reaches the ringer (section 6.5).
 Limit: the lock is inside core. The
 owner's terminal commands (`python -m ahmad.core.ringer login` and `ring`) run in another process and do not
-see it, so the owner must not run them while a call may be in progress. That is already true today for a
-terminal ring against a core ring. It is listed in section 15.
+see it, so the owner must not run them while a call may be in progress, and with `AHMAD_CALLS` on not while Ahmad
+runs at all, because a child is always waiting. It is listed in section 15.
 
 ### 7.4 `ahmad/assistant.py`
 Add `Assistant.offer_waiting(self) -> bool` (set `self.open = ("approval", id)` for the oldest waiting
@@ -449,8 +484,9 @@ Always:
   therefore holds the ringer session in its memory for the length of a call, and the session is as secret as it
   is today (never printed, logged, written or put in an error).
 - The child loads the models only from core's own copy in `s.models_dir`, which was hash-checked after copying.
-- The child registers exactly two update handlers (incoming frames, hang-up). It never accepts or answers an
-  incoming call, never sends or reads a message, never joins anything, and runs no command. With updates on, the
+- The child registers exactly two update handlers (incoming frames, hang-up), and with `--answer` two more (a call from
+  the owner, for pytgcalls and to tell Telegram it has arrived). Only a child started with `--answer` picks up a call,
+  only one from the owner's user id, and such a child can never place one. The child never sends or reads a message, never joins anything, and runs no command. With updates on, the
   ringer account will receive whatever Telegram sends it; everything except those two handlers is ignored.
 - The child sets the `pytgcalls` and `telethon` loggers to critical (they log the owner's access hash and every
   update), and sets `PyTgCallsSession.notice_displayed = True` before `start()`, which skips a banner on standard
@@ -473,7 +509,7 @@ Never:
 
 - Approve a level 3 action by voice, except the one approval Ahmad has just asked on a call (section 6.3).
 - Let two processes hold the ringer session, or start a second child while one runs.
-- Start the child from anything but `callctl.place`, or let a model, a text or a spoken reply start a call.
+- Start the child from anything but `callctl.place` and `callctl.answer`, or let a model, a text or a spoken reply start a call.
 - Store the child's standard error, or put an exception message in an audit row (use the fixed code).
 - Download a model at run time. The child runs offline.
 - Override Do Not Disturb or the calendar check, or ring more than the caps allow.
@@ -485,6 +521,8 @@ transcript, a key, a name or server text.
 | Decision | When | `detail` |
 | --- | --- | --- |
 | `call placed` | the child sent `ringing` | `approvals` (the ids, as the `rang` row has them) |
+| `call received` | the owner called: the child sent `incoming` | none |
+| `not taking calls` | the wait for a call broke off by itself (written once for each new reason) | `reason`: a code from section 4.2 or the type of an error |
 | `call answered` | the child sent `connected` | none |
 | `call ended` | the child sent `ended`, or core ended it | `reason` (a code from section 4.2), `seconds` (whole seconds from `connected`), `exchanges` (the count of owner turns) |
 | `call unavailable` | `ring_owner` found two-way calling switched on but not usable | `reason`: `not_installed`, `models_missing`, `prepare_failed` or `recent_failures` (section 10, "Systematic failures") |
@@ -693,20 +731,21 @@ class Voice:
 # ahmad/core/callproc.py    the child: python -m ahmad.core.callproc
 TICK = 0.1; CLEANUP_SECONDS = 4; DIAL_SLACK_SECONDS = 30; TRANSCRIBE_SLACK_SECONDS = 10
 CHUNK_SECONDS = 0.01; CHUNK_BYTES = 480; HEAD_START_SECONDS = 0.2; HEARD_BACKLOG = 3000
-OPENING_KEYS = ("alert_urgent", "alert_calm")
+OPENING_KEYS = ("alert_urgent", "alert_calm"); ANSWER_KEYS = ("hello",)
 class CallFailed(Exception):
     reason: str                                # a code from callproto.CHILD_REASONS
 class Phone(Protocol):                         # the only thing that talks to Telegram and ntgcalls
     heard: asyncio.Queue[bytes]                # incoming 16 kHz s16le mono, filled by the frame handler
     hung_up: asyncio.Event                     # set by the hang-up handler or a lost connection
-    async def dial(self) -> None               # place the call; return when media is connected; raise CallFailed
+    async def incoming(self) -> None           # wait until the owner calls (--answer)
+    async def dial(self) -> None               # place the call, or pick up the one that came in; return when media is connected; raise CallFailed
     async def send(self, pcm: bytes) -> None   # one 10 ms chunk
     async def hang_up(self) -> None
     async def close(self) -> None
 class FakePhone                                # tests only
 async def open_phone(s: Settings) -> Phone     # connects, checks authorisation, seeds the owner, starts PyTgCalls
 async def run(s: Settings, *, commands: asyncio.Queue[bytes | None], emit: Callable[[dict], None],
-              open_phone=open_phone, voice=None, clock=time.monotonic) -> str   # returns the ended reason
+              open_phone=open_phone, voice=None, clock=time.monotonic, answer=False) -> str   # returns the ended reason
 def main() -> int                              # wires stdin, the saved stdout, logging; the process entry point
 # inside: _Call (one call: watchdog, reader of commands and the dialogue run side by side), _Writer, _pump, _hard_stop
 ```
@@ -727,9 +766,11 @@ Spawn = Callable[[Settings], Awaitable[Child]]
 def enabled(s: Settings) -> bool               # AHMAD_CALLS on and ringer.configured(s)
 def unavailable_reason(s: Settings) -> str | None   # None when usable; else "not_installed", "prepare_failed", "models_missing" or "recent_failures"
 def usable(s: Settings) -> bool                # enabled(s) and unavailable_reason(s) is None
+def can_answer(s: Settings) -> bool            # the same, but "recent_failures" does not count
 async def prepare(s: Settings) -> None         # callmodels.prepare in a thread; remembers the result
 def child_env() -> dict[str, str]              # {**brains.scrubbed_env(), "HF_HUB_OFFLINE": "1", "PYTHONUTF8": "1"}
-async def spawn(s: Settings) -> Child          # the real process
+async def spawn(s: Settings, *args: str) -> Child   # the real process
+async def spawn_waiting(s: Settings) -> Child  # the same with --answer (section 3.1)
 def pieces(text: str) -> list[str]             # an answer as "speak" texts: whole sentences up to MAX_SPEAK_CHARS each
 def soft_limit() -> float                      # MAX_CALL_SECONDS - SPEAK_WAIT_SECONDS: when core starts to close
 async def place(s: Settings, conn: sqlite3.Connection, a: Assistant, *, approvals: list[int], urgent: bool,
@@ -737,6 +778,9 @@ async def place(s: Settings, conn: sqlite3.Connection, a: Assistant, *, approval
     # holds ringer.lock for the whole call; audits section 9; falls back per section 10;
     # raises ringer.RingFailed only when the owner's phone never rang (section 10)
     # `approvals` are the ids the "call placed" row carries (section 9); `hold` keeps text for the laptop
+async def answer(s: Settings, conn: sqlite3.Connection, a: Assistant, *, hold: Callable[[str], None],
+                 picked: Callable[[], None], spawn: Spawn = spawn_waiting) -> Outcome
+    # section 3.1; holds ringer.lock from the first moment of waiting; `picked` is called when the owner calls
 # inside: _End (control flow: reason, how, lines to say first); _Call, one call, with
 #   _open()       reads out the first approval of this ring still waiting, or says "sorted"
 #   _heard(text)  one utterance: phantom, stop word, echo, goodbye, or a turn task (section 6.2)

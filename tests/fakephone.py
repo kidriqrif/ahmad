@@ -9,6 +9,9 @@ import types
 from types import SimpleNamespace
 
 from pydantic import SecretStr
+from telethon.events import Raw
+from telethon.tl import types as tl
+from telethon.tl.functions.phone import ReceivedCallRequest
 
 API_ID = 8675309
 API_HASH = "fake-api-hash-for-tests"
@@ -56,6 +59,15 @@ class FakeClient:
         self.connect_error = connect_error
         self.session = FakeSession(self.log)
         self.connected = False
+        self.raw: list = []  # the handlers of add_event_handler, with their filter
+        self.asked: list = []  # the requests made of Telegram
+        self.disconnected = asyncio.get_running_loop().create_future()
+
+    def add_event_handler(self, fn, event):
+        self.raw.append((fn, event))
+
+    async def __call__(self, request):
+        self.asked.append(request)
 
     async def connect(self):
         self.log.append("connect")
@@ -93,6 +105,7 @@ class FakeCalls:
         self.send_error: Exception | None = None
         self.start_error: Exception | None = None
         self.played: list = []
+        self._app = SimpleNamespace(request_call="the real one")
         self.recorded: list = []
         self.frames: list = []
         self.notice_at_construction = PyTgCallsSession.notice_displayed
@@ -137,6 +150,7 @@ class FakeCalls:
 class _Status(enum.Flag):
     DISCARDED_CALL = enum.auto()
     BUSY_CALL = enum.auto()
+    INCOMING_CALL = enum.auto()
 
 
 class ChatUpdate:
@@ -214,6 +228,11 @@ def lib():
         CallDeclined=CallDeclined,
         TimedOutAnswer=TimedOutAnswer,
         TelegramServerError=TelegramServerError,
+        Raw=Raw,
+        UpdatePhoneCall=tl.UpdatePhoneCall,
+        PhoneCallRequested=tl.PhoneCallRequested,
+        InputPhoneCall=tl.InputPhoneCall,
+        ReceivedCallRequest=ReceivedCallRequest,
     )
 
 

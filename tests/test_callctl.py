@@ -1281,3 +1281,78 @@ async def test_the_real_process_wrapper_reads_writes_waits_and_survives_a_dead_c
     assert await child.readline() == b""
     child.send(cp.encode({"hangup": True}))  # the child is gone: neither of these may raise
     child.kill()
+
+
+# --- the owner calls Ahmad ---------------------------------------------------------------------------------
+
+TAKEN = [("ready", {"v": 1}), ("incoming", {}), ("connected", {})]
+
+
+def answer(env, child, picked=lambda: None):
+    async def spawn(_s):
+        return child
+
+    return callctl.answer(env.s, env.conn, env.a, hold=env.held.append, picked=picked, spawn=spawn)
+
+
+async def test_the_owner_calls_and_talks_and_a_yes_answers_nothing(env):
+    n = await pending(env.a)
+    env.a.open = ("approval", n)  # asked at the laptop: a voice on a call must not answer it
+    picked = []
+    child = FakeChild(["yes", "tell me a joke please", "bye"], prelude=TAKEN)
+    out = await answer(env, child, lambda: picked.append(1))
+    assert child.says()[0] == ("hello", True) and child.says()[-1] == ("goodbye", False)
+    assert (out.reason, out.connected, out.exchanges, picked) == ("said_bye", True, 3, [1])
+    assert decided(env.conn, n)["decided"] is None and env.handled == []
+    assert [r[0] for r in rows(env.conn)] == ["call received", "call answered", "call ended"]
+    assert env.plain == [] and not ringer.lock.locked()
+
+
+async def test_while_halted_a_call_is_refused(env):
+    store.set_state(env.conn, "halt", "1")
+    child = FakeChild(prelude=TAKEN[:2])
+    out = await answer(env, child, lambda: pytest.fail("not taken"))
+    assert out.reason == "halted" and child.sent == [{"hangup": True}]
+
+
+async def test_waiting_has_no_limit_and_leaves_no_row_when_it_is_stopped(env, monkeypatch):
+    monkeypatch.setattr(cp, "HARD_LIMIT_SECONDS", 0.05)
+    child = FakeChild(prelude=TAKEN[:1])
+    task = asyncio.ensure_future(answer(env, child))
+    await asyncio.sleep(0.2)
+    assert not task.done() and ringer.lock.locked()
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert child.killed and not ringer.lock.locked() and rows(env.conn) == []
+
+
+async def test_a_call_from_the_owner_has_the_hard_limit(env, monkeypatch):
+    monkeypatch.setattr(cp, "HARD_LIMIT_SECONDS", 0.1)
+    child = FakeChild(prelude=TAKEN[:2], stubborn=True)
+    out = await asyncio.wait_for(answer(env, child), 5)
+    assert out.reason == "hard_limit" and child.killed
+
+
+@pytest.mark.parametrize("prelude", [TAKEN[:1], TAKEN[:2]])
+async def test_a_failed_wait_never_rings_back_and_never_pauses_the_calls_of_ahmad(env, prelude, monkeypatch):
+    monkeypatch.setattr(callctl, "_streak", 0)
+    for _ in range(callctl.FAILURE_LIMIT + 1):
+        child = FakeChild(prelude=prelude)
+        child.leave()
+        out = await answer(env, child)
+        assert out.reason in ("child_died", "child_died_early")
+    assert callctl._streak == 0 and env.plain == []
+
+
+async def test_the_waiting_child_is_started_with_its_switch(settings, monkeypatch):
+    seen = []
+
+    async def fake_exec(*args, **_kw):
+        seen.append(args)
+        return SimpleNamespace(stdin=None, stdout=None, pid=1)
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", fake_exec)
+    await callctl.spawn(settings)
+    await callctl.spawn_waiting(settings)
+    assert seen[1] == (*seen[0], "--answer")

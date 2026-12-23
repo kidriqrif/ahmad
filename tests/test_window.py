@@ -439,6 +439,7 @@ async def test_a_shape_the_window_does_not_understand_says_so_and_logs_once(root
     monkeypatch.setattr(window, "RETRY", 60)
     traces = []
     monkeypatch.setattr(window.traceback, "print_exc", lambda: traces.append(1))
+    monkeypatch.setattr(Chat, "refresh_dash", lambda self: None)  # no question of its own in between
     chat = Chat(root, FakeCore())
     d = chat.dash
     for _ in range(3):  # three refreshes: window.log must not grow by a traceback every time

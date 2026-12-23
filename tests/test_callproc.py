@@ -72,8 +72,8 @@ class Call:
     """Runs callproc.run in the test's loop. Every event goes through callproto.encode and decode_event, so a
     test also proves that the child only writes lines that core accepts."""
 
-    def __init__(self, settings, *, phone=None, voice=None, clock=None, open_phone=None):
-        self.settings = settings
+    def __init__(self, settings, *, phone=None, voice=None, clock=None, open_phone=None, answer=False):
+        self.settings, self.answer = settings, answer
         self.phone = phone or FakePhone()
         self.voice = voice or FakeVoice()
         self.clock = clock or time.monotonic
@@ -108,6 +108,7 @@ class Call:
                 open_phone=self._open,
                 voice=self.voice,
                 clock=self.clock,
+                answer=self.answer,
             )
         )
         return self
@@ -817,7 +818,7 @@ import asyncio, functools, os, sys, time
 from ahmad.core import callproc, callproto
 
 mode = sys.argv[1]
-if mode != "dialogue":
+if mode not in ("dialogue", "answer"):
     callproto.HARD_LIMIT_SECONDS = 1.5
     callproto.EXIT_GRACE_SECONDS = 0.5
 
@@ -836,6 +837,16 @@ async def open_phone(s):
         os.write(1, b"RAW FD WRITE\r\n")
         print("STDIN-EMPTY" if sys.stdin.read(1) == "" else "STDIN-HAS-DATA", file=sys.stderr)
         return callproc.FakePhone()
+    if mode == "answer":
+        callproto.EXIT_GRACE_SECONDS = 0.5
+        callproto.HARD_LIMIT_SECONDS = 0.5  # must not count while it waits
+
+        class Phone(callproc.FakePhone):
+            async def incoming(self):
+                await asyncio.sleep(1.5)
+                time.sleep(3600)  # wedged: only the thread that reads standard input can end the child
+
+        return Phone()
     if mode == "asyncio":
         await asyncio.sleep(3600)  # the hard limit of the event loop ends this
     time.sleep(3600)  # "wedge": the event loop is blocked, and only the timer thread can end the child
@@ -845,7 +856,7 @@ os._exit(callproc.main())  # as the real __main__ guard does: no interpreter shu
 """
 
 
-def child(tmp_path, mode):
+def child(tmp_path, mode, *args):
     home = tmp_path / "home"
     home.mkdir(exist_ok=True)
     env = {k: os.environ[k] for k in brains.CHILD_ENV if k in os.environ}  # what core gives the child
@@ -858,7 +869,7 @@ def child(tmp_path, mode):
     )  # the real ahmad.env of whoever runs the tests must not be read
     err = (tmp_path / f"{mode}.err").open("wb")
     proc = subprocess.Popen(  # noqa: S603 - fixed code, our interpreter
-        [sys.executable, "-X", "utf8", "-c", DRIVER, mode],
+        [sys.executable, "-X", "utf8", "-c", DRIVER, mode, *args],
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         stderr=err,
@@ -1032,3 +1043,88 @@ async def test_a_goodbye_sent_behind_a_text_is_still_said(settings):
     call.send({"hangup": True})
     await call.finish()
     assert call.names[3:] == ["spoke", "spoke", "ended"]
+
+
+# --- the owner calls Ahmad (--answer) ---
+
+
+async def test_it_waits_and_picks_up_and_loads_the_voice_only_then(settings):
+    call = Call(settings, voice=FakeVoice(["what time is it"]), answer=True).start()
+    await call.until("ready")
+    await asyncio.sleep(0.05)
+    assert call.names == ["ready"] and call.voice.rendered == [] and call.phone.calls == []
+    call.phone.owner_calls()
+    await call.until("connected")
+    assert call.names == ["ready", "incoming", "connected"]
+    assert call.voice.rendered == ["hello"] and call.phone.calls == ["dial"]
+    call.send({"say": "hello", "listen": True})
+    await call.until("heard")
+    call.phone.owner_hangs_up()
+    assert await call.finish() == "owner_hung_up"
+    assert call.phone.calls == ["dial", "hang_up", "close"]
+
+
+async def test_waiting_has_no_time_limit_but_a_call_has(settings):
+    clock = Clock()
+    call = Call(settings, clock=clock, answer=True).start()
+    await call.until("ready")
+    clock.now += 10 * callproto.HARD_LIMIT_SECONDS
+    await asyncio.sleep(0.05)
+    assert not call.task.done()
+    call.phone.owner_calls()
+    await call.until("connected")
+    clock.now += callproto.HARD_LIMIT_SECONDS
+    assert await call.finish() == "max_time"
+
+
+@pytest.mark.parametrize("who", ["owner", "core"])
+async def test_a_call_given_up_while_the_voice_loads_is_never_picked_up(settings, who):
+    loading = threading.Event()
+
+    class Slow(FakeVoice):
+        def render(self, key):
+            loading.wait(5)
+            return super().render(key)
+
+    call = Call(settings, voice=Slow(), answer=True).start()
+    await call.until("ready")
+    call.phone.owner_calls()
+    await call.until("incoming")
+    if who == "owner":
+        call.phone.owner_hangs_up()
+    else:
+        call.send({"hangup": True})
+    assert await call.finish() == ("owner_hung_up" if who == "owner" else "hangup_by_core")
+    loading.set()
+    assert call.phone.calls == ["hang_up", "close"]  # core's no reaches the owner: it stops ringing
+
+
+async def test_a_waiting_child_leaves_when_core_or_the_connection_is_gone(settings):
+    call = Call(settings, answer=True).start()
+    await call.until("ready")
+    call.commands.put_nowait(None)
+    await call.finish()
+    assert call.phone.calls == ["close"] and call.ended()["reason"] == "internal_error"
+
+    class Lost(FakePhone):
+        async def incoming(self):
+            raise CallFailed("internal_error")
+
+    call = Call(settings, phone=Lost(), answer=True).start()
+    assert await call.finish() == "internal_error"
+    assert "incoming" not in call.names
+
+
+def test_a_waiting_child_that_is_stuck_still_leaves_when_core_is_gone(tmp_path):
+    proc, watchdog, _ = child(tmp_path, "answer", "--answer")
+    try:
+        read_until(proc, b'"ready"')
+        time.sleep(1.2)  # well past the shortened hard limit
+        assert proc.poll() is None
+        time.sleep(0.8)  # and now it is stuck
+        proc.stdin.close()
+        assert proc.wait(timeout=30) == 4
+    finally:
+        watchdog.cancel()
+        proc.kill()
+        proc.stdout.close()

@@ -121,6 +121,7 @@ def _reason(v: Any) -> bool:
 _EVENTS: dict[str, dict[str, Callable[[Any], bool]]] = {
     "ready": {"v": lambda v: type(v) is int and v == PROTOCOL_VERSION},
     "ringing": {},
+    "incoming": {},  # the owner is calling Ahmad (only a child started with --answer sends it)
     "connected": {},
     "spoke": {"key": _text},
     "heard": {"text": _text, "seconds": _seconds},

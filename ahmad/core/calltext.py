@@ -14,6 +14,7 @@ from __future__ import annotations
 LINES: dict[str, str] = {
     "alert_urgent": "Hey, it's Ahmad. I've got something urgent for you.",
     "alert_calm": "Hey, it's Ahmad. I've got a quick one for you.",
+    "hello": "Hey, it's Ahmad. What do you need?",  # the owner called him
     "sorted": "Never mind, that one's been answered already. Anything else?",
     "on_it": "Sure, give me a moment.",  # same as assistant.ON_IT
     "still_on_it": "Still working on it.",

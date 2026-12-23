@@ -848,3 +848,115 @@ async def test_a_long_call_does_not_hold_up_the_text_for_a_new_approval(box, con
     for t in list(srv.pending):
         t.cancel()
     await asyncio.gather(*srv.pending, return_exceptions=True)
+
+
+# --- the owner calls Ahmad --------------------------------------------------------------------------------
+
+
+@pytest.fixture
+async def taking(two_way, monkeypatch):
+    """A server that waits for calls. `calls.do` is what one wait does; the default waits for ever, holding
+    the ringer session like the real one."""
+    srv, a = two_way
+    calls = SimpleNamespace(waits=0, stopped=0, do=None)
+
+    async def answer(_s, _conn, _a, *, hold, picked):
+        calls.waits += 1
+        async with ringer.lock:
+            try:
+                await (calls.do(picked) if calls.do else asyncio.Event().wait())
+            except asyncio.CancelledError:
+                calls.stopped += 1
+                raise
+        return callctl.Outcome("owner_hung_up", 5, 1, True)
+
+    monkeypatch.setattr(ringer, "lock", asyncio.Lock())
+    monkeypatch.setattr(callctl, "answer", answer)
+    monkeypatch.setattr(callctl, "can_answer", lambda _s: True)
+    for name in ("ANSWER_PAUSE", "ANSWER_IDLE", "ANSWER_RETRY"):
+        monkeypatch.setattr(server_module, name, 0.01)
+    loop = asyncio.ensure_future(srv.answer_loop())
+    yield srv, a, calls
+    loop.cancel()
+    await asyncio.wait({loop})
+    await asyncio.sleep(0)
+    assert srv.listening is None and not srv.on_call
+
+
+async def until(ready):
+    async with asyncio.timeout(3):
+        while not ready():
+            await asyncio.sleep(0.005)
+
+
+async def due(srv, a, conn):
+    n = await queue(a)
+    await srv.send_alerts()
+    age_alert(conn, n)
+    return n
+
+
+async def test_ahmad_stops_waiting_for_calls_to_ring_the_owner_and_then_waits_again(taking, conn):
+    srv, a, calls = taking
+    n = await due(srv, a, conn)
+    await until(lambda: ringer.lock.locked())
+    await asyncio.wait_for(srv.send_alerts(), 3)
+    assert calls.stopped >= 1 and len(srv.placed) == 1 and row(conn, n)["rings"] == 1
+    await until(lambda: ringer.lock.locked())  # and it listens again
+
+
+async def test_no_ring_while_the_owner_is_on_the_phone_with_ahmad(taking, conn):
+    srv, a, calls = taking
+    over = asyncio.Event()
+
+    async def talk(picked):
+        picked()
+        await over.wait()
+
+    calls.do = talk
+    srv.listening.cancel() if srv.listening else None
+    n = await due(srv, a, conn)
+    await until(lambda: srv.on_call)
+    assert await srv.send_alerts() == 1  # the text still goes out
+    assert srv.placed == [] and row(conn, n)["rings"] == 0  # the ring is not used up
+    assert not store.get_state(conn, "ring.last")
+    over.set()
+
+
+async def test_a_halt_hangs_up_on_the_owner_and_nothing_waits_while_halted(taking, conn):
+    srv, a, calls = taking
+
+    async def talk(picked):
+        picked()
+        await asyncio.Event().wait()
+
+    calls.do = talk
+    srv.listening.cancel() if srv.listening else None
+    await until(lambda: srv.on_call)
+    a.halt()
+    await until(lambda: not srv.on_call and srv.listening is None)
+    seen = calls.waits
+    await asyncio.sleep(0.1)
+    assert calls.waits == seen
+
+
+async def test_a_wait_that_keeps_failing_leaves_one_row(taking, conn):
+    srv, _, calls = taking
+
+    async def fail(_picked):
+        raise OSError("secret server text")
+
+    calls.do = fail
+    srv.listening.cancel() if srv.listening else None
+    seen = calls.waits
+    await until(lambda: calls.waits > seen + 3)
+    assert audits(conn, "not taking calls") == [{"reason": "OSError"}]
+
+
+def test_a_pause_after_failed_calls_does_not_stop_ahmad_from_answering(settings, monkeypatch):
+    monkeypatch.setattr(ringer, "configured", lambda _s: True)
+    on = settings.model_copy(update={"ahmad_calls": True})
+    for reason, answers in ((None, True), ("recent_failures", True), ("models_missing", False)):
+        monkeypatch.setattr(callctl, "unavailable_reason", lambda _s, r=reason: r)
+        assert callctl.can_answer(on) is answers
+    assert not callctl.can_answer(settings)

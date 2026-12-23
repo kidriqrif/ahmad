@@ -35,7 +35,7 @@ from ahmad.assistant import MAIL_UNVERIFIED, ON_IT
 from ahmad.core import callproto as cp
 from ahmad.core import calltext, ringer, studio
 from ahmad.core.config import Settings
-from ahmad.core.store import audit
+from ahmad.core.store import audit, is_halted
 from ahmad.speakable import sentences
 from ahmad.texting import DONE, FIXED, NOT_DONE, WAITING
 
@@ -54,7 +54,9 @@ _NEVER_RANG = {
     "not_configured": "the ringer is not set up",
     "ring_failed": "the call was refused",
 }
-_LIVE = frozenset({"ringing", "connected", "spoke", "heard", "silence"})  # events only a ringing phone gives
+_LIVE = frozenset(
+    {"ringing", "incoming", "connected", "spoke", "heard", "silence"}
+)  # events only a ringing phone gives
 
 
 @dataclass
@@ -143,6 +145,11 @@ def usable(s: Settings) -> bool:
     return enabled(s) and unavailable_reason(s) is None
 
 
+def can_answer(s: Settings) -> bool:
+    """Whether the owner can call Ahmad. The pause after failed calls is only for the calls Ahmad places."""
+    return enabled(s) and unavailable_reason(s) in (None, "recent_failures")
+
+
 async def prepare(s: Settings) -> None:
     """Copy and verify the speech models in a thread, and remember whether that worked. Never raises (it runs
     next to the other jobs of core), and never keeps the error: only a fixed code."""
@@ -189,11 +196,13 @@ class _Process:
         return await self.proc.wait()
 
 
-async def spawn(s: Settings) -> Child:
-    """Start the child (spec section 4.1). Its standard error is thrown away: it could hold anything."""
+async def spawn(s: Settings, *args: str) -> Child:
+    """Start the child (spec section 4.1), with `args` on its command line.
+    Its standard error is thrown away: it could hold anything."""
     cwd = s.ahmad_work if s.ahmad_work.is_dir() else Path.home()
     proc = await asyncio.create_subprocess_exec(
         *_command(),
+        *args,
         stdin=asyncio.subprocess.PIPE,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.DEVNULL,
@@ -202,6 +211,11 @@ async def spawn(s: Settings) -> Child:
         creationflags=subprocess.CREATE_NO_WINDOW,  # core has no console; don't flash one up
     )
     return _Process(proc)
+
+
+async def spawn_waiting(s: Settings) -> Child:
+    """The child that waits for the owner's call (spec section 3.1)."""
+    return await spawn(s, "--answer")
 
 
 def _command() -> list[str]:
@@ -291,8 +305,11 @@ class _Call:
         approvals: list[int],
         urgent: bool,
         hold: Callable[[str], None],
+        picked: Callable[[], None] | None = None,
     ):
         self.s, self.conn, self.a = s, conn, a
+        self.picked = picked  # set: this waits for the owner's call, and tells the server when one comes
+        self.limit: asyncio.Timeout | None = None
         self.approvals, self.urgent, self.hold = approvals, urgent, hold
         self.loop = asyncio.get_running_loop()
         self.child: Child | None = None
@@ -328,6 +345,8 @@ class _Call:
         if event["event"] == "ringing" and not self.placed:
             self.placed = True
             self._audit("call placed", approvals=self.approvals)
+        if event["event"] == "incoming":
+            self._audit("call received")
 
     # -- reading the child --
 
@@ -506,15 +525,24 @@ class _Call:
             raise _End("ready_timeout", how="kill")
         if ready["event"] != "ready":
             raise _End("protocol_error")
-        if (await self._next())["event"] != "ringing":
+        # with no limit on time when it waits for the owner's call
+        if (await self._next())["event"] != ("incoming" if self.picked else "ringing"):
             raise _End("protocol_error")
+        if self.picked:
+            self.limit.reschedule(self.loop.time() + cp.HARD_LIMIT_SECONDS)
+            if is_halted(self.conn):
+                raise _End("halted")
+            self.picked()
         if (await self._next())["event"] != "connected":
             raise _End("protocol_error")
         self.connected_at = self.loop.time()
         self._audit("call answered")
         max_at = self.connected_at + soft_limit()
-        self._say(calltext.opening_key(self.urgent), listen=False)
-        self._open()
+        if self.picked:
+            self._say("hello")
+        else:
+            self._say(calltext.opening_key(self.urgent), listen=False)
+            self._open()
         still_at = 0.0
         while True:
             if self.loop.time() >= max_at:
@@ -595,9 +623,10 @@ class _Call:
             self.hold(keep)
 
     async def run(self, spawn_child: Spawn) -> Outcome:
-        """The whole call. Leaves one "call ended" row and no child, whatever happens, a halt included."""
+        """The whole call. Leaves one "call ended" row (none when the owner never called) and no child,
+        whatever happens, a halt included."""
         try:
-            async with asyncio.timeout(cp.HARD_LIMIT_SECONDS):
+            async with asyncio.timeout(None if self.picked else cp.HARD_LIMIT_SECONDS) as self.limit:
                 end = _End("internal_error")
                 try:
                     await self._talk(spawn_child)
@@ -620,12 +649,13 @@ class _Call:
             if self.ended_at is None:
                 self.ended_at = self.loop.time()
             try:
-                self._audit(
-                    "call ended",
-                    reason=self.reason or "internal_error",
-                    seconds=self._seconds(),
-                    exchanges=self.exchanges,
-                )
+                if self.rang or not self.picked:
+                    self._audit(
+                        "call ended",
+                        reason=self.reason or "internal_error",
+                        seconds=self._seconds(),
+                        exchanges=self.exchanges,
+                    )
             finally:  # even when the row cannot be written (a full disk)
                 try:
                     await self._reap()
@@ -663,3 +693,24 @@ async def place(
             await ringer.ring_locked(s)
             return out
         raise ringer.RingFailed(_NEVER_RANG.get(out.reason, "the call did not start"))
+
+
+async def answer(
+    s: Settings,
+    conn: sqlite3.Connection,
+    a: Assistant,
+    *,
+    hold: Callable[[str], None],
+    picked: Callable[[], None],
+    spawn: Spawn = spawn_waiting,
+) -> Outcome:
+    """Wait until the owner calls Ahmad, pick up and talk (spec section 3.1). `picked` is called when the call
+    comes in. Holds ringer.lock all the while, so whoever wants to ring the owner must cancel this first: the
+    child is gone when the cancelled task ends. Whatever goes wrong, nothing rings the owner back."""
+    async with ringer.lock:
+        out = await _Call(s, conn, a, [], False, hold, picked).run(spawn)
+        if (
+            out.connected
+        ):  # it proves that calls work; a failure here says nothing about the calls Ahmad places
+            _record(out)
+        return out

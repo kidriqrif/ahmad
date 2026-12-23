@@ -13,6 +13,7 @@ from ahmad.core import callproto as cp
 EVENTS = [
     {"event": "ready", "v": 1},
     {"event": "ringing"},
+    {"event": "incoming"},
     {"event": "connected"},
     {"event": "spoke", "key": "alert_urgent"},
     {"event": "heard", "text": "no", "seconds": 1.4},

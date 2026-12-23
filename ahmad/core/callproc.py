@@ -1,4 +1,6 @@
 """The two-way call child: `python -m ahmad.core.callproc` (spec/SPEC-calls.md, sections 3 to 5, 8 and 10).
+With `--answer` it places no call: it waits, for days if need be, until the owner calls Ahmad, and picks up
+(section 3.1). The speech models load only then, while the owner hears it ring.
 
 Core starts one child for each call. Core and child talk by JSON lines: commands on standard input, events on
 the real standard output (ahmad.core.callproto). The child places the call, says the fixed lines of
@@ -13,7 +15,8 @@ is the only code that touches them. Only a fixed reason code ever leaves the chi
 exception message: those can hold server text or the owner's access hash.
 
 Time limits kept here, each on its own clock: the call (MAX_CALL_SECONDS after `connected`), the child's whole
-life (HARD_LIMIT_SECONDS, also by a timer thread that works when the event loop is wedged), the owner's
+life (HARD_LIMIT_SECONDS, also by a timer thread that works when the event loop is wedged; with --answer it
+counts from the moment the owner calls), the owner's
 silence and the longest utterance (passed to the voice), and the wait for an answer (RING_SECONDS). A lost
 connection after connect gives no hang-up update (read in the source, unverified), so these limits are what
 end such a call."""
@@ -45,6 +48,7 @@ CHUNK_BYTES = 480  # ... which is 240 samples of 16 bit mono at 24 kHz; whether 
 HEAD_START_SECONDS = 0.2  # the sender may be this far ahead of real time, never more
 HEARD_BACKLOG = 3000  # incoming frames kept while nobody listens (a minute or so); the oldest are dropped
 OPENING_KEYS = ("alert_urgent", "alert_calm")  # rendered before the phone rings: core says one of them first
+ANSWER_KEYS = ("hello",)  # the same for a call from the owner
 
 # What the child may send before "ringing" (spec section 4.2). Anything else is turned into internal_error.
 _BEFORE_RINGING = frozenset(
@@ -66,8 +70,12 @@ class Phone(Protocol):
     heard: asyncio.Queue[bytes]  # incoming 16 kHz s16le mono, filled by the frame handler
     hung_up: asyncio.Event  # set by the hang-up handler or a lost connection
 
+    async def incoming(self) -> None:
+        """Wait until the owner calls. Raises CallFailed when the connection is lost."""
+
     async def dial(self) -> None:
-        """Place the call and return when media is connected. Raises CallFailed."""
+        """Place the call, or pick up the one that came in, and return when media is connected. Raises
+        CallFailed."""
 
     async def send(self, pcm: bytes) -> None:
         """One 10 ms chunk of 24 kHz s16le mono."""
@@ -88,6 +96,10 @@ class FakePhone:
         self.fail = fail
         self.sent: list[bytes] = []
         self.calls: list[str] = []  # "dial", "hang_up" and "close", in the order they happened
+        self.asked = asyncio.Event()
+
+    async def incoming(self) -> None:
+        await self.asked.wait()
 
     async def dial(self) -> None:
         self.calls.append("dial")
@@ -105,6 +117,9 @@ class FakePhone:
 
     def owner_says(self, pcm: bytes) -> None:
         self.heard.put_nowait(pcm)
+
+    def owner_calls(self) -> None:
+        self.asked.set()
 
     def owner_hangs_up(self) -> None:
         self.hung_up.set()
@@ -136,7 +151,7 @@ class TelegramPhone:
 
         # Exactly two handlers, and each only puts something on a queue or sets an event (they run together
         # in one gather, so they must not work). With updates on, the ringer account receives whatever
-        # Telegram sends it, and everything else is ignored: no incoming call is ever accepted.
+        # Telegram sends it, and everything else is ignored. Only incoming() adds more.
         # filtered by direction only, not by device: which device incoming frames report is unverified
         @calls.on_update(lib.filters.stream_frame(lib.Direction.INCOMING))
         async def _frames(_: Any, update: Any) -> None:
@@ -152,6 +167,43 @@ class TelegramPhone:
             # the attribute name `chat_id` of ChatUpdate is not verified: without it every discard counts
             if getattr(update, "chat_id", owner_id) == owner_id:
                 self.hung_up.set()
+
+    async def incoming(self) -> None:
+        """Wait for a call from the owner. A call from anybody else is left ringing and never picked up."""
+        lib, owner_id, asked = self._lib, self._owner, asyncio.Event()
+
+        async def never(*_: Any, **__: Any) -> None:
+            raise RuntimeError("this child only picks up")
+
+        # play() picks up a call that is waiting, but when the owner has hung up a moment before, it would
+        # call them instead (seen offline with the real library): this process must never place a call
+        if not hasattr(self._calls._app, "request_call"):
+            raise CallFailed("internal_error")
+        self._calls._app.request_call = never
+
+        # pytgcalls' own update, not Telegram's: it comes when play() can pick up
+        @self._calls.on_update(lib.filters.chat_update(lib.ChatUpdate.Status.INCOMING_CALL))
+        async def _incoming(_: Any, update: Any) -> None:
+            if update.chat_id == owner_id:
+                asked.set()
+
+        async def _received(update: Any) -> None:
+            """Tell Telegram that the call has reached us. pytgcalls never does, and without it the owner's
+            app may give up while the speech models load (unverified)."""
+            call = update.phone_call
+            if isinstance(call, lib.PhoneCallRequested) and call.admin_id == owner_id:
+                await _quiet(
+                    self._client(lib.ReceivedCallRequest(lib.InputPhoneCall(call.id, call.access_hash)))
+                )
+
+        self._client.add_event_handler(_received, lib.Raw(lib.UpdatePhoneCall))
+        ring = asyncio.ensure_future(asked.wait())
+        try:
+            await asyncio.wait({ring, self._client.disconnected}, return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            ring.cancel()
+        if not asked.is_set():
+            raise CallFailed("internal_error")  # the connection is lost for good: core starts a new child
 
     async def dial(self) -> None:
         lib = self._lib
@@ -214,7 +266,9 @@ async def open_phone(s: Settings) -> Phone:
             RecordStream,
         )
         from pytgcalls.types.raw import AudioParameters
+        from telethon.events import Raw
         from telethon.tl import types as tl
+        from telethon.tl.functions.phone import ReceivedCallRequest
 
         from ahmad.core import ringer
     except ImportError:
@@ -235,6 +289,11 @@ async def open_phone(s: Settings) -> Phone:
         CallDeclined=CallDeclined,
         TimedOutAnswer=TimedOutAnswer,
         TelegramServerError=TelegramServerError,
+        Raw=Raw,
+        UpdatePhoneCall=tl.UpdatePhoneCall,
+        PhoneCallRequested=tl.PhoneCallRequested,
+        InputPhoneCall=tl.InputPhoneCall,
+        ReceivedCallRequest=ReceivedCallRequest,
     )
     client = None
     opened = False
@@ -262,7 +321,7 @@ async def open_phone(s: Settings) -> Phone:
             await _quiet(client.disconnect())
 
 
-def _prepare_voice(s: Settings, voice: Any) -> Any:
+def _prepare_voice(s: Settings, voice: Any, keys: tuple[str, ...] = OPENING_KEYS) -> Any:
     """Load the speech models (when `voice` is None) and render the opening lines, so the first words are
     ready the moment the owner answers. Runs in a thread. Raises CallFailed with a fixed code, never the
     cause."""
@@ -276,7 +335,7 @@ def _prepare_voice(s: Settings, voice: Any) -> Any:
         except Exception:  # a file that is missing or will not load
             raise CallFailed("models_missing") from None
     try:
-        for key in OPENING_KEYS:
+        for key in keys:
             voice.render(key)
     except Exception:
         raise CallFailed("audio_failed") from None
@@ -322,6 +381,7 @@ class _Call:
         open_phone: Callable[[Settings], Any],
         voice: Any,
         clock: Callable[[], float],
+        answer: bool,
     ) -> None:
         self.s, self.commands, self.emit, self.open_phone, self.voice, self.clock = (
             s,
@@ -331,8 +391,10 @@ class _Call:
             voice,
             clock,
         )
+        self.answer = answer  # wait for the owner's call instead of placing one
         self.phone: Phone | None = None
-        self.ringing = False  # "ringing" has been sent: the owner's phone may ring
+        self.ringing = False  # "ringing" or "incoming" has been sent: there is a call to hang up
+        self.born: float | None = None  # when the time limits started: waiting for a call has none
         self.connected_at: float | None = None
         self.inbox: asyncio.Queue[dict] = asyncio.Queue()  # decoded commands, in the order they came
         self.eof = False  # standard input is closed: core is gone
@@ -342,10 +404,11 @@ class _Call:
         self._job: asyncio.Future | None = None
 
     async def run(self) -> str:
-        born = self.clock()
+        if not self.answer:
+            self.born = self.clock()
         reader = asyncio.ensure_future(self._read())
         main = asyncio.ensure_future(self._main())
-        dog = asyncio.ensure_future(self._watch(born))
+        dog = asyncio.ensure_future(self._watch())
         reason = "internal_error"
         try:
             await asyncio.wait({main, dog}, return_when=asyncio.FIRST_COMPLETED)
@@ -388,13 +451,13 @@ class _Call:
             self.inbox.put_nowait(command)
         self.eof = True
 
-    async def _watch(self, born: float) -> str:
+    async def _watch(self) -> str:
         # Left a margin of EXIT_GRACE_SECONDS for the hang-up, the disconnect and the last event: the child's
         # whole life is HARD_LIMIT_SECONDS. (main() has a timer thread for the case that this loop is wedged.)
-        hard = born + callproto.HARD_LIMIT_SECONDS - callproto.EXIT_GRACE_SECONDS
+        life = callproto.HARD_LIMIT_SECONDS - callproto.EXIT_GRACE_SECONDS
         while True:
             now = self.clock()
-            if now >= hard:
+            if self.born is not None and now >= self.born + life:
                 return "max_time"
             # End of input is core gone: at once. A hang-up command is an ordered one once the call is up
             # (core sends "goodbye" and then "hangup", and the goodbye must be heard), before it, at once.
@@ -405,21 +468,35 @@ class _Call:
             if self.connected_at is not None:
                 if now >= self.connected_at + callproto.MAX_CALL_SECONDS:
                     return "max_time"
-                if self.phone.hung_up.is_set():  # only after connect: before it the outcome is dial()'s
+            # before connect dial() reports how our own call ended, but it never learns that a caller gave up
+            if self.connected_at is not None or (self.answer and self.ringing):
+                if self.phone.hung_up.is_set():
                     return "owner_hung_up"
             await asyncio.sleep(TICK)
 
-    async def _main(self) -> str:
-        # The models load in a thread while Telegram connects. If both fail, the phone's code wins.
-        self._job = asyncio.ensure_future(asyncio.to_thread(_prepare_voice, self.s, self.voice))
+    def _load_voice(self, keys: tuple[str, ...]) -> asyncio.Future:
+        self._job = asyncio.ensure_future(asyncio.to_thread(_prepare_voice, self.s, self.voice, keys))
         self._job.add_done_callback(_forget_error)
-        self.phone = await self.open_phone(self.s)
-        self.voice = await self._job
-        self.emit({"event": "ready", "v": callproto.PROTOCOL_VERSION})
-        if self.hangup_asked or self.eof:  # core changed its mind: do not ask Telegram to ring
-            raise CallFailed("internal_error")
-        self.ringing = True  # the point of no return
-        self.emit({"event": "ringing"})
+        return self._job
+
+    async def _main(self) -> str:
+        if self.answer:
+            self.phone = await self.open_phone(self.s)
+            self.emit({"event": "ready", "v": callproto.PROTOCOL_VERSION})
+            await self.phone.incoming()
+            self.born, self.ringing = self.clock(), True
+            self.emit({"event": "incoming"})
+            self.voice = await self._load_voice(ANSWER_KEYS)  # not before: they take a lot of memory
+        else:
+            # The models load in a thread while Telegram connects. If both fail, the phone's code wins.
+            job = self._load_voice(OPENING_KEYS)
+            self.phone = await self.open_phone(self.s)
+            self.voice = await job
+            self.emit({"event": "ready", "v": callproto.PROTOCOL_VERSION})
+            if self.hangup_asked or self.eof:  # core changed its mind: do not ask Telegram to ring
+                raise CallFailed("internal_error")
+            self.ringing = True  # the point of no return
+            self.emit({"event": "ringing"})
         try:
             await asyncio.wait_for(self.phone.dial(), callproto.RING_SECONDS + DIAL_SLACK_SECONDS)
         except TimeoutError:
@@ -518,11 +595,13 @@ async def run(
     open_phone: Callable[[Settings], Any] = open_phone,
     voice: Any = None,
     clock: Callable[[], float] = time.monotonic,
+    answer: bool = False,
 ) -> str:
     """One call. Reads command lines from `commands` (None is the end of input, which means hang up) and
     hands every event to `emit`. `open_phone` and `voice` are fakes in tests; `voice` None loads the real
-    models. Always ends by emitting `ended` (once, last) and returns its reason."""
-    return await _Call(s, commands, emit, open_phone, voice, clock).run()
+    models. `answer`: wait for the owner's call and pick it up. Always ends
+    by emitting `ended` (once, last) and returns its reason."""
+    return await _Call(s, commands, emit, open_phone, voice, clock, answer).run()
 
 
 # --- the process: stdin, the saved stdout, the hard limit ---
@@ -548,7 +627,7 @@ class _Writer:
         if self.ended:
             return
         name = msg.get("event")
-        if name == "ringing":
+        if name in ("ringing", "incoming"):
             self._ringing = True
         elif name == "connected":
             self._connected_at = time.monotonic()
@@ -612,13 +691,25 @@ def main() -> int:
     _quiet_loggers()
     timer = threading.Timer(callproto.HARD_LIMIT_SECONDS, _hard_stop, args=(writer,))
     timer.daemon = True
-    timer.start()
+    answer = "--answer" in sys.argv[1:]
+    if not answer:  # waiting for a call has no limit: emit() starts the timer when one comes
+        timer.start()
     # No asyncio.run(): it waits for threads that are still loading models, and `ended` is out by then.
     loop = asyncio.new_event_loop()
     commands: asyncio.Queue[bytes | None] = asyncio.Queue()
-    threading.Thread(target=_pump, args=(stdin, loop, commands), daemon=True).start()
+
+    def read() -> None:
+        _pump(stdin, loop, commands)
+        if answer:  # core is gone: no child may stay behind and hold the ringer session, wedged or not
+            last = threading.Timer(callproto.EXIT_GRACE_SECONDS, _hard_stop, args=(writer,))
+            last.daemon = True
+            last.start()
+
+    threading.Thread(target=read, daemon=True).start()
 
     def emit(msg: dict) -> None:
+        if msg["event"] == "incoming":
+            timer.start()
         writer(msg)
         if writer.gone:  # core closed its end: the same as the end of input
             commands.put_nowait(None)
@@ -630,7 +721,7 @@ def main() -> int:
         except Exception:  # a value that does not parse; never repeated, it may be a secret
             writer({"event": "ended", "reason": "not_configured", "seconds": 0})
         else:
-            loop.run_until_complete(run(s, commands=commands, emit=emit))
+            loop.run_until_complete(run(s, commands=commands, emit=emit, answer=answer))
         code = 0
     except Exception:  # noqa: S110  (no message anywhere: a crash is reported by `writer.end()` below)
         pass

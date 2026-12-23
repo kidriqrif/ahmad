@@ -2,12 +2,14 @@
 modules. Nothing here reaches Telegram. How it behaves against the real libraries is unverified: see the
 list at the end of spec/SPEC-calls-api-notes.md."""
 
+import asyncio
 import logging
 import sys
 from types import SimpleNamespace
 
 import fakephone as fp
 import pytest
+from telethon.tl import types as tl
 
 from ahmad.core import callproc, callproto, ringer
 from ahmad.core.callproc import CallFailed, TelegramPhone
@@ -230,3 +232,57 @@ async def test_nothing_is_logged_at_info_by_the_libraries_loggers(settings, monk
         logging.getLogger("pytgcalls").info("owner access hash %s", fp.ACCESS)
         logging.getLogger("telethon").warning("owner access hash %s", fp.ACCESS)
     assert str(fp.ACCESS) not in caplog.text
+
+
+# --- a call from the owner ---
+
+
+def requested(who):
+    call = tl.PhoneCallRequested(
+        id=9, access_hash=8, date=None, admin_id=who, participant_id=1, g_a_hash=b"", protocol=None
+    )
+    return tl.UpdatePhoneCall(call)
+
+
+async def test_only_a_call_from_the_owner_is_taken(calls_cls):
+    phone, calls, client = make_phone(calls_cls)
+    waiting = asyncio.ensure_future(phone.incoming())
+    await asyncio.sleep(0)
+    flt, taken = calls.handlers[2]
+    assert flt == ("chat_update", fp.ChatUpdate.Status.INCOMING_CALL)
+    ((received, event),) = client.raw
+    assert event.types is tl.UpdatePhoneCall
+
+    await received(requested(fp.OWNER_ID + 1))
+    await taken(None, fp.ChatUpdate(fp.OWNER_ID + 1, fp.ChatUpdate.Status.INCOMING_CALL))
+    await asyncio.sleep(0.01)
+    assert not waiting.done() and client.asked == []  # a stranger learns nothing, not even that it rings
+
+    await received(requested(fp.OWNER_ID))
+    await taken(None, fp.ChatUpdate(fp.OWNER_ID, fp.ChatUpdate.Status.INCOMING_CALL))
+    await asyncio.wait_for(waiting, 1)
+    ((peer, name),) = [(r.peer, type(r).__name__) for r in client.asked]
+    assert (peer.id, peer.access_hash, name) == (9, 8, "ReceivedCallRequest")
+
+
+async def test_a_child_that_picks_up_can_never_place_a_call(calls_cls):
+    # play() would call the owner when they hung up a moment before it
+    phone, calls, _ = make_phone(calls_cls)
+    waiting = asyncio.ensure_future(phone.incoming())
+    await asyncio.sleep(0)
+    with pytest.raises(RuntimeError):
+        await calls._app.request_call(fp.OWNER_ID, b"", None, False)
+    waiting.cancel()
+    calls._app = SimpleNamespace()  # another version of the library: better no answer than a surprise call
+    with pytest.raises(CallFailed):
+        await phone.incoming()
+
+
+async def test_a_lost_connection_ends_the_wait(calls_cls):
+    phone, _, client = make_phone(calls_cls)
+    waiting = asyncio.ensure_future(phone.incoming())
+    await asyncio.sleep(0)
+    client.disconnected.set_result(None)
+    with pytest.raises(CallFailed) as caught:
+        await asyncio.wait_for(waiting, 1)
+    assert caught.value.reason == "internal_error"

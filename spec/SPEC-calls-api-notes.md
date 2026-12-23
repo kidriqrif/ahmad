@@ -304,3 +304,16 @@ async def main():
 12. That the Whisper `base.en` model and the Silero voice detector `silero_vad_v6.onnx` shipped inside the
     pinned faster-whisper wheel behave the same way inside the child as in the voice daemon (they are the
     same files, only the process differs).
+
+## Incoming calls (read in the source and run offline against py-tgcalls 3.0.1, 2026-12-23)
+The network requests were replaced for this run; the library's own code was the real one.
+
+- When someone calls, pytgcalls keeps the request in `_p2p_configs[caller_id]` and sends
+  `ChatUpdate.Status.INCOMING_CALL` with `chat_id` = the caller's user id. It picks up nothing by itself.
+- `play(caller_id, ...)` then accepts that call (`accept_call`) instead of placing one.
+- If the caller has hung up before `play()`, the entry is gone and `play()` places a call to them (`request_call`).
+  `TelegramPhone.incoming` replaces `calls._app.request_call`, so this fails instead.
+- A caller who gives up while `play()` runs raises nothing there (only an outgoing call does): watch `DISCARDED_CALL`.
+- pytgcalls never sends `phone.receivedCall`. Telegram's documentation calls it optional; ours sends it. Unverified:
+  how long the owner's app rings without it, and with it.
+- Unverified: everything that needs Telegram. No real incoming call has been tried.

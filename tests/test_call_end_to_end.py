@@ -86,6 +86,9 @@ class Voice:
 
 
 class Phone(callproc.FakePhone):
+    async def incoming(self):
+        note("incoming")  # and the owner calls at once
+
     async def dial(self):
         note("dial")
         if plan["wedge"] == "dial":
@@ -194,7 +197,7 @@ class Bench:
         return self.conn.execute("SELECT decided, decision FROM approvals WHERE id=?", (n,)).fetchone()
 
     async def call(
-        self, owner=(), *, urgent=True, approvals=(1,), wedge=None, limits=None, tracked=False
+        self, owner=(), *, urgent=True, approvals=(1,), wedge=None, limits=None, tracked=False, incoming=False
     ) -> callctl.Outcome:
         """Place one call with the real place() and a real child. `owner` is what the owner says, one item
         for each time the child listens (None: nobody speaks). `wedge` blocks the child's event loop at
@@ -220,14 +223,29 @@ class Bench:
             self.tap = Tap(await callctl.spawn(s))
             return self.tap
 
-        coro = callctl.place(
-            self.s,
-            self.conn,
-            self.a,
-            approvals=list(approvals),
-            urgent=urgent,
-            hold=self.held.append,
-            spawn=spawn,
+        async def spawn_waiting(s):
+            self.tap = Tap(await callctl.spawn_waiting(s))
+            return self.tap
+
+        coro = (
+            callctl.answer(
+                self.s,
+                self.conn,
+                self.a,
+                hold=self.held.append,
+                picked=lambda: None,
+                spawn=spawn_waiting,
+            )
+            if incoming
+            else callctl.place(
+                self.s,
+                self.conn,
+                self.a,
+                approvals=list(approvals),
+                urgent=urgent,
+                hold=self.held.append,
+                spawn=spawn,
+            )
         )
         if tracked:
             task = asyncio.ensure_future(coro)
@@ -512,3 +530,14 @@ async def test_the_client_is_disconnected_before_ended_on_every_path_except_a_ha
     assert ended == [EXIT_PATHS[path]]
     assert client.log.count("disconnect") == 1  # closed, and not twice
     assert client.log.index("disconnect") < client.log.index("ended")  # before the last line goes out
+
+
+async def test_the_owner_calls_ahmad_across_the_process_boundary(bench):
+    out = await bench.call(["tell me a joke please", "bye"], incoming=True)
+    assert bench.tap.events[:3] == ["ready", "incoming", "connected"]
+    assert bench.tap.says()[0] == ("hello", True) and bench.tap.says()[-1] == ("goodbye", False)
+    assert (out.reason, out.exchanges, out.connected) == ("said_bye", 2, True)
+    names = bench.names()
+    assert names.index("incoming") < names.index("voice") < names.index("dial")  # the models load only then
+    assert bench.plain == [] and not ringer.lock.locked()
+    assert_clean_exit(bench)
