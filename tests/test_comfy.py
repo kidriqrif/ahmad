@@ -83,10 +83,24 @@ async def test_a_comfy_that_is_not_running_means_still_pictures(settings, tmp_pa
     assert await run(settings, tmp_path, refuse) is False and not list(tmp_path.glob("scene*"))
 
 
-async def test_a_failed_second_clip_takes_the_first_one_with_it(settings, tmp_path):
+async def test_a_failed_clip_is_replaced_when_half_of_them_are_made(settings, tmp_path):
     fake = Comfy(tmp_path, "ok", "error")
-    assert await run(settings, tmp_path, fake) is False
-    assert fake.had_first_clip and not list(tmp_path.glob("scene*"))
+    assert await run(settings, tmp_path, fake) is True
+    assert [(tmp_path / f"scene{i}.mp4").read_bytes() for i in range(2)] == [mp4(0), mp4(0)]
+
+
+async def test_with_less_than_half_made_still_pictures_are_drawn(settings, tmp_path):
+    fake = Comfy(tmp_path, "ok", "error")
+    script = studio.Script("Title", "About", (("One.", "a desk"),) * 3)
+    done = await comfy.clips(settings, script, BRIEF, tmp_path, transport=httpx.MockTransport(fake))
+    assert done is False and fake.had_first_clip and not list(tmp_path.glob("scene*"))
+
+
+async def test_a_clip_already_made_is_not_made_again(settings, tmp_path):
+    (tmp_path / "scene0.mp4").write_bytes(mp4(7))
+    fake = Comfy(tmp_path)
+    assert await run(settings, tmp_path, fake) is True
+    assert fake.jobs == 1 and (tmp_path / "scene0.mp4").read_bytes() == mp4(7)
 
 
 async def test_an_answer_that_is_not_a_video_is_refused(settings, tmp_path):
@@ -102,11 +116,11 @@ async def test_a_stop_mid_clip_cancels_the_job_and_raises(settings, tmp_path):
     assert fake.sent("/interrupt") == [{"prompt_id": "job0"}]
 
 
-async def test_a_stop_during_the_last_download_raises_and_leaves_no_clip(settings, tmp_path):
+async def test_a_stop_during_the_last_download_raises_and_keeps_the_clips(settings, tmp_path):
     fake = Comfy(tmp_path)
     with pytest.raises(studio.Failed, match="stopped"):
         await run(settings, tmp_path, fake, stop=lambda: len(fake.sent("/view")) == 2)
-    assert not list(tmp_path.glob("scene*.mp4"))
+    assert len(list(tmp_path.glob("scene*.mp4"))) == 2
 
 
 async def test_a_clip_that_takes_too_long_is_cancelled(settings, tmp_path, monkeypatch):

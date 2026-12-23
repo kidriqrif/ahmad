@@ -164,8 +164,8 @@ NVIDIA pictures are the fallback. Whether NVIDIA pictures work at all now is unv
 - A character is not the same from one scene to the next.
 - It is slow without a GPU. The owner's earlier script measured 18 to 21 minutes per scene, so a video of 4 to 6
   scenes takes roughly 1.5 to 2 hours. One clip may take at most 45 minutes. "Stop" cancels the running clip.
-- If ComfyUI is not running, or a clip fails, the whole video is drawn as pictures with NVIDIA, as before, and
-  the clips already made for it are deleted.
+- If ComfyUI is not running, or a clip fails, the whole video is drawn as pictures with NVIDIA, as before. But when
+  at least half of its clips are made, those are used a second time for the scenes that miss one.
 - No ComfyUI prompt and no server text is put in an error or a log.
 - The tests use a fake ComfyUI (`tests/test_comfy.py`). On 2026-12-23 a shortened clip (8 small frames, 1 step)
   was made through the real ComfyUI with this code, and the renderer joined real full-size clips correctly.
@@ -180,15 +180,16 @@ The script may use only the allowed claims.
 
 ### Rules the code keeps
 
-- No limit on videos a day (owner, 2026-12-24; it was 3 a day, one every 8 hours). The next one starts at the next
-  pass, about 10 minutes after the last is done, so only the time to make one and the platforms' own limits
+- No limit on videos a day (owner, 2026-12-24; it was 3 a day, one every 8 hours). The next one starts
+  a few seconds after the last is up (about 10 minutes when something waits for another try), so only the time to make one and the platforms' own limits
   (section 3) count. A platform that refuses fails that video or post, with the reason. After a failed video the next
   waits 8 hours, and 24 after three in a row, so a refusal or an outage is not hammered. The same file
   (by SHA-256) is never uploaded twice. Nothing is made or uploaded while Ahmad is halted
   ("stop" halts it). A halt that arrives during a pass also stops the next post and the next upload from
   starting; they wait, spend no try, and carry on after a resume.
-- A render cut off by a restart or by "stop" is dropped and is no failure: the next pass starts a new video
-  (but three in a row cut off by the service stopping are one failure). A render that is ready is uploaded with 3 tries one after the other, then one every 8 hours; the video is kept
+- A render cut off by a restart or by "stop" is no failure: its script and finished clips are kept, and the next
+  pass carries on with it (but three in a row cut off by the service stopping are one failure). A render that is
+  ready is uploaded with 3 tries one after the other, then one every 8 hours; the video is kept
   meanwhile, and after the sixth failure the job fails.
   If YouTube may already have the whole file (the reply was lost, or named no video), the job fails at once
   and is never sent again; the reason tells the owner to check the channel.

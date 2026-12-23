@@ -1,6 +1,7 @@
 """The factory loop: when it makes a video, and the limits it keeps. The studio and YouTube are replaced by
 fakes, so no network, voice or ffmpeg is used; what is checked is the loop's own rules."""
 
+import json
 import sqlite3
 from datetime import timedelta
 
@@ -8,7 +9,7 @@ import pytest
 from pydantic import SecretStr
 
 from ahmad.core import comfy, crosspost, notify, oauth, studio, videos, youtube
-from ahmad.core.store import audit, now, set_state
+from ahmad.core.store import audit, get_state, now, set_state
 
 BRIEF = (
     "# Laree\n## URL\nhttps://laree.example\n## What it is\nA planner.\n## Allowed claims\n- plans\n"
@@ -189,21 +190,67 @@ async def test_an_upload_that_may_have_arrived_is_not_retried(s, conn, fakes, mo
     assert fakes["texts"] == [f"A video did not get made: {youtube.MAYBE}."]
 
 
-async def test_a_render_cut_off_by_a_restart_or_a_stop_is_no_failure(s, conn, fakes, monkeypatch):
-    conn.execute("INSERT INTO videos(created, angle, state) VALUES (?,0,'making')", (now(),))
+@pytest.mark.parametrize("cut", ["stop", "restart"])
+async def test_a_render_cut_off_by_a_restart_or_a_stop_carries_on(s, conn, fakes, monkeypatch, cut):
+    class Died(BaseException):
+        pass
+
     folder = s.video_dir / "jobs" / "1"
-    folder.mkdir(parents=True)
 
     async def stopped(*a, **k):
+        (folder / "scene0.mp4").write_bytes(b"a clip")
+        if cut == "restart":
+            raise Died
         set_state(conn, "halt", "1")
         raise studio.Failed("I was stopped")
 
-    with monkeypatch.context() as m:
-        m.setattr(comfy, "clips", stopped)
-        assert await videos.tick(s, conn) == "off"
-    assert not conn.execute("SELECT 1 FROM videos").fetchall() and not folder.exists()
-    set_state(conn, "halt", "0")
+    async def clips(*a, **k):
+        assert (folder / "scene0.mp4").read_bytes() == b"a clip"
+        return True
+
+    monkeypatch.setattr(comfy, "clips", stopped)
+    if cut == "restart":
+        with pytest.raises(Died):
+            await videos.tick(s, conn)
+    else:
+        assert await videos.tick(s, conn) == "off" and get_state(conn, "video.cut") == "0"
+        set_state(conn, "halt", "0")
+    monkeypatch.setattr(comfy, "clips", clips)
     assert await videos.tick(s, conn) == "upload" and "did not" not in " ".join(fakes["texts"])
+    assert [x[0] for x in fakes["log"]] == ["script", "voice", "voice", "upload"]  # one script, one video
+    assert conn.execute("SELECT COUNT(*) FROM videos").fetchone()[0] == 1
+
+
+async def test_a_kept_script_the_brief_now_forbids_is_thrown_away_with_its_clips(s, conn, fakes):
+    conn.execute("INSERT INTO videos(created, angle, state) VALUES (?,0,'making')", (now(),))
+    folder = s.video_dir / "jobs" / "1"
+    folder.mkdir(parents=True)
+    scenes = [{"narration": "It is guaranteed.", "picture": "a desk"}] * 3
+    (folder / "script.json").write_text(json.dumps({"title": "Old", "description": "x", "scenes": scenes}))
+    (folder / "scene0.mp4").write_bytes(b"old")
+    fakes["moving"] = True
+    assert await videos.tick(s, conn) == "upload" and fakes["log"][0] == ("script", "one")
+    assert conn.execute("SELECT title FROM videos").fetchone()[0] == "Title"
+
+
+async def test_a_voice_that_fails_costs_no_clips(s, conn, fakes, monkeypatch):
+    def broken(*a):
+        raise studio.Failed("the voice files are missing")
+
+    async def never(*a, **k):
+        raise AssertionError("clips were made first")
+
+    monkeypatch.setattr(studio, "narrate", broken)
+    monkeypatch.setattr(comfy, "clips", never)
+    assert await videos.tick(s, conn) == "failed" and "voice files" in fakes["texts"][0]
+
+
+async def test_the_next_video_waits_while_something_is_to_be_tried_again(s, conn, fakes):
+    fakes["upload_fails"] = 1
+    await videos.tick(s, conn)
+    assert not videos.settled(conn)
+    await videos.tick(s, conn)
+    assert videos.settled(conn)
 
 
 async def test_the_same_file_is_never_uploaded_twice(s, conn, fakes):

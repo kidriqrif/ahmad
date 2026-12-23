@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import shutil
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -124,8 +125,10 @@ async def clips(
     stop: Callable[[], bool] = lambda: False,
     transport: httpx.AsyncBaseTransport | None = None,
 ) -> bool:
-    """Save one moving clip per scene in `folder` as scene<i>.mp4. False, with no clip left behind, when
-    ComfyUI is switched off, not running or failed. Raises Failed when `stop()` says so."""
+    """Save one moving clip per scene in `folder` as scene<i>.mp4; one already there is kept. When ComfyUI
+    fails with at least half of them made, those are used again for the rest. False, with no clip left behind,
+    when it is switched off, not running or failed before that. Raises Failed when `stop()` says so, and the
+    finished clips stay for the next try."""
     if not s.ahmad_comfy_url:
         return False
     # trust_env=False: a proxy setting must never carry this off the laptop
@@ -135,17 +138,27 @@ async def clips(
         try:
             (await client.get("/system_stats", timeout=5)).raise_for_status()
             for i, (_, shows) in enumerate(script.scenes):
+                if (folder / f"scene{i}.mp4").exists():
+                    continue
                 # cfg 1.0 (LCM) ignores the negative prompt, so "no people" has to be said here
                 look = brief.style or "detailed digital painting, soft light, calm colours"
                 prompt = f"{shows}. {look}. scenery, no humans"
-                (folder / f"scene{i}.mp4").write_bytes(await _clip(client, prompt, seed_of(script) + i, stop))
+                part = folder / "scene.part"  # a clip cut off while it is written must not count as made
+                part.write_bytes(await _clip(client, prompt, seed_of(script) + i, stop))
+                part.replace(folder / f"scene{i}.mp4")
                 if stop():  # said while the last answer or the download was on its way
                     raise Failed("I was stopped")
             await _tidy(client, "/free", {"unload_models": True, "free_memory": True})
             return True
         except (Failed, httpx.HTTPError, ValueError, KeyError, IndexError, TypeError, AttributeError):
-            for path in folder.glob("scene*.mp4"):
-                path.unlink()
             if stop():
                 raise Failed("I was stopped") from None
-            return False
+            made = sorted(folder.glob("scene*.mp4"))
+            if 2 * len(made) < len(script.scenes):
+                for path in made:
+                    path.unlink()
+                return False
+            for i in range(len(made), len(script.scenes)):  # they are made in order, so the last ones miss
+                shutil.copyfile(made[i - len(made)], folder / f"scene{i}.mp4")
+            await _tidy(client, "/free", {"unload_models": True, "free_memory": True})
+            return True

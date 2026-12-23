@@ -501,10 +501,13 @@ class Server:
         return ANSWER_PAUSE
 
     async def video_loop(self) -> None:
+        pause = 600
         while True:  # its own loop: a render takes minutes and must never hold up anything else
-            await asyncio.sleep(600)
+            await asyncio.sleep(pause)
+            pause = 600
             try:
-                await videos.tick(self.s, self.conn)
+                if await videos.tick(self.s, self.conn) == "upload" and videos.settled(self.conn):
+                    pause = 5
             except Exception as e:
                 audit(self.conn, "core", "video.error", "failed", error=type(e).__name__)
                 await asyncio.sleep(600)
