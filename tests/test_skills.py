@@ -359,6 +359,17 @@ async def test_stopping_drafts_mid_save_still_notes_them_and_saves_once(settings
             datetime(2026, 11, 29, 17, 0),
             "book a table for tonight",
         ),
+        (
+            "remind me at 5 to book a table for tonight at 8",
+            datetime(2026, 11, 29, 17, 0),
+            "book a table for tonight at 8",
+        ),
+        ("remind me at 9 in the morning tomorrow to eat", datetime(2026, 11, 30, 9, 0), "eat"),
+        ("remind me at 9 to eat tomorrow morning", datetime(2026, 11, 30, 9, 0), "eat"),
+        ("remind me at 12 noon tomorrow to eat", datetime(2026, 11, 30, 12, 0), "eat"),
+        ("remind me at 7 o'clock tonight to eat", datetime(2026, 11, 29, 19, 0), "eat"),
+        ("remind me at 5 today to eat", datetime(2026, 11, 29, 17, 0), "eat"),
+        ("remind me tonight at 1 to eat", datetime(2026, 11, 30, 1, 0), "eat"),
         ("remind me tomorrow at 3 to pick up sam", datetime(2026, 11, 30, 15, 0), "pick up sam"),
         ("remind me tomorrow at 03:00 to look up", datetime(2026, 11, 30, 3, 0), "look up"),
     ],
@@ -373,6 +384,25 @@ def test_past_midnight_tomorrow_night_is_refused():
 
 
 @pytest.mark.parametrize(
+    "said",
+    [
+        "remind me to book a table for tonight at 8",
+        "remind me to tell sam to come at 8 in the evening at 10",
+        "remind me tonight to call the bank tomorrow at 10",
+        "remind me at 5 to buy wine tonight",
+        "remind me at 9 pm to run tomorrow morning",
+        "remind me tomorrow at midnight to eat",
+    ],
+)
+def test_a_time_that_can_be_read_two_ways_is_not_guessed(said):
+    assert m(said).details["answer"] == skills.WHICH_TIME
+
+
+def test_a_time_already_past_today_is_said_so():
+    assert m("remind me this morning at 11 to eat").details["answer"] == skills.PASSED
+
+
+@pytest.mark.parametrize(
     "said", ["will it rain tomorrow", "what's the weather in Tokyo", "how hot is it in the oven"]
 )
 async def test_weather_for_another_day_or_place_is_not_answered_with_todays(settings, conn, said):
@@ -381,7 +411,12 @@ async def test_weather_for_another_day_or_place_is_not_answered_with_todays(sett
 
 
 def test_a_weather_question_about_here_and_today_names_no_other_place():
-    for said in ("what's the weather", "how hot is it in the evening", "weather in celsius"):
+    for said in (
+        "what's the weather",
+        "how hot is it in the evening",
+        "weather in celsius",
+        "will it rain in the next hour",
+    ):
         assert m(said).details == {"place": "", "later": False}
 
 
