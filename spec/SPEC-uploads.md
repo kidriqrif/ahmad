@@ -187,8 +187,8 @@ The script may use only the allowed claims.
   (by SHA-256) is never uploaded twice. Nothing is made or uploaded while Ahmad is halted
   ("stop" halts it). A halt that arrives during a pass also stops the next post and the next upload from
   starting; they wait, spend no try, and carry on after a resume.
-- A render cut off by a restart or by "stop" is dropped and is no failure: the next pass starts a new video. A
-  render that is ready is uploaded with 3 tries one after the other, then one every 8 hours; the video is kept
+- A render cut off by a restart or by "stop" is dropped and is no failure: the next pass starts a new video
+  (but three in a row cut off by the service stopping are one failure). A render that is ready is uploaded with 3 tries one after the other, then one every 8 hours; the video is kept
   meanwhile, and after the sixth failure the job fails.
   If YouTube may already have the whole file (the reply was lost, or named no video), the job fails at once
   and is never sent again; the reason tells the owner to check the channel.

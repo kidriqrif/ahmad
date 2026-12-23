@@ -248,6 +248,7 @@ class Server:
         tries = {r["id"]: r["alerts"] + 1 for r in rows}
         push = asyncio.ensure_future(notify.push(self.s, urgent=any(r["urgent"] for r in rows)))
         self.a.track(push)  # a halt cancels an alert that has not gone out yet
+        refused = False
         try:
             await push
             audit(self.conn, "core", "message.owner", "alerted", 1, approvals=ids)
@@ -259,13 +260,12 @@ class Server:
             audit(self.conn, "core", "message.owner", "failed", 1, approvals=ids, error=str(e))
         except notify.Refused as e:
             audit(self.conn, "core", "message.owner", "refused", 1, approvals=ids, error=str(e))
-            tries = dict.fromkeys(ids, ALERT_MAX)  # it will not work later either
+            refused = True
         for i, n in tries.items():
             self.conn.execute("UPDATE approvals SET alerts=?, alerted=? WHERE id=?", (n, now(), i))
         # an urgent approval rings from its first repeat on, any other one with its first alert (it has
         # already waited AWAY_AFTER); the text above never waits for the call
         # with no text getting through, the call is all there is
-        refused = ALERT_MAX in tries.values()
         ring = [r for r in rows if (r["alerts"] >= 1 or not r["urgent"] or refused) and r["rings"] < RING_MAX]
         if ring and ringer.configured(self.s):
             call = self._start(self.ring_owner([r["id"] for r in ring]))

@@ -1090,7 +1090,14 @@ async def test_an_urgent_approval_rings_at_once_when_the_text_is_refused(box, co
     monkeypatch.setattr(notify, "push", refused)
     n = await queue(a)
     await srv.send_alerts()
-    assert row(conn, n)["rings"] == 1  # it is never alerted again, so this was the only chance
+    assert row(conn, n)["rings"] == 1
+    m = await queue(a, target="Kim")
+    await srv.send_alerts()  # the phone rang a moment ago, so not now ...
+    assert row(conn, m)["rings"] == 0
+    age_alert(conn, m)
+    store.set_state(conn, "ring.last", store.now(-timedelta(minutes=10)))
+    await srv.send_alerts()  # ... but it is not forgotten
+    assert row(conn, m)["rings"] == 1
 
 
 async def test_a_ring_that_began_a_little_late_does_not_cost_the_next_one(box, conn):

@@ -21,10 +21,11 @@ from ahmad.core import comfy, crosspost, notify, oauth, studio, youtube
 from ahmad.core.config import Settings
 from ahmad.core.store import audit, get_state, is_halted, now, set_state
 
-AFTER_FAIL = timedelta(hours=8)  # after a failed video, a new one no sooner than this after it began
+AFTER_FAIL = timedelta(hours=8)  # after a failed video, a new one no sooner than this
 PAUSE = timedelta(hours=24)  # ... and this long after three failures in a row
 UPLOAD_TRIES = 3  # one after the other; the video is kept, and later tries are AFTER_FAIL apart
 UPLOAD_LAST = 6  # a day or so in all, long enough for a day's quota to come back; then it is given up
+CUT_LAST = 3  # a render cut off this many times in a row is a failure: it may be what stops the service
 BRIEF = "brief.md"
 
 
@@ -46,9 +47,12 @@ def _flag(conn, key: str, on: bool) -> bool:
 
 async def _fail(s: Settings, conn, job: int, reason: str, step: str) -> None:
     conn.execute("UPDATE videos SET state='failed' WHERE id=?", (job,))
+    set_state(conn, "video.failed_at", now())
+    tries = conn.execute("SELECT tries FROM videos WHERE id=?", (job,)).fetchone()[0]
     audit(conn, "core", f"video.{step}", "failed", 1, job=job, reason=reason)
     shutil.rmtree(s.video_dir / "jobs" / str(job), ignore_errors=True)
-    if _flag(conn, "video.failing", True):  # reset by the next upload that works
+    # texted once until an upload works again, but an owner who was told "I'll keep it" hears how it ended
+    if _flag(conn, "video.failing", True) or tries > UPLOAD_TRIES:
         await tell(s, f"A video did not get made: {reason}.")
 
 
@@ -159,6 +163,7 @@ async def _make(
         "UPDATE videos SET state='rendered', title=?, description=?, sha=? WHERE id=?",
         (script.title, studio.description(script, brief), sha, job),
     )
+    set_state(conn, "video.cut", "0")
     audit(
         conn,
         "core",
@@ -190,11 +195,11 @@ async def _upload(s: Settings, conn, row, name: str, folder: Path, transport) ->
         audit(conn, "core", "video.upload", "failed", 1, job=job, reason=reason, tries=tries + 1)
         if tries + 1 >= UPLOAD_LAST:
             return await _fail(s, conn, job, reason, "upload")
+        conn.execute("UPDATE videos SET state='rendered' WHERE id=?", (job,))
         if tries + 1 >= UPLOAD_TRIES:
             set_state(conn, "video.upload_after", now(AFTER_FAIL))
             if _flag(conn, "video.failing", True):
                 await tell(s, f"A video is ready but did not go up: {reason}. I'll keep it and try later.")
-        conn.execute("UPDATE videos SET state='rendered' WHERE id=?", (job,))
         return
     except Exception as e:  # type only: never the text (it can hold an upload address)
         reason = f"an unexpected error ({type(e).__name__}), so check the channel"
@@ -241,7 +246,12 @@ async def tick(
             s, conn, job, "an upload was cut off, so check the channel before anything else", "upload"
         )
     for (job,) in conn.execute("SELECT id FROM videos WHERE state='making'").fetchall():
-        _drop(s, conn, job)  # the same for a render
+        cut = int(get_state(conn, "video.cut", "0")) + 1  # the same for a render
+        set_state(conn, "video.cut", str(cut % CUT_LAST))
+        if cut < CUT_LAST:
+            _drop(s, conn, job)
+        else:
+            await _fail(s, conn, job, "the service stopped in the middle of it again and again", "make")
     for vid, platform in conn.execute("SELECT video, platform FROM posts WHERE state='posting'").fetchall():
         name = crosspost.NAMES.get(platform, platform)
         await _post_fail(s, conn, vid, platform, f"a post was cut off, so check {name} before anything else")
@@ -259,10 +269,9 @@ async def tick(
         await _upload(s, conn, row, brief.name if brief else "Video", jobs / str(row[0]), transport)
         await _crosspost(s, conn, transport, video=row[0])
         return "upload"
-    last = conn.execute("SELECT MAX(created) FROM videos").fetchone()[0]
     recent = [r[0] for r in conn.execute("SELECT state FROM videos ORDER BY id DESC LIMIT 3")]
     gap = PAUSE if len(recent) == 3 and set(recent) == {"failed"} else AFTER_FAIL
-    if recent and recent[0] == "failed" and last > now(-gap):
+    if recent and recent[0] == "failed" and get_state(conn, "video.failed_at") > now(-gap):
         return "waiting"
     brief = studio.parse_brief(_read(s))
     if _flag(conn, "video.no_brief", brief is None):

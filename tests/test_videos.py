@@ -153,7 +153,27 @@ async def test_a_failed_upload_is_kept_and_retried_later_then_given_up(s, conn, 
         set_state(conn, "video.upload_after", now(-timedelta(minutes=1)))
         assert await videos.tick(s, conn) == "upload"
     assert tuple(conn.execute("SELECT state, tries FROM videos").fetchone()) == ("failed", videos.UPLOAD_LAST)
-    assert len(fakes["texts"]) == 1 and "YouTube could not be reached. I'll keep it" in fakes["texts"][0]
+    kept, ended = fakes["texts"]
+    assert "YouTube could not be reached. I'll keep it" in kept
+    assert ended == "A video did not get made: YouTube could not be reached."
+    conn.execute("UPDATE videos SET created=?", (now(-timedelta(hours=25)),))
+    assert await videos.tick(s, conn) == "waiting"  # counted from the failure, not from when it was begun
+
+
+async def test_a_render_that_stops_the_service_each_time_is_given_up(s, conn, fakes, monkeypatch):
+    class Died(BaseException):
+        pass
+
+    async def die(*a, **k):
+        raise Died
+
+    monkeypatch.setattr(comfy, "clips", die)
+    for _ in range(videos.CUT_LAST):
+        with pytest.raises(Died):
+            await videos.tick(s, conn)
+    assert await videos.tick(s, conn) == "waiting"
+    assert [tuple(r) for r in conn.execute("SELECT state FROM videos")] == [("failed",)]
+    assert len(fakes["texts"]) == 1 and "again and again" in fakes["texts"][0]
 
 
 async def test_an_upload_that_may_have_arrived_is_not_retried(s, conn, fakes, monkeypatch):
@@ -226,14 +246,14 @@ async def test_failures_are_texted_once_until_a_video_goes_up(s, conn, fakes):
     fakes["make_fails"] = "the image service is busy"
     for _ in range(3):
         await videos.tick(s, conn)
-        conn.execute("UPDATE videos SET created=?", (now(-timedelta(hours=9)),))
+        set_state(conn, "video.failed_at", now(-timedelta(hours=9)))
     assert len(fakes["texts"]) == 1  # three failures, one text
     assert await videos.tick(s, conn) == "waiting"  # and now it waits a day, not 8 hours
-    conn.execute("UPDATE videos SET created=?", (now(-timedelta(hours=25)),))
+    set_state(conn, "video.failed_at", now(-timedelta(hours=25)))
     fakes["make_fails"] = None
     assert await videos.tick(s, conn) == "upload"
     fakes["texts"].clear()
-    conn.execute("UPDATE videos SET created=?", (now(-timedelta(hours=9)),))
+    set_state(conn, "video.failed_at", now(-timedelta(hours=9)))
     fakes["make_fails"] = "the image service is busy"
     await videos.tick(s, conn)
     assert len(fakes["texts"]) == 1  # a new run of failures is texted again

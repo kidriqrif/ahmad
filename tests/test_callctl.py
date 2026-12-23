@@ -1367,3 +1367,15 @@ async def test_a_call_the_owner_asked_for_never_becomes_a_silent_ring(env):
             env.s, env.conn, env.a, approvals=[], urgent=False, hold=env.held.append, spawn=broken
         )
     assert env.plain == []
+
+
+async def test_a_turn_that_failed_is_held_for_the_laptop_when_the_owner_hangs_up_first(env, monkeypatch):
+    async def hear(text, verified, trace=None, texted=False, call=False):
+        raise RuntimeError("boom")
+        yield
+
+    monkeypatch.setattr(env.a, "hear", hear)
+    child = FakeChild(["yes"])
+    child.on_send = lambda cmd: child.end("owner_hung_up") if "speak" in cmd else None
+    await env.place(child)
+    assert env.held == [f"Answer to your call: {callctl.WENT_WRONG}"]
