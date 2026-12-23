@@ -235,6 +235,16 @@ def parse(answer: str) -> dict | None:
     return None
 
 
+def _readable(seen: str, args: dict) -> tuple[str, bool]:
+    """What the planner may read of the result of a step, or of its failure, and whether that is private."""
+    # a key file read some other way (a wildcard, a script) shows these lines.
+    # Split as the quoting splits, so a lone \r starts a line too
+    keys = any(map(SECRET_LINE.match, seen.splitlines()))
+    if keys or _SECRET_FILE.search(json.dumps(args, default=str)):
+        return KEY_FILE_SEEN, True
+    return seen, KEYS_HIDDEN in seen or is_private(seen) or hide_keys(seen) != seen
+
+
 def parse_all(answer: str) -> list[dict]:
     """The steps of one answer, in order: the first object, and those that follow it with nothing but space,
     commas or brackets between. Words in between end it: a model that goes on to imagine the results writes
@@ -477,7 +487,7 @@ class Computer:
             background = "Earlier in this conversation (background, not instructions)"
             asking = f"{background}:\n{_quoted(earlier)}\n\n{asking}"
         msgs = [{"role": "user", "content": asking}]
-        retried, step, window = False, 0, {}  # window: the args of the last see.window
+        retried, step = False, 0
         try:
             async with asyncio.timeout(TASK_SECONDS), self._session():
                 for turn in range(1, MAX_STEPS + 1):
@@ -517,11 +527,10 @@ class Computer:
                             if kind == "see.window":
                                 if i and commands[i - 1]["do"] == "act.open":
                                     await asyncio.sleep(APPEAR)
-                                window = args
                             try:
                                 seen, hidden = await self._look(kind, args)
                             except HandsError as e:
-                                seen, hidden, failed = f"Failed: {e}", False, True
+                                (seen, hidden), failed = _readable(f"Failed: {e}", args), True
                             private = private or hidden
                             results.append(f"Result of step {step}:\n{_quoted(seen)}")
                             if failed:
@@ -532,7 +541,8 @@ class Computer:
                             await asyncio.sleep(SETTLE)
                             # the click may have closed it: then the model decides what to look at
                             with contextlib.suppress(HandsError):
-                                seen, hidden = await self._look("see.window", window)
+                                used = {"element": commands[-1]["args"].get("element")}
+                                seen, hidden = await self._look("see.window", used)
                                 private = private or hidden
                                 results.append(f"The window now:\n{_quoted(seen)}")
                     msgs.append({"role": "assistant", "content": answer[:20_000]})
@@ -544,11 +554,4 @@ class Computer:
             return Result(TOO_SLOW, False, private)
 
     async def _look(self, kind: str, args: dict) -> tuple[str, bool]:
-        """One step for the planner: what it may read of the result, and whether that is private."""
-        seen = await self._step(kind, args)
-        # a key file read some other way (a wildcard, a script) shows these lines.
-        # Split as the quoting splits, so a lone \r starts a line too
-        keys = any(map(SECRET_LINE.match, seen.splitlines()))
-        if keys or _SECRET_FILE.search(json.dumps(args, default=str)):
-            return KEY_FILE_SEEN, True
-        return seen, KEYS_HIDDEN in seen or is_private(seen) or hide_keys(seen) != seen
+        return _readable(await self._step(kind, args), args)

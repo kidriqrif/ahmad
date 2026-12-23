@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import secrets
 import sqlite3
 from collections.abc import Coroutine
 from datetime import UTC, datetime, timedelta
@@ -172,14 +173,15 @@ class Server:
     async def respond(
         self, writer: asyncio.StreamWriter, mid, text: str, verified: bool = True, voice: bool = False
     ) -> None:
+        turn = secrets.token_hex(4)  # not `mid`: every frontend counts its own from 1
         try:
             if voice:
-                await self.mirror(writer, "you", hide_keys(text), mid)
+                await self.mirror(writer, "you", hide_keys(text), turn)
             async for line in self.a.hear(text, verified=verified):
                 if line:
                     await self.send(writer, {"type": "say", "id": mid, "text": line})
                     if voice:
-                        await self.mirror(writer, "ahmad", line, mid)
+                        await self.mirror(writer, "ahmad", line, turn)
         except Exception as e:  # one bad request must not take the service down
             audit(self.conn, "core", "core.error", "failed", error=type(e).__name__, where="answer")
             await self.send(writer, {"type": "say", "id": mid, "text": callctl.WENT_WRONG})

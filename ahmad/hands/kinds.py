@@ -147,7 +147,13 @@ class Kinds:
         return Target("list your open windows", {}, run)
 
     def see_window(self, args: dict) -> Target:
-        window = self._window(args.get("window"))
+        ref = args.get("window")
+        if "element" in args:  # core reads again the window it acted on, which may not be in front any more
+            known = self.element_refs.get(args["element"])
+            if known is None:
+                raise Refused("unidentifiable", "I don't know that control. Read the window again.")
+            ref = self._ref(known[0])
+        window = self._window(ref)
 
         def run(stop: threading.Event) -> str:
             elements, address = self._contents(window)

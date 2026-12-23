@@ -351,8 +351,12 @@ async def test_a_voice_turn_is_shown_to_the_other_windows_and_never_to_the_one_t
         )
         mine = await _until_done(rv, 1)
         assert [(m["type"], m["text"]) for m in mine] == [("say", "from nim")]  # no copy of its own turn
-        assert await _heard(rw) == {"type": "heard", "who": "you", "text": "how are you", "turn": 1}
-        assert await _heard(rw) == {"type": "heard", "who": "ahmad", "text": "from nim", "turn": 1}
+        asked, answered = await _heard(rw), await _heard(rw)
+        turn = asked.pop("turn")
+        assert asked == {"type": "heard", "who": "you", "text": "how are you"}
+        assert answered == {"type": "heard", "who": "ahmad", "text": "from nim", "turn": turn}
+        wv.write(json.dumps({"type": "hear", "id": 1, "text": "and now", "voice": True}).encode() + b"\n")
+        assert (await _heard(rw))["turn"] != turn  # the same id from a voice that started over
         ww.close()
         wv.close()
 

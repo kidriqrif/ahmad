@@ -461,6 +461,23 @@ async def test_several_steps_in_one_answer_run_in_order_and_the_window_is_shown_
     assert {"act.type", "act.click"} <= set(kinds_run)  # each one passed the gate by itself
 
 
+async def test_the_window_shown_again_is_the_one_that_was_clicked(
+    settings, conn, brains, laptop, monkeypatch
+):
+    d, _ = laptop
+    real = d.click
+    monkeypatch.setattr(d, "click", lambda e: (real(e), monkeypatch.setattr(d, "front", lambda: 2)))
+    brains["claude"] = Script(act("see.window"), act("act.click", element="e2"), '{"say": "Saved it."}')
+    await say(assistant(settings, conn, brains), "click save on my screen")
+    assert "The window now:\n| Window: Untitled - Notepad" in brains["claude"].seen[2][-1]["content"]
+
+
+async def test_a_failure_that_names_a_private_file_is_private(settings, conn, brains, laptop):
+    brains["claude"] = Script(act("see.file", path="~/Documents/salary.csv"), '{"say": "It is not there."}')
+    out = await assistant(settings, conn, brains).computer.plan("open that file")
+    assert out.private
+
+
 async def test_a_step_that_fails_stops_the_ones_after_it(settings, conn, brains, laptop):
     d, _ = laptop
     three = "\n".join(act("act.click", element=e) for e in ("e2", "e9", "e1"))
