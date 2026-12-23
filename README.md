@@ -211,13 +211,11 @@ next 6 hours of rings are plain rings, noted as `call unavailable` (`recent_fail
 connects clears the count, and a restart forgets it. Do not run the ringer's `login` or `ring` commands during a call.
 See `spec/SPEC-calls.md`.
 
-**Dashboard.** In the Ahmad window, the Dashboard tab shows everything at a glance: whether core is running or
-halted, which services are set up, approvals and reminders waiting, the video factory (uploads today, the last
-videos, links) and the last 24 hours of activity. It is read-only and refreshes every 5 seconds while it is
-showing. Both tabs use a plain dark navy-and-cyan look with nothing animated (spec/SPEC-window.md, "Look"). Say or
-type "show the dashboard" (also "open", "pull up" or "bring up the dashboard") and the window comes forward on that
-tab, without a sound; by voice it needs the hotkey, like anything that is only
-for you.
+**The window.** Home shows only a glowing core; its colour is how things are. Tabs open by themselves when there
+is something to tell (an approval waiting, a reminder, a video, Ahmad stopped) and close by themselves. "Details"
+(or F2) has everything else (spec/SPEC-window.md). Say or
+type "show the dashboard" (also "open", "pull up" or "bring up the dashboard") and the window comes forward on
+Home.
 
 **Video factory (optional).** Ahmad can make short faceless videos that promote your web app and post them to
 your YouTube channel (spec/SPEC-uploads.md, section 7). Sign in once on your own terminal with

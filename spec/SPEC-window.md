@@ -33,34 +33,40 @@ is a separate channel for alerts and texts when the owner is away (`spec/SPEC-co
   ("core" in this spec: the owner-facing text never says core).
 - **Closing it** closes the program. The shortcut starts it again at the next sign-in.
 
-## Dashboard tab (added 2026-12-21, owner request: "a dashboard with everything showing")
-- **What it is.** A second tab next to the chat, read-only: a status dot (running, halted, or Ahmad's
-  background service not reachable), uptime, which services are set up (Telegram, Calendar, YouTube, Phone ring,
-  Image maker; the last two are the Telegram ringer and the NVIDIA image key: a filled dot
-  when core has the settings for it, an empty one when not; it does not say the service answers), approvals
-  waiting (how many, how many urgent, how long the oldest has waited), the next 5 reminders, the video factory
-  (privacy setting, uploads today out of the cap, counts by state, the last 6 videos with a link that opens in
-  the browser on a double click; one muted line under that table always says "Double-click a video to open it."),
-  and the last 24 hours of activity (totals, refused, failed, and the last 12
-  entries: time, who, kind, decision).
+## Home and the tabs that come and go (changed 2026-12-23, owner request)
+- **Permanent tabs.** Home, then Chat. Home shows only the core: no words or figures in or around it. Its colour
+  is the state: teal running, amber while an approval waits or the data is not understood, red halted, grey not
+  reachable or not heard from yet. The one text is a small "Details" control in the corner (also F2).
+- **Your okay** is open while approvals wait: how many, whether any is urgent, and "Ask me what's waiting."
+  Never what an approval would do.
+- **Message** opens for an alert (a reminder, a nudge, a held answer) and shows it large; a later one joins it,
+  newest first, at most five. The text also goes to the Chat transcript, and the window is summoned with the bell.
+- **Video** opens when a video becomes uploaded or failed after the window first got data (never for old ones),
+  with a button to open an uploaded one (https only).
+- **Stopped** is open while Ahmad is halted ("Halted. Say 'carry on' to resume."; no cause is named), not
+  reachable ("Ahmad's background service is not reachable") or answering with data the window cannot draw
+  ("Dashboard data not understood", logged once per run). Never before the first answer.
+- **Details** opens only on request and holds the rest: status, uptime, which services are set up, approvals,
+  the next 5 reminders, videos (a double click opens one), and the last 24 hours of activity, with plain words
+  for known kinds and decisions; unknown ones are shown as they are. Before the first answer it says "Waiting
+  for Ahmad..." with blanks.
+- **Closing.** Your okay and Stopped close when the reason is over. Message and Video close after 30 seconds as
+  the selected tab of the focused window, never before. Each has a Close control; Ctrl+W closes the selected one,
+  Escape closes Details. One closed by hand stays closed until something new happens (more approvals, a new
+  alert or video, a different outage).
+- **Switching.** A new tab is selected, unless the owner is in the chat entry (with a draft, or with the window
+  focused, where an okay is often answered): then it is only marked with a dot. Closing the selected tab returns to the one before it, otherwise Home.
+  Only an alert raises the window.
 - **How it gets the data.** One new pipe message: the window sends `{"type": "dash", "id": n}` and core answers
-  once with `{"type": "dash", "id": n, "data": {...}}`. The window asks every 5 seconds, only while the tab is
-  showing. Core builds the answer in `ahmad/core/dash.py` from its own database, so the owner's account never
+  once with `{"type": "dash", "id": n, "data": {...}}`. The window asks every 5 seconds while it is open (the tabs
+  need the answer), one request at a time, first once its first try to connect has ended. Core builds the answer in `ahmad/core/dash.py` from its own database, so the owner's account never
   reads the database.
 - **What it never shows.** Only counts, states, times, kinds, the owner's own reminder text and video titles.
   Never the audit detail, what an approval would do, a target, typed or screen text, a key, a token or an address.
   Asking does not write an audit row (it would flood the log). Times show as "HH:MM" for today and as
-  "21 Dec 09:30" for any other day. The videos card also shows one line per switched-on crossposting platform
+  "21 Dec 09:30" for any other day. The Details page also shows one line per switched-on crossposting platform
   (posted, waiting, failed). Reminders are the owner's own reminders only (not held answers or nudges), each cut
   to 200 characters so one answer always fits the pipe's line limit.
-- **When core cannot answer.** A grey "Ahmad's background service is not reachable" if core does not answer or
-  answers with no data, and an amber "Dashboard data not understood" if it answers with data the window cannot
-  draw (logged once per run), so the two read differently at a glance. In both the dot has the colour of the words
-  and every number is a "-". When Ahmad is halted the line reads "Halted. Say 'carry on' to resume." It names no
-  cause, because "stop everything" and the computer-control hands brake both halt Ahmad. Before the first answer there is no verdict yet: a dim "Waiting
-  for Ahmad..." and the same blanks. A table with nothing in it says "No videos yet" or "No activity in the last
-  24 hours", but only when core really sent an empty list. A reminder that arrives while this tab is showing
-  switches the window to the chat tab first, so it is seen.
 - **No new dependency, no listener.** Tk and ttk only, over the existing pipe. A web page on localhost was
   rejected because it needs a network listener.
 - **Opening it on request** (owner request: "ahmad should pull it up when i ask it to"). When the whole
@@ -71,52 +77,40 @@ is a separate channel for alerts and texts when the owner is away (`spec/SPEC-co
   "I can only show that to you, and I could not confirm it is you." and sends nothing to any window. A verified
   request sends `{"type": "show", "what": "dashboard"}` to every connected window and voice client subscribed to
   alerts, the asker included, each with the same short time limit as a mirrored voice line so a stuck client
-  cannot hold the answer up, then replies "Opening the dashboard.". The window opens the Dashboard tab when it
+  cannot hold the answer up, then replies "Opening the dashboard.". The window selects Home when it
   gets the message (`CoreClient.on_show`). It works while halted. It only displays, so there is no audit row, and
   the phrase is never logged. It is not an answer, so, like any other turn, it closes a question Ahmad has just
   asked (an approval or a learning offer), whether or not the speaker is verified. A queued approval stays queued,
   and "what's waiting" asks about it again.
-- **Later.** The crossposting platforms (spec/SPEC-uploads.md, section 8) add rows to the video card. A stop
+- **Later.** A stop
   button and approval buttons stay out of scope until the owner asks (this spec's "Ask first").
 
-## Look (added 2026-12-21, owner request: a Jarvis-style design; made plainer the same day: "less fluff")
-- **What it looks like.** Both tabs share one plain dark look: a near-black navy background, cyan for numbers and
-  headings, Consolas (or the machine's fixed-width font), big numerals for counts, and the dark tables. Every
-  panel is a single 1 px border line with a small capital title. The header is a status dot and the
-  status words on one row, the uptime under them, and the five service names, each with a filled or an empty dot.
-  Uploads of today against the daily cap is the text "2 of 3 today", in amber once the cap is used. The status
-  colours keep their meaning: green running, red halted, grey not reachable or not set up, amber data the
-  window cannot read. Refused and urgent turn amber, failed turns red, and only above
-  zero. Every pixel carries data or gives structure: no animation, no glow, no corner marks, no letter-spaced
-  titles. The look changes no data and adds no button.
+## Look (changed 2026-12-23, owner request: a Jarvis-like core)
+- **The core.** A ring of thick blocks (lit ones: today's uploads, by shape; always at least one), a bright
+  partial arc (refused and failed in the last 24 hours at its end), a ring of dashes, a bright inner ring round a
+  glowing centre, and a 24 hour dial with a mark for each reminder due. Teal on almost black. Drawn anti-aliased
+  with Windows' GDI+ (`ahmad/gdip.py`) into pictures that a Tk canvas shows. No image files, no new dependency.
+- **Motion.** The dashes turn and the centre breathes, about 6 frames a second, only while Home is on screen,
+  and not at all when Windows' "show animations" setting is off.
+- **Type.** Bahnschrift, or Segoe UI. Sentence case. The pages that come and go hold one
+  large text in the middle and no frame.
 - **Readable.** Any text that carries meaning has a contrast of at least 4.5 to 1 against the colour behind it
-  (tested for every text colour on every background it is used on). Only the thin border lines are dim.
-- **Tables.** A cell that is too long for its column ends in an ellipsis, and shows whole again when the column
-  gets wider, also after a column separator is dragged (the fit runs when the mouse button is let go). Bursts of
-  resizes make one fit, and a fit still waiting when the window closes is cancelled, so Tk reports no error.
-  Tk has no row lines, so every second row is shaded instead.
-- **Keyboard.** The tabs are the notebook's own: Ctrl+Tab and Ctrl+Shift+Tab switch tabs from anywhere, and Left and
-  Right do it while the tabs have the focus. A table that has the focus gets a cyan edge, as do the tabs. Tab
-  reaches the entry first and then the transcript, which also gets a cyan edge while it has the focus, so the
-  keyboard can scroll it, and Shift+Tab goes back from the transcript to the entry. Enter in the entry still sends.
-- **Tk only.** The palette and the one small widget (the bordered panel) live in `ahmad/hud.py`. They use Tk and ttk from the
-  standard library (the `clam` theme, so that table colours apply on Windows); no canvas, no image file, and
-  nothing is added to the dependencies. The title bar stays the system's own (light).
-- **No animation.** The window's only timers are the 100 ms pump that moves what the pipe thread queued into the
-  window, and the 5 second dashboard refresh (which runs only while the Dashboard tab is on screen), plus a one-shot
-  2 second timer after the window is raised, which drops its always-on-top. All are cancelled on close (tested).
-- **Size.** The window opens at 1180 by 760 pixels, or smaller if the screen is smaller, and cannot be made
-  smaller than its content (as far as the screen allows), so no panel is cut off.
+  (tested).
+- **Tables.** A cell too long for its column ends in an ellipsis, and shows whole again when the column is wider.
+- **Keyboard.** Ctrl+Tab and Ctrl+Shift+Tab switch tabs; controls, tables, the transcript and the message text
+  take the focus and show a teal edge. Enter in the entry sends.
+- **Size.** The window opens at 1180 by 760, or smaller on a smaller screen, and cannot be made smaller than the
+  Details page needs.
 
 ## What the window does when core says "show the dashboard" (added 2026-12-21)
-- **The message** is the one described under "Opening it on request" in the Dashboard section above. The window
+- **The message** is the one described under "Opening it on request" in the Home section above. The window
   hears it through `CoreClient.on_show`, which queues it for the main thread like every other line from core.
-- **What the window does.** It selects the Dashboard tab, asks core for fresh data at once (so it also refreshes
+- **What the window does.** It selects Home, asks core for fresh data at once (so it also refreshes
   when the tab was already selected; if a request is already out, it asks once more when that one lands, so the
   data shown is never older than the instruction), and comes to the front: restored if minimized, raised above other windows
-  for 2 seconds, without the system sound and without switching to the Chat tab. Any other `what` is ignored,
+  for 2 seconds, without the system sound and without switching to another tab. Any other `what` is ignored,
   with no note in the transcript.
-- **Not the same as a reminder.** A reminder is text for the transcript, so it goes to the Chat tab and rings.
+- **Not the same as a reminder.** A reminder is something to tell, so it goes to the transcript and the Message tab, and rings.
   This answers something the owner just said, so a sound would only be noise.
 
 ## Success criteria (all tested)
@@ -129,7 +123,7 @@ is a separate channel for alerts and texts when the owner is away (`spec/SPEC-co
 ## Boundaries
 - Always: talk to core only through the pipe; Tk calls only on the main thread.
 - Ask first: a tray icon (needs a dependency), buttons that approve or loosen anything, any dependency, a
-  dashboard that shows anything beyond what the Dashboard tab section lists.
+  dashboard that shows anything beyond what the "Home and the tabs" section lists.
 - Never: import numpy or the speech models; send a line marked verified from anything but this keyboard.
 
 ## Out of scope (deferred)
