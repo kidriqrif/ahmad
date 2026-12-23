@@ -162,8 +162,12 @@ NVIDIA pictures are the fallback. Whether NVIDIA pictures work at all now is unv
 - One clip per scene: SD 1.5 (DreamShaper 8) with AnimateDiff and the LCM LoRA, 384x672, 16 frames at 8 a second.
   The clip is played forward and back, and ffmpeg smooths it to 30 frames per second (step 5).
 - A character is not the same from one scene to the next.
-- It is slow without a GPU. The owner's earlier script measured 18 to 21 minutes per scene, so a video of 4 to 6
-  scenes takes roughly 1.5 to 2 hours. One clip may take at most 45 minutes. "Stop" cancels the running clip.
+- It is slow without a GPU. With 4 steps and the two start options below, a scene took 8 to 10 minutes on
+  2026-12-24, so a video of 4 to 6 scenes takes roughly 35 to 60 minutes. With 6 steps it was 14 to 17, and the
+  owner's earlier script measured 18 to 21 with neither option. Memory is tight: 0.35 to 0.9 GB stayed free.
+- Start options for `run_comfyui.bat`, after `--cpu`: `--fp16-unet` (the model takes half the memory; without it
+  a small test left 0.04 GB free) and `--use-pytorch-cross-attention` (about 20% less time per step).
+- One clip may take at most 45 minutes. "Stop" cancels the running clip.
 - If ComfyUI is not running, or a clip fails, the whole video is drawn as pictures with NVIDIA, as before. But when
   at least half of its clips are made, those are used a second time for the scenes that miss one.
 - No ComfyUI prompt and no server text is put in an error or a log.

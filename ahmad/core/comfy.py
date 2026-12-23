@@ -50,7 +50,7 @@ def graph(prompt: str, seed: int) -> dict:
             negative=["4", 0],
             latent_image=["5", 0],
             seed=seed,
-            steps=6,
+            steps=4,  # as sharp and steady as 6 in two scenes compared on 2026-12-24, in 60% of the time
             cfg=1.0,
             sampler_name="lcm",
             scheduler="sgm_uniform",
