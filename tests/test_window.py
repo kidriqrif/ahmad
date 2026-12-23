@@ -763,7 +763,7 @@ async def test_home_greets_and_shows_what_is_next_and_a_few_figures(root, monkey
         "Last 24 hours",
         "Connections",
     ]
-    assert home.state["cards"][1][1:3] == ("1 of 3", "2 failed so far")
+    assert home.state["cards"][1][1:3] == ("1 of 3", "2 failed in total")
     chat.dash.fill({**SAMPLE, "core": {"halted": True, "uptime_s": 1}})
     assert home.state["colour"] == hud.RED and "carry on" in home.state["words"]
     chat.dash.fill(None)  # nothing known: no old figures

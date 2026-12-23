@@ -192,7 +192,7 @@ def home_of(data: dict | None, odd: bool = False) -> dict:
         (
             "Videos today",
             f"{videos['today']} of {videos['cap']}",
-            f"{failed} failed so far" if failed else "uploaded",
+            f"{failed} failed in total" if failed else "uploaded",
             AMBER if full else hud.BRIGHT,
         ),
         ("Last 24 hours", str(day["total"]), ", ".join(bad) or "all went well", hud.BRIGHT),
