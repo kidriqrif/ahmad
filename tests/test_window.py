@@ -807,6 +807,8 @@ async def test_shift_tab_leaves_the_transcript_for_the_entry(root, monkeypatch):
     root.update()
     assert chat.log.bind("<Shift-Tab>")  # Tk's Text class would end it with a bare break, focus unmoved
     chat.log.focus_set()
+    # Tcl could not load its own command for this (seen on a CI machine): the window must not need it
+    monkeypatch.setattr(tk.Misc, "tk_focusPrev", lambda self: pytest.fail("not needed"))
     assert chat.leave_log_backwards(None) == "break"  # and the event goes no further
     assert str(root.focus_lastfor()) == str(chat.entry)  # the entry comes just before the transcript
     chat.close()

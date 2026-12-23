@@ -790,8 +790,9 @@ class Chat:
 
     def leave_log_backwards(self, _event) -> str:
         """Shift+Tab out of the transcript. Tk's Text class binds it to a bare `break` (so that Tab inserts no
-        tab), which would keep the focus here; this moves it to the previous widget, the entry."""
-        self.log.tk_focusPrev().focus_set()
+        tab), which would keep the focus here; this moves it to the previous widget, the entry. Not by
+        tk_focusPrev: Tcl loads that from a file at first use, and when that fails once it never tries again."""
+        self.entry.focus_set()
         return "break"
 
     def dash_tick(self) -> None:
