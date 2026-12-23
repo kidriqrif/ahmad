@@ -1,6 +1,6 @@
 import pytest
 
-from ahmad.intents import COMMANDS, DASHBOARD, is_dashboard, is_kill, match_command, normalise, split_override
+from ahmad.intents import COMMANDS, DASHBOARD, is_kill, match_command, normalise, page_asked, split_override
 
 
 @pytest.mark.parametrize(
@@ -67,9 +67,9 @@ def test_brain_override(said, brain, rest):
 
 @pytest.mark.parametrize("phrase", DASHBOARD)
 def test_every_dashboard_phrasing(phrase):
-    assert is_dashboard(phrase)
-    assert is_dashboard(f"Hey Ahmad, please {phrase}!")
-    assert is_dashboard(f"{phrase}, please")
+    assert page_asked(phrase)
+    assert page_asked(f"Hey Ahmad, please {phrase}!")
+    assert page_asked(f"{phrase}, please")
 
 
 @pytest.mark.parametrize(
@@ -85,4 +85,21 @@ def test_every_dashboard_phrasing(phrase):
     ],
 )
 def test_dashboard_needs_the_whole_utterance(said):
-    assert not is_dashboard(said)
+    assert not page_asked(said)
+
+
+@pytest.mark.parametrize(
+    ("said", "page"),
+    [
+        ("Ahmad, go to the chat", "chat"),
+        ("open details please", "details"),
+        ("show me my reminders", "reminders"),
+        ("show my videos", "videos"),
+        ("go home", "dashboard"),
+        ("open my videos", None),  # the folder on the laptop
+        ("what are my reminders", None),  # answered aloud
+        ("show me the details of the plan", None),
+    ],
+)
+def test_pages_that_can_be_asked_for(said, page):
+    assert page_asked(said) == page

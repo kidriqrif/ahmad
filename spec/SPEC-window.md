@@ -34,12 +34,20 @@ is a separate channel for alerts and texts when the owner is away (`spec/SPEC-co
 - **Closing it** closes the program. The shortcut starts it again at the next sign-in.
 
 ## Home and the tabs that come and go (changed 2026-12-23, owner request)
-- **Permanent tabs.** Home, then Chat. Home shows only the core: no words or figures in or around it. Its colour
-  is the state: teal running, amber while an approval waits or the data is not understood, red halted, grey not
-  reachable or not heard from yet. The one text is a small "Details" control in the corner (also F2).
+- **Permanent tabs.** Home, then Chat. Home shows only the core: no figures, and no words in or around it. Its colour
+  is the state: cyan running, amber while an approval waits or the data is not understood, red halted, grey not
+  reachable or not heard from yet. The only text on the page is two small controls: "Details" (also
+  F2) and "Exit full screen" (also F11).
+- **Full screen** (owner, 2026-12-23). The program starts full screen. F11 or the control on Home turns it off and on;
+  Escape closes the page in front, or leaves full screen from Home and Chat. Another program still opens over it.
+- **Answer** (owner, 2026-12-23) opens when the owner says something aloud at the laptop, and fills the window with no menu:
+  first the question, then the answer, its first sentence large and the others one by one at about the speed Ahmad
+  speaks. A question about reminders or videos also gets their list, from the dashboard answer. A line along the top
+  shows how much of its time has gone; then it closes, and the page before it is back. With no answer it closes after
+  60 seconds. It does not open while the owner types, and it never raises the window. Calls and texts do not show here.
 - **Your okay** is open while approvals wait: how many, whether any is urgent, and "Ask me what's waiting."
   Never what an approval would do.
-- **Message** opens for an alert (a reminder, a nudge, a held answer) and shows it large; a later one joins it,
+- **Message** opens for an alert (a reminder, a nudge, a held answer) and shows it large, with no menu, like Answer; a later one joins it,
   newest first, at most five. The text also goes to the Chat transcript, and the window is summoned with the bell.
 - **Video** opens when a video becomes uploaded or failed after the window first got data (never for old ones),
   with a button to open an uploaded one (https only).
@@ -69,6 +77,8 @@ is a separate channel for alerts and texts when the owner is away (`spec/SPEC-co
   to 200 characters so one answer always fits the pipe's line limit.
 - **No new dependency, no listener.** Tk and ttk only, over the existing pipe. A web page on localhost was
   rejected because it needs a network listener.
+- **Other pages on request** (owner, 2026-12-23). "Show the chat", "show details", "show my reminders" and "show my videos"
+  work the same way as the dashboard below; the phrases are `intents.PAGES`, and `what` names the page.
 - **Opening it on request** (owner request: "ahmad should pull it up when i ask it to"). When the whole
   utterance, typed or spoken, is "show the dashboard", "open the dashboard", "pull up the dashboard", "bring up
   the dashboard", "show me the dashboard" or "dashboard" (with "please", "ahmad" or "hey ahmad" around it), core
@@ -85,21 +95,25 @@ is a separate channel for alerts and texts when the owner is away (`spec/SPEC-co
 - **Later.** A stop
   button and approval buttons stay out of scope until the owner asks (this spec's "Ask first").
 
-## Look (changed 2026-12-23, owner request: a Jarvis-like core)
-- **The core.** A ring of thick blocks (lit ones: today's uploads, by shape; always at least one), a bright
-  partial arc (refused and failed in the last 24 hours at its end), a ring of dashes, a bright inner ring round a
-  glowing centre, and a 24 hour dial with a mark for each reminder due. Teal on almost black. Drawn anti-aliased
-  with Windows' GDI+ (`ahmad/gdip.py`) into pictures that a Tk canvas shows. No image files, no new dependency.
-- **Motion.** The dashes turn and the centre breathes, about 6 frames a second, only while Home is on screen,
+## Look (changed 2026-12-23, owner request: the look of two videos, without their figures)
+- **The core.** A ball of light in rings, over a floor of lines that runs to a horizon, with circuit lines at the sides
+  and a bright bracket in each corner. The rings still mean something: a thick ring of ticks (lit as far as today's
+  uploads go; always a few), a bright broken arc (refused and failed in the last 24 hours at its end) and a 24 hour
+  dial with a mark for each reminder due. Cyan on deep blue. Drawn anti-aliased with Windows' GDI+ (`ahmad/gdip.py`)
+  into pictures that a Tk canvas shows. No image files, no new dependency.
+- **The menu.** The tabs stand down the left side under the name. Answer, Message and Video hide it.
+- **A stage** (`hud.Stage`) is a page for one thing over a beam of blue light. Long text gets smaller, and in the end is
+  cut; the chat has it all.
+- **Motion.** The inner ring turns and the ball breathes, about 6 frames a second, only while Home is on screen,
   and not at all when Windows' "show animations" setting is off.
 - **Type.** Bahnschrift, or Segoe UI. Sentence case. The pages that come and go hold one
-  large text in the middle and no frame.
+  large text in the middle.
 - **Readable.** Any text that carries meaning has a contrast of at least 4.5 to 1 against the colour behind it
   (tested).
 - **Tables.** A cell too long for its column ends in an ellipsis, and shows whole again when the column is wider.
-- **Keyboard.** Ctrl+Tab and Ctrl+Shift+Tab switch tabs; controls, tables, the transcript and the message text
-  take the focus and show a teal edge. Enter in the entry sends.
-- **Size.** The window opens at 1180 by 760, or smaller on a smaller screen, and cannot be made smaller than the
+- **Keyboard.** Ctrl+Tab and Ctrl+Shift+Tab switch tabs; controls, tables and the transcript
+  take the focus and show a cyan edge. Enter in the entry sends.
+- **Size.** Out of full screen the window is 1180 by 760, or smaller on a smaller screen, and cannot be made smaller than the
   Details page needs.
 
 ## What the window does when core says "show the dashboard" (added 2026-12-21)

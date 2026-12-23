@@ -25,7 +25,7 @@ class CoreClient:
         self.alerts: asyncio.Queue[str] = asyncio.Queue()  # reminders and other unprompted speech
         # called with ("you" or "ahmad", text) for a voice turn another frontend is having: shown, not spoken
         self.on_heard: Callable[[str, str], None] | None = None
-        # called with what core asks to be shown (so far only "dashboard"); unset means nothing happens
+        # called with what core asks to be shown (a page of intents.PAGES); unset means nothing happens
         self.on_show: Callable[[str], None] | None = None
         self.writer: asyncio.StreamWriter | None = None
         self.reader_task: asyncio.Task | None = None

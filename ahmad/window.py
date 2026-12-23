@@ -1,12 +1,14 @@
 """`ahmad-window`: the owner's chat window. Type to Ahmad, read the answers, and see reminders arrive.
-Home is the core: no words, its colour is Ahmad's state. Chat is the second permanent tab. Others open
-when Ahmad has something to tell and close by themselves. It runs as the owner and talks to core
-only through the pipe, like the voice frontend. The look is in ahmad/hud.py. See spec/SPEC-window.md."""
+It fills the screen. Home is the core: its colour is Ahmad's state. Chat is the second permanent tab. Others
+open when Ahmad answers aloud or has something to tell, and close by themselves. It runs as the owner and
+talks to core only through the pipe, like the voice frontend. The look is in ahmad/hud.py. See
+spec/SPEC-window.md."""
 
 from __future__ import annotations
 
 import asyncio
 import queue
+import re
 import sys
 import threading
 import time
@@ -20,6 +22,7 @@ from tkinter import ttk
 from ahmad import hud
 from ahmad.core.logfile import log_to
 from ahmad.hud import AMBER, GREEN, GREY, RED  # status colours (grey: not reachable, or not set up)
+from ahmad.speakable import sentences
 from ahmad.voice.client import CoreClient
 
 RETRY = 5  # seconds between tries to reach core, which may start after the window does
@@ -27,6 +30,8 @@ MAX_TEXT = 2000  # core cuts a line off here (server.py), so a longer one is ref
 TITLE = "AHMAD"
 DASH_EVERY = 5  # seconds between asks for the dashboard, while the window is open
 SEEN_FOR = 30  # seconds a message or video tab stays in front of the owner before it closes by itself
+THINKING_FOR = 60  # seconds the answer page waits for an answer to a spoken question
+WORD = 0.36  # seconds Ahmad takes to say a word, about: the lines of an answer appear as he gets to them
 KEPT = 5  # the most messages, or videos, one tab holds
 PLATFORMS = 3  # the most crossposting lines Details can show, for measuring the smallest window
 NOT_UNDERSTOOD = "Dashboard data not understood"  # core answered, but the window cannot draw it (amber)
@@ -178,13 +183,28 @@ def due_hours(reminders: list) -> list[float]:
     return hours
 
 
+def list_for(words: str, data: dict | None) -> list[tuple[str, str, str]]:
+    """The rows (left, right, colour) for a question about the owner's reminders or videos; else none."""
+    if data is None:
+        return []
+    if re.search(r"\b(?:reminders|timers)\b", words, re.I):
+        return [(clip(r["text"]), local_when(r["due"]), hud.CYAN) for r in data["reminders"]]
+    if re.search(r"\bvideos\b", words, re.I):
+        tones = {"failed": hud.RED, "uploaded": hud.GREEN}
+        return [
+            (clip(v["title"]), clip(v["state"]).capitalize(), tones.get(v["state"], hud.CYAN))
+            for v in data["videos"].get("recent", [])[:KEPT]
+        ]
+    return []
+
+
 class Dashboard:
     """Home (the core, in `parent`) and the Details page (`details`, which the window adds as a tab). Main
     thread only: `fill` takes the dict core sent, or None when core did not answer (odd: core did answer, but
     the window could not draw it). Until the first answer the Details page says it is waiting. The one click
     that does something is a double click on a video, which opens its link."""
 
-    def __init__(self, parent: tk.Frame, on_details, on_close):
+    def __init__(self, parent: tk.Frame, on_details, on_close, on_full):
         parent.configure(bg=hud.BG)
         self.links: dict[str, str] = {}  # video row -> link, opened on a double click
         self.v: dict[str, tk.Label] = {}  # the value labels, by their caption
@@ -193,7 +213,9 @@ class Dashboard:
         self.core = hud.Reactor(parent)
         self.core.pack(fill="both", expand=True)
         self.to_details = self.button(parent, "Details", on_details)
-        self.to_details.place(relx=1, rely=1, x=-16, y=-12, anchor="se")
+        self.to_details.place(relx=1, rely=1, x=-28, y=-24, anchor="se")
+        self.full = self.button(parent, "Full screen", on_full)
+        self.full.place(relx=1, x=-28, y=24, anchor="ne")
         head = tk.Frame(self.details, bg=hud.BG)
         head.pack(fill="x", padx=GUTTER, pady=(8, 0))
         self.close_details = self.button(head, "Close", on_close)
@@ -227,7 +249,7 @@ class Dashboard:
         videos.pack(fill="x", pady=(14, 0))
         self.v["Uploaded today"] = self.label(videos.body, 16, light=True)
         self.v["Uploaded today"].pack(anchor="w")
-        facts = tk.Frame(videos.body, bg=hud.BG)
+        facts = tk.Frame(videos.body, bg=hud.PANEL)
         facts.pack(fill="x")
         for i, caption in enumerate(("Privacy", "Counts")):
             self.label(facts, 9, fg=hud.MUTED, text=caption).grid(row=i, column=0, sticky="w", padx=(0, 8))
@@ -268,7 +290,7 @@ class Dashboard:
 
     def stats(self, box, captions, sizes) -> None:
         """Light numerals in one line, each followed by a muted word."""
-        row = tk.Frame(box, bg=hud.BG)
+        row = tk.Frame(box, bg=hud.PANEL)
         row.pack(fill="x")
         for caption, size in zip(captions, sizes, strict=True):
             self.v[caption] = self.label(row, size, light=True)
@@ -431,7 +453,7 @@ class Chat:
         # (kind, text), or ("dash", the dashboard dict, or None when core did not answer)
         self.inbox: queue.Queue[tuple[str, str | dict | None]] = queue.Queue()
         # a voice turn is shown here as it happens: what was heard, then what Ahmad said
-        self.core.on_heard = lambda who, text: self.inbox.put(("say" if who == "ahmad" else "heard", text))
+        self.core.on_heard = lambda who, text: self.inbox.put(("spoken" if who == "ahmad" else "heard", text))
         # core can ask the window to show a part of itself ("show the dashboard"): ("show", what)
         self.core.on_show = lambda what: self.inbox.put(("show", what))
         root.title(TITLE)
@@ -442,17 +464,28 @@ class Chat:
         self.tabs.add(self.dash_tab, text="Home")
         self.tabs.add(self.chat_tab, text="Chat")
         self.tabs.pack(fill="both", expand=True)
+        self.name = tk.Label(self.tabs, text=TITLE, bg=hud.BG, fg=hud.CYAN, font=hud.font(18, True))
+        self.full = False
         self.tabs.enable_traversal()  # Ctrl+Tab and Ctrl+Shift+Tab from anywhere; Left and Right on the tabs
         self.build_chat(self.chat_tab)
-        self.dash = Dashboard(self.dash_tab, self.open_details, lambda: self.close_tab(self.dash.details))
+        self.dash = Dashboard(
+            self.dash_tab,
+            self.open_details,
+            lambda: self.close_tab(self.dash.details),
+            lambda: self.full_screen(not self.full),
+        )
         self.build_pages()
         self.history = [str(self.dash_tab)]  # the tabs in the order they were last selected
         root.bind("<F2>", lambda _e: self.open_details(), add="+")
-        root.bind("<Escape>", lambda _e: self.close_tab(self.dash.details), add="+")
+        root.bind("<F11>", lambda _e: self.full_screen(not self.full), add="+")
+        root.bind("<Escape>", lambda _e: self.back(), add="+")
         root.bind("<Control-w>", self.close_current, add="+")
         self.fit_to_screen()
         self.dash_tab.focus_set()
         self.waiting, self.stopped_by = 0, None  # what was last told, so only something new opens a tab
+        self.last: dict | None = None  # the last dashboard answer that could be drawn
+        self.said: list[str] = []  # the sentences of the answer on the answer page
+        self.asked_at = 0.0
         self.videos_seen: dict | None = None  # video id -> state; None until core has first sent them
         self.reached = False  # core is not asked before the first try to connect has ended
         self.seen, self.looked = 0.0, time.monotonic()
@@ -540,54 +573,30 @@ class Chat:
 
     def build_pages(self) -> None:
         """The pages of the tabs that come and go. Each is made once, then added and forgotten."""
-        self.okay, self.message, self.video, self.stopped = (tk.Frame(self.tabs, bg=hud.BG) for _ in range(4))
+        self.answer, self.okay, self.message, self.video, self.stopped = (
+            hud.Stage(self.tabs) for _ in range(5)
+        )
         self.titles = {
             str(self.dash_tab): "Home",
             str(self.chat_tab): "Chat",
+            str(self.answer): "Answer",
             str(self.okay): "Your okay",
             str(self.message): "Message",
             str(self.video): "Video",
             str(self.stopped): "Stopped",
             str(self.dash.details): "Details",
         }
+        self.whole = {str(p) for p in (self.answer, self.message, self.video)}  # these hide the menu
         self.close_buttons = {str(self.dash.details): self.dash.close_details}
-        middles = []  # what a page says sits in the middle of it
-        for page in (self.okay, self.message, self.video, self.stopped):
+        for page in (self.answer, self.okay, self.message, self.video, self.stopped):
             button = Dashboard.button(page, "Close", lambda p=page: self.close_tab(p))
-            button.place(relx=1, x=-16, y=12, anchor="ne")
+            button.place(relx=1, x=-28, y=24, anchor="ne")
             self.close_buttons[str(page)] = button
-            middles.append(tk.Frame(page, bg=hud.BG))
-            middles[-1].place(relx=0.5, rely=0.46, anchor="center", relwidth=0.84)
-        okay, message, video, stopped = middles
-        self.okay_words = self.sentence_on(okay, 36)
-        self.sentence_on(okay, 18).configure(text="Ask me what's waiting.", fg=hud.MUTED)
-        self.stopped_words = self.sentence_on(stopped, 36)
+        self.okay.show(lines=["Ask me what's waiting."])
         self.messages: list[str] = []  # newest first
-        self.message_text = tk.Text(
-            message, state="disabled", wrap="word", width=20, height=1, bg=hud.BG, fg=hud.BRIGHT,
-            relief="flat", bd=0, font=hud.font(28, light=True), spacing3=16, takefocus=True,
-            highlightthickness=0, cursor="arrow",
-        )  # fmt: skip
-        self.message_text.tag_configure("all", justify="center")
-        self.message_text.tag_configure("older", foreground=hud.MUTED)
-        self.message_text.bind("<Configure>", lambda _e: self.fit_message())
-        self.message_text.pack(fill="x")
-        self.films: list[tuple[str, str, bool]] = []  # (sentence, link or "", failed), newest first
-        self.film_box = tk.Frame(video, bg=hud.BG)
-        self.film_box.pack(fill="x")
-
-    @staticmethod
-    def sentence_on(page: tk.Frame, size: int) -> tk.Label:
-        label = tk.Label(page, bg=hud.BG, fg=hud.BRIGHT, font=hud.font(size, light=True), wraplength=720)
-        label.pack(pady=6)
-        return label
-
-    def fit_message(self) -> None:
-        """As tall as its text, so it stays in the middle, up to a height that fits; longer text scrolls."""
-        lines = self.message_text.count("1.0", "end", "displaylines")
-        lines = lines[0] if isinstance(lines, tuple) else lines or 1
-        room = self.message.winfo_height() * 0.75 // (self.message_text.dlineinfo("1.0") or (0, 0, 0, 60))[3]
-        self.message_text.configure(height=max(1, min(lines, int(room))))
+        self.films: list[tuple[str, str, bool]] = []  # (title, link or "", failed), newest first
+        self.film_box = tk.Frame(self.video, bg=hud.BG)  # a button for each one that can be opened
+        self.film_box.place(relx=0.5, rely=0.94, anchor="s")
 
     def is_open(self, page) -> bool:
         return str(page) in self.tabs.tabs()
@@ -625,15 +634,76 @@ class Chat:
         self.open_tab(self.dash.details)
         self.tabs.select(self.dash.details)  # the owner asked, typing or not
 
+    def full_screen(self, on: bool) -> None:
+        self.full = on
+        self.root.attributes("-fullscreen", on)
+        self.dash.full.configure(text="Exit full screen" if on else "Full screen")
+
+    def back(self) -> None:
+        """Escape: close the page in front if it can be closed, otherwise leave full screen."""
+        if self.tabs.select() in (str(self.dash_tab), str(self.chat_tab)):
+            self.full_screen(False)
+        else:
+            self.close_current()
+
+    def present(self, kicker: str, title: str, about: str) -> None:
+        """Put the answer page in front, with the list that `about` speaks of, if any, taken from the
+        dashboard answer: the owner's reminders or videos."""
+        self.said, self.asked_at = [], time.monotonic()
+        self.answer.show(
+            kicker=kicker,
+            title=title,
+            lines=[],
+            rows=list_for(about, self.last),
+            upto=None,
+            colour=hud.BRIGHT,
+        )
+        self.answer.progress(0)
+        self.open_tab(self.answer)
+        self.tabs.select(self.answer)
+
+    def heard(self, question: str) -> None:
+        """The owner said something aloud: show it at once. A chat being typed is left alone, and the turn is
+        in the transcript there."""
+        if self.typing():
+            self.close_tab(self.answer)  # an older answer must not take this one's words
+        else:
+            self.present("", clip(question, 200), question)
+
+    def spoken(self, text: str) -> None:
+        """What Ahmad says to it: the first sentence large, the others as he gets to them."""
+        if not self.is_open(self.answer):  # closed by the owner, or never opened
+            return
+        if not self.said:
+            question = self.answer.shown["title"]
+            self.answer.show(kicker=question)
+        self.said += sentences(text)
+        self.answer.show(title=self.said[0], lines=self.said[1:])
+        self.asked_at = time.monotonic()
+        self.time_answer()
+
+    def time_answer(self) -> None:
+        """Bring out the next line, move the line along the top, and close the page when its time is up."""
+        if not self.is_open(self.answer):
+            return
+        gone = time.monotonic() - self.asked_at
+        if not self.said and not self.answer.shown["rows"]:
+            if gone > THINKING_FOR:
+                self.close_tab(self.answer)
+            return
+        starts, at = [], 0.0
+        for sentence in self.said:
+            starts.append(at)
+            at += len(sentence.split()) * WORD
+        self.answer.show(upto=sum(gone >= t for t in starts[1:]))
+        stay = at + 8 + 2 * len(self.answer.shown["rows"])  # time to look once he has finished
+        self.answer.progress(gone / stay)
+        if gone >= stay:
+            self.close_tab(self.answer)
+
     def add_message(self, text: str) -> None:
         self.messages[:] = [text, *self.messages][:KEPT]
-        self.message_text.configure(state="normal")
-        self.message_text.delete("1.0", "end")
-        self.message_text.insert("end", self.messages[0], "all")
-        for older in self.messages[1:]:
-            self.message_text.insert("end", f"\n{older}", ("all", "older"))
-        self.message_text.configure(state="disabled")
-        self.message_text.after_idle(self.fit_message)
+        self.message.show(title=self.messages[0], lines=self.messages[1:])
         self.seen = 0.0
         self.open_tab(self.message)
 
@@ -641,20 +711,26 @@ class Chat:
         new = []
         for v in videos:
             link = str(v.get("link", ""))
-            words = f"Video {v['state']}: {clip(v['title'])}"
-            new.append((words, link if link.startswith("https://") else "", v["state"] == "failed"))
+            new.append(
+                (clip(v["title"]), link if link.startswith("https://") else "", v["state"] == "failed")
+            )
         self.films[:] = [*new, *self.films][:KEPT]
+        self.video.show(
+            title="Your video didn't work" if self.films[0][2] else "Your video is up",
+            rows=[
+                (t, "Failed" if bad else "Uploaded", hud.RED if bad else hud.GREEN)
+                for t, _, bad in self.films
+            ],
+        )
         for old in self.film_box.winfo_children():
             old.destroy()
-        for words, link, failed in self.films:
-            tk.Label(
-                self.film_box, text=words, bg=hud.BG, fg=hud.RED if failed else hud.BRIGHT,
-                font=hud.font(24, light=True), wraplength=760,
-            ).pack(pady=(16, 2))  # fmt: skip
+        for title, link, _failed in self.films:
             if link:
-                button = Dashboard.button(self.film_box, "Open the video", lambda u=link: webbrowser.open(u))
+                button = Dashboard.button(
+                    self.film_box, f"Open {clip(title, 24)}", lambda u=link: webbrowser.open(u)
+                )
                 button.configure(fg=hud.CYAN, highlightbackground=hud.BORDER)
-                button.pack()
+                button.pack(side="left", padx=6)
         self.seen = 0.0
         self.open_tab(self.video)
 
@@ -667,7 +743,7 @@ class Chat:
         else:
             waiting = data["approvals"]["waiting"]
             if waiting:
-                self.okay_words.configure(text=waiting_words(data["approvals"]))
+                self.okay.show(title=waiting_words(data["approvals"]))
                 if waiting > self.waiting:
                     self.open_tab(self.okay)
             else:
@@ -684,7 +760,7 @@ class Chat:
         if stopped is None:
             self.close_tab(self.stopped)
         else:  # last, so that it ends up in front of anything else the same answer opened
-            self.stopped_words.configure(text=words, fg=colour)
+            self.stopped.show(title=words, colour=colour)
             if stopped != self.stopped_by:
                 self.open_tab(self.stopped)
         self.stopped_by = stopped
@@ -694,11 +770,13 @@ class Chat:
 
     def age_tabs(self) -> None:
         """A message or video tab closes once it has been in front, in the focused window, for SEEN_FOR."""
+        self.time_answer()
         now = time.monotonic()
         step, self.looked = min(now - self.looked, 1), now  # a laptop waking up is not time spent looking
         current = self.tabs.select()
         if current in (str(self.message), str(self.video)) and self.focused():
             self.seen += step
+            (self.message if current == str(self.message) else self.video).progress(self.seen / SEEN_FOR)
             if self.seen >= SEEN_FOR:
                 self.close_tab(current)
 
@@ -760,11 +838,15 @@ class Chat:
             if kind == "dash":
                 self.show_dash(text)
                 continue
-            if kind == "show":  # core asked for a part of the window; only the dashboard is known
-                if text == "dashboard":
-                    self.open_dash()
+            if kind == "show":  # core asked for a part of the window
+                self.show_page(text)
                 continue
-            self.show({"say": "ahmad", "alert": "ahmad", "heard": "you (voice)"}.get(kind, "note"), text)
+            names = {"say": "ahmad", "spoken": "ahmad", "alert": "ahmad", "heard": "you (voice)"}
+            self.show(names.get(kind, "note"), text)
+            if kind == "heard":
+                self.heard(text)
+            elif kind == "spoken":
+                self.spoken(text)
             if kind == "alert":
                 self.add_message(text)
                 self.summon()
@@ -778,13 +860,17 @@ class Chat:
         self.history = [t for t in self.history if t != name] + [name]
         self.tabs.tab(name, text=self.titles[name])
         self.seen = 0.0
+        bare = name in self.whole
+        self.tabs.configure(style="Bare.TNotebook" if bare else "HUD.TNotebook")
+        if bare:
+            self.name.place_forget()
+        else:
+            self.name.place(x=26, y=20)
         if name == str(self.chat_tab):
             self.entry.focus_set()
         elif name == str(self.dash_tab):
             self.dash_tab.focus_set()
             self.refresh_dash()
-        elif name == str(self.message):
-            self.message_text.focus_set()
         else:
             self.close_buttons[name].focus_set()
 
@@ -800,6 +886,23 @@ class Chat:
             return
         self.refresh_dash()
         self.tick_id = self.root.after(round(DASH_EVERY * 1000), self.dash_tick)
+
+    def show_page(self, what: str) -> None:
+        """The owner asked for a part of the window (intents.PAGES). One it does not know is ignored."""
+        if what == "dashboard":
+            self.open_dash()
+            return
+        if what == "chat":
+            self.tabs.select(self.chat_tab)
+        elif what == "details":
+            self.open_details()
+        elif what in ("reminders", "videos"):
+            self.present("", f"Your {what}", what)
+            if not self.answer.shown["rows"]:
+                self.spoken("Nothing to show yet.")
+        else:
+            return
+        self.summon(bell=False)
 
     def open_dash(self) -> None:
         """The owner said "show the dashboard": select Home, refresh it, raise the window quietly."""
@@ -818,6 +921,7 @@ class Chat:
         try:
             self.dash.fill(data)
             self.notify(data)
+            self.last = data
         except Exception:  # anything else would end the pump, and the chat with it
             if not self.traced:  # window.log never rotates and this would repeat every few seconds
                 self.traced = True
@@ -893,6 +997,7 @@ def main() -> None:
         log_to(APP_DIR / "window.log")
     root = tk.Tk()
     chat = Chat(root)
+    chat.full_screen(True)
     root.protocol("WM_DELETE_WINDOW", lambda: (chat.close(), root.destroy()))
     root.mainloop()
 

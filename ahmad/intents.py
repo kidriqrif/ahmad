@@ -139,7 +139,7 @@ def is_kill(text: str) -> bool:
     return any(r.search(n) for r in _KILL_RE)
 
 
-# Opens the window on its Dashboard tab. Handled inline by the server, never by a brain. The whole utterance
+# Puts a page of the window in front. Handled inline by the server, never by a brain. The whole utterance
 # must be one of these (plus "ahmad", "please" and the like), so "the dashboard looks ugly" does not match.
 DASHBOARD = [
     "show the dashboard",
@@ -148,11 +148,25 @@ DASHBOARD = [
     "bring up the dashboard",
     "show me the dashboard",
     "dashboard",
+    "go home",
+    "go to home",
+    "go to the home screen",
+    "show the home screen",
 ]
+_SHOW = ("show", "show me", "open", "go to", "switch to", "bring up", "pull up")
+PAGES: dict[str, list[str]] = {
+    "dashboard": DASHBOARD,
+    "chat": [f"{v} {n}" for v in _SHOW for n in ("chat", "the chat")],
+    "details": [f"{v} {n}" for v in _SHOW for n in ("details", "the details")],
+    # not "open my videos": that is the folder on the laptop
+    "reminders": [f"{v} {n}" for v in ("show", "show me") for n in ("reminders", "my reminders")],
+    "videos": [f"{v} my videos" for v in ("show", "show me")],
+}
 
 
-def is_dashboard(text: str) -> bool:
-    return _plain(text) in DASHBOARD
+def page_asked(text: str) -> str | None:
+    n = _plain(text)
+    return next((page for page, phrases in PAGES.items() if n in phrases), None)
 
 
 # A text that makes Ahmad ring the owner (texting.py). Only these small words may stand around the request, so

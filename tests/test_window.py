@@ -81,7 +81,7 @@ async def test_a_typed_message_is_answered_and_a_reminder_summons_the_window(
         assert await srv.deliver_due() == 1
         await until(root, lambda: "ahmad: call mum" in transcript(chat), "the reminder")
         assert summoned == [1]
-        assert chat.is_open(chat.message) and "call mum" in chat.message_text.get("1.0", "end")
+        assert chat.is_open(chat.message) and "call mum" in chat.message.shown["title"]
         chat.close()
 
 
@@ -490,7 +490,7 @@ async def test_an_alert_opens_the_message_tab_reaches_the_chat_and_summons(root,
     chat.pump()
     assert seen[0] == str(chat.message) and len(seen) == 7  # in front when the window is raised
     assert "ahmad: call mum 0" in transcript(chat)  # nothing is lost when the tab closes
-    shown = chat.message_text.get("1.0", "end").split()
+    shown = chat.message.shown["title"].split()
     assert shown[2] == "6" and len(chat.messages) == window.KEPT  # newest first, at most five
     chat.close()
 
@@ -570,6 +570,7 @@ def test_a_cell_that_does_not_fit_ends_in_an_ellipsis(tk_root):
 
 async def test_table_cells_are_cut_to_their_column_and_whole_again_when_it_widens(root, monkeypatch):
     monkeypatch.setattr(window, "RETRY", 60)
+    monkeypatch.setattr(Chat, "refresh_dash", lambda self: None)  # no answer of its own in between
     chat = Chat(root, FakeCore())
     d = chat.dash
     long_title = "A very long title that will not fit " * 2
@@ -595,6 +596,7 @@ async def test_table_cells_are_cut_to_their_column_and_whole_again_when_it_widen
 
 async def test_letting_go_of_a_dragged_column_separator_cuts_the_cells_again(root, monkeypatch):
     monkeypatch.setattr(window, "RETRY", 60)
+    monkeypatch.setattr(Chat, "refresh_dash", lambda self: None)  # no answer of its own in between
     chat = Chat(root, FakeCore())
     d = chat.dash
     long_title = "A very long title that will not fit " * 2
@@ -732,7 +734,7 @@ async def test_the_status_dot_is_grey_when_nothing_is_known_and_amber_for_data_i
     chat.close()
 
 
-async def test_home_is_the_core_with_no_words_but_details(root, monkeypatch):
+async def test_home_is_the_core_with_no_words_but_its_two_controls(root, monkeypatch):
     monkeypatch.setattr(window, "RETRY", 60)
     monkeypatch.setattr(Chat, "show_dash", lambda *_: None)  # core's own answer must not land in between
     chat = Chat(root, FakeCore())
@@ -743,7 +745,10 @@ async def test_home_is_the_core_with_no_words_but_details(root, monkeypatch):
     for data in (SAMPLE, None, {**SAMPLE, "core": {"halted": True, "uptime_s": 1}}):
         chat.dash.fill(data)
         root.update()
-        assert [w.cget("text") for w in chat.dash_tab.winfo_children() if "text" in w.keys()] == ["Details"]
+        assert [w.cget("text") for w in chat.dash_tab.winfo_children() if "text" in w.keys()] == [
+            "Details",
+            "Full screen",
+        ]
         core = chat.dash.core
         assert not [i for i in core.find_all() if core.type(i) == "text"]
     assert chat.dash.core.state["colour"] == hud.RED
@@ -754,9 +759,9 @@ async def test_home_is_the_core_with_no_words_but_details(root, monkeypatch):
     chat.close()
 
 
-def test_a_panel_is_a_title_with_no_border(tk_root):
+def test_a_panel_is_a_title_and_a_body_inside_a_faint_edge(tk_root):
     panel = hud.Panel(tk_root, "Videos")
-    assert int(panel.cget("highlightthickness")) == 0
+    assert int(panel.cget("highlightthickness")) == 1
     (title, body) = panel.winfo_children()
     assert title.cget("text") == "Videos" and body is panel.body
     assert len(hud.Panel(tk_root).winfo_children()) == 1  # no title, no title label
@@ -831,6 +836,7 @@ async def test_a_show_that_arrives_while_a_request_is_out_asks_again_when_it_lan
 
 async def test_the_selected_tab_is_the_one_shown_after_every_switch(root, monkeypatch):
     monkeypatch.setattr(window, "RETRY", 60)
+    monkeypatch.setattr(Chat, "refresh_dash", lambda self: None)  # no answer of its own in between
     chat = Chat(root, FakeCore())
     mapped = dict(window.ttk.Style(root).map("HUD.TNotebook.Tab", "foreground"))
     assert mapped["selected"] == hud.CYAN  # one source for "which tab is on": the notebook's own state
@@ -920,7 +926,7 @@ async def test_your_okay_follows_the_approvals_and_stays_closed_until_more_wait(
     chat = await opened(root, monkeypatch)
     answer(chat, waiting(2, 1))
     assert chat.tabs.select() == str(chat.okay)
-    assert chat.okay_words.cget("text") == "2 things need your okay. One is urgent."
+    assert chat.okay.shown["title"] == "2 things need your okay. One is urgent."
     chat.tabs.select(chat.chat_tab)
     answer(chat, waiting(2, 1))
     assert chat.tabs.select() == str(chat.chat_tab)  # the same news does not take the screen again
@@ -941,16 +947,16 @@ async def test_stopped_opens_for_each_new_outage_and_closes_when_it_is_over(root
     halted = {**waiting(0), "core": {"halted": True, "uptime_s": 1}}
     answer(chat, halted)
     assert chat.tabs.select() == str(chat.stopped)
-    assert chat.stopped_words.cget("text") == "Halted. Say 'carry on' to resume."
+    assert chat.stopped.shown["title"] == "Halted. Say 'carry on' to resume."
     chat.close_current()  # what Ctrl+W does
     answer(chat, halted)
     assert not chat.is_open(chat.stopped)
     answer(chat, None)  # a different outage
-    assert chat.stopped_words.cget("text") == "Ahmad's background service is not reachable"
+    assert chat.stopped.shown["title"] == "Ahmad's background service is not reachable"
     answer(chat, waiting(0))
     assert not chat.is_open(chat.stopped) and chat.tabs.select() == str(chat.dash_tab)
     answer(chat, {"core": {}})
-    assert chat.stopped_words.cget("text") == window.NOT_UNDERSTOOD
+    assert chat.stopped.shown["title"] == window.NOT_UNDERSTOOD
     chat.close()
 
 
@@ -1060,3 +1066,120 @@ async def test_a_second_alert_shows_its_text_or_is_marked_while_typing(root, mon
     assert chat.tabs.select() == str(chat.chat_tab)
     assert chat.tabs.tab(chat.message, "text") == f"{window.ON} Message"
     chat.close()
+
+
+# --- full screen, and the page for what is said aloud -------------------------------------------------------
+
+
+async def test_full_screen_goes_on_and_off_by_its_control_f11_and_escape(root, monkeypatch):
+    chat = await opened(root, monkeypatch)
+    set_to = []
+    monkeypatch.setattr(root, "attributes", lambda *a: set_to.append(a[1]) if a[0] == "-fullscreen" else None)
+    chat.dash.full.invoke()
+    assert set_to == [True] and chat.dash.full.cget("text") == "Exit full screen"
+    chat.open_details()
+    chat.back()  # Escape closes a page that can be closed first
+    assert set_to == [True] and not chat.is_open(chat.dash.details)
+    chat.back()
+    assert set_to == [True, False] and chat.dash.full.cget("text") == "Full screen"
+    assert "<Key-F11>" in root.bind()
+    chat.close()
+
+
+async def test_a_spoken_question_takes_the_screen_and_gives_it_back(root, monkeypatch):
+    chat = await opened(root, monkeypatch)
+    now = [100.0]
+    monkeypatch.setattr(window.time, "monotonic", lambda: now[0])
+    chat.core.on_heard("you", "how is the weather")
+    chat.pump()
+    root.update()
+    page = chat.answer
+    assert chat.tabs.select() == str(page) and page.shown["title"] == "how is the weather"
+    assert chat.tabs.cget("style") == "Bare.TNotebook"  # it fills the window: no menu
+    chat.core.on_heard("ahmad", "It is sunny. Rain comes after four.")
+    chat.pump()
+    assert (page.shown["kicker"], page.shown["title"]) == ("how is the weather", "It is sunny.")
+    assert page.shown["lines"] == ["Rain comes after four."] and page.shown["upto"] == 0
+    now[0] += 3 * window.WORD + 0.1  # he has said the first sentence
+    chat.pump()
+    assert page.shown["upto"] == 1 and chat.is_open(page)
+    now[0] += 20
+    chat.pump()
+    root.update()
+    assert not chat.is_open(page) and chat.tabs.select() == str(chat.dash_tab)
+    assert chat.tabs.cget("style") == "HUD.TNotebook"
+    assert "ahmad: It is sunny. Rain comes after four." in transcript(chat)
+    chat.core.on_heard("ahmad", "One more thing.")  # the page is gone: it does not come back for this
+    chat.pump()
+    assert not chat.is_open(page)
+    chat.close()
+
+
+async def test_a_question_that_gets_no_answer_does_not_keep_the_screen(root, monkeypatch):
+    chat = await opened(root, monkeypatch)
+    now = [100.0]
+    monkeypatch.setattr(window.time, "monotonic", lambda: now[0])
+    chat.heard("anyone there")
+    now[0] += window.THINKING_FOR + 1
+    chat.pump()
+    assert not chat.is_open(chat.answer)
+    chat.close()
+
+
+async def test_a_spoken_question_does_not_pull_the_owner_out_of_a_draft(root, monkeypatch):
+    chat = await opened(root, monkeypatch)
+    chat.tabs.select(chat.chat_tab)
+    root.update()
+    chat.entry.insert(0, "half a line")
+    chat.heard("how is the weather")
+    chat.spoken("It is sunny.")
+    assert chat.tabs.select() == str(chat.chat_tab) and not chat.is_open(chat.answer)
+    chat.close()
+
+
+async def test_asking_for_a_page_puts_it_in_front(root, monkeypatch):
+    monkeypatch.setattr(Chat, "summon", lambda self, bell=True: None)
+    chat = await opened(root, monkeypatch)
+    answer(chat, waiting(0))
+    for what, page in (
+        ("chat", chat.chat_tab),
+        ("details", chat.dash.details),
+        ("reminders", chat.answer),
+        ("dashboard", chat.dash_tab),
+        ("videos", chat.answer),
+    ):
+        chat.core.on_show(what)
+        chat.pump()
+        assert chat.tabs.select() == str(page), what
+    assert [row[:2] for row in chat.answer.shown["rows"]] == [("Cats", "Uploaded"), ("Dogs", "Failed")]
+    chat.last = None  # core has not answered yet
+    chat.show_page("reminders")
+    assert chat.answer.shown["title"] == "Nothing to show yet."
+    chat.close()
+
+
+def test_a_question_about_reminders_or_videos_brings_its_list():
+    assert [r[0] for r in window.list_for("what are my reminders", SAMPLE)][0] == "call mum"
+    assert len(window.list_for("how are my videos doing", SAMPLE)) == 2
+    assert window.list_for("remind me to call mum", SAMPLE) == []
+    assert window.list_for("what are my reminders", None) == []
+
+
+@pytest.mark.parametrize("size", [(360, 340), (1280, 720)])
+def test_a_stage_keeps_any_text_on_the_page(root, size):
+    stage = hud.Stage(root)
+    stage.winfo_width, stage.winfo_height = (lambda: size[0]), (lambda: size[1])
+    lines = ["word " * 60] * 6
+    stage.show(
+        kicker="why",
+        title="A long answer. " * 20,
+        lines=lines,
+        rows=[("left " * 40, "right", hud.CYAN)],
+        upto=1,
+    )
+    stage.redraw()
+    x1, y1, x2, y2 = stage.bbox("words")
+    assert x1 >= 0 and y1 >= 0 and x2 <= size[0] and y2 <= size[1]
+    hidden = [i for i in stage.find_withtag("words") if stage.itemcget(i, "state") == "hidden"]
+    assert len(hidden) == 5  # not said yet
+    stage.destroy()
