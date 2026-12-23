@@ -113,7 +113,8 @@ _LAPTOP = [
 ]
 _WEATHER = re.compile(
     r"\b(?:weather|going to rain|will it rain|is it raining|how hot (?:is it|will it be|is today)"
-    r"|temperature (?:outside|today|tonight|tomorrow|now|right now|is it|will it be))\b"
+    r"|todays temperature"
+    r"|temperature (?:like|outside|today|tonight|tomorrow|now|right now|is it|will it be))\b"
     r"|^(?:(?:whats|what is) )?the temperature$"  # not an oven's or the sun's
 )
 _HARDWARE = re.compile(r"\b(cpu|processor|gpu|laptop|computer|pc|battery)\b")  # their heat is no weather

@@ -123,3 +123,16 @@ def test_a_question_about_a_brain_does_not_force_it(said):
 
 def test_a_fact_after_a_colon_is_a_fact():
     assert match_fact("remember: I am diabetic") == ("add", "I am diabetic")
+
+
+@pytest.mark.parametrize(
+    ("said", "brain"),
+    [
+        ("my diary is private, keep it local please", "local"),
+        ("summarise this but keep it local thanks", "local"),
+        ("eh ask Claude what a monad is", "claude"),
+        ("plan my week, use Claude please", "claude"),
+    ],
+)
+def test_a_forced_brain_is_heard_with_a_polite_word_around_it(said, brain):
+    assert split_override(said)[0] == brain

@@ -30,6 +30,8 @@ def m(said):
         ("what's the temperature?", "read.weather"),
         ("what's the temperature outside", "read.weather"),
         ("how hot is it today", "read.weather"),
+        ("what is today's temperature", "read.weather"),
+        ("what's the temperature like", "read.weather"),
         ("what temperature should I bake chicken at", None),
         ("how hot is the sun", None),
         ("search for best chicken rice", "read.web"),

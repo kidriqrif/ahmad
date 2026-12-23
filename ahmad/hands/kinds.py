@@ -65,7 +65,11 @@ def _removable(said: object) -> Path:
     path, named = full_path(said), _named(said)
     if named.is_symlink() or named.is_junction():  # what it points at would go, not the link that was named
         raise Refused("refused", f"{named.name} is only a link to somewhere else, so I'm leaving it alone.")
-    if path == Path(path.anchor) or Path.home().resolve().is_relative_to(path):
+    home = Path.home().resolve()
+    # the files themselves are compared: \\?\C:\Users and \\localhost\C$\Users are C:\Users too
+    if path == Path(path.anchor) or (
+        path.exists() and any(p.exists() and path.samefile(p) for p in (home, *home.parents))
+    ):
         raise Refused("refused", "I won't delete or move a whole drive or your whole home folder.")
     return path
 
@@ -252,7 +256,9 @@ class Kinds:
             raise Refused("unidentifiable", f"I can't find anything called {said}.")
         target, spoken = found
         if target.lower().endswith(".url") and os.path.isfile(target):  # judged by the address it holds
-            line = re.search(r"^URL=(\S+)", Path(target).read_text("utf-8", errors="replace"), re.M | re.I)
+            line = re.search(
+                r"^URL=(\S.*?)\s*$", Path(target).read_text("utf-8", errors="replace"), re.M | re.I
+            )
             if line is None:
                 raise Refused("unidentifiable", f"I can't tell what {spoken} opens.")
             target = line[1]

@@ -301,20 +301,25 @@ def is_about_me(text: str) -> bool:
     return bool(_ABOUT_ME.search(normalise(text)))
 
 
-_BEFORE = re.compile(r"(?:(?:hey|ok|okay|ahmad|please|can you|could you)\b[ ,.]*)*")
+_BEFORE = re.compile(r"(?:(?:hey|ok|okay|eh|oi|yo|ahmad|ahmed|please|can you|could you)\b[ ,.]*)*")
+_AFTER = re.compile(r"[ ,.!?]*(?:(?:please|thanks|thank you|ahmad|ahmed)\b[ ,.!?]*)*")
 _ASKED_ABOUT = re.compile(r"\b(?:i|we|you|to|or|and|should|can|when|not|dont|don't|people)\s*$")
 
 
 def split_override(text: str) -> tuple[str | None, str]:
-    """('claude', 'rest of the request') if the owner forced a brain, else (None, text). Only at
-    the start or the end: "how do I use Claude Code" is a question about it."""
+    """('claude', 'rest of the request') if the owner forced a brain, else (None, text). Claude and
+    NIM only at the start or the end: "how do I use Claude Code" is a question about it."""
     low = text.lower()
     for brain, phrases in OVERRIDES.items():
         for p in phrases:
             m = _phrase_re(p).search(low)
-            if m and (
-                _BEFORE.fullmatch(low[: m.start()])
-                or (not low[m.end() :].strip(" .!?") and not _ASKED_ABOUT.search(low[: m.start()]))
+            if (
+                m
+                and (
+                    brain == "local"  # wherever it is said: a mistake there only means that nothing is sent
+                    or _BEFORE.fullmatch(low[: m.start()])
+                    or (_AFTER.fullmatch(low[m.end() :]) and not _ASKED_ABOUT.search(low[: m.start()]))
+                )
             ):
                 rest = (text[: m.start()] + text[m.end() :]).strip(" ,.;:-")
                 return brain, " ".join(rest.split())

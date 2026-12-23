@@ -351,7 +351,7 @@ def test_nothing_above_the_home_folder_is_deleted_or_moved(tmp_path, monkeypatch
     home.mkdir(parents=True)
     monkeypatch.setattr(Path, "home", lambda: home)
     k = Kinds(FakeDesktop())
-    for whole in (home, home.parent):
+    for whole in (home, home.parent, rf"\\?\{home}", rf"\\?\{home.parent}"):
         for kind, args in (
             ("act.delete", {}),
             ("act.file", {"op": "move", "to": str(tmp_path / "elsewhere")}),
@@ -695,7 +695,11 @@ def test_a_web_shortcut_is_judged_by_the_address_in_it(tmp_path):
     d.known["link"] = (str(f), "link")
     f.write_text("[InternetShortcut]\nURL=https://example.com/a\n", encoding="utf-8")
     assert Kinds(d).identify("act.open", {"target": "link"}).identity == {"opens": "https://example.com/a"}
-    for held in ("URL=microsoft-edge:https://example.com", "nothing"):
+    for held in (
+        "URL=microsoft-edge:https://example.com",
+        "URL=file:///C:/Program Files/Bitwarden.exe",
+        "nothing",
+    ):
         f.write_text(held, encoding="utf-8")
         with pytest.raises(Refused):
             Kinds(d).identify("act.open", {"target": "link"})
