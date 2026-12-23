@@ -4,6 +4,7 @@ extra."""
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import itertools
 import json
 import os
@@ -24,6 +25,8 @@ class CoreClient:
         self.alerts: asyncio.Queue[str] = asyncio.Queue()  # reminders and other unprompted speech
         # called with ("you" or "ahmad", text) for a voice turn another frontend is having: shown, not spoken
         self.on_heard: Callable[[str, str], None] | None = None
+        # called with what core asks to be shown (so far only "dashboard"); unset means nothing happens
+        self.on_show: Callable[[str], None] | None = None
         self.writer: asyncio.StreamWriter | None = None
         self.reader_task: asyncio.Task | None = None
 
@@ -56,6 +59,10 @@ class CoreClient:
                         and msg.get("who") in ("you", "ahmad")
                     ):
                         self.on_heard(msg["who"], msg["text"])
+                elif msg.get("type") == "show":  # no id: never an answer to an ask or a dash
+                    if self.on_show and isinstance(msg.get("what"), str):
+                        with contextlib.suppress(Exception):  # a broken callback must not stop the reader
+                            self.on_show(msg["what"])
                 elif msg.get("alert") is True and msg.get("text"):
                     await self.alerts.put(msg["text"])
                 elif (q := self.replies.get(msg.get("id"))) is not None:

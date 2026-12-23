@@ -34,7 +34,8 @@ action passes one policy gate and lands in an append-only audit log. See
   He keeps it across restarts, and it goes with your requests to whichever model answers, online ones included.
   "Forget my name" removes it and starts a fresh chat.
 - **About you:** press the hotkey and say "remember that I …" or "remember my …". He keeps it across restarts, and it
-  goes with every chat request to whichever model answers, online ones included. "What do you know about me" reads it
+  goes with every chat request at the laptop to whichever model answers, online ones included, but never with a
+  text or a call. "What do you know about me" reads it
   back, and "forget everything about me" clears it and starts a fresh chat. He won't keep passwords, PINs or long
   numbers.
 - **Stop:** say "stop everything". He only hears you during a turn or after "hey Jarvis", so if he isn't listening, press the hotkey
@@ -123,7 +124,9 @@ Every step is safe to run again. The commands are for Windows PowerShell. Web se
 
 **1. Review the script that needs administrator rights.** Anything running as you can change your copy of the
 repository, so the `deps`, `user` and `svc` steps run only from a copy that only administrators can change.
-Replace `<you>` with your user folder, in an elevated PowerShell:
+An **elevated window** here always means one opened like this: press Win+R, type `powershell -NoProfile`, press
+Ctrl+Shift+Enter. An ordinary elevated PowerShell first runs your profile script, which any program running as you
+can write, so that script would get administrator rights. Replace `<you>` with your user folder, in an elevated window:
 ```powershell
 $ahmad = "$env:ProgramFiles\Ahmad"
 New-Item -ItemType Directory -Force $ahmad | Out-Null
@@ -153,7 +156,7 @@ powershell -NoProfile -ExecutionPolicy RemoteSigned -File ops\ahmad-setup.ps1 de
 `ops/ahmad.env.example`, and save the file as UTF-8 (Notepad does; `>` in Windows PowerShell writes UTF-16, which is
 refused). Then run the `import-env` step the same way. It merges them into `ahmad`'s own `ahmad.env` and deletes the
 staging file. A line it can't parse stops the import, and both files stay as they were. Core reads the keys when it
-starts, so if it is already running, run `svc restart` from the elevated copy.
+starts, so if it is already running, run `svc restart` from the elevated copy, in an elevated window (step 1).
 `NVIDIA_API_KEY` (free) keeps simple questions off your Claude plan: without it, Claude's Haiku answers them.
 
 **Phone alerts (free).** An approval marked urgent alerts your phone at once. Any other approval alerts it once
@@ -169,8 +172,9 @@ The alert is the same fixed sentence every time. If you haven't answered, it is 
 12 attempts for each approval; a failed attempt counts, and time while Ahmad is halted does not, so it can alert
 again after you resume. If Telegram refuses an alert (an HTTP 403 before you pressed Start, say) or the address isn't
 https, that approval is not alerted again, even after you fix the setting; only later approvals alert. An
-approval nobody answers expires after 12 hours and drops out of "what's waiting". A phone "yes" never approves
-anything. Telegram has no alert priority, so an alert does not override Do Not Disturb: turn sound on for the bot's
+approval nobody answers expires after 12 hours and drops out of "what's waiting". A "yes" in a text never approves
+anything (on a two-way call a spoken "yes" can approve the one approval he has just read; see below). Telegram has no
+alert priority, so an alert does not override Do Not Disturb: turn sound on for the bot's
 chat on the phone. An approval counts as urgent only when you asked for it yourself and it has a due time within 12 hours: today
 that means a reminder or timer that has to wait for your okay (autonomy is paused, your rules file is broken, or
 your rules say to ask). Ahmad's code decides this, never a model, and nothing Ahmad read can make it urgent.
@@ -178,7 +182,7 @@ your rules say to ask). Ahmad's code decides this, never a model, and nothing Ah
 
 **Ring (optional, ring only).** If an urgent approval is still unanswered at the first repeat alert, or any
 other approval at its first alert (it has already waited 3 minutes), a second Telegram account of yours (the "ringer") also rings your own account, at most 3
-times for each approval; Ahmad does not speak on the call. Generate its four settings on your own terminal with
+times for each approval; Ahmad does not speak on the call (unless you turn on two-way calls, below). Generate its four settings on your own terminal with
 `uv run python -m ahmad.core.ringer login` (it appends them to `%USERPROFILE%\.ahmad-staging\ahmad.env`), then run
 `import-env`; `uv run python -m ahmad.core.ringer ring` tries one call first. Allow calls from the ringer in
 Telegram's privacy settings. Telegram may ban the ringer, so never use your main account. If your Google
@@ -186,17 +190,53 @@ Calendar says you are busy, he texts and does not ring; run `uv run python -m ah
 your own terminal (then `import-env`, one after the other, never at the same time) to let him ask. With no
 calendar settings he rings as usual.
 
-**Dashboard.** In the Ahmad window, the Dashboard tab shows everything at a glance: whether core is running or
-halted, which services are connected, approvals and reminders waiting, the video factory (uploads today, the last
-videos, links) and the last 24 hours of activity. It is read-only and refreshes every 5 seconds while it is showing.
+**Call Ahmad (optional).** With `AHMAD_CALLS=1` you can also call him: call the ringer account from your own Telegram
+account (save it as a contact first; a bot cannot be called). In the ringer's own Telegram privacy settings, allow calls
+from you. He says "Hey, it's Ahmad. What do you need?" and then it
+is a two-way call like the ones below. He picks up only for your account; to anyone else it just rings. It rings a few
+seconds longer than you may expect, because he loads his voice only then. He does not pick up while the laptop sleeps, while
+he is stopped, or for a few seconds after a call. A small extra process waits for your call all the time, so stop Ahmad
+(`svc stop`) before you use the ringer's own commands (`login` and `ring`): two programs using the ringer at once would sign
+it out. Whoever holds your unlocked phone, or is signed in to your Telegram account, can call him
+whenever they like, work the laptop, and approve what they ask for with a spoken "yes".
+
+**Two-way calls (optional).** With `AHMAD_CALLS=1` in `ahmad.env`, when you answer the ring Ahmad says the alert,
+reads the first approval still waiting, and then talks with you. He listens to each reply and answers out loud, and
+reads the question again if you did not answer it. A spoken "no" rejects the approval he has just read. A spoken "yes"
+approves only that approval, and only while it is still waiting; any other "yes" approves nothing. Most things you can
+ask by text work on a call, and he can work the laptop on a call even when the by-text switch is off. A name, your
+saved facts (keeping or listing them), the email skill, resuming him and anything that loosens a rule are still
+refused on a call and left for the laptop. A stop word on a call does not halt him: he says it is only taken at the
+laptop or by text. A goodbye ends the call, and a call lasts at most 7 minutes. Anyone near your phone can hear his
+answers, so one that looks private is not said: he tells you it is on the laptop, and keeps it there. He still reads
+out the approval question itself, whatever is in it. What you say goes to the same online models
+as anything else you ask him. No recording or transcript is saved. What a request does (a reminder, a note, a rule, an
+approval) is stored and audited like any other request. A chat answer may use your name (never the facts he keeps), and a
+laptop task may read out what is on the screen. Separately, an answer you did not get to hear is kept on the laptop as
+a reminder, and the audit log records the call's timing and count. `deploy` installs the `calls` extra; run the
+`calls` step once, the same way as `deploy`, to copy the speech models from your own folders (nothing is downloaded),
+then `svc restart` (elevated window, step 1). If the call program or its speech models fail before the phone rings, you get the plain ring and the
+text; if the ringer is not set up or signed in, only the text. If two calls in a
+row fail before you could talk (Telegram refuses the call, the audio never connects, or the call process dies), the
+next 6 hours of rings are plain rings, noted as `call unavailable` (`recent_failures`) in the audit log; a call that
+connects clears the count, and a restart forgets it. Do not run the ringer's `login` or `ring` commands during a call.
+See `spec/SPEC-calls.md`.
+
+**The window.** Home shows only a glowing core; its colour is how things are. Tabs open by themselves when there
+is something to tell (an approval waiting, a reminder, a video, Ahmad stopped) and close by themselves. "Details"
+(or F2) has everything else (spec/SPEC-window.md). Say or
+type "show the dashboard" (also "open", "pull up" or "bring up the dashboard") and the window comes forward on
+Home.
 
 **Video factory (optional).** Ahmad can make short faceless videos that promote your web app and post them to
 your YouTube channel (spec/SPEC-uploads.md, section 7). Sign in once on your own terminal with
 `uv run python -m ahmad.core.youtube login` (it can only upload videos), then `import-env`. Put a `brief.md`
 (name, URL, what it is, allowed claims, things never to say, angles) in `%PROGRAMDATA%\Ahmad\work\video`, and
 the two Kokoro voice files in its `models` folder; he does nothing until the brief is complete. Every 8 hours
-(3 a day at most) he writes a script that stays inside the brief, draws the pictures with your free NVIDIA key,
-reads it in his own voice, burns in captions and uploads it, then texts you the link. Videos are private until
+(3 a day at most) he writes a script that stays inside the brief, makes a moving clip per scene on your own
+ComfyUI when it is running (you start it; spec section 7), or else draws pictures with your free NVIDIA key, reads it
+in his own voice, burns in captions and uploads it, then texts you the link. With ComfyUI a video takes about 1.5 to 2
+hours on a laptop without a GPU. Videos are private until
 you set `YOUTUBE_PRIVACY=public`. "Stop" halts it. The videos say they are made with AI.
 Crossposting to Facebook, Instagram and TikTok works the same way: log in once per platform
 (`uv run python -m ahmad.core.meta login`, `uv run python -m ahmad.core.tiktok login`), `import-env`, then list the platforms in
@@ -210,11 +250,13 @@ platform takes at most 3 posts a day.
 in the private chat counts; anything else is ignored without a reply, and a text older than 10 minutes when core
 reads it (core was off) is not acted on. You can ask for what Ahmad does when you ask by voice. You can say "no"
 or "stop everything" (that halts Ahmad at once). A "yes", "carry on" and rules that loosen something work only at
-the laptop, so a stolen phone or Telegram account cannot approve anything. If your request or the answer looks private (a
+the laptop, so a text from a stolen phone or Telegram account cannot approve anything.
+Two-way calls are different: whoever answers the call can approve the item he reads out and work the laptop, even
+with laptop control by text off. If your request or the answer looks private (a
 list of words: passwords, bank, medical and the like), the answer is not sent to Telegram: the bot says it is waiting
-on the laptop, and the laptop speaks and shows it.
+on the laptop, and the laptop speaks and shows it. A two-way call uses the same check.
 Turn on Telegram's two-step verification, because whoever controls the account can text Ahmad. Core reads the
-bot keys when it starts, so run `svc restart` after `deploy` to turn texting on.
+bot keys when it starts, so run `svc restart` (elevated window, step 1) after `deploy` to turn texting on.
 
 
 The pipe name has a default, and you should leave it. If you ever change it, set `AHMAD_PIPE` twice: in `ahmad`'s
@@ -224,7 +266,7 @@ daemon and the chat window. They run as you and cannot read `ahmad`'s file. Core
 **5. Claude.** Open a window as that account with `runas /user:ahmad powershell`, install the native Claude Code
 there so `claude.exe` is on its `PATH`, run `claude` once to sign in, and close the window.
 
-**6. Start core**, elevated:
+**6. Start core**, in an elevated window (step 1):
 ```powershell
 powershell -NoProfile -ExecutionPolicy RemoteSigned -File "$env:ProgramFiles\Ahmad\ahmad-setup.ps1" svc install
 powershell -NoProfile -ExecutionPolicy RemoteSigned -File "$env:ProgramFiles\Ahmad\ahmad-setup.ps1" svc start
@@ -247,11 +289,11 @@ The speaker model is [WeSpeaker ResNet34](https://huggingface.co/Wespeaker/wespe
 **8. Check:** run the `doctor` step from the repository, as in step 3. It says what is broken and how to fix it.
 
 ## Updating
-- **Core:** commit, run `deploy`, then `svc restart` from the elevated copy.
+- **Core:** commit, run `deploy`, then `svc restart` from the elevated copy, in an elevated window (step 1).
 - **Voice:** run `powershell -NoProfile -ExecutionPolicy RemoteSigned -File ops\install-voice.ps1` again.
   It restarts a running frontend.
 - **The elevated copy**, when `ops/ahmad-setup.ps1` changes: copy it next to the old one, review what changed,
-  then replace the old one. Elevated:
+  then replace the old one. In an elevated window (step 1):
   ```powershell
   $ahmad = "$env:ProgramFiles\Ahmad"
   Copy-Item C:\Users\<you>\ahmad\ops\ahmad-setup.ps1 "$ahmad\ahmad-setup.new.ps1"
@@ -259,7 +301,7 @@ The speaker model is [WeSpeaker ResNet34](https://huggingface.co/Wespeaker/wespe
   Move-Item -Force "$ahmad\ahmad-setup.new.ps1" "$ahmad\ahmad-setup.ps1"
   ```
 
-**To stop it running:** `svc disable` and `svc stop` (elevated), and delete `Ahmad voice`, `Ahmad window` and
+**To stop it running:** `svc disable` and `svc stop` (elevated window, step 1), and delete `Ahmad voice`, `Ahmad window` and
 `Ahmad hands` from your Startup folder (`shell:startup`). To close hands that is already running (it may have
 restarted itself under Python):
 ```powershell

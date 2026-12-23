@@ -62,7 +62,7 @@ class Hands:
 
     async def on_client(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         loop = asyncio.get_running_loop()
-        stop = threading.Event()  # what the worker thread watches
+        stop = threading.Event()  # what the running request's worker watches: each request has its own
         stopped = asyncio.Event()  # the same, for the loop
         why = ["halted"]
         job: asyncio.Task | None = None
@@ -110,6 +110,7 @@ class Hands:
                     busy = {"id": mid, "ok": False, "error": "busy", "why": "My hands are busy."}
                     await self._send(writer, busy)
                 else:
+                    stop = threading.Event()  # end() sets whichever is current
                     job = asyncio.create_task(self._serve(writer, msg, stop, stopped, why))
         except (OSError, ValueError, asyncio.LimitOverrunError):
             pass
@@ -154,6 +155,7 @@ class Hands:
                 self._abandon()
             reply = stopped_reply()
         elif work not in done:
+            stop.set()  # the abandoned thread runs on: it must not finish what is reported as failed
             self._abandon()
             reply = {"ok": False, "error": "failed", "why": "That program isn't answering."}
         elif work.cancelled():  # it was queued behind a stuck call when those threads were thrown away

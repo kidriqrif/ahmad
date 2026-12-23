@@ -23,7 +23,7 @@ settings, and install software, including Ahmad's own skills and tools. That hol
 the instruction comes from something Ahmad read, such as an email or a web page. These actions are level 1 (reading)
 or level 2 (acting: done, audited, undoable where possible, and said to the owner afterwards).
 **Spending is level 3.** Paying, buying, subscribing or transferring money is queued as an approval and done only
-after a verified "yes" from the owner at the laptop, whoever or whatever asked. It is the one thing Ahmad asks first.
+after a verified "yes" from the owner at the laptop, whoever or whatever asked. The one exception is a spoken "yes" on a two-way call, to the approval Ahmad has just asked (`spec/SPEC-calls.md`, section 6.3). It is the one thing Ahmad asks first.
 Two limits stay: Ahmad never types into a password manager or a Windows security prompt, and nothing here lets it
 hide an action from the owner.
 **Risk the owner accepted.** Because Ahmad also acts on what it reads, a booby-trapped web page or email can make it
@@ -138,12 +138,16 @@ owner's rule), and a call or SMS through a paid service is out. The free ring is
   whose `provenance` is not `owner` is ignored. Each later feature that asks for an okay will say what its deadline
   is, and gets the same check.
 
-### Calling the owner (decided 2026-12-09; built 2026-12-20, ring only)
+### Calling the owner (decided 2026-12-09; ring built 2026-12-20; two-way call decided 2026-12-21, stages 0 to 2 built)
 A bot cannot place a call. The owner has a spare phone number, so a second Telegram account (the "ringer") calls
-the owner's own account like any Telegram call. **Built: the ring only.** The call has no voice: the phone rings,
-and the owner reads the text alert that arrives with it. **Not built: Ahmad speaking on the call, and the stage 2
-conversation.** Both need `pytgcalls` and its native `ntgcalls` binary, which is a new dependency, so they wait for
-the owner's separate agreement.
+the owner's own account like any Telegram call. **Built: the ring, and the two-way call code (stages 0 to 2; no real call placed yet).** Without two-way calling the call has no voice: the phone
+rings, and the owner reads the text alert that arrives with it. **Decided 2026-12-21: Ahmad speaking
+on the call and listening to the owner's spoken reply** (owner: "i want 2 way calling"; the owner also approved
+downloading `pytgcalls` and its native `ntgcalls` binary). The full spec is `spec/SPEC-calls.md` (verified
+library facts: `spec/SPEC-calls-api-notes.md`). In short: the call runs in a child process of core. Ahmad speaks the alert and the approval questions aloud, listens to
+the owner's replies and answers them. A spoken yes approves only the approval just asked. When two-way calling cannot
+start, today's ring and text alert happen unchanged. Where the rules below describe the ring (it never speaks, it never
+listens), they describe the ring-only code; `spec/SPEC-calls.md` governs for two-way calls.
 - **Not tested with a real Telegram account yet.** Every test replaces the call with a fake. The first real call
   will show whether the account, the settings and the owner's privacy settings work.
 - **Not rare any more (owner's request, 2026-12-20).** The first version rang only for an urgent approval. The
@@ -178,8 +182,10 @@ the owner's separate agreement.
   token works before anything is saved), then `ahmad-setup.ps1 import-env`. While the consent screen is in
   "Testing", Google expires the refresh token after 7 days, and every calendar check then fails safe to text only;
   the owner moves the screen to "In production" to stop that.
-- **The ringer never listens.** It sends no messages, reads none and runs no command. Only the call request goes
-  out. A message sent to the ringer does nothing.
+- **The ringer sends no messages and reads none.** It runs no command. Today (ring only) only the call request goes
+  out, and it never listens. With two-way calling (`spec/SPEC-calls.md`) it listens to the call audio, in the
+  child process, for the length of one call: that is the only listening, no model or message is ever read from
+  the account, and a message sent to the ringer still does nothing.
 - **Keys.** There is no login file. The owner generates four settings on their own terminal with
   `uv run python -m ahmad.core.ringer login`: `TELEGRAM_RINGER_API_ID`, `TELEGRAM_RINGER_API_HASH` (free, from
   my.telegram.org), `TELEGRAM_RINGER_SESSION` and `TELEGRAM_RINGER_OWNER_ACCESS`. The command asks for the SMS code
@@ -197,9 +203,17 @@ the owner's separate agreement.
   private calls connect in about a second or not at all, in roughly 40 to 50 percent of cases. On the owner's
   phone, check that the call rings loudly and what it does under Do Not Disturb. The owner said earlier that Ahmad
   must not override Do Not Disturb, so if a call breaks through, the owner decides whether to keep it.
-- **If speech is ever built.** Stage 1 would have Ahmad say the alert sentence when the owner answers (for a private
-  request, only that the answer is waiting on the laptop), and stage 2 would turn the owner's spoken reply into
-  text handled like a text from the owner: verified for levels 1 and 2, never approving a level 3 action.
+- **Speech (decided 2026-12-21, `spec/SPEC-calls.md`).** When the owner answers, Ahmad says the alert sentence and then
+  the first approval question still waiting (or that all is sorted), and then talks with the owner. Each spoken reply is
+  a turn that is not verified: it can do what a text can do, and it can control the laptop without the by-text switch.
+  The answer is spoken aloud, model text included, so anyone near the owner's phone can hear it. A private answer is
+  not spoken: it is kept for the laptop (owner, 2026-12-22). A spoken yes approves only the approval just asked, while it waits; a spoken no rejects that approval; no
+  other approval is given by voice. A stop word on a call is not a halt: Ahmad says it is only taken at the laptop or by
+  text. A call ends after 7 minutes, after 15 seconds of silence with no turn running, or on a goodbye phrase.
+  The call code writes no transcript; what a request does is stored and audited as usual. For the call itself the
+  audit log gets its start, answer and end with
+  the duration and the number of owner turns. If the extra is missing or the call cannot be made two-way, the owner gets
+  the ring and the text exactly as today.
 
 ### Texting Ahmad (built 2026-12-09)
 Code: `ahmad/texting.py`, started by `ahmad/server.py` whenever the bot token and the owner's id are set.
@@ -229,7 +243,7 @@ Code: `ahmad/texting.py`, started by `ahmad/server.py` whenever the bot token an
   there", "pause autonomy"); "what's waiting", the recap, the rules and "undo" are kept for the laptop, as is a
   "no" to an approval. If the turn was private, or never said it was clear, the answer is kept as a reminder
   for the laptop, where it is spoken and shown at once or as soon as the window or voice daemon connects, and
-  Telegram gets "The answer is waiting on the laptop."
+  Telegram gets "The answer is waiting on the laptop." A two-way call keeps them for the laptop too (`spec/SPEC-calls.md`, section 6.2).
 - Open point for the executor: how a text may start level 1 and 2 computer actions is decided when the hands
   are built, because the gate must then know that a turn came by text. Until then a text can do what Ahmad does
   on request today (questions, notes, reminders, search), not computer actions.
@@ -244,12 +258,12 @@ Code: `ahmad/texting.py`, started by `ahmad/server.py` whenever the bot token an
 2. Every action is a gate kind: an unknown kind is refused, and every decision is in the audit log.
 3. Spending, and any kind the owner told Ahmad to ask about, is not done until a verified "yes", and an unverified
    or late "yes" does
-   nothing.
+   nothing. The one exception is a spoken "yes" on a two-way call, to the approval Ahmad has just asked (`spec/SPEC-calls.md`, section 6.3).
 4. The kill switch halts a running action within 100 ms with every brain hanging: nothing new starts and held input
    is released. An action already issued to a program cannot be recalled, so it is named to the owner.
 5. A Telegram message counts only from the owner's id in a private chat, and anything else is ignored. A
-   Telegram "yes" never approves anything, and "carry on" never resumes. "Stop" by Telegram halts Ahmad, and only
-   the owner at the laptop resumes it. A private answer is never sent to Telegram.
+   Telegram "yes" never approves anything (a spoken yes on a two-way call is the exception), and "carry on" never resumes. "Stop" by Telegram halts Ahmad, and only
+   the owner at the laptop resumes it. A private text answer is never sent to Telegram or spoken on a two-way call.
 6. Nothing is typed into a password manager or a Windows security prompt, whoever asked.
 7. For a Send that needs approval: a Send whose recipient, text or attachments changed after approval, or that the
    executor cannot read, is

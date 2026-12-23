@@ -11,7 +11,7 @@ import pytest
 from fakedesktop import Element, FakeDesktop, Window
 
 from ahmad.core import pipes, win32
-from ahmad.hands import rules
+from ahmad.hands import kinds, rules, service
 from ahmad.hands.kinds import Kinds, full_path
 from ahmad.hands.rules import Refused
 from ahmad.hands.service import BRAKE, Hands
@@ -96,7 +96,7 @@ def see(k: Kinds, kind: str, args=None) -> str:
 
 def test_windows_and_controls_are_listed_with_refs():
     k = Kinds(FakeDesktop())
-    assert see(k, "see.windows") == "w1: Untitled - Notepad [notepad.exe]\nw2: Ahmad [pythonw.exe]"
+    assert see(k, "see.windows") == "w1: Untitled - Notepad [notepad.exe]\nw2: AHMAD [pythonw.exe]"
     screen = see(k, "see.window")
     assert screen.splitlines()[0] == "Window: Untitled - Notepad [notepad.exe]"
     assert "e1 edit 'Text editor' = 'hello'" in screen
@@ -552,3 +552,113 @@ def test_desktop_means_the_one_windows_shows(tmp_path, monkeypatch):
     assert full_path("~/Desktop") == shown.resolve()
     assert full_path("~/notes.txt") == (home / "notes.txt").resolve()
     assert full_path("~/Documents/a.txt") == (home / "Documents" / "a.txt").resolve()  # not moved
+
+
+@pytest.mark.parametrize("role", ["document", "text", "listitem"])
+def test_keys_on_screen_are_not_shown(role):
+    d = FakeDesktop()
+    keys = "# prod\rDB_PASSWORD=hunter2hunter2\n" + "x" * 3000
+    shown = {"name": keys} if role != "document" else {"name": "Editor", "value": keys}
+    d.screen[1] = [Element(role, can=("invoke",), **shown), Element("button", "Save", can=("invoke",))]
+    k = Kinds(d)
+    screen = see(k, "see.window")
+    assert "hunter2" not in screen and "(holds keys, not shown)" in screen and "'Save'" in screen
+    assert "hunter2" not in see(k, "act.click", {"element": "e1"})
+
+
+@pytest.mark.parametrize(
+    "target",
+    [r"C:\Menu\Microsoft Edge.lnk", r"C:\Menu\Firefox.lnk", r"C:\Menu\Opera Browser.lnk", "microsoft-edge:"],
+)
+def test_another_browser_is_not_opened_by_shortcut_or_scheme(target):
+    d = FakeDesktop()
+    d.known["it"] = (target, "it")
+    with pytest.raises(Refused) as e:
+        Kinds(d).identify("act.open", {"target": "it"})
+    assert e.value.code == "refused"
+
+
+def test_only_browser_shortcuts_are_refused():
+    for name in ("Opera House Tickets", "Archive", "Arc Studio", "Google Chrome"):
+        assert rules.never_touch(program=rf"C:\Menu\{name}.lnk") is None, name
+
+
+def test_a_folder_named_like_a_browser_is_just_a_folder(tmp_path):
+    for name in ("Opera", "Brave", "arc"):
+        assert full_path(str(tmp_path / name / "a.txt")).name == "a.txt"
+
+
+@pytest.mark.parametrize("seconds", [float("nan"), float("inf")])
+def test_seconds_must_be_a_real_number(monkeypatch, seconds):
+    monkeypatch.setattr("shutil.which", lambda name: rf"C:\tools\{name}.exe")
+    with pytest.raises(Refused):
+        Kinds(FakeDesktop()).identify("act.shell", {"argv": ["git"], "seconds": seconds})
+
+
+def test_a_folder_copy_that_fails_leaves_nothing_behind(tmp_path, monkeypatch):
+    (tmp_path / "src").mkdir()
+
+    def half(source, to):
+        to.mkdir()
+        (to / "a.txt").write_text("x", encoding="utf-8")
+        raise OSError("disk full")
+
+    monkeypatch.setattr("shutil.copytree", half)
+    args = {"op": "copy", "path": str(tmp_path / "src"), "to": str(tmp_path / "new")}
+    with pytest.raises(OSError):
+        see(Kinds(FakeDesktop()), "act.file", args)
+    assert [p.name for p in tmp_path.iterdir()] == ["src"]
+
+
+def test_a_move_that_half_happens_says_where_the_copy_is(tmp_path, monkeypatch):
+    source = tmp_path / "source.txt"
+    source.write_text("x", encoding="utf-8")
+
+    def keeps_the_source(path, to):
+        shutil.copy2(path, to)
+        raise PermissionError("in use")
+
+    monkeypatch.setattr("shutil.move", keeps_the_source)
+    args = {"op": "move", "path": str(source), "to": str(tmp_path / "new.txt")}
+    with pytest.raises(Refused) as e:
+        see(Kinds(FakeDesktop()), "act.file", args)
+    [part] = tmp_path.glob("~ahmad-*")
+    assert str(part) in str(e.value) and source.exists()
+
+
+@pytest.mark.parametrize("there", [True, False])
+async def test_a_copy_that_runs_out_of_time_is_never_put_there(settings, tmp_path, monkeypatch, there):
+    old, source = tmp_path / "old.txt", tmp_path / "source.txt"
+    if there:
+        old.write_text("old", encoding="utf-8")
+    source.write_text("new", encoding="utf-8")
+    real, gate, ended = shutil.copy2, threading.Event(), threading.Event()
+
+    def slow(*args):
+        gate.wait(5)
+        real(*args)
+
+    def undone(part):
+        real_discard(part)
+        ended.set()
+
+    real_discard = kinds._discard
+    monkeypatch.setattr("shutil.copy2", slow)
+    monkeypatch.setattr(kinds, "_discard", undone)
+    monkeypatch.setitem(service.SECONDS, "act.file", 0.2)
+    d = FakeDesktop()
+    h = Hands(d, {ME})
+    async with await pipes.serve(settings.ahmad_hands_pipe, h.on_client, allow=ME, limit=64 * 1024):
+        r, w = await _connect(settings.ahmad_hands_pipe)
+        args = {"op": "copy", "path": str(source), "to": str(old)}
+        info = await _ask(r, w, id=1, op="identify", kind="act.file", args=args)
+        done = await _ask(
+            r, w, id=2, op="perform", kind="act.file", args=args,
+            digest=info["digest"], expires=time.time() + 9, level=2,
+        )  # fmt: skip
+        assert done["error"] == "failed"
+        gate.set()
+        assert await asyncio.get_running_loop().run_in_executor(None, ended.wait, 5)
+        assert d.log == [] and (old.read_text(encoding="utf-8") == "old" if there else not old.exists())
+        w.close()
+    assert not list(tmp_path.glob("~ahmad-*"))

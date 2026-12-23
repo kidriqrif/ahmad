@@ -20,6 +20,8 @@ HINT = "Ahmad, Claude, NIM, Singapore."
 
 
 class Ears:
+    phantoms = PHANTOMS  # a call hears "bye" too: ahmad/core/callaudio.py
+
     def __init__(self, model: str = "base.en", threads: int = 4):
         self.model = WhisperModel(model, device="cpu", compute_type="int8", cpu_threads=threads)
 
@@ -30,7 +32,8 @@ class Ears:
         end_silence: float = 0.8,
         max_seconds: float = 20.0,
     ) -> np.ndarray | None:
-        """Read until the speaker stops. None if nobody started talking within start_timeout."""
+        """Read until the speaker stops, or has talked for max_seconds. None if nobody started talking within
+        start_timeout."""
         try:
             return await Ears._capture(chunks, start_timeout, end_silence, max_seconds)
         finally:
@@ -51,7 +54,10 @@ class Ears:
             if not segs:
                 if n > start_timeout * MIC_RATE:
                     return None
-            elif n - segs[-1]["end"] >= end_silence * MIC_RATE or n >= max_seconds * MIC_RATE:
+            elif (
+                n - segs[-1]["end"] >= end_silence * MIC_RATE
+                or n - segs[0]["start"] >= max_seconds * MIC_RATE
+            ):
                 break
         else:  # the source ran out (a file): whatever speech there was is the utterance
             segs = get_speech_timestamps(np.concatenate(buf), VAD) if buf else []
@@ -78,7 +84,7 @@ class Ears:
             for s in segments
             if s.avg_logprob > -1.0 and not (s.no_speech_prob > 0.6 and s.avg_logprob < -0.5)
         ).strip()
-        return "" if normalise(text) in PHANTOMS else text
+        return "" if normalise(text) in self.phantoms else text
 
 
 class Mouth:

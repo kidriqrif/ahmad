@@ -44,6 +44,8 @@ class Settings(BaseSettings):
     ahmad_image_url: str = "https://ai.api.nvidia.com/v1/genai"
     ahmad_image_model: str = "black-forest-labs/flux.2-klein-4b"
     ahmad_voice: str = "am_michael"
+    # the owner's own ComfyUI, for moving pictures; used while it is running, "off" means never (comfy.py)
+    ahmad_comfy_url: str = "http://127.0.0.1:8188"
     # Singapore by default (Open-Meteo)
     ahmad_lat: float = 1.29
     ahmad_lon: float = 103.85
@@ -57,13 +59,17 @@ class Settings(BaseSettings):
     # Gmail, read over IMAP with an app password (spec/SPEC-email-drafts.md). Without both there is no email.
     gmail_address: str = ""
     gmail_app_password: SecretStr | None = None
-    # the "ringer": a second Telegram account that only places a ring-only call to the owner (see "Calling
-    # the owner" in spec/SPEC-computer-control.md). Its session string is a full key to it: keep it secret.
+    # the "ringer": a second Telegram account that rings the owner (see "Calling the owner" in
+    # spec/SPEC-computer-control.md) and, with AHMAD_CALLS on, talks to them (spec/SPEC-calls.md). Its session
+    # string is a full key to it: keep it secret.
     telegram_ringer_api_id: int = 0
     telegram_ringer_api_hash: SecretStr | None = None
     telegram_ringer_session: SecretStr | None = None
     # the access hash the ringer account holds for the owner's user; it only works for that one account
     telegram_ringer_owner_access: int = Field(0, repr=False)
+    # two-way calls (spec/SPEC-calls.md): when the owner answers the ring, Ahmad reads out the approval and
+    # talks with them. Off unless AHMAD_CALLS is 1, true, yes or on; blank, unset or anything else means off.
+    ahmad_calls: bool = False
     # the owner's Google Calendar, asked only "free or busy now" before a call (see freebusy.py). Without all
     # three the calendar is not checked and the phone rings as usual.
     google_calendar_client_id: str = ""
@@ -97,10 +103,32 @@ class Settings(BaseSettings):
         text = str(value).strip()
         return int(text) if re.fullmatch(r"[+-]?[0-9]{1,30}", text) else 0
 
+    @field_validator("ahmad_comfy_url")
+    @classmethod
+    def _comfy_only_on_this_laptop(cls, value: str) -> str:
+        """Anything but an address on this laptop counts as blank: prompts go nowhere else."""
+        value = value.strip().rstrip("/")
+        found = re.fullmatch(r"http://127\.0\.0\.1:([0-9]{1,5})", value)
+        return value if found and 0 < int(found[1]) < 65536 else ""
+
+    @field_validator("ahmad_calls", mode="before")
+    @classmethod
+    def _calls_only_when_clearly_on(cls, value: object) -> bool:
+        """Blank (as in ahmad.env.example) or a typo means off, never an error that stops core, and a typo is
+        never repeated. Only an explicit yes turns calling on."""
+        if isinstance(value, bool):
+            return value
+        return str(value).strip().lower() in {"1", "true", "t", "yes", "y", "on"}
+
     @property
     def video_dir(self) -> Path:
         """Where the owner's brief goes, shared by both accounts (the voice files are placed in models/)."""
         return self.ahmad_work / "video"
+
+    @property
+    def speech_dir(self) -> Path:
+        """The speech models the owner's `calls` step leaves for core. Only the owner can write in it."""
+        return self.ahmad_work / "speech-models"
 
     @property
     def models_dir(self) -> Path:

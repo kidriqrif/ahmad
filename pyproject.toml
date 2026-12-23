@@ -41,6 +41,15 @@ video = [
     "numpy>=2.5.5",
     "imageio-ffmpeg>=0.6.0",
 ]
+# two-way phone calls, run by core in a child process (spec/SPEC-calls.md, section 11). The two call libraries
+# are pinned exactly because one of them is native code; telethon stays a core dependency (the ringer uses it).
+calls = [
+    "py-tgcalls==3.0.1",
+    "ntgcalls==3.0.7",
+    "faster-whisper>=1.2.1",
+    "kokoro-onnx>=0.6.1",
+    "numpy>=2.5.5",
+]
 
 [dependency-groups]
 dev = [
@@ -60,6 +69,7 @@ packages = ["ahmad"]
 testpaths = ["tests"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
+tmp_path_retention_policy = "failed"  # a full run writes over 1 GB of test folders: keep only the failed ones
 
 [tool.ruff]
 line-length = 110

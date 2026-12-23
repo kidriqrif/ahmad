@@ -4,6 +4,7 @@ Frontend -> core:  {"type": "hear", "id": 1, "text": "what time is it"}
 Core -> frontend:  {"type": "say", "id": 1, "text": "It's 9 p.m."} ... then {"type": "done", "id": 1}
 Frontend -> core:  {"type": "hello", "alerts": true}   (subscribe to unprompted speech: reminders)
 Core -> frontend:  {"type": "say", "id": null, "text": "Reminder: ...", "alert": true}   (subscribers only)
+Core -> frontend:  {"type": "show", "what": "dashboard"}   (subscribers only: "show the dashboard")
 
 Only the owner's account may talk: the pipe's permissions keep others out, and core asks Windows who is on
 the other end, which also turns away the core account itself. A hotkey press is physical presence, so a
@@ -22,7 +23,7 @@ from datetime import UTC, datetime, timedelta
 from ahmad import intents, laptop, nudges
 from ahmad.assistant import Assistant
 from ahmad.brains import hide_keys
-from ahmad.core import dash, freebusy, notify, pipes, ringer, videos, win32, youtube
+from ahmad.core import callctl, callproto, dash, freebusy, notify, pipes, ringer, videos, win32, youtube
 from ahmad.core.config import Settings
 from ahmad.core.store import audit, get_state, is_halted, now, open_store, set_state
 from ahmad.policy import Action
@@ -33,6 +34,12 @@ LATE = timedelta(minutes=2)
 ALERT_EVERY = timedelta(minutes=10)  # an unanswered urgent approval is alerted again
 ALERT_MAX = 12  # two hours of that, then it stops; the approval still waits at the laptop
 RING_MAX = 3  # a repeat alert (never the first) also rings the phone, this many times for each approval
+# seconds after a start before Ahmad waits for calls: a child of a core that crashed is gone by then (it has
+# callproto.EXIT_GRACE_SECONDS), and only one process may use the ringer session
+ANSWER_FIRST = 15
+ANSWER_PAUSE = 3  # seconds before Ahmad waits for the next call from the owner ...
+ANSWER_IDLE = 15  # ... and before it looks again when it is halted, or calls cannot work
+ANSWER_RETRY = 60  # ... and after a wait that broke off by itself, such as a lost connection
 RING_TIMEOUT = 90  # seconds; a call hangs up in about 30, this stops a stuck one from holding the loop
 AWAY_AFTER = timedelta(minutes=3)  # an approval nobody answered at the laptop for this long goes to the phone
 CALENDAR_TIMEOUT = 20  # seconds to learn whether the owner is busy; a stuck answer must not hold the loop
@@ -54,6 +61,9 @@ class Server:
             raise ValueError(f"AHMAD_OWNER {s.ahmad_owner!r} is not a user on this computer")
         self.clients: set[asyncio.StreamWriter] = set()  # subscribed to alerts
         self.pending: set[asyncio.Task] = set()  # done messages still being sent
+        self.listening: asyncio.Task | None = None  # waits for the owner to call Ahmad
+        self.on_call = False  # the owner called, and that call is not over
+        self.not_taking: str | None = None  # why the last wait for a call broke off
         self.owner_seen: datetime | None = None  # the last turn that came from the owner at the laptop
         self.started = datetime.now(UTC)  # shown as uptime in the dashboard snapshot
 
@@ -101,6 +111,9 @@ class Server:
                 verified = msg.get("verified") is not False and not self.a.computer.busy
                 if verified:
                     self.owner_seen = datetime.now().astimezone()
+                if intents.is_dashboard(text):  # handled inline too; it works while halted, it only displays
+                    await self.show_dashboard(writer, mid, verified)
+                    continue
                 task = asyncio.create_task(
                     self.respond(writer, mid, text, verified, msg.get("voice") is True)
                 )
@@ -121,6 +134,25 @@ class Server:
                 t = asyncio.ensure_future(self._show(w, {"type": "heard", "who": who, "text": text}))
                 self.pending.add(t)
                 t.add_done_callback(self.pending.discard)
+
+    async def show_dashboard(self, writer: asyncio.StreamWriter, mid, verified: bool) -> None:
+        """Open the Dashboard tab in every window, the one that asked included. Display only, like the dash
+        message: no audit row, and the phrase is never logged. Only a verified speaker gets it. It is not an
+        answer, so it closes any open question first, whether the speaker is verified or not."""
+        # A line read just before this one has a task that has not started: one turn of the loop lets it meet
+        # the open question first, so a "yes" sent right before "show the dashboard" still answers it.
+        await asyncio.sleep(0)
+        self.a.close_question()
+        if verified:
+            for w in list(self.clients):
+                t = asyncio.ensure_future(self._show(w, {"type": "show", "what": "dashboard"}))
+                self.pending.add(t)
+                t.add_done_callback(self.pending.discard)
+            text = "Opening the dashboard."
+        else:
+            text = "I can only show that to you, and I could not confirm it is you."
+        await self.send(writer, {"type": "say", "id": mid, "text": text})
+        await self.send(writer, {"type": "done", "id": mid})
 
     async def _show(self, writer: asyncio.StreamWriter, msg: dict) -> None:
         """Send one mirrored line, giving up on a window that does not take it within MIRROR_WAIT seconds."""
@@ -193,11 +225,11 @@ class Server:
                 sent += 1
         return sent
 
-    async def send_alerts(self) -> int:
+    async def send_alerts(self, wait: bool = True) -> int:
         """Alert the owner's phone about approvals nobody has answered: the urgent ones at once, any other one
         once it has waited AWAY_AFTER at the laptop. One alert covers all of them, again every ALERT_EVERY, at
         most ALERT_MAX times each. Held while halted. A failed try counts, so a dead network cannot fill the
-        audit log."""
+        audit log. `wait`: return only when the call this places is over."""
         if not notify.configured(self.s) or is_halted(self.conn):
             return 0
         rows = self.conn.execute(
@@ -230,7 +262,11 @@ class Server:
         # already waited AWAY_AFTER); the text above never waits for the call
         ring = [r for r in rows if (r["alerts"] >= 1 or not r["urgent"]) and r["rings"] < RING_MAX]
         if ring and ringer.configured(self.s):
-            await self.ring_owner([r["id"] for r in ring])
+            call = asyncio.create_task(self.ring_owner([r["id"] for r in ring]))
+            self.pending.add(call)
+            call.add_done_callback(self.pending.discard)
+            if wait:
+                await call
         return len(ids)
 
     async def ring_owner(self, ids: list[int]) -> None:
@@ -250,17 +286,43 @@ class Server:
         # one ring in any ALERT_EVERY for the whole phone, and a skipped ring uses up no approval's ring count
         if not waiting() or is_halted(self.conn) or get_state(self.conn, "ring.last") > now(-ALERT_EVERY):
             return
-        if not await self.owner_is_free(waiting()):
+        if self.on_call or not await self.owner_is_free(waiting()):
             return
-        if not (ids := waiting()) or is_halted(self.conn):  # the calendar can take a while too
+        if self.listening and not self.on_call:  # it holds the ringer session, which only one may use
+            self.listening.cancel()
+            await asyncio.wait({self.listening})
+        # the calendar can take a while too, and the owner may have called meanwhile
+        if self.on_call or not (ids := waiting()) or is_halted(self.conn):
             return
         set_state(self.conn, "ring.last", now())
         for i in ids:
             self.conn.execute("UPDATE approvals SET rings=rings+1 WHERE id=?", (i,))
-        call = asyncio.ensure_future(ringer.ring(self.s))
+        two_way = callctl.usable(self.s)
+        if not two_way and callctl.enabled(self.s):  # switched on but not working: the plain ring, and why
+            audit(
+                self.conn,
+                "core",
+                "message.owner",
+                "call unavailable",
+                1,
+                reason=callctl.unavailable_reason(self.s),
+            )
+        if two_way:
+            urgent = any(
+                self.conn.execute("SELECT urgent FROM approvals WHERE id=?", (i,)).fetchone()["urgent"]
+                for i in ids
+            )
+            # made by ensure_future and tracked below: a halt cancels the call, and the turn it is running
+            call = asyncio.ensure_future(
+                callctl.place(self.s, self.conn, self.a, approvals=ids, urgent=urgent, hold=self.hold)
+            )
+            wait = callproto.HARD_LIMIT_SECONDS + callproto.EXIT_GRACE_SECONDS + 5
+        else:
+            call = asyncio.ensure_future(ringer.ring(self.s))
+            wait = RING_TIMEOUT
         self.a.track(call)  # a halt hangs up
         try:
-            await asyncio.wait_for(call, RING_TIMEOUT)
+            await asyncio.wait_for(call, wait)
             audit(self.conn, "core", "message.owner", "rang", 1, approvals=ids)
         except asyncio.CancelledError:
             if asyncio.current_task().cancelling():
@@ -305,7 +367,8 @@ class Server:
     def hold(self, text: str) -> None:
         """Keep an answer for the laptop: it is spoken and shown there like a reminder, now if a frontend is
         connected, or when one next connects. Used for answers that must not go through Telegram."""
-        self.conn.execute("INSERT INTO reminders(due, text, created) VALUES (?,?,?)", (now(), text, now()))
+        at = now()  # one reading: dash.py knows a held answer by due == created
+        self.conn.execute("INSERT INTO reminders(due, text, created) VALUES (?,?,?)", (at, text, at))
 
     async def nudge(self, t: datetime | None = None) -> int:
         """Say what is worth saying unasked (nudges.py), kept for the laptop like a reminder. Held while
@@ -342,10 +405,52 @@ class Server:
         while True:  # its own loop, so a slow or failing phone service can never hold up reminders
             await asyncio.sleep(30)
             try:
-                await self.send_alerts()
+                # a call lasts minutes and runs on by itself, so that an approval that comes up meanwhile
+                # still gets its text at once. ring.last and ringer.lock keep it to one call.
+                await self.send_alerts(wait=False)
             except Exception as e:
                 audit(self.conn, "core", "core.error", "failed", error=repr(e)[:300])
                 await asyncio.sleep(60)
+
+    async def answer_loop(self) -> None:
+        """Wait for calls from the owner, one after another (spec/SPEC-calls.md, section 3.1)."""
+        await asyncio.sleep(ANSWER_FIRST)
+        while True:
+            try:
+                pause = await self.take_call()
+            except Exception as e:
+                audit(self.conn, "core", "core.error", "failed", error=type(e).__name__)
+                pause = ANSWER_RETRY
+            await asyncio.sleep(pause)
+
+    async def take_call(self) -> float:
+        """Wait for one call, and talk. Returns how long to pause before the next wait."""
+        if not callctl.can_answer(self.s) or is_halted(self.conn):
+            return ANSWER_IDLE
+        called = False
+
+        def picked() -> None:
+            nonlocal called
+            called = self.on_call = True
+            self.a.track(self.listening)  # from now on a halt hangs up
+
+        self.listening = asyncio.create_task(
+            callctl.answer(self.s, self.conn, self.a, hold=self.hold, picked=picked)
+        )
+        try:
+            await asyncio.wait({self.listening})  # never raises what the task raised
+            reason = _why(self.listening)
+        finally:
+            self.listening.cancel()  # core is shutting down
+            self.listening, self.on_call = None, False
+        if called:
+            self.not_taking = None
+        elif reason:
+            if reason != self.not_taking:  # a night without internet leaves one row
+                self.not_taking = reason
+                audit(self.conn, "core", "message.owner", "not taking calls", 1, reason=reason)
+            return ANSWER_RETRY
+        return ANSWER_PAUSE
 
     async def video_loop(self) -> None:
         while True:  # its own loop: a render takes minutes and must never hold up anything else
@@ -366,6 +471,13 @@ class Server:
                 await asyncio.sleep(60)  # a fault that stays must not add a row to the audit log every second
 
 
+def _why(task: asyncio.Task) -> str | None:
+    """Why a wait for a call ended, as a fixed code or the type of an error; None when it was cancelled."""
+    if task.cancelled():
+        return None
+    return type(e).__name__ if (e := task.exception()) else task.result().reason
+
+
 async def serve(s: Settings) -> None:
     conn = open_store(s.db_path)
     server = Server(s, conn)
@@ -377,4 +489,7 @@ async def serve(s: Settings) -> None:
             jobs.append(server.video_loop())
         if notify.configured(s):  # the same bot that alerts also takes texts
             jobs.append(Texting(s, conn, server.a, server.hold).run())
+        # two-way calls copy their speech models first; prepare() never raises, a failure leaves a fixed code
+        if callctl.enabled(s):
+            jobs += [callctl.prepare(s), server.answer_loop()]
         await asyncio.gather(*jobs)

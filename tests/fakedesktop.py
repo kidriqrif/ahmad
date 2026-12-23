@@ -27,7 +27,7 @@ class FakeDesktop:
     def __init__(self):
         self.shown = [
             Window(1, "Untitled - Notepad", r"C:\Windows\System32\notepad.exe"),
-            Window(2, "Ahmad", r"C:\venv\Scripts\pythonw.exe"),
+            Window(2, "AHMAD", r"C:\venv\Scripts\pythonw.exe"),
         ]
         self.screen: dict[int, list[Element]] = {
             1: [

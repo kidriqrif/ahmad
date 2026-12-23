@@ -1,8 +1,12 @@
+import asyncio
+import threading
+import time
 from datetime import datetime, timedelta
 
 import pytest
+from pydantic import SecretStr
 
-from ahmad import laptop, skills
+from ahmad import laptop, mail, skills
 from ahmad.core import store
 from ahmad.intents import normalise
 from ahmad.policy import Gate
@@ -173,3 +177,160 @@ def test_windows_answers_about_this_machine():  # the real calls, not stand-ins
     assert laptop.read("uptime").startswith("Windows has been running for ")
     assert " running Windows 1" in laptop.read("specs") and "(R)" not in laptop.read("specs")
     assert laptop.read("status").count(".") >= 4
+
+
+async def test_cancelling_keeps_timers_and_reminders_apart(settings, conn):
+    gate = Gate(conn, settings.ahmad_home / "autonomy.yaml")
+    sk = skills.Skills(settings, conn, None)
+    sk.register(gate)
+
+    async def say(said):
+        return (await gate.run(skills.match(said))).text
+
+    for said in ("set a timer for 5 minutes", "set a timer for 1 hour", "remind me in 2 hours to eat"):
+        await say(said)
+    assert (await say("cancel the timer")).endswith(
+        "I haven't cancelled any. Say cancel all my timers to cancel them all."
+    )
+    assert await say("cancel all my timers") == "Okay, cancelled 2."
+    assert [r["text"] for r in sk.pending()] == ["Reminder: eat."]
+    assert (await gate.undo()).text == "Okay, I've brought back 2."
+    assert len(sk.pending()) == 3
+    assert await say("cancel my reminder") == "Okay, cancelled 1."
+    assert len(sk.pending()) == 2
+
+
+async def test_held_answers_are_not_reminders(settings, conn):
+    srv = Server(settings, conn, assistant=object(), owner_sid="S-1-0-0")
+    srv.hold("Answer to your text: the pin")
+    srv.hold("Your main drive is nearly full: only 3 gigabytes are free.")
+    sk = skills.Skills(settings, conn, None)
+    assert await sk.list_reminders(skills.Action("read.reminders")) == "You've got nothing coming up."
+    for which in ("reminders", "timers"):
+        await sk.cancel_reminders(skills.Action("organise.reminders", target=which))
+    assert conn.execute("SELECT count(*) FROM reminders WHERE cancelled IS NULL").fetchone()[0] == 2
+
+
+@pytest.mark.parametrize(
+    ("said", "due", "task"),
+    [
+        ("remind me in 1 hour and 30 minutes to leave", datetime(2026, 11, 29, 16, 30), "leave"),
+        ("remind me to leave in an hour and a half", datetime(2026, 11, 29, 16, 30), "leave"),
+        ("remind me 10 minutes from now to stretch", datetime(2026, 11, 29, 15, 10), "stretch"),
+        ("remind me tomorrow to call mum at 5 pm", datetime(2026, 11, 30, 17, 0), "call mum"),
+        ("remind me at 5 pm to call mum tomorrow", datetime(2026, 11, 30, 17, 0), "call mum"),
+        (
+            "remind me in 20 minutes to text sam about dinner on friday",
+            datetime(2026, 11, 29, 15, 20),
+            "text sam about dinner on friday",
+        ),
+        ("remind me at 5 to buy the friday paper", datetime(2026, 11, 29, 17, 0), "buy the friday paper"),
+        ("remind me to buy the friday paper at 5", datetime(2026, 11, 29, 17, 0), "buy the friday paper"),
+        ("remind me at 5 to prepare for next week", datetime(2026, 11, 29, 17, 0), "prepare for next week"),
+    ],
+)
+def test_time_words_set_the_time_and_leave_the_task(said, due, task):
+    a = m(said)
+    assert (a.details["due"].replace(tzinfo=None), a.details["text"]) == (due, f"Reminder: {task}.")
+
+
+@pytest.mark.parametrize(
+    "said",
+    [
+        "remind me at 5 on friday to pay rent",
+        "remind me on friday to pay rent",
+        "remind me to pay rent on friday",
+        "remind me to take pills every day at 8",
+        "remind me daily to take pills",
+        "remind me to call mum at 5 next week",
+        "remind me 5 january to pay rent",
+        "remind me 2 days from now to pay rent",
+        "remind me to take pills every weekday at 8",
+        "remind me of the dentist on friday at 3",
+    ],
+)
+def test_days_and_repeats_are_refused_not_guessed(said):
+    a = m(said)
+    assert (a.kind, a.details["answer"]) == ("read.calc", skills.ONCE_ONLY)
+
+
+@pytest.mark.parametrize("said", ["set a timer for 99999999999 hours", "remind me in 999999999 hours to x"])
+def test_a_time_too_long_is_said_so(said):
+    assert m(said).details["answer"] == skills.TOO_LONG
+
+
+def test_minutes_before_something_is_not_a_clock_time():
+    assert m("remind me 10 minutes before my meeting").details["answer"] == skills.NEEDS_CLOCK
+
+
+async def test_a_stop_after_the_last_draft_saves_nothing(settings, conn, monkeypatch):
+    class Box:
+        def __init__(self, *_):
+            pass
+
+        def inbox(self, *_):
+            return 1, False, [mail.Letter("1", "Sam", "s@example.com", "Hi", body="Free?")]
+
+        def save_drafts(self, drafts):
+            raise AssertionError("saved after a stop")
+
+    async def write(*_):
+        # the stop is already queued when the model answers, so it runs before the save does
+        asyncio.get_running_loop().call_soon(stop)
+        return "Yes."
+
+    def stop():
+        store.set_state(conn, "halt", "1")
+        task.cancel()
+
+    monkeypatch.setattr(skills, "Mail", Box)
+    creds = {"gmail_address": "me@example.com", "gmail_app_password": SecretStr("x")}
+    sk = skills.Skills(settings.model_copy(update=creds), conn, None, write)
+    task = asyncio.create_task(sk.draft_replies(skills.Action("draft")))
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert store.get_state(conn, "mail.drafted", "[]") == "[]"
+
+
+def test_a_long_row_of_numbers_does_not_hang_the_reminder_patterns():
+    started = time.perf_counter()
+    for text in ("remind me " + "11 " * 600 + "x", "remind me to go friday " + "11 " * 600 + "x"):
+        assert not skills._NOT_NOW.match(text)
+    assert time.perf_counter() - started < 1
+
+
+async def test_stopping_drafts_mid_save_still_notes_them_and_saves_once(settings, conn, monkeypatch):
+    saving, go, saved = threading.Event(), threading.Event(), []
+
+    class Box:
+        def __init__(self, *_):
+            pass
+
+        def inbox(self, limit, bodies, done):
+            letters = (
+                [] if "uid:1" in done else [mail.Letter("1", "Sam", "s@example.com", "Hi", body="Free?")]
+            )
+            return len(letters), False, letters
+
+        def save_drafts(self, drafts):
+            saved.extend(drafts)
+            saving.set()
+            go.wait(5)
+            return [x.key for x, _ in drafts], [], False
+
+    async def write(*_):
+        return "Yes."
+
+    monkeypatch.setattr(skills, "Mail", Box)
+    creds = {"gmail_address": "me@example.com", "gmail_app_password": SecretStr("x")}
+    sk = skills.Skills(settings.model_copy(update=creds), conn, None, write)
+    first = asyncio.create_task(sk.draft_replies(skills.Action("draft")))
+    await asyncio.to_thread(saving.wait, 5)
+    first.cancel()
+    await asyncio.sleep(0.01)
+    first.cancel()  # "stop" said twice: the lock still waits for the save
+    second = asyncio.create_task(sk.draft_replies(skills.Action("draft")))
+    await asyncio.sleep(0.05)
+    go.set()
+    assert await second == "Nothing new from people to answer."
+    assert first.cancelled() and len(saved) == 1

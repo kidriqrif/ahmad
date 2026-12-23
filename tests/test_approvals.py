@@ -1,6 +1,7 @@
 """Approvals, learning offers, rule commands and undo: the Level 3 path and how the owner answers it."""
 
 import asyncio
+import re
 import sqlite3
 from datetime import UTC, datetime, timedelta
 
@@ -11,7 +12,7 @@ from ahmad.assistant import NOT_VERIFIED, YES_UNVERIFIED, Assistant
 from ahmad.core import store
 from ahmad.core.store import open_store, set_state
 from ahmad.intents import REPLIES, match_command, match_reply, match_rule
-from ahmad.policy import ALIASES, LEARN_AFTER, Action, Gate, _dump, _load, kind_for, load_rules
+from ahmad.policy import ALIASES, LEARN_AFTER, WHY, Action, Gate, _dump, _load, kind_for, load_rules
 
 
 @pytest.fixture
@@ -472,3 +473,120 @@ async def test_recap_counts_today_from_the_audit_log(ahmad, brains):
         "I turned down one request because I wasn't sure it was you. One thing is waiting for your okay."
     )
     assert brains["nim"].calls == 1  # the recap itself never goes to a brain
+
+
+# --- phone calls: verified=False, call=True ---------------------------------------------------------------
+
+OLD_ASK = (
+    "I need your okay to message Sam, because I don't do that kind of thing on my own. "
+    "If you leave it, nothing happens. Press the key and say yes, or just say no."
+)
+CALL_ASK = (
+    "I want to message Sam. I'm asking because I don't do that kind of thing on my own. "
+    "If you leave it, nothing happens. What do you say?"
+)
+
+
+async def on_call(a, text, trace=None):
+    return " ".join([line async for line in a.hear(text, False, trace, call=True)])
+
+
+@pytest.mark.parametrize("said", ["yes", "okay", "sure"])
+async def test_a_call_yes_runs_only_the_open_approval_and_only_once(ahmad, said):
+    first = (await ahmad.gate.run(queue("Sam"))).approval
+    second = (await ahmad.gate.run(queue("Mia"))).approval
+    ahmad.open = ("approval", second)
+    trace = {}
+    out = await on_call(ahmad, said, trace)
+    assert ahmad.ran == ["Mia"] and ahmad.gate.waiting() == [first]
+    assert out == f"Sent to Mia. Next one. {CALL_ASK}"
+    assert trace["asked"] == first and ahmad.open == ("approval", first)
+    ahmad.open = ("approval", second)  # even pointed back at it, it can't run again
+    await on_call(ahmad, said)
+    assert ahmad.ran == ["Mia"] and ahmad.gate.waiting() == [first]
+
+
+@pytest.mark.parametrize("said", ["yes", "okay", "sure"])
+async def test_a_call_yes_with_no_open_question_approves_nothing(ahmad, said):
+    n = (await ahmad.gate.run(queue())).approval
+    await on_call(ahmad, said)
+    assert ahmad.ran == [] and ahmad.gate.waiting() == [n]
+
+
+@pytest.mark.parametrize("stale", ["expired", "decided"])
+async def test_a_call_yes_to_a_stale_approval_runs_nothing(ahmad, conn, stale):
+    n = (await ahmad.gate.run(queue())).approval
+    ahmad.open = ("approval", n)
+    if stale == "expired":
+        conn.execute("UPDATE approvals SET expires='2000-01-01T00:00:00+00:00' WHERE id=?", (n,))
+    else:
+        ahmad.gate.reject(n)
+    assert "gone already" in await on_call(ahmad, "yes")
+    assert ahmad.ran == []
+
+
+async def test_a_call_yes_to_an_offer_is_refused_and_saves_no_rule(ahmad):
+    ahmad.open = ("offer", "message.contact")
+    assert await on_call(ahmad, "yes") == YES_UNVERIFIED
+    assert ahmad.open == ("offer", "message.contact") and not ahmad.gate.rules_path.exists()
+
+
+async def test_a_call_approval_never_offers_to_stop_asking(ahmad, conn):
+    before = store.get_state(conn, "offered:message.contact")
+    for _ in range(LEARN_AFTER):
+        ahmad.open = ("approval", (await ahmad.gate.run(queue())).approval)
+        out = await on_call(ahmad, "yes")
+    assert out == "Sent to Sam." and ahmad.open is None
+    assert store.get_state(conn, "offered:message.contact") == before
+    assert ahmad.gate.offer_due("message.contact")  # still to be asked at the laptop
+
+
+async def test_every_way_of_asking_on_a_call(ahmad, conn):
+    set_state(conn, "autonomy_paused", "1")  # so that a skill and an undo both need an approval
+    trace = {}
+    skill = await on_call(ahmad, "remind me to stretch in ten minutes", trace)
+    assert skill.startswith("I want to ") and "Press the key" not in skill
+    assert trace["asked"] == ahmad.open[1] == ahmad.gate.waiting()[0]
+    ahmad.gate.reject(trace["asked"])
+
+    conn.execute(
+        "INSERT INTO undo(inverse, created, expires) VALUES (?,?,?)",
+        (_dump(queue()), store.now(), store.now(timedelta(hours=1))),
+    )
+    ahmad.open, trace = None, {}
+    undo = await on_call(ahmad, "undo that", trace)
+    assert undo.startswith("I want to message Sam.") and "Press the key" not in undo
+    assert trace["asked"] == ahmad.open[1] == ahmad.gate.waiting()[0]
+
+    ahmad.open, trace = None, {}
+    waiting = await on_call(ahmad, "whats waiting", trace)
+    assert (
+        waiting.startswith("One thing's waiting. I want to message Sam.") and "Press the key" not in waiting
+    )
+    assert trace["asked"] == ahmad.open[1] == ahmad.gate.waiting()[0]
+
+    second = (await ahmad.gate.run(queue("Mia"))).approval
+    trace = {}
+    after = await on_call(ahmad, "no", trace)
+    assert (
+        after.startswith("Okay, I won't. Next one. I want to message Mia.") and "Press the key" not in after
+    )
+    assert trace["asked"] == ahmad.open[1] == second
+
+
+async def test_off_a_call_the_question_is_worded_as_before_and_nothing_is_traced(ahmad):
+    n = (await ahmad.gate.run(queue())).approval
+    assert ahmad.gate.ask(n) == OLD_ASK and ahmad.gate.ask(n, call=True) == CALL_ASK
+    trace = {}
+    out = [line async for line in ahmad.hear("whats waiting", True, trace)]
+    assert out == [f"One thing's waiting. {OLD_ASK}"] and "asked" not in trace
+
+
+@pytest.mark.parametrize("reason", list(WHY))
+async def test_no_sentence_of_a_call_question_reads_as_a_reply(gate, conn, reason):
+    n = (await gate.run(queue())).approval
+    conn.execute("UPDATE approvals SET reason=? WHERE id=?", (reason, n))
+    text = gate.ask(n, call=True)
+    heads = "Next one. One thing's waiting. 2 things are waiting. First one."
+    for part in (text, *re.split(r"(?<=[.?])\s+", f"{text} {heads}")):
+        assert match_reply(part) is None, part

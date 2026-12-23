@@ -1,6 +1,6 @@
 import pytest
 
-from ahmad.intents import COMMANDS, is_kill, match_command, normalise, split_override
+from ahmad.intents import COMMANDS, DASHBOARD, is_dashboard, is_kill, match_command, normalise, split_override
 
 
 @pytest.mark.parametrize(
@@ -63,3 +63,26 @@ def test_loosening_commands_are_marked():
 )
 def test_brain_override(said, brain, rest):
     assert split_override(said) == (brain, rest)
+
+
+@pytest.mark.parametrize("phrase", DASHBOARD)
+def test_every_dashboard_phrasing(phrase):
+    assert is_dashboard(phrase)
+    assert is_dashboard(f"Hey Ahmad, please {phrase}!")
+    assert is_dashboard(f"{phrase}, please")
+
+
+@pytest.mark.parametrize(
+    "said",
+    [
+        "what is on my dashboard tomorrow",
+        "the dashboard looks ugly",
+        "show the dashboard and open notepad",
+        "show the dashboards",
+        "dashboard looks ugly",
+        "show me the budget",
+        "",
+    ],
+)
+def test_dashboard_needs_the_whole_utterance(said):
+    assert not is_dashboard(said)

@@ -201,6 +201,11 @@ def _image_in(body: Any) -> bytes | None:
     """The picture in an NVIDIA answer, whichever of the known shapes it comes in; None if it is not one."""
     found: Any = None
     if isinstance(body, dict):
+        art = body.get("artifacts")
+        # a refused prompt comes back as HTTP 200 with a black picture (seen live, 2026-12-22)
+        if isinstance(art, list) and art and isinstance(art[0], dict):
+            if art[0].get("finishReason") in ("CONTENT_FILTERED", "ERROR"):
+                return None
         for get in (
             lambda b: b["image"],
             lambda b: b["artifacts"][0]["base64"],
@@ -276,6 +281,10 @@ async def picture(
     raise Failed("no picture came back")
 
 
+def seed_of(script: Script) -> int:
+    return int.from_bytes(hashlib.sha256(script.title.encode()).digest()[:3], "big")
+
+
 async def draw(
     s: Settings,
     script: Script,
@@ -285,7 +294,7 @@ async def draw(
     transport: httpx.AsyncBaseTransport | None = None,
 ) -> list[Path]:
     """Save one picture file per scene in folder."""
-    seed = int.from_bytes(hashlib.sha256(script.title.encode()).digest()[:3], "big")
+    seed = seed_of(script)
     files = []
     async with httpx.AsyncClient(timeout=120, transport=transport) as client:
         for i, (_, shows) in enumerate(script.scenes):
@@ -298,11 +307,16 @@ async def draw(
 # --- voice, captions, render --------------------------------------------------------------------------
 
 
-def ensure_models(source: Path, target: Path) -> Path:
-    """Copy the two voice files from the shared folder into core's own, but only if they match their hash.
-    Returns the folder core loads them from (the owner's side can no longer change what core loads)."""
+def ensure_models(source: Path, target: Path, files: dict[str, str] | None = None) -> Path:
+    """Copy the model files from the shared folder into core's own, but only if they match their hash.
+    `files` maps each file name to its SHA-256 and is the two voice files when not given (the speech models of
+    two-way calls pass their own). Returns the folder core loads them from (the owner's side can no longer
+    change what core loads)."""
+    # None instead of `files=MODEL_FILES`: a default is fixed when the function is defined, and tests (and
+    # any later change of the table) replace studio.MODEL_FILES afterwards
+    files = MODEL_FILES if files is None else files
     target.mkdir(parents=True, exist_ok=True)
-    for name, want in MODEL_FILES.items():
+    for name, want in files.items():
         if (target / name).exists() and _sha(target / name) == want:
             continue
         if not (source / name).exists() or _sha(source / name) != want:
@@ -393,20 +407,29 @@ def _ffmpeg(args: list[str], cwd: Path) -> None:
 
 
 def render(folder: Path, lines: list[str], lengths: list[float]) -> Path:
-    """Turn scene0.img.., voice.wav and the captions into video.mp4 (1080x1920, H.264 and AAC)."""
+    """Turn the scenes, voice.wav and the captions into video.mp4 (1080x1920, H.264 and AAC). A scene is a
+    moving clip (scene0.mp4, from comfy.py) or else a still picture (scene0.img), which is slowly zoomed."""
     (folder / "captions.ass").write_text(captions(lines, lengths), "utf-8")
     listing = []
     for i, length in enumerate(lengths):
         frames = max(int(length * FPS), 1)
         centre = "x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)'"
         zoom = f"zoompan=z='min(1+0.0006*on,1.12)':{centre}:d=1:s={WIDTH}x{HEIGHT}:fps={FPS}"
+        source = ("-loop", "1", "-framerate", str(FPS), "-i", f"scene{i}.img")
+        look = f"scale=1296:2304:force_original_aspect_ratio=increase,crop=1296:2304,{zoom},format=yuv420p"
+        if (folder / f"scene{i}.mp4").exists():
+            source = ("-i", f"scene{i}.mp4")
+            # 16 frames are two seconds: forward, then back, again and again, smoothed from 8 to 30 a second
+            look = (
+                "split[a][b];[b]reverse[r];[a][r]concat,loop=loop=-1:size=32,setpts=N/(8*TB),"
+                f"minterpolate=fps={FPS}:mi_mode=mci,"
+                f"scale={WIDTH}:{HEIGHT}:force_original_aspect_ratio=increase:flags=lanczos,"
+                f"crop={WIDTH}:{HEIGHT},setsar=1,format=yuv420p"
+            )
         _ffmpeg(
             [
-                *("-loop", "1", "-framerate", str(FPS), "-i", f"scene{i}.img"),
-                *(
-                    "-vf",
-                    f"scale=1296:2304:force_original_aspect_ratio=increase,crop=1296:2304,{zoom},format=yuv420p",
-                ),
+                *source,
+                *("-an", "-vf", look),
                 *("-frames:v", str(frames), "-c:v", "libx264", "-preset", "veryfast", "-crf", "22"),
                 f"clip{i}.mp4",
             ],

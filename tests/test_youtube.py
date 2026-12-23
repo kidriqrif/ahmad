@@ -7,7 +7,7 @@ import httpx
 import pytest
 from pydantic import SecretStr
 
-from ahmad.core import oauth, youtube
+from ahmad.core import crosspost, oauth, youtube
 from tests.test_freebusy import answers, browser, exchange_transport
 
 CLIENT = "client-id-1.apps.example"
@@ -45,7 +45,10 @@ def fake(*, start=None, puts=(), seen=None):
             return httpx.Response(200, json={"access_token": ACCESS})
         if request.method == "POST":
             return start or httpx.Response(200, headers={"Location": SESSION})
-        return next(later)
+        answer = next(later)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
 
     return httpx.MockTransport(handler)
 
@@ -132,17 +135,45 @@ async def test_a_refusal_is_not_retried(settings, video):
     assert "HTTP 400" in str(e.value) and sum(r.method == "PUT" for r in seen) == 1
 
 
-async def test_a_file_that_never_goes_through_is_a_failure(settings, video):
+HALF_SENT = [
+    httpx.Response(503),
+    httpx.Response(308),
+    httpx.Response(503),
+    httpx.Response(308),
+    httpx.Response(503),
+    httpx.Response(308),
+]
+NEVER_CONNECTED = [httpx.ConnectError("down")] * 6  # nothing was sent, so it must stay retryable
+
+
+@pytest.mark.parametrize("puts", [HALF_SENT, NEVER_CONNECTED])
+async def test_a_file_that_never_goes_through_is_a_failure(settings, video, puts):
     s = settings.model_copy(update=CONFIGURED)
-    puts = [
-        httpx.Response(503),
-        httpx.Response(308),
-        httpx.Response(503),
-        httpx.Response(308),
-        httpx.Response(503),
-    ]
     with pytest.raises(oauth.Unreadable, match="did not take"):
         await youtube.upload(s, video, "t", "d", transport=fake(puts=puts))
+
+
+LOST = httpx.ReadError("lost")
+
+
+@pytest.mark.parametrize(
+    "puts",
+    [
+        [LOST] * 6,  # no reply to any send or probe
+        [httpx.Response(200, json={})],
+        [LOST, LOST, httpx.Response(404)],  # a refusal after a lost reply
+    ],
+)
+async def test_a_file_that_may_be_there_is_never_reported_as_a_plain_failure(settings, video, puts):
+    s = settings.model_copy(update=CONFIGURED)
+    with pytest.raises(crosspost.MaybePosted):
+        await youtube.upload(s, video, "t", "d", transport=fake(puts=puts))
+
+
+async def test_the_last_try_is_probed_too(settings, video):
+    s = settings.model_copy(update=CONFIGURED)
+    puts = [LOST] * 5 + [done()]
+    assert await youtube.upload(s, video, "t", "d", transport=fake(puts=puts)) == "abcDEF12345"
 
 
 async def test_an_empty_file_is_refused_before_anything_is_sent(settings, tmp_path):

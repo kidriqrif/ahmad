@@ -96,7 +96,11 @@ class Voiceprint:
 
     def learn(self, audio: np.ndarray) -> None:
         partial = self.folder / PARTIAL
-        prints = [*np.load(partial, allow_pickle=False)] if partial.exists() else []
+        try:
+            prints = [*np.load(partial, allow_pickle=False)] if partial.exists() else []
+        except (ValueError, EOFError):  # cut short by a crash during a save: the save below replaces it
+            self.log("voice: the half-learnt file is unreadable; learning again")
+            prints = []
         prints.append(self.embed(audio))
         if len(prints) >= LEARN:
             scores = [float(p @ unit(sum(prints) - p)) for p in prints]  # each turn against the others

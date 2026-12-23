@@ -232,3 +232,23 @@ def test_a_web_address_is_refused_when_chrome_is_not_installed(monkeypatch):
 
 def test_windows_says_where_the_documents_are():  # the real call, not the stand-in
     assert win32.known_folder("Documents").is_absolute()
+
+
+def test_typed_to_ahmad_the_front_window_is_the_one_behind_his_own(monkeypatch):
+    from ahmad.window import TITLE
+
+    d = desktop.Desktop()
+    notes = desktop.Window(1, "Notes", "notepad.exe")
+    monkeypatch.setattr(d, "windows", lambda: [desktop.Window(2, TITLE, "pythonw.exe"), notes])
+    monkeypatch.setattr(desktop, "_foreground", lambda: 2)
+    assert d.front() == 1
+    monkeypatch.setattr(desktop, "_foreground", lambda: 1)
+    assert d.front() == 1
+
+
+def test_recycling_asks_for_the_recycle_bin(tmp_path, monkeypatch):
+    asked = []
+    monkeypatch.setattr(desktop, "_file_operation", lambda op: asked.append(op._obj.fFlags) or 0)
+    monkeypatch.setattr(desktop, "_drive_type", lambda anchor: 3)
+    desktop.Desktop().recycle(tmp_path / "not there")  # the shell is never reached
+    assert asked[0] & 0x40  # FOF_ALLOWUNDO: without it the delete is for good

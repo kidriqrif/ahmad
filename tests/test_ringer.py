@@ -46,7 +46,7 @@ SECRETS = [API_HASH, SESSION, str(ACCESS), PASSWORD, CODE]
 def fresh(monkeypatch):
     """A new lock for each test (a lock that was waited on belongs to that test's event loop), and no
     ringer settings from the real environment."""
-    monkeypatch.setattr(ringer, "_lock", asyncio.Lock())
+    monkeypatch.setattr(ringer, "lock", asyncio.Lock())
     for name in ("API_ID", "API_HASH", "SESSION", "OWNER_ACCESS"):
         monkeypatch.delenv(f"TELEGRAM_RINGER_{name}", raising=False)
     monkeypatch.delenv("TELEGRAM_OWNER_CHAT_ID", raising=False)
@@ -243,6 +243,87 @@ async def test_real_client_receives_no_updates(ready, monkeypatch):
     }
 
 
+async def test_client_listen_flag_sets_receive_updates(ready, monkeypatch):
+    made = []
+
+    def fake(*args, **kwargs):
+        made.append((args, kwargs))
+        return FakeClient()
+
+    monkeypatch.setattr(ringer, "TelegramClient", fake)
+    ringer.client(ready)  # the plain ring never listens
+    ringer.client(ready, listen=False)
+    ringer.client(ready, listen=True)  # only the two-way call child asks for updates
+    assert [kw["receive_updates"] for _, kw in made] == [False, False, True]
+    first, _, last = made
+    assert first[1] == made[1][1] and first[0][1:] == made[1][0][1:]  # the default is listen=False
+    assert last[0][0].save() == SESSION and last[0][1:] == (API_ID, API_HASH)
+    for _, kwargs in made:  # everything else about the client is the same either way
+        assert {k: v for k, v in kwargs.items() if k != "receive_updates"} == {
+            "connection_retries": 1,
+            "request_retries": 1,
+            "timeout": 10,
+        }
+    with pytest.raises(TypeError):
+        ringer.client(ready, True)  # listen must be named
+
+
+async def test_client_builds_a_real_telethon_client_with_updates_on_or_off(ready):
+    assert ringer.client(ready)._no_updates is True  # no updates: it cannot hear a call or anything else
+    assert ringer.client(ready, listen=True)._no_updates is False
+
+
+async def test_ring_locked_runs_under_the_callers_lock(ready):
+    c, other = FakeClient(), FakeClient()
+    async with ringer.lock:  # what callctl.place holds for a whole call
+        await asyncio.wait_for(ringer.ring_locked(ready, client_factory=factory(c), wait=0), 5)
+        assert c.kinds() == THREE and c.connects == 1 and c.disconnects == 1
+        assert ringer.lock.locked()  # ring_locked neither took the lock again nor let it go
+        plain = asyncio.create_task(ringer.ring(ready, client_factory=factory(other), wait=0))
+        await asyncio.sleep(0.05)
+        assert not plain.done() and other.requests == []  # the plain ring waits for whoever holds the lock
+    await asyncio.wait_for(plain, 5)
+    assert other.kinds() == THREE and not ringer.lock.locked()
+
+
+async def test_ring_locked_keeps_the_ring_behaviour(ready):
+    with pytest.raises(ringer.RingFailed, match="not set up"):
+        await ringer.ring_locked(ready.model_copy(update={"telegram_ringer_api_id": 0}), wait=0)
+    c = FakeClient(fail_on=RequestCallRequest)
+    with pytest.raises(ringer.RingFailed) as e:
+        await ringer.ring_locked(ready, client_factory=factory(c), wait=0)
+    assert str(e.value) == "ring failed: RuntimeError" and c.disconnects == 1
+    assert not ringer.lock.locked()  # it never took the lock
+    c = FakeClient()
+    task = asyncio.create_task(ringer.ring_locked(ready, client_factory=factory(c), wait=60))
+    await asyncio.wait_for(c.placed.wait(), 5)
+    task.cancel()  # a halt still hangs up and disconnects
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert c.kinds() == THREE and c.disconnects == 1
+
+
+async def test_a_ring_that_cannot_work_does_not_wait_for_the_lock(ready):
+    async with ringer.lock:  # a two-way call is running
+        with pytest.raises(ringer.RingFailed, match="not set up"):
+            await asyncio.wait_for(ringer.ring(ready.model_copy(update={"telegram_ringer_api_id": 0})), 1)
+
+
+def test_owner_returns_id_and_access(ready):
+    assert ringer.owner(ready) == (OWNER_ID, ACCESS)  # the access hash is negative here, and kept as it is
+    assert ringer.owner(ready.model_copy(update={"telegram_owner_chat_id": f" {OWNER_ID} "})) == (
+        OWNER_ID,
+        ACCESS,
+    )
+
+
+def test_owner_refuses_when_the_ringer_is_not_set_up(ready):
+    for update in BREAKS.values():
+        with pytest.raises(ringer.RingFailed) as e:
+            ringer.owner(ready.model_copy(update=update))
+        assert str(e.value) == "the ringer is not set up"  # a fixed message: no id, no hash
+
+
 async def test_not_signed_in_sends_nothing(ready):
     c = FakeClient(authorized=False)
     with pytest.raises(ringer.RingFailed, match="the ringer is not signed in"):
@@ -314,7 +395,7 @@ async def test_cancel_hangs_up_and_disconnects(ready):
     with pytest.raises(asyncio.CancelledError):
         await task
     assert c.kinds() == THREE and c.disconnects == 1
-    assert not ringer._lock.locked()
+    assert not ringer.lock.locked()
 
 
 async def test_a_second_halt_does_not_skip_the_hang_up_or_the_disconnect(ready):
@@ -329,7 +410,7 @@ async def test_a_second_halt_does_not_skip_the_hang_up_or_the_disconnect(ready):
     with pytest.raises(asyncio.CancelledError):
         await asyncio.wait_for(task, 5)
     assert c.kinds() == THREE and c.disconnects == 1  # the cancel was re-raised, after both steps were done
-    assert not ringer._lock.locked()
+    assert not ringer.lock.locked()
 
 
 async def test_a_call_placed_while_the_halt_arrives_is_still_hung_up(ready):
@@ -352,7 +433,7 @@ async def test_a_call_request_that_is_never_answered_is_given_up(ready, monkeypa
     with pytest.raises(TimeoutError):  # the 90 second limit of the alert loop, made short
         await asyncio.wait_for(ringer.ring(ready, client_factory=factory(c), wait=60), 0.05)
     assert c.kinds() == [GetDhConfigRequest, RequestCallRequest] and c.disconnects == 1
-    assert not ringer._lock.locked()
+    assert not ringer.lock.locked()
 
 
 async def test_a_failed_hang_up_is_ignored(ready):
@@ -548,6 +629,43 @@ def test_plain_ringer_numbers_still_read(monkeypatch):
     monkeypatch.setenv("TELEGRAM_RINGER_OWNER_ACCESS", f"{ACCESS}")
     s = Settings(_env_file=None)
     assert (s.telegram_ringer_api_id, s.telegram_ringer_owner_access) == (API_ID, ACCESS)
+
+
+@pytest.mark.parametrize("on", ["1", "true", "True", " TRUE ", "yes", "on", "y", "t"])
+def test_ahmad_calls_is_on_only_when_clearly_on(monkeypatch, on):
+    monkeypatch.setenv("AHMAD_CALLS", on)
+    assert Settings(_env_file=None).ahmad_calls is True
+
+
+@pytest.mark.parametrize(
+    "off", ["", "  ", "0", "false", "no", "off", "2", "maybe", "enabled", "1 2", "9" * 5000]
+)
+def test_ahmad_calls_blank_or_unclear_is_off_and_never_stops_core(tmp_path, monkeypatch, off):
+    monkeypatch.setenv("AHMAD_CALLS", off)
+    assert Settings(_env_file=None).ahmad_calls is False  # from the environment
+    monkeypatch.delenv("AHMAD_CALLS")
+    env = tmp_path / "ahmad.env"
+    env.write_text(f"AHMAD_CALLS={off}\n", "utf-8")
+    assert Settings(_env_file=env).ahmad_calls is False  # and from the file
+
+
+def test_ahmad_calls_defaults_to_off_and_reads_from_the_env_file(tmp_path, monkeypatch):
+    monkeypatch.delenv("AHMAD_CALLS", raising=False)
+    assert Settings(_env_file=None).ahmad_calls is False
+    env = tmp_path / "ahmad.env"
+    env.write_text("AHMAD_CALLS=1\n", "utf-8")
+    assert Settings(_env_file=env).ahmad_calls is True
+    assert Settings(_env_file=None, ahmad_calls=True).ahmad_calls is True
+    assert Settings(_env_file=None, ahmad_calls=False).ahmad_calls is False
+    monkeypatch.setenv("AHMAD_CALLS", "0")  # the environment wins over the file
+    assert Settings(_env_file=env).ahmad_calls is False
+
+
+def test_the_example_file_shows_ahmad_calls_commented_out():
+    example = Path(__file__).parents[1] / "ops" / "ahmad.env.example"
+    lines = example.read_text("utf-8").splitlines()
+    assert "#AHMAD_CALLS=1" in lines  # off until the owner removes the # (and has done the other steps)
+    assert not any(line.startswith("AHMAD_CALLS") for line in lines)
 
 
 def test_the_settings_repr_shows_no_ringer_secret(ready):

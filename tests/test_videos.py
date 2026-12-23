@@ -7,7 +7,7 @@ from datetime import timedelta
 import pytest
 from pydantic import SecretStr
 
-from ahmad.core import crosspost, notify, oauth, studio, videos, youtube
+from ahmad.core import comfy, crosspost, notify, oauth, studio, videos, youtube
 from ahmad.core.store import audit, now, set_state
 
 BRIEF = (
@@ -35,7 +35,15 @@ def s(settings):
 @pytest.fixture
 def fakes(monkeypatch):
     """Stand-ins for every outside step. `log` records what happened; `texts` what the owner was told."""
-    state = {"log": [], "texts": [], "upload_fails": 0, "make_fails": None, "id": 0}
+    state = {
+        "log": [],
+        "texts": [],
+        "upload_fails": 0,
+        "make_fails": None,
+        "id": 0,
+        "moving": False,
+        "drawn": 0,
+    }
 
     async def write_script(_s, brief, angle, *, transport=None):
         state["log"].append(("script", angle))
@@ -43,7 +51,11 @@ def fakes(monkeypatch):
             raise studio.Failed(state["make_fails"])
         return studio.Script("Title", "About", (("Say one thing.", "a desk"),) * 3)
 
+    async def clips(_s, script, brief, folder, *, stop, transport=None):
+        return state["moving"]  # never the real ComfyUI
+
     async def draw(_s, script, brief, folder, *, transport=None):
+        state["drawn"] += 1
         return []
 
     def narrate(models, voice, lines, out):
@@ -66,6 +78,7 @@ def fakes(monkeypatch):
         state["texts"].append(text)
 
     monkeypatch.setattr(studio, "write_script", write_script)
+    monkeypatch.setattr(comfy, "clips", clips)
     monkeypatch.setattr(studio, "draw", draw)
     monkeypatch.setattr(studio, "narrate", narrate)
     monkeypatch.setattr(studio, "render", render)
@@ -105,6 +118,13 @@ async def test_a_video_is_made_uploaded_and_the_owner_gets_the_link(s, conn, fak
     )
 
 
+@pytest.mark.parametrize(("moving", "drawn"), [(True, 0), (False, 1)])
+async def test_still_pictures_are_drawn_only_when_there_are_no_moving_clips(s, conn, fakes, moving, drawn):
+    fakes["moving"] = moving
+    assert await videos.tick(s, conn) == "upload"
+    assert fakes["drawn"] == drawn
+
+
 async def test_the_next_video_waits_eight_hours_and_takes_the_next_angle(s, conn, fakes):
     await videos.tick(s, conn)
     assert await videos.tick(s, conn) == "waiting"
@@ -137,6 +157,19 @@ async def test_a_failed_upload_is_retried_then_given_up(s, conn, fakes):
     await videos.tick(s, conn)
     assert tuple(conn.execute("SELECT state, tries FROM videos").fetchone()) == ("failed", 3)
     assert fakes["texts"] == ["A video did not get made: YouTube could not be reached."]
+
+
+async def test_an_upload_that_may_have_arrived_is_not_retried(s, conn, fakes, monkeypatch):
+    async def maybe(*a, **k):
+        fakes["log"].append(("upload", "video.mp4"))
+        raise crosspost.MaybePosted(youtube.MAYBE)
+
+    monkeypatch.setattr(youtube, "upload", maybe)
+    await videos.tick(s, conn)
+    await videos.tick(s, conn)
+    assert sum(x[0] == "upload" for x in fakes["log"]) == 1
+    assert tuple(conn.execute("SELECT state FROM videos").fetchone()) == ("failed",)
+    assert fakes["texts"] == [f"A video did not get made: {youtube.MAYBE}."]
 
 
 async def test_a_job_that_died_with_the_service_is_written_off(s, conn, fakes):
@@ -428,3 +461,51 @@ async def test_a_platform_takes_at_most_three_posts_a_day_and_a_wait_costs_no_tr
     conn.execute("UPDATE posts SET at=? WHERE video=103", (now(-timedelta(hours=25)),))  # one leaves the day
     await videos.tick(s, conn)
     assert tuple(conn.execute("SELECT state FROM posts WHERE video=1").fetchone()) == ("posted",)
+
+
+@pytest.mark.parametrize("during", ["facebook", "upload", "retry"])
+async def test_stop_during_a_pass_starts_nothing_more_and_a_resume_carries_on(
+    s, conn, fakes, platforms, monkeypatch, during
+):
+    s = on(s, "facebook,tiktok")
+    stop = {"at": None}
+    table = crosspost.platforms()
+    upload = youtube.upload
+
+    def halting(name, real):
+        async def call(*a, **k):
+            if stop["at"] == name:
+                set_state(conn, "halt", "1")
+            return await real(*a, **k)
+
+        return call
+
+    table["facebook"] = (lambda _s: True, halting("facebook", table["facebook"][1]))
+    monkeypatch.setattr(youtube, "upload", halting("upload", upload))
+    if during == "retry":  # a retry of video 1 is running while video 2 waits to be uploaded
+        platforms["fail"].add("facebook")
+        await videos.tick(s, conn)
+        platforms["fail"].clear()
+        conn.execute(
+            "INSERT INTO videos(created, angle, state, title, sha) VALUES (?,1,'rendered','T','y')", (now(),)
+        )
+        (s.video_dir / "jobs" / "2").mkdir(parents=True)
+        (s.video_dir / "jobs" / "2" / "video.mp4").write_bytes(b"two")
+    stop["at"] = "facebook" if during == "retry" else during
+    platforms["calls"].clear()
+    await videos.tick(s, conn)
+    if during == "facebook":
+        assert [c[0] for c in platforms["calls"]] == ["facebook"]
+        assert tuple(conn.execute("SELECT state, tries FROM posts WHERE platform='tiktok'").fetchone()) == (
+            "waiting",
+            0,
+        )
+    elif during == "upload":
+        assert platforms["calls"] == []
+    else:
+        assert tuple(conn.execute("SELECT state, tries FROM videos WHERE id=2").fetchone()) == ("rendered", 0)
+    stop["at"] = None
+    set_state(conn, "halt", "0")
+    await videos.tick(s, conn)
+    assert {r[0] for r in conn.execute("SELECT state FROM posts")} == {"posted"}
+    assert {r[0] for r in conn.execute("SELECT state FROM videos")} == {"uploaded"}

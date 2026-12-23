@@ -101,10 +101,11 @@ the gate and no rule from the owner turns them off; changing one is a change to 
 - It never touches the Windows security prompts it can reach: sign-in and Windows Hello, Windows Security,
   credential dialogs and Credential Manager. The UAC prompt it cannot reach at all.
 - It never reads or touches a window of any browser but Chrome (Edge, Firefox, Brave, Opera, Vivaldi, Internet
-  Explorer and the like; the window list shows them as hidden), and a web address is opened only in Chrome, by
+  Explorer and the like; the window list shows them as hidden, and their Start menu shortcuts and addresses such
+  as `microsoft-edge:` are not opened), and a web address is opened only in Chrome, by
   its own `chrome.exe` and never by the default-browser setting. The owner's reason: Ahmad's own accounts, such
   as the support mailbox, stay apart from his personal browsing. With no Chrome installed, web addresses are
-  refused. To undo, remove `_OTHER_BROWSERS` in `rules.py` and the Chrome branch of `Desktop.open`.
+  refused. To undo, remove `_OTHER_BROWSERS`, `_BROWSER_LINKS` and `_BROWSER_SCHEMES` in `rules.py` and the Chrome branch of `Desktop.open`.
 - It never returns the content of any of these to core.
 
 
@@ -292,6 +293,9 @@ The first version is a strict subset of the design above. Each limit below only 
   unverified. A program that outlives the task is not covered: close that before sending or spending is on.
 - **No "undo that" for computer actions.** An overwritten file goes to the Recycle Bin, and only once the new
   one is ready beside it: a write, copy or move that fails leaves the old file where it was, or at worst in the Bin.
+  A new file is made the same way, so a copy that fails leaves nothing half made under its name. A move that fails
+  partway keeps what it copied under a `~ahmad-` name and says so. A request given up on for taking too long is
+  stopped like a halted one, so it replaces nothing afterwards.
 - **Real input ends the task, not Ahmad.** Hands listens from the start of a task to its end: a key or button
   going down, a wheel turn, or the mouse moving 30 units within half a second ends it (less is taken for
   jitter, so a very slow drift does not count). Movement in the first second is not counted: that is the hand
@@ -333,7 +337,8 @@ The first version is a strict subset of the design above. Each limit below only 
   by a model: text shaped like an API key, a bot token or a private key is hidden before a brain sees it (a request
   that holds one is refused). A result is not shown to a brain when it was asked for by a key file's name (`.env`,
   `.pem`, `.kdbx`, an SSH key) or holds lines like `API_KEY=...` or `PASSWORD=...`, which is what such a file read
-  another way (a wildcard, a script) shows. A secret with no recognisable shape goes through. Windows masks a password
+  another way (a wildcard, a script) shows. In a window, a control or line of text holding such a line is shown
+  as "(holds keys, not shown)", and the rest of the window is shown. A secret with no recognisable shape goes through. Windows masks a password
   field's value. The word list (passwords, bank, medical) now only decides what is not sent back over Telegram, and it
   misses more than the old model check did.
 - **How well it plans** (one form on this laptop, 2026-12-12, one run): Claude typed, pressed and checked in 48 s and

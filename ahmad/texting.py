@@ -43,6 +43,8 @@ MAX_IN = 2000  # characters; the same limit as the pipe
 IGNORED_EVERY = 600  # seconds between audit rows for ignored messages
 
 WAITING = "The answer is waiting on the laptop."
+# added to a held question: a yes at the laptop only answers what the laptop itself asked
+ASK_THERE = "To say yes at the laptop, first ask me what's waiting."
 # a texted laptop task: what it saw stays on the laptop, and Telegram learns only how it ended
 DONE = "Done. The details are on the laptop."
 NOT_DONE = "I couldn't do that. The details are on the laptop."
@@ -58,7 +60,7 @@ FAILED = "Sorry, something went wrong on my side."
 FIXED = {
     HALTED: "I'm stopped right now. Only the laptop can bring me back.",
     NOT_VERIFIED: "That only works at the laptop, so I've left things as they are.",
-    YES_UNVERIFIED: "A yes only counts at the laptop. I've left the question open.",
+    YES_UNVERIFIED: "A yes only counts at the laptop. Ask me there what's waiting.",
     NAME_UNVERIFIED: "I only take your name at the laptop, so I haven't saved it.",
     NAME_FORGOTTEN: NAME_FORGOTTEN,
     FACT_UNVERIFIED: "Things about you only work at the laptop, so I've left them as they are.",
@@ -209,6 +211,8 @@ class Texting:
             elif trace.get("private") is False or all(line in FIXED for line in lines):
                 await self._say("\n".join(FIXED.get(line, line) for line in lines))
             else:  # private, or a path that never said it was clear: it stays on the laptop
+                if self.a.open_texted:
+                    lines.append(ASK_THERE)
                 self.hold("Answer to your text: " + "\n".join(lines))
                 await self._say(WAITING)
 

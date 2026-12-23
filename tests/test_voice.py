@@ -1,4 +1,4 @@
-"""Voice frontend tests. Need the `voice` extra (skipped in CI's core-only sync); the round trip also
+"""Voice frontend tests. Need the `voice` extra (the whole file is skipped without it); the round trip also
 needs the Kokoro files in %LOCALAPPDATA%\\Ahmad\\voice. Nothing here touches a real mic or speaker."""
 
 import asyncio
@@ -9,7 +9,7 @@ from typer.testing import CliRunner
 np = pytest.importorskip("numpy")
 pytest.importorskip("faster_whisper")
 
-from ahmad.voice import audio, daemon, wake  # noqa: E402
+from ahmad.voice import audio, daemon, speech, wake  # noqa: E402
 from ahmad.voice import cli as voice_cli  # noqa: E402
 from ahmad.voice.audio import MIC_RATE, WavSink, read_wav, resample, write_wav  # noqa: E402
 from ahmad.voice.speech import Ears  # noqa: E402
@@ -70,6 +70,9 @@ class FakeCore:
     def __init__(self, connected=True, hang=False):
         self.connected, self.hang, self.asked = connected, hang, []
         self.alerts = asyncio.Queue()
+
+    async def dash(self):
+        return None
 
     async def ask(self, text, verified=True, voice=False):
         self.asked.append((text, verified))
@@ -222,6 +225,53 @@ async def test_barge_in_stops_audio_still_playing():
     await asyncio.gather(waiting, return_exceptions=True)
     sp.stop()  # ...and then stops the speaker
     assert [p.closed for p in StuckPlayer.made] == [True]
+
+
+@pytest.mark.parametrize("stop", [False, True], ids=["kept", "stop_everything"])
+async def test_a_reminder_the_speaker_cannot_play_is_tried_again(monkeypatch, stop):
+    monkeypatch.setattr(daemon, "SAY_AGAIN", 0.05)
+    v = voice()
+
+    async def no_device(samples):
+        raise OSError("waveOutOpen failed")
+
+    v.sink.play = no_device
+    await v.announce("Reminder: stretch.")
+    assert v.core.alerts.empty()  # not at once: that would be a busy loop
+    if stop:
+        v.halts += 1
+    await asyncio.sleep(0.2)
+    assert v.core.alerts.qsize() == (0 if stop else 1)
+
+
+async def test_a_reminder_that_could_not_be_played_waits_while_core_is_halted(monkeypatch):
+    monkeypatch.setattr(daemon, "SAY_AGAIN", 0.02)
+    v, halted = voice(), [True]
+
+    async def no_device(samples):
+        raise OSError("waveOutOpen failed")
+
+    async def dash():
+        return {"core": {"halted": halted[0]}}
+
+    v.sink.play, v.core.dash = no_device, dash
+    await v.announce("Reminder: stretch.")
+    await asyncio.sleep(0.15)
+    assert v.core.alerts.empty()  # "stop everything" was typed in the window
+    halted[0] = False
+    await asyncio.sleep(0.15)
+    assert v.core.alerts.qsize() == 1
+
+
+async def test_a_speaker_that_never_finishes_is_an_error(monkeypatch):
+    monkeypatch.setattr(audio, "PLAY_STALL", 0.05)
+    StuckPlayer.made.clear()
+    sp = audio.Speaker(StuckPlayer)
+    await sp.play(np.zeros(240, np.float32))
+    with pytest.raises(OSError, match="speaker"):
+        async with asyncio.timeout(2):
+            await sp.done()
+    assert StuckPlayer.made[0].closed
 
 
 async def test_the_mic_is_closed_when_the_turn_is_done(monkeypatch):
@@ -386,6 +436,18 @@ def test_a_voice_learnt_from_two_people_is_not_trusted(tmp_path):
     for who in (1, 2, 3, 4, 5, 6):
         check(clip(who), True)
     assert not (tmp_path / "owner.npy").exists()
+
+
+@pytest.mark.parametrize("keep", [0, 0.5], ids=["empty", "cut_short"])
+def test_a_half_written_partial_print_is_learnt_again(tmp_path, keep):
+    check = FakePrint(tmp_path)
+    check(clip(1), True)
+    partial = tmp_path / "owner-partial.npy"
+    data = partial.read_bytes()
+    partial.write_bytes(data[: int(len(data) * keep)])
+    for _ in range(6):
+        check(clip(1), True)
+    assert (tmp_path / "owner.npy").exists() and not partial.exists()
 
 
 def test_a_broken_model_never_blocks_the_key(tmp_path):
@@ -627,3 +689,21 @@ async def test_the_wake_word_cannot_be_turned_on_when_it_is_not_installed(tmp_pa
     v.ears = FakeEars("turn on the wake word")
     assert await v.turn()
     assert "isn't installed" in v.mouth.said[-1]
+
+
+async def test_the_longest_utterance_is_counted_from_its_first_word(monkeypatch):
+    def loud(audio, _options):
+        at = np.flatnonzero(audio)
+        return [{"start": int(at[0]), "end": int(at[-1]) + 1}] if len(at) else []
+
+    monkeypatch.setattr(speech, "get_speech_timestamps", loud)
+
+    async def thinking_then_talking(seconds):
+        for level, tenths in ((0, 40), (1, seconds * 10), (0, 20)):
+            for _ in range(tenths):
+                yield np.full(MIC_RATE // 10, level, np.float32)
+
+    kept = await Ears.capture(thinking_then_talking(5), start_timeout=5, max_seconds=6)
+    assert np.count_nonzero(kept) == 5 * MIC_RATE  # the 4 quiet seconds do not eat into the 6
+    cut = await Ears.capture(thinking_then_talking(9), start_timeout=5, max_seconds=6)
+    assert 6 * MIC_RATE <= np.count_nonzero(cut) < 7 * MIC_RATE

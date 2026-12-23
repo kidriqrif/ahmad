@@ -16,7 +16,7 @@ from pathlib import Path
 
 import httpx
 
-from ahmad.core import crosspost, notify, oauth, studio, youtube
+from ahmad.core import comfy, crosspost, notify, oauth, studio, youtube
 from ahmad.core.config import Settings
 from ahmad.core.store import audit, get_state, is_halted, now, set_state
 
@@ -80,6 +80,8 @@ async def _crosspost(s: Settings, conn, transport, video: int | None = None) -> 
     on = crosspost.enabled(s)  # still listed in CROSSPOST_TO and still set up
     public = youtube.privacy(s) == "public"
     for vid, platform, tries in rows:
+        if is_halted(conn):  # "stop" can arrive during an earlier post; the rest wait, with no try spent
+            return
         known = crosspost.platforms().get(platform)
         if known is None or platform not in on:  # dropped even while YouTube is not public
             await _post_fail(s, conn, vid, platform, "that platform is no longer switched on or set up")
@@ -145,7 +147,9 @@ async def _make(
     folder.mkdir(parents=True, exist_ok=True)
     models = await asyncio.to_thread(studio.ensure_models, s.video_dir / "models", s.models_dir)
     script = await studio.write_script(s, brief, angle, transport=transport)
-    await studio.draw(s, script, brief, folder, transport=transport)
+    moving = await comfy.clips(s, script, brief, folder, stop=lambda: is_halted(conn), transport=transport)
+    if not moving:
+        await studio.draw(s, script, brief, folder, transport=transport)
     lines = [n for n, _ in script.scenes]
     lengths = await asyncio.to_thread(studio.narrate, models, s.ahmad_voice, lines, folder / "voice.wav")
     video = await asyncio.to_thread(studio.render, folder, lines, lengths)
@@ -154,7 +158,17 @@ async def _make(
         "UPDATE videos SET state='rendered', title=?, description=?, sha=? WHERE id=?",
         (script.title, studio.description(script, brief), sha, job),
     )
-    audit(conn, "core", "video.make", "made", 1, job=job, scenes=len(lines), seconds=round(sum(lengths)))
+    audit(
+        conn,
+        "core",
+        "video.make",
+        "made",
+        1,
+        job=job,
+        scenes=len(lines),
+        seconds=round(sum(lengths)),
+        moving=moving,
+    )
 
 
 async def _upload(s: Settings, conn, row, name: str, folder: Path, transport) -> None:
@@ -168,6 +182,8 @@ async def _upload(s: Settings, conn, row, name: str, folder: Path, transport) ->
         video_id = await youtube.upload(
             s, folder / "video.mp4", title, text, [name, "AI", "Shorts"], transport=transport
         )
+    except crosspost.MaybePosted as e:  # it may be on the channel already, so a retry could upload it twice
+        return await _fail(s, conn, job, str(e), "upload")
     except (oauth.Unreadable, OSError) as e:
         reason = str(e) if isinstance(e, oauth.Unreadable) else "the video file could not be read"
         audit(conn, "core", "video.upload", "failed", 1, job=job, reason=reason, tries=tries + 1)
@@ -228,6 +244,8 @@ async def tick(
         await _post_fail(s, conn, vid, platform, f"a post was cut off, so check {name} before anything else")
     if not _again:  # the pass after a new render must not try the same waiting posts a second time
         await _crosspost(s, conn, transport)
+    if is_halted(conn):  # "stop" arrived during those posts or this render: start no upload and no new video
+        return "off"
     jobs = s.video_dir / "jobs"
     if row := conn.execute(
         "SELECT id, title, description, sha, tries FROM videos WHERE state='rendered' ORDER BY id LIMIT 1"

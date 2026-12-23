@@ -92,7 +92,7 @@ async def test_open_goes_straight_to_hands_with_no_brain(settings, conn, brains,
 )
 async def test_whats_open_lists_the_titles(settings, conn, brains, laptop, said):
     [line] = await say(assistant(settings, conn, brains), said)
-    assert "Untitled - Notepad" in line and "Ahmad" in line
+    assert "Untitled - Notepad" in line and "AHMAD" in line
     assert all(b.calls == 0 for name, b in brains.items() if name != "judge")  # no planner involved
 
 
@@ -481,7 +481,8 @@ async def test_a_key_on_the_screen_never_reaches_a_brain(settings, conn, brains,
     trace: dict = {}
     assert await say(assistant(settings, conn, brains), "what's on my screen", trace=trace) == ["ok"]
     assert shaped not in json.dumps(brains["claude"].seen) and trace["private"] is True
-    assert "hidden]" in brains["claude"].seen[-1][-1]["content"]
+    told = brains["claude"].seen[-1][-1]["content"]
+    assert "hidden]" in told or "(holds keys, not shown)" in told
 
 
 async def test_a_screen_with_nothing_private_may_go_to_the_phone(settings, conn, brains, laptop):
@@ -512,6 +513,14 @@ async def test_keys_a_command_prints_are_never_sent_to_a_brain(settings, conn, b
     out = await say(assistant(settings, conn, brains), "read the file on my desktop", trace=trace)
     assert out == ["ok"] and trace["private"] is True
     assert "abc" not in brains["claude"].seen[-1][-1]["content"]
+    assert computer.KEY_FILE_SEEN in brains["claude"].seen[-1][-1]["content"]
+
+
+async def test_keys_on_the_clipboard_are_never_sent_to_a_brain(settings, conn, brains, laptop):
+    d, _ = laptop
+    d.clipboard = "HOST=x\r\nDB_PASSWORD=abc"
+    brains["claude"] = Script(act("see.clipboard"), '{"say": "ok"}')
+    assert await say(assistant(settings, conn, brains), "what's on my clipboard") == ["ok"]
     assert computer.KEY_FILE_SEEN in brains["claude"].seen[-1][-1]["content"]
 
 

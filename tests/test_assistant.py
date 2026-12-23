@@ -19,15 +19,20 @@ from ahmad.assistant import (
     FACT_UNVERIFIED,
     FACTS_FORGOTTEN,
     KEY_SAID,
+    LAPTOP_UNVERIFIED,
+    MAIL_UNVERIFIED,
     NAME_UNVERIFIED,
     NO_LOCAL,
     NOT_VERIFIED,
     ON_IT,
+    YES_UNVERIFIED,
     Assistant,
 )
 from ahmad.brains import Claude, Haiku, NimJudge, NimPlanner, footer, hide_keys, is_private, route
-from ahmad.core.store import is_halted, is_paused, set_state
+from ahmad.computer import Result
+from ahmad.core.store import get_state, is_halted, is_paused, set_state
 from ahmad.intents import is_about_me, match_fact, match_name, normalise
+from ahmad.policy import Action
 
 
 async def say(a, text, verified=False):
@@ -486,7 +491,7 @@ async def test_what_the_owner_told_him_goes_with_every_chat_turn(settings, conn,
     assert await say(a, "remember that I like iced coffee", verified=True) == [FACT_SAVED]
     trace: dict = {}
     assert [line async for line in a.hear("tell me a joke", False, trace)]
-    assert "- I like iced coffee" in brains["nim"].system and trace["private"] is False
+    assert "- I like iced coffee" in brains["nim"].system and trace["private"] is True
     assert [line async for line in a.hear("what do I like to drink", False, trace)]
     assert trace["private"] is True  # the answer may say it, so it stays off the phone
     await a._summarise("is it open", "some page")
@@ -523,3 +528,182 @@ async def test_a_question_he_was_told_the_answer_to_is_no_laptop_task(settings, 
     assert brains["judge"].calls == 0
     await say(a, "where is my resume", True)  # nothing told about that: still asked
     assert brains["judge"].calls == 1
+
+
+async def test_a_turn_the_server_answers_itself_still_closes_the_question(settings, conn, brains):
+    a = Assistant(settings, conn, brains)
+    ran = []
+
+    async def message(act):
+        ran.append(act.target)
+        return "Sent."
+
+    a.gate.register("message.contact", message)
+    n = (await a.gate.run(Action("message.contact", target="Sam", summary="message Sam"))).approval
+    assert "message Sam" in (await say(a, "what's waiting", verified=True))[0]
+    a.close_question()
+    assert await say(a, "yes", verified=True) == ["from nim"]  # an ordinary word now, not an approval
+    assert ran == [] and a.gate.waiting() == [n]  # and the approval is still queued
+
+
+# --- offer_waiting (spec/SPEC-calls.md, section 7.4) ---
+
+
+async def queue_waiting(a, *names):
+    ran = []
+
+    async def message(act):
+        ran.append(act.target)
+        return f"Sent to {act.target}."
+
+    a.gate.register("message.contact", message)
+    ids = [
+        (await a.gate.run(Action("message.contact", target=who, summary=f"message {who}"))).approval
+        for who in names
+    ]
+    return ids, ran
+
+
+async def test_offer_waiting_opens_the_oldest_approval(settings, conn, brains):
+    a = Assistant(settings, conn, brains)
+    assert a.offer_waiting() is False and a.open is None  # nothing waits: nothing is opened
+    first, second = (await queue_waiting(a, "Sam", "Mia"))[0]
+    assert a.open is None  # queueing alone asks nothing
+    assert a.offer_waiting() is True
+    assert a.open == ("approval", first)
+    a.open = None
+    assert a.offer_waiting() is True and a.open == ("approval", first)  # the oldest again, not the newest
+    a.gate.reject(first)
+    assert a.offer_waiting() is True and a.open == ("approval", second)
+    a.gate.reject(second)
+    a.open = None
+    assert a.offer_waiting() is False and a.open is None
+
+
+async def test_a_turn_after_offer_waiting_can_reject_but_never_approve_when_not_verified(
+    settings, conn, brains
+):
+    a = Assistant(settings, conn, brains)
+    (first, second), ran = await queue_waiting(a, "Sam", "Mia")
+    assert a.offer_waiting(texted=True)
+    refused = [x async for x in a.hear("yes", False, None, True)]  # a texted or spoken yes is not verified
+    assert refused == [YES_UNVERIFIED] and ran == []
+    assert a.gate.waiting() == [first, second] and a.open_texted == (
+        "approval",
+        first,
+    )  # still open, still asked
+    out = [x async for x in a.hear("no", False, None, True)]  # a no always works
+    assert out and a.gate.waiting() == [second] and ran == []
+    assert a.open_texted == ("approval", second)  # and the next one is now the open question
+
+
+async def test_whats_waiting_asks_through_offer_waiting_and_says_the_same_as_before(
+    settings, conn, brains, monkeypatch
+):
+    a = Assistant(settings, conn, brains)
+    seen = []
+    real = Assistant.offer_waiting
+    monkeypatch.setattr(Assistant, "offer_waiting", lambda self, *a: seen.append(1) or real(self, *a))
+    assert await say(a, "whats waiting") == ["Nothing's waiting for you."] and a.open is None
+    (first, _), _ = await queue_waiting(a, "Sam", "Mia")
+    said = await say(a, "is anything waiting for me?")
+    assert len(seen) == 2 and a.open == ("approval", first)
+    assert len(said) == 1 and said[0].startswith(
+        "2 things are waiting. First one. I need your okay to message Sam"
+    )
+    a.gate.reject(first)
+    one = await say(a, "whats waiting")
+    assert one[0].startswith("One thing's waiting. I need your okay to message Mia")
+
+
+# --- phone calls: verified=False, call=True ---------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("said", "want"),
+    [
+        ("carry on", NOT_VERIFIED),
+        ("resume autonomy", NOT_VERIFIED),
+        ("you can just do searches", NOT_VERIFIED),
+        ("let me control the laptop by text", NOT_VERIFIED),
+        ("my name is Testa", NAME_UNVERIFIED),
+        ("remember that I like tea", FACT_UNVERIFIED),
+        ("any new email", MAIL_UNVERIFIED),
+    ],
+)
+async def test_a_call_loosens_nothing(settings, conn, brains, said, want):
+    a = Assistant(settings, conn, brains)
+    set_state(conn, "halt", "1" if said == "carry on" else "0")
+    set_state(conn, "autonomy_paused", "1")
+    assert [line async for line in a.hear(said, False, call=True)] == [want]
+    assert is_halted(conn) == (said == "carry on") and is_paused(conn)
+    assert get_state(conn, "computer.by_text") != "1" and not get_state(conn, "owner.name")
+    assert a.told() == [] and not a.gate.rules_path.exists()
+
+
+async def test_a_call_works_the_laptop_with_text_control_off(settings, conn, brains, monkeypatch):
+    a = Assistant(settings, conn, brains)
+    set_state(conn, "computer.by_text", "0")
+    planned = []
+
+    async def direct(request):
+        return None
+
+    async def plan(request, override, past):
+        planned.append(request)
+        return Result("Opened notepad.", True, False)
+
+    monkeypatch.setattr(a.computer, "direct", direct)
+    monkeypatch.setattr(a.computer, "plan", plan)
+    assert await say(a, "open notepad") == [LAPTOP_UNVERIFIED] and planned == []
+    trace = {}
+    turn = [line async for line in a.hear("open notepad", False, trace, call=True)]
+    assert turn == [ON_IT, "Opened notepad."] and planned == ["open notepad"] and trace["done"] is True
+
+
+async def test_a_call_says_on_it_before_claude_answers(settings, conn, brains):
+    a = Assistant(settings, conn, brains)
+    turn = a.hear("use claude for this, how are you", False, call=True)
+    assert [line async for line in turn] == [ON_IT, "from claude"]
+
+
+@pytest.mark.parametrize(("texted", "call"), [(True, False), (False, True)])
+async def test_a_text_or_a_call_is_not_told_the_saved_facts(settings, conn, brains, texted, call):
+    brains["nim"] = Told("from nim")
+    a = Assistant(settings, conn, brains)
+    await say(a, "remember that I work at Acme", True)
+    assert [x async for x in a.hear("suggest a dinner place", False, None, texted, call)] == ["from nim"]
+    assert "Acme" not in brains["nim"].system
+
+
+@pytest.mark.parametrize("choices", [[], None, ["x"], [{"message": None}]])
+async def test_a_nim_answer_of_the_wrong_shape_is_a_brain_error(settings, monkeypatch, choices):
+    real = httpx.AsyncClient
+    odd = httpx.MockTransport(lambda request: httpx.Response(200, json={"choices": choices}))
+    monkeypatch.setattr(brains.httpx, "AsyncClient", lambda: real(transport=odd))
+    with pytest.raises(brains.BrainError):
+        await brains.Nim(settings).ask("be brief", [{"role": "user", "content": "hi"}])
+
+
+async def test_a_saved_fact_never_blocks_laptop_work_by_call(settings, conn, brains, monkeypatch):
+    a = Assistant(settings, conn, brains)
+    await say(a, "remember that I like a big screen", True)
+
+    async def direct(request):
+        return Result("A browser.", True, False)
+
+    monkeypatch.setattr(a.computer, "direct", direct)
+    assert [x async for x in a.hear("what's on my screen", False, None, call=True)][-1] == "A browser."
+
+
+async def test_the_rules_read_out_floor_only_deleting_for_good(settings, conn, brains):
+    said = (await say(Assistant(settings, conn, brains), "what are my rules"))[0]
+    assert "deleting for good" in said and "deleting things" not in said
+
+
+async def test_a_laptop_answer_written_with_the_saved_facts_never_reaches_a_text(settings, conn, brains):
+    brains["nim"] = Told("Somewhere near Acme.")
+    a = Assistant(settings, conn, brains)
+    await say(a, "remember that I work at Acme", True)
+    await say(a, "suggest a dinner place", True)
+    assert [m["private"] for m in a.history] == [True, True]

@@ -109,7 +109,7 @@ that draft is dropped.
 ### Who does what (core does all of it)
 
 - **Core (account `ahmad`, holds the NVIDIA key and the YouTube sign-in)** does the whole job: it writes the
-  script, draws the pictures, reads the script aloud with Kokoro, burns captions in, joins everything with
+  script, makes the clips or pictures, reads the script aloud with Kokoro, burns captions in, joins everything with
   ffmpeg, uploads the finished file to YouTube, and texts the owner the link. Network calls use `httpx` only.
 - **New dependencies:** a new `video` extra in `pyproject.toml` holds `kokoro-onnx`, `numpy` and
   `imageio-ffmpeg` (a bundled ffmpeg). `ops/ahmad-release.ps1` syncs that extra for core. The `voice` extra is
@@ -130,20 +130,45 @@ that draft is dropped.
    narration in total (about 60 seconds spoken); a title of 3 to 100 characters and a description of at most 400;
    no markup characters and no web addresses; none of the "never say" phrases; and every number in the script
    must appear in the brief's name, "What it is" text, allowed claims or the chosen angle.
-2. **Pictures.** One picture per scene from the NVIDIA NIM image model. The default is
+2. **Clips or pictures.** One moving clip per scene from the owner's ComfyUI (see "Moving clips" below). If that
+   fails, or ComfyUI is not running, one picture per scene from the NVIDIA NIM image model. The default is
    `black-forest-labs/flux.2-klein-4b`, and if it refuses, `stabilityai/stable-diffusion-3-medium` is tried.
    Every picture prompt ends with a rule against text, letters, logos, watermarks, real people and faces.
-   A busy image service (HTTP 429 or 5xx) fails the job with a fixed reason.
+   A busy image service (HTTP 429 or 5xx) fails the job with a fixed reason. A black picture marked
+   `CONTENT_FILTERED` counts as no picture, so it is never used.
 3. **Narration.** Kokoro reads each scene aloud with the voice `am_michael` (24 kHz, 0.45 seconds of quiet
    after each scene).
 4. **Captions.** An ASS subtitle file, shown in bursts of five words spread over each scene.
-5. **Render.** ffmpeg (from `imageio-ffmpeg`) turns each picture into a slowly zooming clip, then joins the
+5. **Render.** ffmpeg (from `imageio-ffmpeg`) turns each scene into a clip (a ComfyUI clip is played forward and
+   back and smoothed to 30 frames per second; a picture is slowly zoomed), then joins the
    clips with the narration and the captions into one 1080x1920 file at 30 frames per second, H.264 video and
    AAC audio. It runs at below-normal priority, and each ffmpeg run may take at most 15 minutes. Core then
    stores the file's SHA-256.
 6. **Upload.** YouTube resumable upload with `status.containsSyntheticMedia=true` and
    `selfDeclaredMadeForKids=false`. The description says the video is made with AI.
 7. **Text.** Core texts the owner the link.
+
+### Moving clips from the owner's ComfyUI (added 2026-12-23)
+
+Why: on 2026-12-22 NVIDIA's free FLUX.2 klein endpoint answered HTTP 200 with a black picture marked
+`CONTENT_FILTERED` for every harmless prompt tried. So the owner's own ComfyUI on this laptop makes the clips, and
+NVIDIA pictures are the fallback. Whether NVIDIA pictures work at all now is unverified.
+
+- Code: `ahmad/core/comfy.py`. Setting `AHMAD_COMFY_URL`, default `http://127.0.0.1:8188`. The value `off` turns it
+  off (a blank line in the staging file leaves the imported value as it was). Only an `http://127.0.0.1:<port>` address is accepted; any other value counts as blank. Core uses `httpx`
+  only, with no proxy and no key, and nothing leaves the laptop.
+- ComfyUI lives in `C:\ComfyUI` on the owner's account. Ahmad does not start it: the owner starts
+  `run_comfyui.bat`. It needs the custom nodes ComfyUI-AnimateDiff-Evolved and ComfyUI-VideoHelperSuite.
+- One clip per scene: SD 1.5 (DreamShaper 8) with AnimateDiff and the LCM LoRA, 384x672, 16 frames at 8 a second.
+  The clip is played forward and back, and ffmpeg smooths it to 30 frames per second (step 5).
+- A character is not the same from one scene to the next.
+- It is slow without a GPU. The owner's earlier script measured 18 to 21 minutes per scene, so a video of 4 to 6
+  scenes takes roughly 1.5 to 2 hours. One clip may take at most 45 minutes. "Stop" cancels the running clip.
+- If ComfyUI is not running, or a clip fails, the whole video is drawn as pictures with NVIDIA, as before, and
+  the clips already made for it are deleted.
+- No ComfyUI prompt and no server text is put in an error or a log.
+- The tests use a fake ComfyUI (`tests/test_comfy.py`). On 2026-12-23 a shortened clip (8 small frames, 1 step)
+  was made through the real ComfyUI with this code, and the renderer joined real full-size clips correctly.
 
 ### The brief (what stops Ahmad inventing claims)
 
@@ -157,11 +182,17 @@ The script may use only the allowed claims.
 
 - At most 3 uploads a day (counted over the last 24 hours), and a new video only 8 hours after the last one
   began. The same file (by SHA-256) is never uploaded twice. Nothing is made or uploaded while Ahmad is halted
-  ("stop" halts it).
+  ("stop" halts it). A halt that arrives during a pass also stops the next post and the next upload from
+  starting; they wait, spend no try, and carry on after a resume.
 - A job that is still `making` after 2 hours is written off as failed (it died with the service). A render that
   is ready is uploaded with up to 3 tries, and after the third failure the job fails.
+  If YouTube may already have the whole file (the reply was lost, or named no video), the job fails at once
+  and is never sent again; the reason tells the owner to check the channel.
+  The 2 hours only matter after a restart: one loop makes one video at a time, so a running job, however slow,
+  is never checked against it.
 - A failure is texted once, with a fixed reason only: never a prompt, a script, a key or server text.
-- Pictures never ask for text, logos or real people.
+- Pictures never ask for text, logos or real people, and clips ask for scenery with no humans
+  (the fast LCM sampler ignores a negative prompt, so faces, letters or logos can still appear in a clip).
 - Privacy comes from `YOUTUBE_PRIVACY`, which defaults to `private`. Only `private`, `unlisted` and `public`
   are accepted. The first uploads stay private while the owner checks them, and the owner then sets
   `YOUTUBE_PRIVACY=public`.
@@ -180,13 +211,14 @@ finishes a render goes straight on to upload it. There is no new scheduled task.
 
 `making` (script, pictures, voice and render are in progress) -> `rendered` (the video exists and its hash is
 stored) -> `uploaded`, or `failed` (a step failed, the job was stuck as `making` for 2 hours, the same file had
-already been uploaded, or all 3 upload tries failed).
+already been uploaded, YouTube may already have it, or all 3 upload tries failed).
 
 ### Not verified against live services
 
 NVIDIA image endpoints (the request shape of FLUX.2 klein is a documented guess; the first live run goes
-through core), the Kokoro voice and the ffmpeg render on core's account (the tests use fakes for them), YouTube
-upload against a real channel, and the first public video. First live upload: private.
+through core), a full-length video of ComfyUI clips made from core's own account, the Kokoro voice and
+the ffmpeg render on core's account (the tests use fakes for them), YouTube upload against a real channel, and
+the first public video. First live upload: private.
 
 ## 8. Crossposting (Instagram, Facebook, TikTok), asked for 2026-12-21
 
@@ -280,7 +312,7 @@ place for an Instagram `video_url`; that worry only applies if the resumable upl
 
 ### How crossposting is built (2026-12-21)
 - **Switch.** `CROSSPOST_TO` lists the platforms (`facebook`, `instagram`, `tiktok`). A platform is used only if it
-  is listed and all of its own settings are filled in. The default is empty, so nothing is posted anywhere until the
+  is listed and all of its own settings are filled in. The default is empty (`off` also means none), so nothing is posted anywhere until the
   owner switches a platform on, after checking the first video privately on YouTube.
 - **Modules.** `ahmad/core/meta.py` (Facebook Page Reel and Instagram Reel, file upload, a one-time `login` that
   turns a short-lived token from Meta's Graph API Explorer into the Page token and, when the Page has a linked

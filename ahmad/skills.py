@@ -7,6 +7,7 @@ transcript to an Action, or None so the request goes to the brains.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import html
 import json
 import os
@@ -21,7 +22,7 @@ import httpx
 
 from ahmad import laptop, small
 from ahmad.core.config import Settings
-from ahmad.core.store import get_state, now, set_state
+from ahmad.core.store import get_state, is_halted, now, set_state
 from ahmad.intents import normalise
 from ahmad.mail import Letter, Mail, MailError
 from ahmad.policy import Action, Failed, Gate, journal
@@ -51,8 +52,12 @@ _NUM = {
     "ninety": 90,
 }
 _UNIT = {"second": 1, "sec": 1, "minute": 60, "min": 60, "hour": 3600, "hr": 3600}
-_N = r"(\d+|forty five|" + "|".join(k for k in _NUM if k != "forty five") + r")"
-DUR = rf"(?:{_N}\s*(second|sec|minute|min|hour|hr)s?|half an hour)"
+_N = r"(?:\d+|forty five|" + "|".join(k for k in _NUM if k != "forty five") + r")"
+_ONE = rf"{_N}\s*(?:second|sec|minute|min|hour|hr)s?"
+# one group: "half an hour", "an hour and a half", "1 hour and 30 minutes" (no "and a second coat")
+DUR = rf"(half an hour|{_N}\s*(?:hour|hr)s? and a half|{_ONE}(?:(?: and | (?!an? )){_ONE})*)"
+_PART = re.compile(rf"\b({_N})\s*(second|sec|minute|min|hour|hr)s?( and a half)?")
+_LONGEST = 366 * 86400  # seconds; far bigger numbers overflow a date
 CLOCK = r"(\d{1,2})(?::|\s)?(\d{2})?\s*(am|pm|a m|p m)?"
 
 _TIME = re.compile(
@@ -179,10 +184,45 @@ DRAFT_LEFT = 1200  # characters kept of a draft
 DRAFTED_KEPT = 200  # mails remembered as answered, so a second "draft my replies" does not repeat them
 MAIL_WAIT = 10  # seconds the brief waits for Gmail
 _TIMER = re.compile(rf"^(?:set |start )?(?:a |an )?(?:timer (?:for )?{DUR}|{DUR} timer)$")
-_IN = re.compile(rf"^remind me (?:in|after) {DUR} (?:to )?(.+)$")
-_IN_END = re.compile(rf"^remind me (?:to )?(.+?) (?:in|after) {DUR}$")
-_AT = re.compile(rf"^remind me (tomorrow )?(?:at )?{CLOCK} (tomorrow )?(?:to )?(.+)$")
-_AT_END = re.compile(rf"^remind me (?:to )?(.+?) (tomorrow )?at {CLOCK}( tomorrow)?$")
+_AFTER = rf"(?:(?:in|after) {DUR}(?: from now)?|{DUR} from now)"
+_IN = re.compile(rf"^remind me {_AFTER} (?:to )?(.+)$")
+_IN_END = re.compile(rf"^remind me (?:to )?(.+?) {_AFTER}$")
+_AT = re.compile(
+    rf"^remind me (tomorrow )?(?:at )?{CLOCK} (tomorrow )?(?:to )?(.+?)"
+    r"(?:(?<! for)(?<! of)(?<! about)(?<! before)(?<! until) (tomorrow))?$"  # "for tomorrow" is the task
+)
+_AT_END = re.compile(rf"^remind me (tomorrow )?(?:to )?(.+?) (tomorrow )?at {CLOCK}( tomorrow)?$")
+# Days, dates and repeats, which reminders can't do. Refused only where they say when: next to the time, or
+# ending the sentence. "buy the friday paper" is a task.
+_MONTH = r"(?:january|february|march|april|may|june|july|august|september|october|november|december)"
+_DAY = r"\d{1,2}(?:st|nd|rd|th)?"
+_REPEAT = (
+    r"(?:every ?day|daily|weekly|monthly|(?:on )?(?:weekdays|weekends)"
+    rf"|(?:every|each) (?:single |other )?(?:{_N} )?"
+    r"(?:day|weekday|morning|afternoon|evening|night|week|weekend|month|year|hour|minute)s?"
+    r"|(?:every|each) (?:mon|tues|wednes|thurs|fri|satur|sun)days?)"
+)
+_SPAN = rf"{_N} (?:day|week|month|year)s?"
+_LATER = (
+    rf"(?:{_REPEAT}|(?:(?:on|this|next) )?(?:mon|tues|wednes|thurs|fri|satur|sun)days?"
+    rf"|(?:next|this) (?:week|weekend|month|year)|(?:in|after) {_SPAN}|{_SPAN} from now"
+    r"|(?:the )?day after tomorrow"
+    rf"|(?:on )?(?:the )?{_DAY} (?:of )?{_MONTH}|(?:on )?{_MONTH} (?:the )?{_DAY}"
+    r"|on the \d{1,2}(?:st|nd|rd|th))"
+)
+# at most three in a row below: "11 11 11..." can be cut into slots in very many ways, and each would be tried
+_SLOT = rf"(?:(?:at )?{CLOCK}|{_AFTER}|tomorrow)"
+_MERELY = r"(?<!for )(?<!about )(?<!of )(?<!before )(?<!until )(?<!the )(?<!next )(?<!this )"
+_NOT_NOW = re.compile(
+    r"^remind me (?!(?:of )?(?:what|whats|who|whos|how|hows|why|where|when|which)\b)"
+    rf"(?:(?:{_SLOT} ){{0,3}}{_LATER}\b"
+    rf"|.*\b(?:{_LATER}(?: {_SLOT}){{1,3}}$|{_LATER} at {CLOCK}\b|{_MERELY}{_REPEAT}$)"
+    # after "in 20 minutes", a day at the very end belongs to the task
+    rf"|(?!{_AFTER} ).*\b{_MERELY}{_LATER}$)"
+)
+ONCE_ONLY = "I can only set reminders for today or tomorrow, once, so I haven't set anything."
+TOO_LONG = "That's too long, so I haven't set it."
+NEEDS_CLOCK = "I need a clock time for that, so I haven't set anything."
 _TODO = r"(?:to ?do|todo)(?: list)?"
 _NOTE = re.compile(r"^(?:make a note|take a note|note down|note)(?: that)? (.+)$")
 _TODO_ADD = re.compile(rf"^(?:add|put) (.+) (?:to|on) my {_TODO}$")
@@ -194,7 +234,9 @@ _LIST = re.compile(
     r"^(?:(?:what|which|any) (?:are )?(?:my )?(?:reminders|timers)|(?:do i have|have i got) any "
     r"(?:reminders|timers)|list (?:my )?(?:reminders|timers))(?: do i have)?$"
 )
-_CANCEL = re.compile(r"^(?:cancel|delete|clear|remove) (?:all )?(?:of )?(?:my |the )?(?:reminders?|timers?)$")
+_CANCEL = re.compile(r"^(?:cancel|delete|clear|remove) (all )?(?:of )?(?:my |the )?((?:reminder|timer)s?)$")
+# the stored texts; what Server.hold() keeps in the same table ("Your main drive is nearly full") is neither
+_TIMER_TEXT = re.compile(r"Your \d+ (?:second|minute|hour) timer is done\.")
 
 _WMO = {
     0: "clear",
@@ -218,10 +260,18 @@ _WMO = {
 }
 
 
-def _seconds(n: str | None, unit: str | None) -> int:
-    if n is None:  # "half an hour"
+def _seconds(dur: str) -> int:
+    if dur == "half an hour":
         return 1800
-    return int(n if n.isdigit() else _NUM[n]) * _UNIT[unit]
+    return sum(
+        int(n if n.isdigit() else _NUM[n]) * _UNIT[unit] + (_UNIT[unit] // 2 if half else 0)
+        for n, unit, half in _PART.findall(dur)
+    )
+
+
+def _say(line: str) -> Action:
+    """A fixed spoken answer to a request that can't be done, so no brain gets to claim it was."""
+    return Action("read.calc", details={"answer": line}, summary="say why I can't")
 
 
 def _original(raw: str, said: str, tail: str) -> str:
@@ -301,7 +351,9 @@ def match(n: str, base: datetime | None = None, raw: str = "") -> Action | None:
         if asked.match(n):
             return Action("read.laptop", details={"what": what}, summary="check the laptop")
     if m := _TIMER.match(n):
-        sec = _seconds(m[1], m[2]) if m[1] else _seconds(m[3], m[4]) if m[3] else 1800  # else half an hour
+        sec = _seconds(m[1] or m[2])
+        if sec > _LONGEST:
+            return _say(TOO_LONG)
         return Action(
             "self.reminder",
             target="timer",
@@ -313,17 +365,23 @@ def match(n: str, base: datetime | None = None, raw: str = "") -> Action | None:
             },
             summary=f"start a {_spoken_dur(sec, True)} timer",
         )
+    if _NOT_NOW.match(n):
+        return _say(ONCE_ONLY)
     if (m := _IN.match(n)) or (m := _IN_END.match(n)):
         if m.re is _IN:
-            sec, task = _seconds(m[1], m[2]), m[3]
+            sec, task = _seconds(m[1] or m[2]), m[3]
         else:
-            sec, task = _seconds(m[2], m[3]), m[1]
+            sec, task = _seconds(m[2] or m[3]), m[1]
+        if sec > _LONGEST:
+            return _say(TOO_LONG)
         return _reminder(base + timedelta(seconds=sec), task, f"in {_spoken_dur(sec)}", base)
     if (m := _AT.match(n)) or (m := _AT_END.match(n)):
         if m.re is _AT:
-            tmr, (h, mi, ap), task = bool(m[1] or m[5]), (m[2], m[3], m[4]), m[6]
+            tmr, (h, mi, ap), task = bool(m[1] or m[5] or m[7]), (m[2], m[3], m[4]), m[6]
         else:
-            task, tmr, (h, mi, ap) = m[1], bool(m[2] or m[6]), (m[3], m[4], m[5])
+            task, tmr, (h, mi, ap) = m[2], bool(m[1] or m[3] or m[7]), (m[4], m[5], m[6])
+        if re.match(r"(?:second|sec|minute|min|hour|hr)s?\b", task) and " at " not in n:
+            return _say(NEEDS_CLOCK)  # "10 minutes before my meeting" is not 10 o'clock
         due = _at(h, mi, ap, tmr, base)
         if due is None:
             return None
@@ -331,8 +389,9 @@ def match(n: str, base: datetime | None = None, raw: str = "") -> Action | None:
         return _reminder(due, task, when, base)
     if _LIST.match(n):
         return Action("read.reminders", summary="read out your reminders")
-    if _CANCEL.match(n):
-        return Action("organise.reminders", target="all", summary="cancel all your reminders")
+    if m := _CANCEL.match(n):
+        which = m[2] if not m[1] or m[2].endswith("s") else m[2] + "s"  # singular means just the one
+        return Action("organise.reminders", target=which, summary=f"cancel your {which}")
     if m := _TODO_ADD.match(n):
         what = _original(raw, m[1], n[m.end(1) :])
         return Action(
@@ -412,6 +471,7 @@ def _material(x: Letter) -> str:
 class Skills:
     def __init__(self, s: Settings, conn: sqlite3.Connection, summarise: Think, write: Think | None = None):
         self.s, self.conn, self.summarise, self.write = s, conn, summarise, write
+        self._drafting = asyncio.Lock()
 
     def register(self, gate: Gate) -> None:
         gate.register("read.time", self.time)
@@ -524,25 +584,41 @@ class Skills:
         if self.write is None:
             raise Failed("I can't write drafts right now.")
         mail = self.mailbox()
-        done = json.loads(get_state(self.conn, "mail.drafted", "[]"))
-        try:
-            _, _, letters = await asyncio.to_thread(mail.inbox, DRAFTS_MAX, True, frozenset(done))
-            # a mail with no text to answer (a picture, a PDF) is marked as done too, or it would take one of
-            # the newest five places on every run
-            blank = [x.key for x in letters if not x.body]
-            drafts = []
-            for x in letters:
-                if not x.body:
-                    continue
-                reply = await self.write("Write the owner's reply to this email.", _material(x))
-                if reply and reply.strip():
-                    drafts.append((x, reply.strip()[:DRAFT_LEFT]))
-            kept, unwritable, stopped = (
-                await asyncio.to_thread(mail.save_drafts, drafts) if drafts else ([], [], False)
-            )
-        except MailError as e:
-            raise Failed(str(e)) from None
-        set_state(self.conn, "mail.drafted", json.dumps((done + blank + kept + unwritable)[-DRAFTED_KEPT:]))
+        async with self._drafting:  # a second request waits, then sees what this one saved
+            done = json.loads(get_state(self.conn, "mail.drafted", "[]"))
+            try:
+                _, _, letters = await asyncio.to_thread(mail.inbox, DRAFTS_MAX, True, frozenset(done))
+                # a mail with no text to answer (a picture, a PDF) is marked as done too, or it would take
+                # one of the newest five places on every run
+                blank = [x.key for x in letters if not x.body]
+                drafts = []
+                for x in letters:
+                    if not x.body:
+                        continue
+                    reply = await self.write("Write the owner's reply to this email.", _material(x))
+                    if reply and reply.strip():
+                        drafts.append((x, reply.strip()[:DRAFT_LEFT]))
+
+                async def save() -> tuple[list[str], list[str], bool]:
+                    if is_halted(self.conn):  # "stop" came between the last draft and here
+                        raise asyncio.CancelledError
+                    kept, unwritable, stopped = (
+                        await asyncio.to_thread(mail.save_drafts, drafts) if drafts else ([], [], False)
+                    )
+                    note = (done + blank + kept + unwritable)[-DRAFTED_KEPT:]
+                    set_state(self.conn, "mail.drafted", json.dumps(note))
+                    return kept, unwritable, stopped
+
+                saving = asyncio.ensure_future(save())
+                try:
+                    kept, unwritable, stopped = await asyncio.shield(saving)
+                except asyncio.CancelledError:  # "stop": Gmail is still saving, so keep the lock until noted
+                    while not saving.done():
+                        with contextlib.suppress(asyncio.CancelledError):  # "stop" said again
+                            await asyncio.wait({saving})
+                    raise
+            except MailError as e:
+                raise Failed(str(e)) from None
         saved = len(kept)
         if not saved:
             if stopped:
@@ -612,14 +688,19 @@ class Skills:
         return said
 
     def pending(self) -> list[sqlite3.Row]:
-        return self.conn.execute(
+        """Reminders and timers still to come, without the answers held in the same table."""
+        rows = self.conn.execute(
             "SELECT * FROM reminders WHERE delivered IS NULL AND cancelled IS NULL ORDER BY due"
         ).fetchall()
+        return [r for r in rows if r["text"].startswith("Reminder: ") or _TIMER_TEXT.fullmatch(r["text"])]
 
     async def list_reminders(self, a: Action) -> str:
         rows = self.pending()
         if not rows:
             return "You've got nothing coming up."
+        return self._listed(rows)
+
+    def _listed(self, rows: list[sqlite3.Row]) -> str:
         items = []
         for r in rows[:5]:
             due = datetime.fromisoformat(r["due"]).astimezone()
@@ -641,10 +722,33 @@ class Skills:
                 if n
                 else "That one's already gone off, so I can't undo it."
             )
-        n = self.conn.execute(
-            "UPDATE reminders SET cancelled=? WHERE delivered IS NULL AND cancelled IS NULL", (now(),)
-        ).rowcount
-        return f"Okay, cancelled {n}." if n else "There was nothing to cancel."
+        if a.target == "back":  # undoing a cancel: only those rows, and only while still to come
+            n = sum(
+                self.conn.execute(
+                    "UPDATE reminders SET cancelled=NULL WHERE id=? AND cancelled IS NOT NULL"
+                    " AND delivered IS NULL AND due > ?",
+                    (i, now()),
+                ).rowcount
+                for i in a.details["ids"]
+            )
+            return (
+                f"Okay, I've brought back {n}." if n else "Their time has passed, so I can't bring them back."
+            )
+        noun = "timer" if a.target.startswith("timer") else "reminder"
+        rows = [r for r in self.pending() if bool(_TIMER_TEXT.fullmatch(r["text"])) == (noun == "timer")]
+        if not rows:
+            return "There was nothing to cancel."
+        if a.target == noun and len(rows) > 1:
+            return (
+                f"{self._listed(rows)} I haven't cancelled any. Say cancel all my {noun}s to cancel them all."
+            )
+        for r in rows:
+            self.conn.execute("UPDATE reminders SET cancelled=? WHERE id=?", (now(), r["id"]))
+        ids = {"ids": [r["id"] for r in rows]}
+        journal(
+            self.conn, Action("organise.reminders", target="back", details=ids, summary="bring them back")
+        )
+        return f"Okay, cancelled {len(rows)}."
 
     # Notes and to-dos: Markdown in the work folder, where the owner can open and edit them too.
 
