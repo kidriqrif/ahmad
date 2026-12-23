@@ -207,9 +207,8 @@ approves only that approval, and only while it is still waiting; any other "yes"
 ask by text work on a call, and he can work the laptop on a call even when the by-text switch is off. A name, your
 saved facts (keeping or listing them), the email skill, resuming him and anything that loosens a rule are still
 refused on a call and left for the laptop. A stop word on a call does not halt him: he says it is only taken at the
-laptop or by text. A goodbye ends the call, and a call lasts at most 7 minutes. Anyone near your phone can hear his
-answers, so one that looks private is not said: he tells you it is on the laptop, and keeps it there. He still reads
-out the approval question itself, whatever is in it. What you say goes to the same online models
+laptop or by text. A goodbye ends the call, and a call lasts at most 7 minutes. He says every answer
+on the call, private ones too (your notes, what is on the screen), so anyone near your phone can hear them. What you say goes to the same online models
 as anything else you ask him. No recording or transcript is saved. What a request does (a reminder, a note, a rule, an
 approval) is stored and audited like any other request. A chat answer may use your name (never the facts he keeps), and a
 laptop task may read out what is on the screen. Separately, an answer you did not get to hear is kept on the laptop as
@@ -254,7 +253,8 @@ the laptop, so a text from a stolen phone or Telegram account cannot approve any
 Two-way calls are different: whoever answers the call can approve the item he reads out and work the laptop, even
 with laptop control by text off. If your request or the answer looks private (a
 list of words: passwords, bank, medical and the like), the answer is not sent to Telegram: the bot says it is waiting
-on the laptop, and the laptop speaks and shows it. A two-way call uses the same check.
+on the laptop, and the laptop speaks and shows it. A two-way call does not: he says
+everything there, to whoever is on the line.
 Turn on Telegram's two-step verification, because whoever controls the account can text Ahmad. Core reads the
 bot keys when it starts, so run `svc restart` (elevated window, step 1) after `deploy` to turn texting on.
 

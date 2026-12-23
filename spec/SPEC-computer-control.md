@@ -207,7 +207,7 @@ listens), they describe the ring-only code; `spec/SPEC-calls.md` governs for two
   the first approval question still waiting (or that all is sorted), and then talks with the owner. Each spoken reply is
   a turn that is not verified: it can do what a text can do, and it can control the laptop without the by-text switch.
   The answer is spoken aloud, model text included, so anyone near the owner's phone can hear it. A private answer is
-  not spoken: it is kept for the laptop (owner, 2026-12-22). A spoken yes approves only the approval just asked, while it waits; a spoken no rejects that approval; no
+  spoken too (owner, 2026-12-23). A spoken yes approves only the approval just asked, while it waits; a spoken no rejects that approval; no
   other approval is given by voice. A stop word on a call is not a halt: Ahmad says it is only taken at the laptop or by
   text. A call ends after 7 minutes, after 15 seconds of silence with no turn running, or on a goodbye phrase.
   The call code writes no transcript; what a request does is stored and audited as usual. For the call itself the
@@ -243,7 +243,7 @@ Code: `ahmad/texting.py`, started by `ahmad/server.py` whenever the bot token an
   there", "pause autonomy"); "what's waiting", the recap, the rules and "undo" are kept for the laptop, as is a
   "no" to an approval. If the turn was private, or never said it was clear, the answer is kept as a reminder
   for the laptop, where it is spoken and shown at once or as soon as the window or voice daemon connects, and
-  Telegram gets "The answer is waiting on the laptop." A two-way call keeps them for the laptop too (`spec/SPEC-calls.md`, section 6.2).
+  Telegram gets "The answer is waiting on the laptop." A two-way call says them (`spec/SPEC-calls.md`, section 6.2).
 - Open point for the executor: how a text may start level 1 and 2 computer actions is decided when the hands
   are built, because the gate must then know that a turn came by text. Until then a text can do what Ahmad does
   on request today (questions, notes, reminders, search), not computer actions.
@@ -263,7 +263,7 @@ Code: `ahmad/texting.py`, started by `ahmad/server.py` whenever the bot token an
    is released. An action already issued to a program cannot be recalled, so it is named to the owner.
 5. A Telegram message counts only from the owner's id in a private chat, and anything else is ignored. A
    Telegram "yes" never approves anything (a spoken yes on a two-way call is the exception), and "carry on" never resumes. "Stop" by Telegram halts Ahmad, and only
-   the owner at the laptop resumes it. A private text answer is never sent to Telegram or spoken on a two-way call.
+   the owner at the laptop resumes it. A private text answer is never sent to Telegram; on a two-way call it is spoken.
 6. Nothing is typed into a password manager or a Windows security prompt, whoever asked.
 7. For a Send that needs approval: a Send whose recipient, text or attachments changed after approval, or that the
    executor cannot read, is

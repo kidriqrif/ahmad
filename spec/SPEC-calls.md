@@ -46,8 +46,8 @@ These are decided. Do not re-open them.
    in again. So while two-way calling is on, every use of the ringer session, including the plain ring, goes
    through one place that holds `ringer.lock` for as long as a process holds the session (section 7.3).
 3. **Ahmad talks.** He speaks the fixed lines of `ahmad/core/calltext.py`, and for an answer the text that the
-   assistant wrote for the owner's turn, model text included (owner, 2026-12-21). A private answer is not
-   spoken: it is kept for the laptop (owner, 2026-12-22; section 6.2). If the call ends before an
+   assistant wrote for the owner's turn, model text included (owner, 2026-12-21). A private answer is
+   spoken too (owner, 2026-12-23; section 6.2). If the call ends before an
    answer is spoken, the answer is held on the laptop as a text answer is (section 6.5). Limits: 420 seconds
    (7 minutes) in all, 15 seconds of silence with no turn running, and no cap on the number of turns.
 4. **The owner's spoken reply is a turn that is not verified** (`verified=False`, `call=True`). It can do what
@@ -290,8 +290,7 @@ Child to core:
 | `didnt_catch` | Sorry, I didn't catch that. |
 | `goodbye` | Goodbye. |
 
-These are the only lines sent by key. An answer is spoken as `speak` text (section 6.2), and so are the three lines of
-`texting.py` that stand in for a private answer. The module
+These are the only lines sent by key. An answer is spoken as `speak` text (section 6.2). The module
 imports nothing heavy, so core and child share it. The lines are not tied to the wording of `notify` or `texting`.
 No line may contain a name, a number, a time or an action, so that a line is safe to say on a call that someone else
 may overhear.
@@ -322,15 +321,10 @@ count.
 
 The reply text is what `hear` returns for the turn, spoken as it is, model text included (owner, 2026-12-21).
 
-**A private answer is never spoken (owner, 2026-12-22).** An answer is spoken only when `trace["private"]` is False or
-every line of it is one of the fixed lines in `_CALL_LINES`; a path that says nothing counts as private. Otherwise the
-answer is held on the laptop at once, and Ahmad says a fixed line of `ahmad/texting.py`: `WAITING`, or for a laptop task
-`DONE` or `NOT_DONE`. The check is the one texts use (the word list on the request and the reply, notes, reminders and
-other stored things, the recap, the rules and "undo"), with these differences on a call: "what's waiting", a rule, and
-the result of a yes or no are judged too, and a laptop task that is judged clear is spoken
-(owner, 2026-12-22). Earlier private turns are
-left out of the history a call turn sees. An approval question is always read out, because the owner cannot answer
-one they did not hear. Limit: private details that use no listed word are missed, on the screen as well.
+**A private answer is spoken too (owner, 2026-12-23).** From 2026-12-22 until then such an answer was held for the
+laptop, but the owner calls from away, and the word list caught nearly every answer about the screen. Texts still keep
+private answers off Telegram. Earlier private turns are left out of the history a call turn sees. An approval question
+is always read out.
 
 A
 refusal is spoken as the refusal: saving a name, saving or listing personal facts, the email skill, resuming, relaxing a rule, turning on text control and
@@ -376,9 +370,9 @@ and the call goes on.
   or no and did not ask a new question), Ahmad answers that and then reads the question again. Each question is read
   again at most once. As at the laptop, a turn that is not a yes or no closes the question.
 - If the owner hangs up, or the time limit comes, while a turn is running, the turn still finishes. If the call is
-  still up, its answer is spoken unless it is private (section 6.2); otherwise the answer is held on the laptop as a reminder, the same way a text answer
+  still up, its answer is spoken; otherwise the answer is held on the laptop as a reminder, the same way a text answer
   is, as `Answer to your call: ` followed by the answer.
-- Held on the laptop: a private answer (at once, call up or not), a turn's answer that was not heard through (its text was queued in `speak` and not spoken when the
+- Held on the laptop: a turn's answer that was not heard through (its text was queued in `speak` and not spoken when the
   call ended), and a turn that finishes after the call ended. A question that was only read out is not held.
 - At the soft limit, `soft_limit()` = `MAX_CALL_SECONDS - SPEAK_WAIT_SECONDS` = 400 seconds after `connected`, core
   closes the call (section 3, step 10): it says `result_later` if a turn is still running, then `goodbye`, and hangs up
@@ -501,7 +495,7 @@ Always:
   pytgcalls would otherwise let Telethon ask for a phone number on standard input, which is the protocol pipe.
 - Core records only fixed reason codes, seconds and counts.
 - Privacy cost, which follows from the decision to speak answers: anyone near the owner's phone can hear them.
-  Private answers are kept for the laptop (section 6.2). The approval question is always read out. The call audio runs through Telegram. Spoken words are not
+  That includes private ones (section 6.2). The approval question is always read out. The call audio runs through Telegram. Spoken words are not
   written to disk, the audit log or `core.log`. An answer that cannot be spoken before the call ends is held on the
   laptop as a reminder (section 6.5).
 
@@ -848,8 +842,8 @@ Owner decisions of 2026-12-21 (items 1, 2, 4, 5, 6 and 8) and open items (3, 7, 
    asked, and Whisper sometimes writes "No." for noise, which rejects the approval just asked; the owner can ask again at the laptop. Mitigations in the design:
    the existing phantom list and log-probability filter, the voice detector's minimum speech length, and the
    half-duplex rule so Ahmad's own voice is not heard.
-4. Decided 2026-12-21: answers are spoken, model text included. Decided 2026-12-22: private answers are not;
-   they are kept for the laptop (section 6.2).
+4. Decided 2026-12-21: answers are spoken, model text included. Decided 2026-12-23: private answers too
+   (section 6.2).
 5. Decided 2026-12-21: the owner accepts the extra Telegram risk of real calls, and the caps stay. Unverified: the ban
    risk for real calls may be larger than for ringing.
 6. Decided 2026-12-21: the owner approved downloading the libraries. Licence: `py-tgcalls` and `ntgcalls` are LGPL 3.0

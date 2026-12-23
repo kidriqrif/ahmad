@@ -329,7 +329,7 @@ def _prepare_voice(s: Settings, voice: Any, keys: tuple[str, ...] = OPENING_KEYS
         try:
             from ahmad.core import callaudio  # imports numpy, faster-whisper and kokoro: only here
 
-            voice = callaudio.Voice(s.models_dir, s.ahmad_voice)
+            voice = callaudio.Voice(s.models_dir, s.ahmad_call_voice)
         except ImportError:  # the calls extra is not installed
             raise CallFailed("internal_error") from None
         except Exception:  # a file that is missing or will not load

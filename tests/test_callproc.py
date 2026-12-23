@@ -674,7 +674,7 @@ async def test_the_voice_is_loaded_from_the_models_folder_and_the_openings_rende
     call.voice = None  # the real path: callproc builds the voice itself
     call.start()
     await call.until("connected")
-    assert made == [(settings.models_dir, settings.ahmad_voice)]
+    assert made == [(settings.models_dir, "bm_george")]  # the voice of the laptop
     call.send({"hangup": True})
     await call.finish()
     assert call.names[:2] == ["ready", "ringing"]

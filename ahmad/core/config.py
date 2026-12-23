@@ -44,6 +44,9 @@ class Settings(BaseSettings):
     ahmad_image_url: str = "https://ai.api.nvidia.com/v1/genai"
     ahmad_image_model: str = "black-forest-labs/flux.2-klein-4b"
     ahmad_voice: str = "am_michael"
+    # his voice on a phone call: the one the owner picked for the laptop (AHMAD_VOICE in voice.env, which core
+    # cannot read), and not the one the videos use
+    ahmad_call_voice: str = "bm_george"
     # the owner's own ComfyUI, for moving pictures; used while it is running, "off" means never (comfy.py)
     ahmad_comfy_url: str = "http://127.0.0.1:8188"
     # Singapore by default (Open-Meteo)

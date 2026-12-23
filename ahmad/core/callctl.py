@@ -10,7 +10,7 @@ The rules this code exists to keep:
   the laptop. An answer is either heard through or held. A halt from outside cancels both.
 - This module never logs, audits or puts in an exception what was said by either side, and writes it down only
   when an answer is held for the laptop. What a request does, the assistant stores and audits as usual.
-- An answer that is private, or that nobody judged clear, is never said on the call: it goes to the laptop.
+- Every answer is said on the call, private ones too (owner, 2026-12-23). Texts still keep those off Telegram.
 - One process holds the ringer session at a time: place() holds ringer.lock until the child is gone, and the
   fallback ring runs inside that same lock. Core imports no speech, telephony or Telegram-call module here
   (the heavy parts live in the child)."""
@@ -37,7 +37,7 @@ from ahmad.core import calltext, ringer, studio
 from ahmad.core.config import Settings
 from ahmad.core.store import audit, is_halted
 from ahmad.speakable import sentences
-from ahmad.texting import DONE, FIXED, NOT_DONE, WAITING
+from ahmad.texting import FIXED
 
 if TYPE_CHECKING:
     from ahmad.assistant import Assistant
@@ -504,14 +504,9 @@ class _Call:
             question = self.a.gate.ask(asked, call=True)
         answer = "\n".join(_CALL_LINES.get(line, line) for line in lines)
         ask = "" if new is None else self.a.gate.ask(new, call=True)
-        # the question is always said, or it could not be answered: only what comes before it can be private
+        # held if it is not heard through: without the question, which stays waiting anyway
         body = answer.removesuffix(ask).strip().removesuffix("Next one.").strip()
         keep = f"Answer to your call: {body}" if body else None
-        clear = trace.get("private") is False or all(line in _CALL_LINES for line in lines)
-        if keep and not clear:  # private, or a path that never said it was clear (as for a text)
-            self.hold(keep)
-            told = WAITING if "done" not in trace else DONE if trace["done"] else NOT_DONE
-            return f"{told} {ask}".strip(), None, question
         return answer, keep, question
 
     async def _talk(self, spawn_child: Spawn) -> None:
