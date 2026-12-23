@@ -2,9 +2,10 @@
 brief, upload it to the owner's YouTube channel, and text the owner the link. Every outside step is passed in
 or reached through a fake-able module, so tests never touch the network, a voice or ffmpeg.
 
-Rules kept here: nothing while halted; no video until the brief file exists and is complete; at most 3
-uploads a day and a new video only every 8 hours (every 24 after three failures in a row); the same file is
-never uploaded twice; the owner is texted once per run of failures, with a fixed reason and nothing else."""
+Rules kept here: nothing while halted; no video until the brief file exists and is complete; no limit on
+videos a day but the platforms' own (owner, 2026-12-24); after a failed video a wait of 8 hours (24 after
+three in a row); the same file is never uploaded twice; the owner is texted once per run of failures, with a
+fixed reason and nothing else."""
 
 from __future__ import annotations
 
@@ -20,9 +21,8 @@ from ahmad.core import comfy, crosspost, notify, oauth, studio, youtube
 from ahmad.core.config import Settings
 from ahmad.core.store import audit, get_state, is_halted, now, set_state
 
-EVERY = timedelta(hours=8)  # a new video no sooner than this after the last one began
+AFTER_FAIL = timedelta(hours=8)  # after a failed video, a new one no sooner than this after it began
 PAUSE = timedelta(hours=24)  # ... and this long after three failures in a row
-MAX_PER_DAY = 3
 UPLOAD_TRIES = 3
 STUCK = timedelta(hours=2)  # a job still "making" after this died with the service
 BRIEF = "brief.md"
@@ -87,12 +87,6 @@ async def _crosspost(s: Settings, conn, transport, video: int | None = None) -> 
             await _post_fail(s, conn, vid, platform, "that platform is no longer switched on or set up")
             continue
         if not public:  # nothing goes public elsewhere while YouTube is not; the row and its files stay
-            continue
-        done = conn.execute(
-            "SELECT COUNT(*) FROM posts WHERE platform=? AND state='posted' AND at > ?",
-            (platform, now(-timedelta(days=1))),
-        ).fetchone()[0]
-        if done >= MAX_PER_DAY:  # this platform's own daily cap: wait, and do not spend a try
             continue
         title, text = conn.execute("SELECT title, description FROM videos WHERE id=?", (vid,)).fetchone()
         path = crosspost.folder_of(s, vid) / "video.mp4"
@@ -258,11 +252,8 @@ async def tick(
         return "busy"
     last = conn.execute("SELECT MAX(created) FROM videos").fetchone()[0]
     recent = [r[0] for r in conn.execute("SELECT state FROM videos ORDER BY id DESC LIMIT 3")]
-    gap = PAUSE if len(recent) == 3 and set(recent) == {"failed"} else EVERY
-    day = conn.execute(
-        "SELECT COUNT(*) FROM videos WHERE uploaded > ?", (now(-timedelta(days=1)),)
-    ).fetchone()[0]
-    if day >= MAX_PER_DAY or (last and last > now(-gap)):
+    gap = PAUSE if len(recent) == 3 and set(recent) == {"failed"} else AFTER_FAIL
+    if recent and recent[0] == "failed" and last > now(-gap):
         return "waiting"
     brief = studio.parse_brief(_read(s))
     if _flag(conn, "video.no_brief", brief is None):

@@ -125,20 +125,11 @@ async def test_still_pictures_are_drawn_only_when_there_are_no_moving_clips(s, c
     assert fakes["drawn"] == drawn
 
 
-async def test_the_next_video_waits_eight_hours_and_takes_the_next_angle(s, conn, fakes):
-    await videos.tick(s, conn)
-    assert await videos.tick(s, conn) == "waiting"
-    conn.execute("UPDATE videos SET created=?", (now(-timedelta(hours=9)),))
-    await videos.tick(s, conn)
-    assert [x[1] for x in fakes["log"] if x[0] == "script"] == ["one", "two"]
-
-
-async def test_never_more_than_three_uploads_a_day(s, conn, fakes):
-    for _ in range(3):
-        await videos.tick(s, conn)
-        conn.execute("UPDATE videos SET created=?", (now(-timedelta(hours=9)),))
-    assert await videos.tick(s, conn) == "waiting"
-    assert conn.execute("SELECT COUNT(*) FROM videos WHERE state='uploaded'").fetchone()[0] == 3
+async def test_there_is_no_daily_limit_and_each_video_takes_the_next_angle(s, conn, fakes):
+    for _ in range(5):  # one straight after the other
+        assert await videos.tick(s, conn) == "upload"
+    assert [x[1] for x in fakes["log"] if x[0] == "script"] == ["one", "two", "one", "two", "one"]
+    assert conn.execute("SELECT COUNT(*) FROM videos WHERE state='uploaded'").fetchone()[0] == 5
 
 
 async def test_a_failed_make_is_texted_once_with_a_fixed_reason(s, conn, fakes):
@@ -325,6 +316,7 @@ async def test_a_post_cut_off_by_a_restart_is_not_retried(s, conn, fakes, platfo
         "INSERT INTO videos(created, angle, state, title, sha) VALUES (?,0,'uploaded','T','x')", (now(),)
     )
     conn.execute("INSERT INTO posts(video, platform, state, tries) VALUES (1,'facebook','posting',1)")
+    (s.video_dir / "brief.md").unlink()  # no new video in this pass
     await videos.tick(s, conn)
     assert platforms["calls"] == [] and "check Facebook" in " ".join(fakes["texts"])
     assert tuple(conn.execute("SELECT state FROM posts").fetchone()) == ("failed",)
@@ -397,6 +389,7 @@ async def test_a_post_that_may_already_be_up_is_never_retried(s, conn, fakes, pl
     monkeypatch.setattr(crosspost, "platforms", lambda: {"facebook": (lambda _s: True, maybe)})
     s = on(s, "facebook")
     await videos.tick(s, conn)
+    (s.video_dir / "brief.md").unlink()  # no new video in the passes below
     await videos.tick(s, conn)
     assert len(platforms["calls"]) == 1  # one try only: a second could post it twice
     assert tuple(conn.execute("SELECT state, tries FROM posts").fetchone()) == ("failed", 1)
@@ -410,6 +403,7 @@ async def test_a_post_waiting_for_a_platform_that_is_no_longer_listed_is_not_sen
     platforms["fail"].update({"facebook", "tiktok"})
     await videos.tick(s, conn)  # both fail once and stay waiting
     assert len(platforms["calls"]) == 2
+    (s.video_dir / "brief.md").unlink()  # no new video in the passes below
     await videos.tick(on(s, "tiktok"), conn)  # facebook was removed from the list
     assert [c[0] for c in platforms["calls"]] == ["facebook", "tiktok", "tiktok"]
     assert {tuple(r) for r in conn.execute("SELECT platform, state FROM posts")} == {
@@ -424,7 +418,6 @@ async def test_a_waiting_post_is_tried_once_in_a_pass_even_when_a_new_video_is_m
     s = on(s, "tiktok")
     platforms["fail"].add("tiktok")
     await videos.tick(s, conn)  # video 1: uploaded, its TikTok post fails once and waits
-    conn.execute("UPDATE videos SET created=?", (now(-videos.EVERY - timedelta(minutes=1)),))
     before = len(platforms["calls"])
     await videos.tick(s, conn)  # video 2 is made in this pass
     assert (
@@ -444,23 +437,12 @@ async def test_a_post_for_a_removed_platform_is_failed_even_while_youtube_is_pri
     assert not (s.video_dir / "jobs" / "1").exists()
 
 
-async def test_a_platform_takes_at_most_three_posts_a_day_and_a_wait_costs_no_try(s, conn, fakes, platforms):
-    s = on(s, "facebook")
-    platforms["fail"].add("facebook")
-    await videos.tick(s, conn)  # video 1 is up; its Facebook post fails once and waits
-    platforms["fail"].clear()
-    for n in (101, 102, 103):  # three earlier posts to Facebook inside the last day
-        conn.execute(
-            "INSERT INTO posts(video, platform, state, at) VALUES (?, 'facebook', 'posted', ?)",
-            (n, now(-timedelta(hours=n - 100))),
-        )
-    tried = len(platforms["calls"])
-    await videos.tick(s, conn)
-    assert len(platforms["calls"]) == tried  # Facebook is at its limit, so the post waits
-    assert tuple(conn.execute("SELECT state, tries FROM posts WHERE video=1").fetchone()) == ("waiting", 1)
-    conn.execute("UPDATE posts SET at=? WHERE video=103", (now(-timedelta(hours=25)),))  # one leaves the day
-    await videos.tick(s, conn)
-    assert tuple(conn.execute("SELECT state FROM posts WHERE video=1").fetchone()) == ("posted",)
+async def test_a_platform_gets_every_video_however_many_in_a_day(s, conn, fakes, platforms):
+    s = on(s, "tiktok")
+    for _ in range(5):
+        await videos.tick(s, conn)
+    assert len(platforms["calls"]) == 5
+    assert [tuple(r) for r in conn.execute("SELECT state, tries FROM posts")] == [("posted", 1)] * 5
 
 
 @pytest.mark.parametrize("during", ["facebook", "upload", "retry"])

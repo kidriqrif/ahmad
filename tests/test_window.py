@@ -164,7 +164,6 @@ SAMPLE = {
         "configured": True,
         "privacy": "unlisted",
         "today": 1,
-        "cap": 3,
         "counts": {"making": 0, "rendered": 1, "uploaded": 4, "failed": 2},
         "posts": {
             "facebook": {"waiting": 1, "posted": 3, "failed": 0},
@@ -329,7 +328,7 @@ async def test_the_dashboard_tab_shows_what_core_sent(root, settings, monkeypatc
         f"{at(17, 0)}  " + "x" * 79 + "\u2026",
     ]
     assert d.v["Privacy"].cget("text") == "unlisted"
-    assert d.v["Uploaded today"].cget("text") == "1 of 3 today"
+    assert d.v["Uploaded today"].cget("text") == "1 today"
     assert str(d.v["Uploaded today"].cget("fg")) == hud.TEXT
     assert d.v["Counts"].cget("text") == "making 0, rendered 1, uploaded 4, failed 2"
     assert d.posts.cget("text").splitlines()[0] == "Facebook: 3 posted, 1 waiting, 0 failed"
@@ -347,11 +346,6 @@ async def test_the_dashboard_tab_shows_what_core_sent(root, settings, monkeypatc
     calm = {str(d.v[k].cget("fg")) for k in ("Urgent", "Refused", "Failed")}
     assert calm == {hud.MUTED}  # a zero is never a warning
     assert d.v["Oldest waiting"].cget("text") == "-"
-    d.fill({**SAMPLE, "videos": {**SAMPLE["videos"], "today": 3}})  # the daily cap is used up: amber text
-    assert d.v["Uploaded today"].cget("text") == "3 of 3 today"
-    assert str(d.v["Uploaded today"].cget("fg")) == hud.AMBER
-    d.fill({**SAMPLE, "videos": {**SAMPLE["videos"], "today": 2, "cap": 0}})  # no cap: nothing is used up
-    assert str(d.v["Uploaded today"].cget("fg")) == hud.TEXT
     d.fill(SAMPLE)
     noisy = {"ts": "2026-12-21T09:20:00+00:00", "actor": "ahmad", "kind": "text.send"}
     mixed = [
@@ -364,7 +358,7 @@ async def test_the_dashboard_tab_shows_what_core_sent(root, settings, monkeypatc
     d.fill(SAMPLE)
     no_posts = {**SAMPLE, "videos": {k: v for k, v in SAMPLE["videos"].items() if k != "posts"}}
     d.fill(no_posts)  # an older core sends no "posts", and a core with no platform on sends {}
-    assert d.posts.winfo_manager() == "" and d.v["Uploaded today"].cget("text") == "1 of 3 today"
+    assert d.posts.winfo_manager() == "" and d.v["Uploaded today"].cget("text") == "1 today"
     d.fill({**SAMPLE, "videos": {**SAMPLE["videos"], "posts": {}}})
     assert d.posts.winfo_manager() == ""
     d.fill(SAMPLE)
@@ -763,7 +757,7 @@ async def test_home_greets_and_shows_what_is_next_and_a_few_figures(root, monkey
         "Last 24 hours",
         "Connections",
     ]
-    assert home.state["cards"][1][1:3] == ("1 of 3", "2 failed in total")
+    assert home.state["cards"][1][1:3] == ("1", "2 failed in total")
     chat.dash.fill({**SAMPLE, "core": {"halted": True, "uptime_s": 1}})
     assert home.state["colour"] == hud.RED and "carry on" in home.state["words"]
     chat.dash.fill(None)  # nothing known: no old figures

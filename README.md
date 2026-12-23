@@ -237,8 +237,9 @@ reminders", "show my videos", "show the chat" and "show details" do the same for
 your YouTube channel (spec/SPEC-uploads.md, section 7). Sign in once on your own terminal with
 `uv run python -m ahmad.core.youtube login` (it can only upload videos), then `import-env`. Put a `brief.md`
 (name, URL, what it is, allowed claims, things never to say, angles) in `%PROGRAMDATA%\Ahmad\work\video`, and
-the two Kokoro voice files in its `models` folder; he does nothing until the brief is complete. Every 8 hours
-(3 a day at most) he writes a script that stays inside the brief, makes a moving clip per scene on your own
+the two Kokoro voice files in its `models` folder; he does nothing until the brief is complete. One after the
+other, with no daily limit of his own (only the platforms' limits), he writes a script that stays inside the
+brief, makes a moving clip per scene on your own
 ComfyUI when it is running (you start it; spec section 7), or else draws pictures with your free NVIDIA key, reads it
 in his own voice, burns in captions and uploads it, then texts you the link. With ComfyUI a video takes about 1.5 to 2
 hours on a laptop without a GPU. Videos are private until
@@ -248,8 +249,7 @@ Crossposting to Facebook, Instagram and TikTok works the same way: log in once p
 `CROSSPOST_TO`. Nothing is posted anywhere until a platform is listed. Unaudited TikTok apps post privately only.
 Crossposting starts only once `YOUTUBE_PRIVACY=public`, so you check the first video privately on YouTube first, and
 videos made while it was private are never crossposted afterwards. Facebook and Instagram posts are public from the
-first one (only TikTok is held private until it is audited), so switch the platforms on one at a time, and each
-platform takes at most 3 posts a day.
+first one (only TikTok is held private until it is audited), so switch the platforms on one at a time.
 
 **Texting Ahmad.** With the bot set up, text it from your phone. Only plain text from your own Telegram account
 in the private chat counts; anything else is ignored without a reply, and a text older than 10 minutes when core

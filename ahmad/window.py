@@ -180,7 +180,6 @@ def home_of(data: dict | None, odd: bool = False) -> dict:
     off = [name for key, name in LINKS if not data["links"].get(key)]
     bad = [f"{day[k]} {k}" for k in ("refused", "failed") if day[k]]
     failed = videos["counts"].get("failed", 0)
-    full = videos["cap"] > 0 and videos["today"] >= videos["cap"]
     home["rows"] = [(clip(r["text"]), local_when(r["due"])) for r in data["reminders"][:NEXT]]
     home["cards"] = [
         (
@@ -191,9 +190,9 @@ def home_of(data: dict | None, odd: bool = False) -> dict:
         ),
         (
             "Videos today",
-            f"{videos['today']} of {videos['cap']}",
+            str(videos["today"]),
             f"{failed} failed in total" if failed else "uploaded",
-            AMBER if full else hud.BRIGHT,
+            hud.BRIGHT,
         ),
         ("Last 24 hours", str(day["total"]), ", ".join(bad) or "all went well", hud.BRIGHT),
         (
@@ -425,8 +424,7 @@ class Dashboard:
             self.show("Privacy", clip(vd["privacy"]), hud.TEXT)
         else:
             self.show("Privacy", "YouTube not set up", hud.GREY)
-        full = vd["cap"] > 0 and vd["today"] >= vd["cap"]  # today's quota is used up
-        self.show("Uploaded today", f"{vd['today']} of {vd['cap']} today", hud.AMBER if full else hud.TEXT)
+        self.show("Uploaded today", f"{vd['today']} today", hud.TEXT)
         self.show("Counts", ", ".join(f"{k} {n}" for k, n in vd["counts"].items()), hud.TEXT)
         if posts := fmt_posts(vd.get("posts")):  # an older core sends none
             self.posts.configure(text=posts)

@@ -9,7 +9,7 @@ from __future__ import annotations
 import sqlite3
 from datetime import UTC, datetime, timedelta
 
-from ahmad.core import crosspost, freebusy, notify, ringer, videos, youtube
+from ahmad.core import crosspost, freebusy, notify, ringer, youtube
 from ahmad.core.config import Settings
 from ahmad.core.store import is_halted, now
 
@@ -77,7 +77,6 @@ def snapshot(conn: sqlite3.Connection, s: Settings, started: datetime) -> dict:
             "configured": youtube.configured(s),
             "privacy": youtube.privacy(s),
             "today": conn.execute("SELECT COUNT(*) FROM videos WHERE uploaded > ?", (day,)).fetchone()[0],
-            "cap": videos.MAX_PER_DAY,
             "counts": counts,
             "posts": posts,
             "recent": [

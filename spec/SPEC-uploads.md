@@ -180,8 +180,11 @@ The script may use only the allowed claims.
 
 ### Rules the code keeps
 
-- At most 3 uploads a day (counted over the last 24 hours), and a new video only 8 hours after the last one
-  began. The same file (by SHA-256) is never uploaded twice. Nothing is made or uploaded while Ahmad is halted
+- No limit on videos a day (owner, 2026-12-24; it was 3 a day, one every 8 hours). The next one starts at the next
+  pass, about 10 minutes after the last is done, so only the time to make one and the platforms' own limits
+  (section 3) count. A platform that refuses fails that video or post, with the reason. After a failed video the next
+  waits 8 hours, and 24 after three in a row, so a refusal or an outage is not hammered. The same file
+  (by SHA-256) is never uploaded twice. Nothing is made or uploaded while Ahmad is halted
   ("stop" halts it). A halt that arrives during a pass also stops the next post and the next upload from
   starting; they wait, spend no try, and carry on after a resume.
 - A job that is still `making` after 2 hours is written off as failed (it died with the service). A render that
@@ -239,9 +242,9 @@ place for an Instagram `video_url`; that worry only applies if the resumable upl
 - Every post is labelled as made with AI. The caption always says so. Platform AI labels are used where the
   platform offers one: TikTok has the `is_aigc` flag (below); for Facebook and Instagram the API field for an AI
   label is unverified.
-- The same hash and caps as YouTube apply: core keeps the SHA-256 of every file it posts on each platform and
-  never posts the same file twice to the same platform; at most 3 posts a day per platform; nothing while Ahmad
-  is halted. These caps are far below each platform's own limit, so the platform limits below are for reference.
+- The same hash rule as YouTube applies: core keeps the SHA-256 of every file it posts on each platform and
+  never posts the same file twice to the same platform; nothing while Ahmad is halted. There is no daily cap of
+  its own: a platform over its limit refuses, and that post is given up after 3 tries.
 - Each platform gets its own module, like `ahmad/core/youtube.py`, with a one-time login that the owner runs in
   the owner's terminal. Ahmad never creates an account or a developer app and never types a password: the owner
   creates every new account and developer app and types the secrets.
