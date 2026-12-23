@@ -1,7 +1,7 @@
 import asyncio
 import threading
 import time
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from pydantic import SecretStr
@@ -341,3 +341,100 @@ async def test_stopping_drafts_mid_save_still_notes_them_and_saves_once(settings
     go.set()
     assert await second == "Nothing new from people to answer."
     assert first.cancelled() and len(saved) == 1
+
+
+@pytest.mark.parametrize(
+    ("said", "due", "task"),
+    [
+        ("remind me to call mum tomorrow evening at 7", datetime(2026, 11, 30, 19, 0), "call mum"),
+        ("remind me to call mum at 7 tomorrow evening", datetime(2026, 11, 30, 19, 0), "call mum"),
+        ("remind me tomorrow morning at 8 to run", datetime(2026, 11, 30, 8, 0), "run"),
+        ("remind me tomorrow night to lock up at 9:30", datetime(2026, 11, 30, 21, 30), "lock up"),
+        ("remind me tomorrow at 3 in the morning to look up", datetime(2026, 11, 30, 3, 0), "look up"),
+        ("remind me tonight at 9 to lock up", datetime(2026, 11, 29, 21, 0), "lock up"),
+        ("remind me to lock up tonight at 12", datetime(2026, 11, 30, 0, 0), "lock up"),
+        ("remind me at midnight to lock up", datetime(2026, 11, 30, 0, 0), "lock up"),
+        (
+            "remind me at 5 to book a table for tonight",
+            datetime(2026, 11, 29, 17, 0),
+            "book a table for tonight",
+        ),
+        ("remind me tomorrow at 3 to pick up sam", datetime(2026, 11, 30, 15, 0), "pick up sam"),
+        ("remind me tomorrow at 03:00 to look up", datetime(2026, 11, 30, 3, 0), "look up"),
+    ],
+)
+def test_the_part_of_the_day_sets_the_time(said, due, task):
+    a = m(said)
+    assert a.details["due"].replace(tzinfo=None) == due and a.details["text"] == f"Reminder: {task}."
+
+
+def test_past_midnight_tomorrow_night_is_refused():
+    assert m("remind me tomorrow night at 12 to lock up").details["answer"] == skills.ONCE_ONLY
+
+
+@pytest.mark.parametrize(
+    "said", ["will it rain tomorrow", "what's the weather in Tokyo", "how hot is it in the oven"]
+)
+async def test_weather_for_another_day_or_place_is_not_answered_with_todays(settings, conn, said):
+    sk = skills.Skills(settings.model_copy(update={"ahmad_place": "Penang"}), conn, None)
+    assert await sk.weather(m(said)) == "I only have today's weather in Penang."
+
+
+def test_a_weather_question_about_here_and_today_names_no_other_place():
+    for said in ("what's the weather", "how hot is it in the evening", "weather in celsius"):
+        assert m(said).details == {"place": "", "later": False}
+
+
+@pytest.mark.parametrize(
+    "said", ["search my email for the bank statement", "search for the wifi password in my notes"]
+)
+def test_the_owners_own_things_are_not_searched_on_the_web(said):
+    assert m(said).details["answer"] == skills.CANT_SEARCH
+
+
+def test_a_question_about_email_does_not_open_the_inbox():
+    assert m("check how to set up gmail") is None
+
+
+async def test_a_reminder_for_another_day_says_the_day(settings, conn):
+    sk = skills.Skills(settings, conn, None)
+    noon = datetime.now().astimezone().replace(hour=12, minute=0, second=0, microsecond=0)
+    for days in (1, 3):
+        conn.execute(
+            "INSERT INTO reminders(due, text, created) VALUES (?, 'Reminder: pay rent.', ?)",
+            ((noon + timedelta(days=days)).astimezone(UTC).isoformat(), store.now()),
+        )
+    said = await sk.list_reminders(skills.Action("read.reminders"))
+    assert "pay rent tomorrow at noon" in said and f"pay rent on {noon + timedelta(days=3):%A}" in said
+
+
+async def test_a_cancelled_reminder_whose_time_has_passed_stays_cancelled(settings, conn):
+    gate = Gate(conn, settings.ahmad_home / "autonomy.yaml")
+    sk = skills.Skills(settings, conn, None)
+    sk.register(gate)
+    await gate.run(skills.match("remind me in 1 hour to eat"))
+    await gate.run(skills.match("cancel my reminder"))
+    conn.execute("UPDATE reminders SET due=?", (store.now(-timedelta(minutes=1)),))
+    assert "time has passed" in (await gate.undo()).text
+
+
+async def test_a_stop_that_cancels_nothing_still_saves_no_drafts(settings, conn, monkeypatch):
+    class Box:
+        def __init__(self, *_):
+            pass
+
+        def inbox(self, *_):
+            return 1, False, [mail.Letter("1", "Sam", "s@example.com", "Hi", body="Free?")]
+
+        def save_drafts(self, drafts):
+            raise AssertionError("saved after a stop")
+
+    async def write(*_):
+        store.set_state(conn, "halt", "1")
+        return "Yes."
+
+    monkeypatch.setattr(skills, "Mail", Box)
+    creds = {"gmail_address": "me@example.com", "gmail_app_password": SecretStr("x")}
+    sk = skills.Skills(settings.model_copy(update=creds), conn, None, write)
+    with pytest.raises(asyncio.CancelledError):
+        await sk.draft_replies(skills.Action("draft"))

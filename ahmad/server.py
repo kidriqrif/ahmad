@@ -261,6 +261,8 @@ class Server:
         except notify.Refused as e:
             audit(self.conn, "core", "message.owner", "refused", 1, approvals=ids, error=str(e))
             refused = True
+            if not ringer.configured(self.s):  # no call can follow, and the text will not work later either
+                tries = dict.fromkeys(ids, ALERT_MAX)
         for i, n in tries.items():
             self.conn.execute("UPDATE approvals SET alerts=?, alerted=? WHERE id=?", (n, now(), i))
         # an urgent approval rings from its first repeat on, any other one with its first alert (it has

@@ -156,6 +156,8 @@ async def test_what_the_notes_say_stays_off_the_phone(ahmad):
 
 
 async def test_tick_off_something_not_there(ahmad):
+    await say(ahmad, "add bring milk to my to-do list")
+    assert await say(ahmad, "tick off ring") == "I couldn't find ring on your to-do list."
     assert await say(ahmad, "tick off the eggs") == "I couldn't find the eggs on your to-do list."
 
 

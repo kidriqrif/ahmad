@@ -117,7 +117,20 @@ _WEATHER = re.compile(
     r"|temperature (?:like|outside|today|tonight|tomorrow|now|right now|is it|will it be))\b"
     r"|^(?:(?:whats|what is) )?the temperature$"  # not an oven's or the sun's
 )
+# another place or day than the forecast covers; "in the evening" and "in celsius" are neither
+_WEATHER_IN = re.compile(
+    r" in (?!(?:the (?:morning|afternoon|evening)|celsius|fahrenheit|degrees|my area|an? |\d))(.+?)"
+    r"(?: (?:like|today|tonight|now|right now|please))*$"
+)
+_WEATHER_LATER = re.compile(
+    r"\b(?:tomorrow|week|weekend|month|yesterday|(?:mon|tues|wednes|thurs|fri|satur|sun)day)\b"
+)
 _HARDWARE = re.compile(r"\b(cpu|processor|gpu|laptop|computer|pc|battery)\b")  # their heat is no weather
+_SEARCH_MINE = re.compile(  # the owner's own things: the words must not go to a search engine
+    r"^(?:search|look up|google) (?:(?:in |through )?my |.* in my )"
+    r"(?:e ?mails?|mail|inbox|gmail|notes|messages|documents|files)\b"
+)
+CANT_SEARCH = "I can't search your email, notes or files, so I haven't looked."
 _SEARCH = re.compile(r"^(?:search (?:the web |online )?for|search|look up|google) (.+)$")
 _BRIEF = re.compile(
     r"^(?:(?:give me |read me |tell me )?(?:my |the )?(?:morning )?(?:brief|briefing)|brief me|catch me up"
@@ -143,7 +156,8 @@ _MAIL = re.compile(
 )
 # "check the support email", "read me my new emails please"; never "personal", send, open
 _MAIL_LOOSE = re.compile(
-    rf"^{_ASK}(?:check|read|show|see|look at) (?!.*\b(?:personal|send|write|open|delete|forward|compose)\b)"
+    rf"^{_ASK}(?:check|read|show|see|look at) (?!.*\b(?:how|about)\b)"
+    r"(?!.*\b(?:personal|send|write|open|delete|forward|compose)\b)"
     r"(?:\w+ ){0,4}?(?:e ?mails?|mail|inbox|gmail)(?: account)?(?: please)?$"
 )
 _MAIL_DRAFT = re.compile(
@@ -197,6 +211,11 @@ _AT = re.compile(
     r"(?:(?<! for)(?<! of)(?<! about)(?<! before)(?<! until) (tomorrow))?$"  # "for tomorrow" is the task
 )
 _AT_END = re.compile(rf"^remind me (tomorrow )?(?:to )?(.+?) (tomorrow )?at {CLOCK}( tomorrow)?$")
+# "tonight at 9", "at 7 tomorrow evening": put as a clock time with am or pm
+_WHEN = r"(?:(tomorrow|this|in the|at) (morning|afternoon|evening|night)|(tonight))"
+_WHEN_AT = re.compile(rf"\b{_WHEN} at {CLOCK}(?<! )\b")
+_AT_WHEN = re.compile(rf"\bat {CLOCK} ?\b{_WHEN}(?= to |$)")
+_WHEN_APART = re.compile(rf"^remind me {_WHEN} (to .+) at {CLOCK}$")
 # Days, dates and repeats, which reminders can't do. Refused only where they say when: next to the time, or
 # ending the sentence. "buy the friday paper" is a task.
 _MONTH = r"(?:january|february|march|april|may|june|july|august|september|october|november|december)"
@@ -305,6 +324,30 @@ def _you(task: str) -> str:
     return " ".join(swap.get(w, w) for w in task.split())
 
 
+def _clock(n: str) -> str:
+    """The reminder with "tonight", "tomorrow evening", "midnight" and the like put as a clock time."""
+
+    def said(
+        day: str | None, part: str | None, hour: str, minute: str | None, ap: str | None, task=""
+    ) -> str:
+        h, late = int(hour), part in (None, "evening", "night")  # None: tonight
+        after = late and (h == 12 or (h < 6 and part != "evening"))  # past midnight, so the next day
+        if h < 13 and not ap:
+            ap = "am" if part == "morning" or after else "pm"
+        when = ""
+        if day == "tomorrow":  # the day after is refused below, with the other days
+            when = "the day after tomorrow " if after and ap in ("am", "a m") else "tomorrow "
+        return f"{when}{task}at {hour}{':' + minute if minute else ''} {ap or ''}".strip()
+
+    if not re.search(r"\d", n):
+        n = re.sub(r"\bat midnight(?= to |$)", "at 12 am", n)
+        n = re.sub(r"\bat (?:noon|midday)(?= to |$)", "at 12 pm", n)
+    if m := _WHEN_APART.match(n):
+        return "remind me " + said(m[1], m[2], m[5], m[6], m[7], m[4] + " ")
+    n = _WHEN_AT.sub(lambda m: said(m[1], m[2], m[4], m[5], m[6]), n, count=1)
+    return _AT_WHEN.sub(lambda m: said(m[4], m[5], m[1], m[2], m[3]), n, count=1)
+
+
 def _at(hour: str, minute: str | None, ampm: str | None, tomorrow: bool, base: datetime) -> datetime | None:
     h, m = int(hour), int(minute or 0)
     if h > 23 or m > 59:
@@ -316,6 +359,8 @@ def _at(hour: str, minute: str | None, ampm: str | None, tomorrow: bool, base: d
         h = 0
     t = base.replace(hour=h, minute=m, second=0, microsecond=0)
     if tomorrow:
+        if not ap and 1 <= h <= 5 and hour[0] != "0":
+            t += timedelta(hours=12)  # "tomorrow at 3" is the afternoon; "03:00" is not
         return t + timedelta(days=1)
     if t <= base and not ap and h < 12:
         t += timedelta(hours=12)  # "7" at 3 pm means 7 pm
@@ -329,6 +374,12 @@ def _spoken_clock(t: datetime) -> str:
         return "midnight" if t.hour == 0 else "noon"
     s = t.strftime("%I:%M %p").lstrip("0").replace(":00", "").lower()
     return s.replace("am", "a.m.").replace("pm", "p.m.")
+
+
+def _spoken_when(t: datetime) -> str:
+    days = (t.date() - datetime.now().astimezone().date()).days
+    day = "" if days <= 0 else "tomorrow " if days == 1 else f"on {t:%A}, {t.day} {t:%B} "
+    return f"{day}at {_spoken_clock(t)}"
 
 
 def _dot(s: str) -> str:
@@ -370,6 +421,8 @@ def match(n: str, base: datetime | None = None, raw: str = "") -> Action | None:
             },
             summary=f"start a {_spoken_dur(sec, True)} timer",
         )
+    if n.startswith("remind me "):
+        n = _clock(n)
     if _NOT_NOW.match(n):
         return _say(ONCE_ONLY)
     if (m := _IN.match(n)) or (m := _IN_END.match(n)):
@@ -410,10 +463,14 @@ def match(n: str, base: datetime | None = None, raw: str = "") -> Action | None:
     if m := _NOTE.match(n):
         what = _original(raw, m[1], n[m.end(1) :])
         return Action("self.note", target="note", details={"text": what}, summary="make a note")
+    if _SEARCH_MINE.match(n):
+        return _say(CANT_SEARCH)
     if m := _SEARCH.match(n):
         return Action("read.web", target=m[1], summary=f"search the web for {m[1]}")
     if _WEATHER.search(n) and not _HARDWARE.search(n) and len(n.split()) <= 12:
-        return Action("read.weather", summary="check the weather")
+        place = _WEATHER_IN.search(n)
+        asked = {"place": place[1] if place else "", "later": bool(_WEATHER_LATER.search(n))}
+        return Action("read.weather", details=asked, summary="check the weather")
     if (answer := small.calc(raw or n)) is not None:
         return Action("read.calc", details={"answer": answer}, summary="work out a sum")
     if m := _DICE.match(n):
@@ -508,6 +565,9 @@ class Skills:
         return laptop.read(a.details["what"])
 
     async def weather(self, a: Action) -> str:
+        place, home = a.details.get("place", ""), normalise(self.s.ahmad_place)
+        if a.details.get("later") or (place not in home and home not in place):
+            return f"I only have today's weather in {self.s.ahmad_place}."
         params = {
             "latitude": self.s.ahmad_lat,
             "longitude": self.s.ahmad_lon,
@@ -547,7 +607,7 @@ class Skills:
         if rows := self.pending():
             due = datetime.fromisoformat(rows[0]["due"]).astimezone()
             many = f"{len(rows)} reminders" if len(rows) > 1 else "one reminder"
-            parts.append(f"You've got {many} coming up, the first at {_spoken_clock(due)}.")
+            parts.append(f"You've got {many} coming up, the first {_spoken_when(due)}.")
         try:
             todo = sum(x.startswith("- [ ] ") for x in self._lines(self._file("todo.md")))
         except Failed:
@@ -712,7 +772,7 @@ class Skills:
             what = r["text"].removeprefix("Reminder: ").rstrip(".")
             if what.startswith("Your "):
                 what = "a timer"
-            items.append(f"{what} at {_spoken_clock(due)}")
+            items.append(f"{what} {_spoken_when(due)}")
         head = f"You've got {len(rows)}: " if len(rows) > 1 else "You've got one: "
         return _dot(head + ", then ".join(items))
 
@@ -860,7 +920,12 @@ class Skills:
             lines = self._lines(path)
             want = d["what"]  # normalised, so compare with the lines normalised too ("sams" vs "Sam's")
             i = next(
-                (i for i, x in enumerate(lines) if x.startswith("- [ ] ") and want in normalise(x[6:])), None
+                (
+                    i
+                    for i, x in enumerate(lines)
+                    if x.startswith("- [ ] ") and f" {want} " in f" {normalise(x[6:])} "
+                ),
+                None,
             )
             if i is None:
                 return f"I couldn't find {d['what']} on your to-do list."
