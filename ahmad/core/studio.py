@@ -455,7 +455,8 @@ def render(folder: Path, lines: list[str], lengths: list[float]) -> Path:
         [
             *("-f", "concat", "-safe", "0", "-i", "clips.txt", "-i", "voice.wav"),
             *("-map", "0:v", "-map", "1:a", "-c:v", "copy"),
-            *("-c:a", "aac", "-b:a", "128k", "-shortest", "-movflags", "+faststart"),
+            # not -shortest: on a busy laptop it sometimes drops the last frame
+            *("-c:a", "aac", "-b:a", "128k", "-t", f"{start / FPS:.3f}", "-movflags", "+faststart"),
             "video.part.mp4",
         ],
         folder,
