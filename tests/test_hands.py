@@ -96,7 +96,7 @@ def see(k: Kinds, kind: str, args=None) -> str:
 
 def test_windows_and_controls_are_listed_with_refs():
     k = Kinds(FakeDesktop())
-    assert see(k, "see.windows") == "w1: Untitled - Notepad [notepad.exe]\nw2: Ahmad [pythonw.exe]"
+    assert see(k, "see.windows") == "w1: Untitled - Notepad [notepad.exe]\nw2: AHMAD [pythonw.exe]"
     screen = see(k, "see.window")
     assert screen.splitlines()[0] == "Window: Untitled - Notepad [notepad.exe]"
     assert "e1 edit 'Text editor' = 'hello'" in screen

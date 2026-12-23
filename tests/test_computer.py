@@ -92,7 +92,7 @@ async def test_open_goes_straight_to_hands_with_no_brain(settings, conn, brains,
 )
 async def test_whats_open_lists_the_titles(settings, conn, brains, laptop, said):
     [line] = await say(assistant(settings, conn, brains), said)
-    assert "Untitled - Notepad" in line and "Ahmad" in line
+    assert "Untitled - Notepad" in line and "AHMAD" in line
     assert all(b.calls == 0 for name, b in brains.items() if name != "judge")  # no planner involved
 
 

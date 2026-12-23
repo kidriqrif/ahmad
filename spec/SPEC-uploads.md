@@ -189,7 +189,7 @@ The script may use only the allowed claims.
   is never checked against it.
 - A failure is texted once, with a fixed reason only: never a prompt, a script, a key or server text.
 - Pictures never ask for text, logos or real people, and clips ask for scenery with no humans
-  (the fast LCM sampler ignores a negative prompt, so this lowers the chance of a face but does not rule it out).
+  (the fast LCM sampler ignores a negative prompt, so faces, letters or logos can still appear in a clip).
 - Privacy comes from `YOUTUBE_PRIVACY`, which defaults to `private`. Only `private`, `unlisted` and `public`
   are accepted. The first uploads stay private while the owner checks them, and the owner then sets
   `YOUTUBE_PRIVACY=public`.

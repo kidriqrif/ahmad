@@ -18,6 +18,8 @@ from pathlib import Path
 
 from ahmad.core import win32
 
+OWN_TITLE = "AHMAD"  # the chat window's title (window.TITLE; importing that here would pull in Tk)
+
 user32 = ctypes.WinDLL("user32", use_last_error=True)
 kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
 shell32 = ctypes.WinDLL("shell32", use_last_error=True)
@@ -298,8 +300,8 @@ class Desktop:
         """The window the owner is looking at. Typed to Ahmad, that is the one behind Ahmad's own."""
         handle = _foreground()
         listed = self.windows()  # top-most first
-        if any(win.handle == handle and win.title == "Ahmad" for win in listed):
-            return next((win.handle for win in listed if win.title != "Ahmad"), None)
+        if any(win.handle == handle and win.title == OWN_TITLE for win in listed):
+            return next((win.handle for win in listed if win.title != OWN_TITLE), None)
         return handle
 
     def focus(self, handle: int) -> None:

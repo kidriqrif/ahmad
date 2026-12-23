@@ -232,3 +232,15 @@ def test_a_web_address_is_refused_when_chrome_is_not_installed(monkeypatch):
 
 def test_windows_says_where_the_documents_are():  # the real call, not the stand-in
     assert win32.known_folder("Documents").is_absolute()
+
+
+def test_typed_to_ahmad_the_front_window_is_the_one_behind_his_own(monkeypatch):
+    from ahmad.window import TITLE
+
+    d = desktop.Desktop()
+    notes = desktop.Window(1, "Notes", "notepad.exe")
+    monkeypatch.setattr(d, "windows", lambda: [desktop.Window(2, TITLE, "pythonw.exe"), notes])
+    monkeypatch.setattr(desktop, "_foreground", lambda: 2)
+    assert d.front() == 1
+    monkeypatch.setattr(desktop, "_foreground", lambda: 1)
+    assert d.front() == 1
