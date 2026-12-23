@@ -1183,3 +1183,40 @@ def test_a_stage_keeps_any_text_on_the_page(root, size):
     hidden = [i for i in stage.find_withtag("words") if stage.itemcget(i, "state") == "hidden"]
     assert len(hidden) == 5  # not said yet
     stage.destroy()
+
+
+async def test_an_answer_in_several_parts_never_takes_back_a_line(root, monkeypatch):
+    chat = await opened(root, monkeypatch)
+    now = [100.0]
+    monkeypatch.setattr(window.time, "monotonic", lambda: now[0])
+    chat.heard("what is new")
+    chat.spoken("One two three. Four five six.")
+    now[0] += 3 * window.WORD + 0.1
+    chat.time_answer()
+    assert chat.answer.shown["upto"] == 1
+    chat.spoken("Seven eight.")  # while he still says the second sentence: it waits its turn
+    assert chat.answer.shown["upto"] == 1
+    now[0] += 3 * window.WORD
+    chat.time_answer()
+    assert chat.answer.shown["upto"] == 2
+    now[0] += 6  # a gap, longer than what is left to say
+    chat.spoken("Nine.")
+    now[0] += 0.1
+    chat.time_answer()
+    assert chat.answer.shown["upto"] == 3 and chat.is_open(chat.answer)
+    chat.close()
+
+
+@pytest.mark.parametrize("before", ["chat_tab", "details"])
+async def test_the_page_before_the_answer_comes_back(root, monkeypatch, before):
+    chat = await opened(root, monkeypatch)
+    page = chat.dash.details if before == "details" else chat.chat_tab
+    chat.open_details() if before == "details" else chat.tabs.select(page)
+    root.update()
+    chat.heard("what is new")
+    root.update()
+    assert chat.tabs.select() == str(chat.answer)
+    chat.close_tab(chat.answer)
+    root.update()
+    assert chat.tabs.select() == str(page)
+    chat.close()

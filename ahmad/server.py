@@ -152,7 +152,7 @@ class Server:
                 t = asyncio.ensure_future(self._show(w, {"type": "show", "what": page}))
                 self.pending.add(t)
                 t.add_done_callback(self.pending.discard)
-            text = f"Here are your {page}." if page in ("reminders", "videos") else f"Opening the {page}."
+            text = f"Opening {'your' if page in ('reminders', 'videos') else 'the'} {page}."
         else:
             text = "I can only show that to you, and I could not confirm it is you."
         await self.send(writer, {"type": "say", "id": mid, "text": text})

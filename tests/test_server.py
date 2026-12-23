@@ -499,6 +499,29 @@ async def test_nothing_is_shown_while_the_computer_is_being_worked(settings, con
         wa.close()
 
 
+@pytest.mark.parametrize(
+    ("said", "what", "answer"),
+    [
+        ("show me my reminders", "reminders", "Opening your reminders."),
+        ("go to the chat", "chat", "Opening the chat."),
+    ],
+)
+async def test_a_page_asked_for_aloud_is_only_shown_never_mirrored(
+    settings, conn, brains, said, what, answer
+):
+    srv = Server(settings, conn, Assistant(settings, conn, brains), owner_sid=ME)
+    async with await srv.start():
+        rw, ww = await _talk(settings.ahmad_pipe, {"type": "hello", "alerts": True})  # the window
+        await asyncio.sleep(0.05)
+        ra, wa = await _talk(settings.ahmad_pipe, {"type": "hear", "id": 1, "text": said, "voice": True})
+        assert [m["text"] for m in await _until_done(ra, 1)] == [answer]
+        assert await _take(rw, 1) == [{"type": "show", "what": what}]
+        with pytest.raises(TimeoutError):  # no "heard": the question would cover the page
+            await asyncio.wait_for(rw.readline(), 0.2)
+        ww.close()
+        wa.close()
+
+
 async def test_the_dashboard_still_opens_while_halted(settings, conn, brains):
     srv = Server(settings, conn, Assistant(settings, conn, brains), owner_sid=ME)
     set_state(conn, "halt", "1")

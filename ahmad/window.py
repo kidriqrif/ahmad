@@ -677,9 +677,11 @@ class Chat:
         if not self.said:
             question = self.answer.shown["title"]
             self.answer.show(kicker=question)
+        before = sum(len(s.split()) for s in self.said) * WORD
         self.said += sentences(text)
         self.answer.show(title=self.said[0], lines=self.said[1:])
-        self.asked_at = time.monotonic()
+        # one clock for the whole answer: this part comes after the parts before it, or now if those are over
+        self.asked_at = max(self.asked_at, time.monotonic() - before)
         self.time_answer()
 
     def time_answer(self) -> None:
