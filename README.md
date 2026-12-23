@@ -169,8 +169,9 @@ The alert is the same fixed sentence every time. If you haven't answered, it is 
 12 attempts for each approval; a failed attempt counts, and time while Ahmad is halted does not, so it can alert
 again after you resume. If Telegram refuses an alert (an HTTP 403 before you pressed Start, say) or the address isn't
 https, that approval is not alerted again, even after you fix the setting; only later approvals alert. An
-approval nobody answers expires after 12 hours and drops out of "what's waiting". A phone "yes" never approves
-anything. Telegram has no alert priority, so an alert does not override Do Not Disturb: turn sound on for the bot's
+approval nobody answers expires after 12 hours and drops out of "what's waiting". A "yes" in a text never approves
+anything (on a two-way call a spoken "yes" can approve the one approval he has just read; see below). Telegram has no
+alert priority, so an alert does not override Do Not Disturb: turn sound on for the bot's
 chat on the phone. An approval counts as urgent only when you asked for it yourself and it has a due time within 12 hours: today
 that means a reminder or timer that has to wait for your okay (autonomy is paused, your rules file is broken, or
 your rules say to ask). Ahmad's code decides this, never a model, and nothing Ahmad read can make it urgent.
@@ -178,13 +179,34 @@ your rules say to ask). Ahmad's code decides this, never a model, and nothing Ah
 
 **Ring (optional, ring only).** If an urgent approval is still unanswered at the first repeat alert, or any
 other approval at its first alert (it has already waited 3 minutes), a second Telegram account of yours (the "ringer") also rings your own account, at most 3
-times for each approval; Ahmad does not speak on the call. Generate its four settings on your own terminal with
+times for each approval; Ahmad does not speak on the call (unless you turn on two-way calls, below). Generate its four settings on your own terminal with
 `uv run python -m ahmad.core.ringer login` (it appends them to `%USERPROFILE%\.ahmad-staging\ahmad.env`), then run
 `import-env`; `uv run python -m ahmad.core.ringer ring` tries one call first. Allow calls from the ringer in
 Telegram's privacy settings. Telegram may ban the ringer, so never use your main account. If your Google
 Calendar says you are busy, he texts and does not ring; run `uv run python -m ahmad.core.freebusy login` once on
 your own terminal (then `import-env`, one after the other, never at the same time) to let him ask. With no
 calendar settings he rings as usual.
+
+**Two-way calls (optional).** With `AHMAD_CALLS=1` in `ahmad.env`, when you answer the ring Ahmad says the alert,
+reads the first approval still waiting, and then talks with you. He listens to each reply and answers out loud, and
+reads the question again if you did not answer it. A spoken "no" rejects the approval he has just read. A spoken "yes"
+approves only that approval, and only while it is still waiting; any other "yes" approves nothing. Most things you can
+ask by text work on a call, and he can work the laptop on a call even when the by-text switch is off. A name, your
+saved facts (keeping or listing them), the email skill, resuming him and anything that loosens a rule are still
+refused on a call and left for the laptop. A stop word on a call does not halt him: he says it is only taken at the
+laptop or by text. A goodbye ends the call, and a call lasts at most 7 minutes. Anyone near your phone can hear his
+answers, so one that looks private is not said: he tells you it is on the laptop, and keeps it there. He still reads
+out the approval question itself, whatever is in it. What you say goes to the same online models
+as anything else you ask him. No recording or transcript is saved. What a request does (a reminder, a note, a rule, an
+approval) is stored and audited like any other request. A chat answer may use your name and facts he keeps, and a
+laptop task may read out what is on the screen. Separately, an answer you did not get to hear is kept on the laptop as
+a reminder, and the audit log records the call's timing and count. `deploy` installs the `calls` extra; run the
+`calls` step once, the same way as `deploy`, to copy the speech models from your own folders (nothing is downloaded),
+then `svc restart`. If anything fails before the phone rings you get the plain ring and the text. If two calls in a
+row fail before you could talk (Telegram refuses the call, the audio never connects, or the call process dies), the
+next 6 hours of rings are plain rings, noted as `call unavailable` (`recent_failures`) in the audit log; a call that
+connects clears the count, and a restart forgets it. Do not run the ringer's `login` or `ring` commands during a call.
+See `spec/SPEC-calls.md`.
 
 **Dashboard.** In the Ahmad window, the Dashboard tab shows everything at a glance: whether core is running or
 halted, which services are set up, approvals and reminders waiting, the video factory (uploads today, the last
@@ -214,9 +236,11 @@ platform takes at most 3 posts a day.
 in the private chat counts; anything else is ignored without a reply, and a text older than 10 minutes when core
 reads it (core was off) is not acted on. You can ask for what Ahmad does when you ask by voice. You can say "no"
 or "stop everything" (that halts Ahmad at once). A "yes", "carry on" and rules that loosen something work only at
-the laptop, so a stolen phone or Telegram account cannot approve anything. If your request or the answer looks private (a
+the laptop, so a text from a stolen phone or Telegram account cannot approve anything.
+Two-way calls are different: whoever answers the call can approve the item he reads out and work the laptop, even
+with laptop control by text off. If your request or the answer looks private (a
 list of words: passwords, bank, medical and the like), the answer is not sent to Telegram: the bot says it is waiting
-on the laptop, and the laptop speaks and shows it.
+on the laptop, and the laptop speaks and shows it. A two-way call uses the same check.
 Turn on Telegram's two-step verification, because whoever controls the account can text Ahmad. Core reads the
 bot keys when it starts, so run `svc restart` after `deploy` to turn texting on.
 

@@ -1,9 +1,10 @@
 """The ring-only phone call to the owner (spec/SPEC-computer-control.md, "Calling the owner"). A second
-Telegram account, the "ringer", calls the owner's account and hangs up after about 30 seconds. It never
-speaks, never listens, and sends or reads no message: the only requests this code makes are the three needed
-to place and end a call (the real client also makes its normal connection requests, such as GetUsers,
-GetState and GetDifference). The session string is a full key to the ringer account, so it never goes into an
-error, a log or the audit log.
+Telegram account, the "ringer", calls the owner's account and hangs up after about 30 seconds. The plain ring
+never speaks, never listens, and sends or reads no message: the only requests this code makes are the three
+needed to place and end a call (the real client also makes its normal connection requests, such as GetUsers,
+GetState and GetDifference). Two-way calling (spec/SPEC-calls.md) lives in ahmad.core.callproc, a separate
+process; only the client built with listen=True, which that process uses, receives updates. The session
+string is a full key to the ringer account, so it never goes into an error, a log or the audit log.
 
 The owner signs the ringer in once, in their own terminal:  python -m ahmad.core.ringer login
 and can try a call before importing the settings:           python -m ahmad.core.ringer ring"""
@@ -50,7 +51,9 @@ REPLY_SECONDS = 5  # how long to wait for the answer to a call request that a ha
 DEFAULT_ENV = Path.home() / ".ahmad-staging" / "ahmad.env"
 _RINGER_KEY = re.compile(r"\s*(?:export\s+)?TELEGRAM_RINGER_\w*\s*=\s*\S", re.IGNORECASE)  # a non-blank value
 
-_lock = asyncio.Lock()  # one call at a time
+# One call at a time. A two-way call holds it for as long as its child process holds the ringer session
+# (spec/SPEC-calls.md, section 7.3): two connections with one session make Telegram invalidate it for good.
+lock = asyncio.Lock()
 
 
 class RingFailed(Exception):
@@ -78,17 +81,26 @@ def configured(s: Settings) -> bool:
     return not _missing(s)
 
 
-def _client(s: Settings) -> TelegramClient:
-    """The real client. It receives no updates, so the ringer cannot hear anything."""
+def client(s: Settings, *, listen: bool = False) -> TelegramClient:
+    """The real client. By default it receives no updates, so the ringer cannot hear anything: that is the
+    plain ring. Only the two-way call child (ahmad.core.callproc) passes listen=True."""
     return TelegramClient(
         StringSession(_secret(s.telegram_ringer_session)),
         s.telegram_ringer_api_id,
         _secret(s.telegram_ringer_api_hash),
-        receive_updates=False,
+        receive_updates=listen,
         connection_retries=1,
         request_retries=1,
         timeout=10,
     )
+
+
+def owner(s: Settings) -> tuple[int, int]:
+    """The owner's user id and the access hash the ringer holds for them. The two-way call child puts these
+    into its session so it can call someone who is not a contact. Raises RingFailed when not set up."""
+    if not configured(s):
+        raise RingFailed("the ringer is not set up")
+    return int(notify.chat_of(s)), s.telegram_ringer_owner_access
 
 
 async def _quiet(coro: Any) -> None:
@@ -124,56 +136,65 @@ async def ring(
     s: Settings, *, client_factory: Callable[[Settings], Any] | None = None, wait: float = RING_SECONDS
 ) -> None:
     """Ring the owner's Telegram for `wait` seconds, then hang up. Raises RingFailed with a fixed message.
-    Cancelling it (a halt) still hangs up and disconnects before the cancellation goes on."""
+    The plain ring: it never speaks and never listens. Cancelling it (a halt) still hangs up and disconnects
+    before the cancellation goes on."""
+    if not configured(s):  # before the lock, so a ring that cannot work never waits for one that is running
+        raise RingFailed("the ringer is not set up")
+    async with lock:
+        await ring_locked(s, client_factory=client_factory, wait=wait)
+
+
+async def ring_locked(
+    s: Settings, *, client_factory: Callable[[Settings], Any] | None = None, wait: float = RING_SECONDS
+) -> None:
+    """The body of ring() for a caller that already holds `lock` (asyncio locks are not reentrant): the
+    fallback ring of a two-way call runs inside the lock that the call holds. It never takes the lock."""
     if not configured(s):
         raise RingFailed("the ringer is not set up")
-    async with _lock:
-        client = call = request = None
-        try:
-            client = (client_factory or _client)(s)
-            await client.connect()
-            if not await client.is_user_authorized():
-                raise RingFailed("the ringer is not signed in")
-            # Only the opening of the key exchange is sent: the call is never answered, so it never completes
-            dh = await client(GetDhConfigRequest(version=0, random_length=256))
-            if not isinstance(dh, DhConfig):
-                raise RingFailed("Telegram sent an unexpected answer")
-            p = int.from_bytes(dh.p, "big")
-            g_a = pow(dh.g, 2 + secrets.randbelow(p - 3), p).to_bytes(256, "big")  # the exponent is in 2..p-2
-            # its own task, so a halt during the round trip does not lose the call that Telegram places
-            request = asyncio.ensure_future(
-                client(
-                    RequestCallRequest(
-                        user_id=InputUser(int(notify.chat_of(s)), s.telegram_ringer_owner_access),
-                        g_a_hash=hashlib.sha256(g_a).digest(),
-                        protocol=PhoneCallProtocol(
-                            min_layer=65,
-                            max_layer=92,
-                            library_versions=["3.0.0"],
-                            udp_p2p=True,
-                            udp_reflector=True,
-                        ),
-                        video=False,
-                        random_id=secrets.randbits(31),
-                    )
+    tg = call = request = None  # not `client`: that is the module's own function
+    try:
+        tg = (client_factory or client)(s)
+        await tg.connect()
+        if not await tg.is_user_authorized():
+            raise RingFailed("the ringer is not signed in")
+        # Only the opening of the key exchange is sent: the call is never answered, so it never completes
+        dh = await tg(GetDhConfigRequest(version=0, random_length=256))
+        if not isinstance(dh, DhConfig):
+            raise RingFailed("Telegram sent an unexpected answer")
+        p = int.from_bytes(dh.p, "big")
+        g_a = pow(dh.g, 2 + secrets.randbelow(p - 3), p).to_bytes(256, "big")  # the exponent is in 2..p-2
+        # its own task, so a halt during the round trip does not lose the call that Telegram places
+        request = asyncio.ensure_future(
+            tg(
+                RequestCallRequest(
+                    user_id=InputUser(*owner(s)),
+                    g_a_hash=hashlib.sha256(g_a).digest(),
+                    protocol=PhoneCallProtocol(
+                        min_layer=65,
+                        max_layer=92,
+                        library_versions=["3.0.0"],
+                        udp_p2p=True,
+                        udp_reflector=True,
+                    ),
+                    video=False,
+                    random_id=secrets.randbits(31),
                 )
             )
-            call = _call_of(await asyncio.shield(request))
-            await asyncio.sleep(wait)
-        except RingFailed:
-            raise
-        except Exception as e:
-            raise RingFailed(
-                f"ring failed: {type(e).__name__}"
-            ) from None  # never str(e): it may hold a secret
-        finally:
-            if client is not None:
-                cleanup = asyncio.ensure_future(_clean_up(client, call, request))
-                try:
-                    await asyncio.shield(cleanup)
-                except asyncio.CancelledError:  # halted again: the hang-up and disconnect still finish
-                    await asyncio.wait({cleanup})
-                    raise
+        )
+        call = _call_of(await asyncio.shield(request))
+        await asyncio.sleep(wait)
+    except RingFailed:
+        raise
+    except Exception as e:
+        raise RingFailed(f"ring failed: {type(e).__name__}") from None  # never str(e): it may hold a secret
+    finally:
+        if tg is not None:
+            cleanup = asyncio.ensure_future(_clean_up(tg, call, request))
+            try:
+                await asyncio.shield(cleanup)
+            except asyncio.CancelledError:  # halted again: the hang-up and disconnect still finish
+                await asyncio.wait({cleanup})
+                raise
 
 
 # --- the owner's terminal: sign the ringer in once, and try a call before importing the settings ---

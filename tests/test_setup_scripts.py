@@ -1,7 +1,10 @@
 """The PowerShell in ops/: it parses, stays ASCII, and the parts that protect secrets behave. The tests
 dot-source the scripts and call single functions; no setup step is ever run."""
 
+import hashlib
+import json
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -10,10 +13,11 @@ from pathlib import Path
 
 import pytest
 
-from ahmad.core import win32
+from ahmad.core import callmodels, studio, win32
 
 OPS = Path(__file__).parent.parent / "ops"
 SETUP = OPS / "ahmad-setup.ps1"
+RELEASE = OPS / "ahmad-release.ps1"
 SYSTEM32 = Path(os.environ["SYSTEMROOT"]) / "System32"
 POWERSHELL = SYSTEM32 / "WindowsPowerShell" / "v1.0" / "powershell.exe"
 
@@ -52,7 +56,7 @@ def test_script_parses_and_is_ascii(script):
 def test_help_lists_the_steps():
     r = powershell("-File", str(SETUP))
     assert r.returncode == 0, r.stderr
-    assert "import-env" in r.stdout and "deploy" in r.stdout
+    assert "import-env" in r.stdout and "deploy" in r.stdout and "calls" in r.stdout
 
 
 def icacls(*args: object) -> None:
@@ -267,6 +271,7 @@ def test_a_release_is_built_and_only_a_good_one_goes_live(tmp_path):
     assert (home / "app" / ".venv" / "Scripts" / "python.exe").is_file()
     assert (home / ".ahmad" / "ahmad.env").read_bytes().split() == [b"AHMAD_OWNER=o'wner"]
     assert (data / "Ahmad" / "work" / "notes").is_dir()
+    assert (data / "Ahmad" / "work" / "calls" / "models").is_dir()
 
     r = deploy(broken)
     assert r.returncode != 0 and "previous release is still live" in r.stderr
@@ -287,3 +292,116 @@ def test_a_release_is_built_and_only_a_good_one_goes_live(tmp_path):
     r = deploy(other, first=no_junction)
     assert r.returncode != 0 and "could not switch" in r.stderr.replace("\n", ""), r.stdout + r.stderr
     assert live() == sha[:12]
+
+
+def test_release_syncs_the_calls_extra():
+    sync = next(line for line in RELEASE.read_text(encoding="ascii").splitlines() if " sync --locked" in line)
+    assert "--extra video" in sync and "--extra calls" in sync
+
+
+def test_release_makes_the_calls_folders():
+    names = re.search(r"foreach \(\$name in (.+?)\) \{", RELEASE.read_text(encoding="ascii")).group(1)
+    assert "'calls'" in names and "'calls\\models'" in names
+
+
+WHISPER_NAMES = ["config.json", "model.bin", "tokenizer.json", "vocabulary.txt"]
+WHISPER = {name: f"whisper {name}\n".encode() for name in WHISPER_NAMES}
+KOKORO = {name: f"kokoro {name}\n".encode() for name in studio.MODEL_FILES}
+MARKER = "marker-that-must-never-be-printed"
+
+
+def sha(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def run_calls_step(tmp_path, *, whisper=WHISPER, kokoro=KOKORO, cache=True, links=False):
+    """The `calls` step on small stand-in files, whose hashes replace the pinned ones in the script. The
+    sources may differ from what was pinned. The folders are parameters of the step, so nothing real is
+    used."""
+    work, hub, voice = tmp_path / "work", tmp_path / "hub", tmp_path / "voice"
+    for folder in (work, voice):
+        folder.mkdir(exist_ok=True)
+    if cache:
+        snapshot = hub / "models--Systran--faster-whisper-base.en" / "snapshots" / "3d3d5dee"
+        snapshot.mkdir(parents=True, exist_ok=True)
+        for name, data in whisper.items():
+            if links:  # the Hugging Face cache stores each file as a symbolic link to a blob
+                (hub / "blobs").mkdir(exist_ok=True)
+                (hub / "blobs" / name).write_bytes(data)
+                try:
+                    (snapshot / name).unlink(missing_ok=True)
+                    os.symlink(hub / "blobs" / name, snapshot / name)
+                except OSError:
+                    pytest.skip("this account may not create symbolic links")
+            else:
+                (snapshot / name).write_bytes(data)
+    for name, data in kokoro.items():
+        (voice / name).write_bytes(data)
+
+    def pins(files):  # the hashes of the good files, whatever the sources now hold
+        return "[ordered]@{" + "; ".join(f"'{name}' = '{sha(data)}'" for name, data in files.items()) + "}"
+
+    r = with_setup(
+        f"$WhisperFiles = {pins(WHISPER)}; $KokoroFiles = {pins(KOKORO)}; "
+        f"Install-CallModel '{work}' '{hub}' '{voice}'"
+    )
+    return r, work
+
+
+def said(r) -> str:
+    return re.sub(r"\s+", " ", r.stdout + r.stderr)
+
+
+def test_setup_calls_hashes_match_python():
+    r = with_setup(
+        "[ordered]@{ WhisperDir = $WhisperDir; WhisperFiles = $WhisperFiles; KokoroFiles = $KokoroFiles } "
+        "| ConvertTo-Json -Depth 3 -Compress"
+    )
+    tables = json.loads(r.stdout)
+    assert tables["KokoroFiles"] == studio.MODEL_FILES
+    assert list(tables["WhisperFiles"]) == WHISPER_NAMES
+    assert all(re.fullmatch(r"[0-9a-f]{64}", h) for h in tables["WhisperFiles"].values())
+    assert tables["WhisperDir"] == callmodels.WHISPER_DIR
+    assert tables["WhisperFiles"] == callmodels.WHISPER_FILES
+
+
+@pytest.mark.parametrize("links", [False, True], ids=["files", "cache_links"])
+def test_the_calls_step_copies_both_sets_and_can_run_again(tmp_path, links):
+    for _ in range(2):
+        r, work = run_calls_step(tmp_path, links=links)
+        assert r.returncode == 0, said(r)
+        whisper = work / "calls" / "models" / "faster-whisper-base.en"
+        for name, data in WHISPER.items():
+            assert (whisper / name).read_bytes() == data
+            assert not (whisper / name).is_symlink()  # the content, not a link into the owner's profile
+        for name, data in KOKORO.items():
+            assert (work / "video" / "models" / name).read_bytes() == data
+        assert not list(work.rglob("*.part"))
+    assert "model.bin: OK, already in place" in said(r)  # the second run finds everything there
+
+
+def test_a_file_with_the_wrong_hash_is_refused_and_never_left_behind(tmp_path):
+    r, work = run_calls_step(tmp_path, whisper={**WHISPER, "model.bin": MARKER.encode()})
+    assert r.returncode != 0 and "pinned hash" in said(r)
+    assert "model.bin" in said(r) and MARKER not in said(r)  # the name only, never what is inside
+    assert not (work / "calls" / "models" / "faster-whisper-base.en" / "model.bin").exists()
+    assert not list(work.rglob("*.part"))
+
+
+def test_a_kokoro_file_with_the_wrong_hash_is_refused_too(tmp_path):
+    r, work = run_calls_step(tmp_path, kokoro={**KOKORO, "voices-v1.0.bin": MARKER.encode()})
+    assert r.returncode != 0 and "voices-v1.0.bin" in said(r) and MARKER not in said(r)
+    assert not (work / "video" / "models" / "voices-v1.0.bin").exists()
+    assert not list(work.rglob("*.part"))
+
+
+def test_the_calls_step_never_downloads_and_makes_nothing_without_the_cache(tmp_path):
+    r, work = run_calls_step(tmp_path, cache=False)
+    assert r.returncode != 0 and "never downloads" in said(r)
+    assert list(work.iterdir()) == []
+
+
+def test_the_calls_step_needs_the_work_folder_from_the_user_step(tmp_path):
+    r = with_setup(f"Install-CallModel '{tmp_path / 'none'}' '{tmp_path}' '{tmp_path}'")
+    assert r.returncode != 0 and "user step" in said(r)
+    assert list(tmp_path.iterdir()) == []

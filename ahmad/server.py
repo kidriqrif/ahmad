@@ -23,7 +23,7 @@ from datetime import UTC, datetime, timedelta
 from ahmad import intents, laptop, nudges
 from ahmad.assistant import Assistant
 from ahmad.brains import hide_keys
-from ahmad.core import dash, freebusy, notify, pipes, ringer, videos, win32, youtube
+from ahmad.core import callctl, callproto, dash, freebusy, notify, pipes, ringer, videos, win32, youtube
 from ahmad.core.config import Settings
 from ahmad.core.store import audit, get_state, is_halted, now, open_store, set_state
 from ahmad.policy import Action
@@ -280,10 +280,32 @@ class Server:
         set_state(self.conn, "ring.last", now())
         for i in ids:
             self.conn.execute("UPDATE approvals SET rings=rings+1 WHERE id=?", (i,))
-        call = asyncio.ensure_future(ringer.ring(self.s))
+        two_way = callctl.usable(self.s)
+        if not two_way and callctl.enabled(self.s):  # switched on but not working: the plain ring, and why
+            audit(
+                self.conn,
+                "core",
+                "message.owner",
+                "call unavailable",
+                1,
+                reason=callctl.unavailable_reason(self.s),
+            )
+        if two_way:
+            urgent = any(
+                self.conn.execute("SELECT urgent FROM approvals WHERE id=?", (i,)).fetchone()["urgent"]
+                for i in ids
+            )
+            # made by ensure_future and tracked below: a halt cancels the call, and the turn it is running
+            call = asyncio.ensure_future(
+                callctl.place(self.s, self.conn, self.a, approvals=ids, urgent=urgent, hold=self.hold)
+            )
+            wait = callproto.HARD_LIMIT_SECONDS + callproto.EXIT_GRACE_SECONDS + 5
+        else:
+            call = asyncio.ensure_future(ringer.ring(self.s))
+            wait = RING_TIMEOUT
         self.a.track(call)  # a halt hangs up
         try:
-            await asyncio.wait_for(call, RING_TIMEOUT)
+            await asyncio.wait_for(call, wait)
             audit(self.conn, "core", "message.owner", "rang", 1, approvals=ids)
         except asyncio.CancelledError:
             if asyncio.current_task().cancelling():
@@ -364,11 +386,19 @@ class Server:
     async def alert_loop(self) -> None:
         while True:  # its own loop, so a slow or failing phone service can never hold up reminders
             await asyncio.sleep(30)
-            try:
-                await self.send_alerts()
-            except Exception as e:
-                audit(self.conn, "core", "core.error", "failed", error=repr(e)[:300])
-                await asyncio.sleep(60)
+            # a two-way call lasts minutes: past RING_TIMEOUT it runs on by itself, so that an approval that
+            # comes up meanwhile still gets its text. ring.last and ringer.lock keep it to one call.
+            t = asyncio.create_task(self.alert_once())
+            self.pending.add(t)
+            t.add_done_callback(self.pending.discard)
+            await asyncio.wait({t}, timeout=RING_TIMEOUT)
+
+    async def alert_once(self) -> None:
+        try:
+            await self.send_alerts()
+        except Exception as e:
+            audit(self.conn, "core", "core.error", "failed", error=repr(e)[:300])
+            await asyncio.sleep(60)
 
     async def video_loop(self) -> None:
         while True:  # its own loop: a render takes minutes and must never hold up anything else
@@ -400,4 +430,7 @@ async def serve(s: Settings) -> None:
             jobs.append(server.video_loop())
         if notify.configured(s):  # the same bot that alerts also takes texts
             jobs.append(Texting(s, conn, server.a, server.hold).run())
+        # two-way calls copy their speech models first; prepare() never raises, a failure leaves a fixed code
+        if callctl.enabled(s):
+            jobs.append(callctl.prepare(s))
         await asyncio.gather(*jobs)

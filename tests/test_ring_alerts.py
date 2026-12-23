@@ -4,13 +4,14 @@ import asyncio
 import json
 import sqlite3
 from datetime import timedelta
+from types import SimpleNamespace
 
 import pytest
 from pydantic import SecretStr
 
 from ahmad import server as server_module
 from ahmad.assistant import Assistant
-from ahmad.core import freebusy, notify, ringer, store, win32
+from ahmad.core import callctl, callproto, freebusy, notify, ringer, store, win32
 from ahmad.core.store import open_store
 from ahmad.policy import Action
 from ahmad.server import RING_MAX, Server
@@ -580,3 +581,271 @@ def test_a_version_3_database_gets_the_rings_column(tmp_path):
     assert c.execute("PRAGMA user_version").fetchone()[0] == store.VERSION == 7
     r = c.execute("SELECT urgent, alerts, rings FROM approvals").fetchone()
     assert tuple(r) == (1, 2, 0)
+
+
+# --- two-way calls: the same rules, a different call ----------------------------------------------
+
+
+@pytest.fixture
+def two_way(box, monkeypatch):
+    """The box with two-way calling usable and `callctl.place` recorded in place of the plain ring."""
+    srv, a = box
+    srv.s = srv.s.model_copy(update={"ahmad_calls": True})
+    srv.placed = []
+
+    async def place(s, conn_, assistant, *, approvals, urgent, hold, spawn=None):
+        srv.rung.append(1)  # the existing checks count calls through this list
+        srv.placed.append(
+            {
+                "approvals": approvals,
+                "urgent": urgent,
+                "hold": hold,
+                "tracked": asyncio.current_task() in a.tasks,  # a halt must be able to reach it
+                "stamped": store.get_state(conn_, "ring.last"),
+            }
+        )
+        return callctl.Outcome("owner_hung_up", 5, 1, True)
+
+    async def plain(_s):
+        pytest.fail("the plain ring must not run when two-way calling is usable")
+
+    monkeypatch.setattr(callctl, "usable", lambda _s: True)
+    monkeypatch.setattr(callctl, "place", place)
+    monkeypatch.setattr(ringer, "ring", plain)
+    return srv, a
+
+
+@pytest.mark.parametrize("urgent", [True, False])
+async def test_ring_owner_uses_callctl_when_usable(two_way, conn, urgent):
+    srv, a = two_way
+    n = await queue(a, urgent=urgent)
+    if urgent:  # an urgent approval rings from its first repeat on
+        await srv.send_alerts()
+        age_alert(conn, n)
+    else:  # any other rings with its first alert, once it has waited
+        age_created(conn, n)
+    await srv.send_alerts()
+    (placed,) = srv.placed
+    assert placed["approvals"] == [n] and placed["urgent"] is urgent
+    assert placed["hold"] == srv.hold  # what a call must keep for the laptop goes where a text's does
+    assert placed["tracked"] and placed["stamped"]  # a halt reaches it, and the time was saved before it
+    assert audits(conn, "rang") == [{"approvals": [n]}] and row(conn, n)["rings"] == 1
+    assert audits(conn, "call unavailable") == []
+
+
+async def test_a_call_is_urgent_when_any_approval_due_is(two_way, conn):
+    srv, a = two_way
+    calm, loud = await queue(a, False, "A"), await queue(a, True, "B")
+    await srv.send_alerts()
+    age_created(conn, calm)
+    age_alert(conn, calm)
+    age_alert(conn, loud)
+    await srv.send_alerts()
+    (placed,) = srv.placed
+    assert placed["approvals"] == [calm, loud] and placed["urgent"] is True
+
+
+async def test_ring_owner_uses_the_plain_ring_when_off(box, conn, monkeypatch):
+    srv, a = box
+
+    async def place(*_a, **_kw):
+        pytest.fail("two-way calling is off")
+
+    monkeypatch.setattr(callctl, "place", place)
+    n = await queue(a)
+    await srv.send_alerts()
+    age_alert(conn, n)
+    await srv.send_alerts()
+    assert len(srv.rung) == 1 and audits(conn, "rang") == [{"approvals": [n]}]
+    assert audits(conn, "call unavailable") == []  # nothing extra while it is switched off
+
+
+@pytest.mark.parametrize(
+    ("reason", "modules"),
+    [("not_installed", ("no_such_module_for_this_test",)), ("models_missing", ("json",))],
+)
+async def test_unavailable_extra_falls_back_to_plain_ring_and_audits_the_reason(
+    box, conn, monkeypatch, reason, modules
+):
+    srv, a = box
+    srv.s = srv.s.model_copy(update={"ahmad_calls": True})
+    monkeypatch.setattr(callctl, "EXTRA_MODULES", modules)
+    monkeypatch.setattr(callctl, "_models", lambda: SimpleNamespace(ready=lambda _s: False))
+
+    async def place(*_a, **_kw):
+        pytest.fail("not usable")
+
+    monkeypatch.setattr(callctl, "place", place)
+    n = await queue(a)
+    await srv.send_alerts()
+    age_alert(conn, n)
+    await srv.send_alerts()
+    assert audits(conn, "call unavailable") == [{"reason": reason}]  # once, with the fixed reason
+    assert len(srv.rung) == 1 and audits(conn, "rang") == [{"approvals": [n]}]
+
+
+async def test_two_failed_calls_in_a_row_make_the_next_ring_the_plain_one(box, conn, monkeypatch):
+    """The real callctl.usable and unavailable_reason, with the count that two failed calls leave behind:
+    ring_owner audits `call unavailable` once for that ring and rings the plain way; after the cool-down the
+    next ring is a call again."""
+    srv, a = box
+    srv.s = srv.s.model_copy(update={"ahmad_calls": True})
+    monkeypatch.setattr(callctl, "EXTRA_MODULES", ("json",))
+    monkeypatch.setattr(callctl, "_models", lambda: SimpleNamespace(ready=lambda _s: True))
+    monkeypatch.setattr(callctl, "_streak", callctl.FAILURE_LIMIT)
+    monkeypatch.setattr(callctl, "_last_failure", callctl._now())
+    placed = []
+
+    async def place(*_a, **_kw):
+        placed.append(1)
+        return callctl.Outcome("owner_hung_up", 5, 1, True)
+
+    monkeypatch.setattr(callctl, "place", place)
+    n = await queue(a)
+    await srv.send_alerts()
+    age_alert(conn, n)
+    await srv.send_alerts()
+    assert placed == [] and len(srv.rung) == 1  # the plain ring, and it is the one ring of this slot
+    assert audits(conn, "call unavailable") == [{"reason": "recent_failures"}]  # once, with the fixed reason
+    assert audits(conn, "rang") == [{"approvals": [n]}] and row(conn, n)["rings"] == 1
+
+    monkeypatch.setattr(callctl, "_last_failure", callctl._now() - callctl.COOL_DOWN_SECONDS)
+    age_alert(conn, n)
+    await srv.send_alerts()
+    assert placed == [1] and len(srv.rung) == 1  # a call this time, so no second plain ring
+    assert len(audits(conn, "call unavailable")) == 1 and row(conn, n)["rings"] == 2
+
+
+async def test_a_call_that_never_rang_is_audited_as_a_failed_ring(two_way, conn, monkeypatch):
+    srv, a = two_way
+
+    async def place(*_a, **_kw):
+        raise ringer.RingFailed("the ringer is not signed in")
+
+    monkeypatch.setattr(callctl, "place", place)
+    n = await queue(a)
+    await srv.send_alerts()
+    age_alert(conn, n)
+    assert await srv.send_alerts() == 1
+    assert audits(conn, "ring failed") == [{"approvals": [n], "error": "the ringer is not signed in"}]
+    assert audits(conn, "rang") == [] and row(conn, n)["rings"] == 1
+
+
+async def test_caps_and_checks_are_unchanged_for_calls(two_way, conn, monkeypatch):
+    srv, a = two_way
+    n = await queue(a)
+    await srv.send_alerts()
+    for _ in range(6):  # the cap: 3 rings for one approval, however many alerts
+        age_alert(conn, n)
+        await srv.send_alerts()
+    assert len(srv.placed) == RING_MAX == row(conn, n)["rings"]
+
+    spaced = await queue(a, True, "B")  # the spacing: one call in ten minutes for the whole phone
+    await srv.send_alerts()
+    conn.execute("UPDATE approvals SET alerted=? WHERE id=?", (store.now(-timedelta(minutes=11)), spaced))
+    store.set_state(conn, "ring.last", store.now(-timedelta(minutes=5)))
+    await srv.send_alerts()
+    assert len(srv.placed) == RING_MAX and row(conn, spaced)["rings"] == 0
+
+    store.set_state(conn, "ring.last", store.now(-timedelta(minutes=11)))  # a busy calendar: text only
+    conn.execute("UPDATE approvals SET alerted=? WHERE id=?", (store.now(-timedelta(minutes=11)), spaced))
+    monkeypatch.setattr(freebusy, "configured", lambda _s: True)
+
+    async def busy(_s):
+        return True
+
+    monkeypatch.setattr(freebusy, "busy", busy)
+    await srv.send_alerts()
+    assert len(srv.placed) == RING_MAX and audits(conn, "ring held") == [
+        {"approvals": [spaced], "reason": "busy"}
+    ]
+
+    monkeypatch.setattr(freebusy, "configured", lambda _s: False)
+    store.set_state(conn, "ring.last", store.now(-timedelta(minutes=11)))
+    conn.execute("UPDATE approvals SET alerted=? WHERE id=?", (store.now(-timedelta(minutes=11)), spaced))
+    a.halt()  # halted: no call
+    await srv.send_alerts()
+    assert len(srv.placed) == RING_MAX
+    store.set_state(conn, "halt", "")
+    conn.execute("UPDATE approvals SET expires=? WHERE id=?", (store.now(-timedelta(minutes=1)), spaced))
+    await srv.send_alerts()  # expired: no call
+    assert len(srv.placed) == RING_MAX
+    conn.execute("UPDATE approvals SET expires=? WHERE id=?", (store.now(timedelta(hours=1)), spaced))
+    await srv.send_alerts()  # and with everything clear it calls
+    assert len(srv.placed) == RING_MAX + 1
+
+
+async def test_call_wait_is_not_the_90s_ring_timeout(two_way, conn, monkeypatch):
+    srv, a = two_way
+    monkeypatch.setattr(
+        server_module, "RING_TIMEOUT", 0.01
+    )  # the plain ring's limit: a call is not held to it
+
+    async def slow(*_a, **_kw):
+        await asyncio.sleep(0.2)
+        return callctl.Outcome("silence", 20, 1, True)
+
+    monkeypatch.setattr(callctl, "place", slow)
+    n = await queue(a)
+    await srv.send_alerts()
+    age_alert(conn, n)
+    await srv.send_alerts()
+    assert audits(conn, "rang") == [{"approvals": [n]}] and audits(conn, "ring failed") == []
+
+
+async def test_a_call_is_given_up_after_the_hard_limit_plus_the_grace(two_way, conn, monkeypatch):
+    srv, a = two_way
+    monkeypatch.setattr(callproto, "HARD_LIMIT_SECONDS", -4.95)  # the wait is the two limits plus 5 seconds
+    monkeypatch.setattr(callproto, "EXIT_GRACE_SECONDS", 0)
+
+    async def stuck(*_a, **_kw):
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(callctl, "place", stuck)
+    n = await queue(a)
+    await srv.send_alerts()
+    age_alert(conn, n)
+    assert await asyncio.wait_for(srv.send_alerts(), 2) == 1
+    assert audits(conn, "ring failed") == [{"approvals": [n], "error": "TimeoutError"}]
+
+
+async def test_a_halt_during_a_call_cancels_it_with_the_ring_already_counted(two_way, conn, monkeypatch):
+    srv, a = two_way
+    started = asyncio.Event()
+
+    async def place(*_a, **_kw):
+        started.set()
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(callctl, "place", place)
+    n = await queue(a)
+    await srv.send_alerts()
+    age_alert(conn, n)
+    task = asyncio.create_task(srv.send_alerts())
+    await started.wait()
+    a.halt()
+    assert await asyncio.wait_for(task, 2) == 1
+    assert row(conn, n)["rings"] == 1 and audits(conn, "rang") == [] and audits(conn, "ring failed") == []
+
+
+async def test_a_long_call_does_not_hold_up_the_text_for_a_new_approval(box, monkeypatch):
+    srv, _ = box
+    rounds, second = [], asyncio.Event()
+
+    async def send_alerts():
+        rounds.append(1)
+        if len(rounds) > 1:
+            second.set()
+        await asyncio.Event().wait()  # a call that goes on and on
+
+    real = asyncio.sleep
+    monkeypatch.setattr(srv, "send_alerts", send_alerts)
+    monkeypatch.setattr(server_module, "RING_TIMEOUT", 0.01)
+    monkeypatch.setattr(asyncio, "sleep", lambda _s: real(0))
+    loop = asyncio.ensure_future(srv.alert_loop())
+    try:
+        await asyncio.wait_for(second.wait(), 5)
+    finally:
+        for t in (loop, *srv.pending):
+            t.cancel()
+        await asyncio.gather(loop, *srv.pending, return_exceptions=True)

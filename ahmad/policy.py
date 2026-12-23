@@ -312,9 +312,15 @@ class Gate:
         audit(self.conn, actor, action.kind, "ran", lvl, target=action.target)
         return Outcome("ran", text, lvl)
 
-    def ask(self, approval: int) -> str:
+    def ask(self, approval: int, call: bool = False) -> str:
+        """The question for one approval. `call` words it for a phone call, where the owner just answers."""
         row = self.conn.execute("SELECT * FROM approvals WHERE id=?", (approval,)).fetchone()
         a = _load(row["action"])
+        if call:
+            return (
+                f"I want to {a.summary or 'do something new'}. I'm asking because {WHY[row['reason']]}. "
+                "If you leave it, nothing happens. What do you say?"
+            )
         return (
             f"I need your okay to {a.summary or 'do something new'}, because {WHY[row['reason']]}. "
             "If you leave it, nothing happens. Press the key and say yes, or just say no."
@@ -331,7 +337,8 @@ class Gate:
         return [r["id"] for r in rows]
 
     async def approve(self, approval: int) -> Outcome:
-        """The owner said yes (a verified speaker: the caller checks). Runs the action exactly once."""
+        """The owner said yes (a verified speaker, or on a call to the question just read out: the caller
+        checks). Runs the action exactly once."""
         if approval not in self.waiting():
             return Outcome("gone", "That one's gone already, so I haven't done anything.")
         row = self.conn.execute("SELECT * FROM approvals WHERE id=?", (approval,)).fetchone()

@@ -18,7 +18,7 @@ Keep this file ASCII: Windows PowerShell reads a script without a byte order mar
 [CmdletBinding()]
 param(
     [Parameter(Position = 0)]
-    [ValidateSet('help', 'deps', 'user', 'svc', 'search', 'deploy', 'import-env', 'logs', 'doctor')]
+    [ValidateSet('help', 'deps', 'user', 'svc', 'search', 'deploy', 'import-env', 'calls', 'logs', 'doctor')]
     [string]$Step = 'help',
     [Parameter(Position = 1)]
     [ValidateSet('install', 'start', 'stop', 'restart', 'enable', 'disable', 'status')]
@@ -40,6 +40,22 @@ $PowerShellExe = Join-Path $SystemDir 'WindowsPowerShell\v1.0\powershell.exe'
 $UvVersion = '0.13.10'       # builds every release; bump only after review
 $SearxImage = 'docker.io/searxng/searxng:2026.11.28-d96f0ec9b@sha256:cf1291dbfb8f21585ebbaeb2665d5ecd10431c62cbbcf6503301f362a9c3f6db'
 $SearxPort = 8888
+
+# The speech models of two-way calls (spec/SPEC-calls.md, section 11). Each name has the SHA-256 of the file it
+# must be: the same tables as WHISPER_FILES in ahmad/core/callmodels.py and MODEL_FILES in ahmad/core/studio.py
+# (a test checks that they agree). Nothing is ever downloaded. The hashes are public SHA-256 digests of model
+# files, not secrets: the gitleaks:allow marker on the tokenizer.json line keeps a secret scanner quiet.
+$WhisperDir = 'faster-whisper-base.en'
+$WhisperFiles = [ordered]@{
+    'config.json'     = 'f3bc3821e9fc76a27bae538e11ae5b677dcdd352b4600429ce7951d398569aeb'
+    'model.bin'       = '2a166925539a16005f14ff328359f9b9adb9dc4fb631bb3b227526862e93e2ef'
+    'tokenizer.json'  = '929c5252409436dce1b38a75d1abbcb5e132d170d8e324e4e04ed915fa2d22df'  # gitleaks:allow
+    'vocabulary.txt'  = 'ff77588746d3a2595d32ab5b69ffd7b95ce2441ac57533cb66fc3eb575a115cf'
+}
+$KokoroFiles = [ordered]@{
+    'kokoro-v1.0.int8.onnx' = '6e742170d309016e5891a994e1ce1559c702a2ccd0075e67ef7157974f6406cb'
+    'voices-v1.0.bin'       = 'bca610b8308e8d99f32e6fe4197e7ec01679264efed0cac9140fe9c29f1fbf7d'
+}
 
 $Administrators = 'S-1-5-32-544'
 $LocalSystem = 'S-1-5-18'
@@ -386,6 +402,66 @@ volumes:
     throw 'searxng did not come up'
 }
 
+function Install-PinnedFile([string]$Source, [string]$Folder, [string]$Name, [string]$Sha256) {
+    # Copies the CONTENT of one file into $Folder and leaves it there only if it matches the pinned hash
+    # (the rule of Get-VoiceFile in install-voice.ps1, with a copy instead of a download). It prints the
+    # file's name and OK or failed, never anything from inside the file.
+    $path = Join-Path $Folder $Name
+    if ((Test-Path -LiteralPath $path -PathType Leaf) -and (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -eq $Sha256) {
+        Write-Step "${Name}: OK, already in place"
+        return
+    }
+    $from = Join-Path $Source $Name
+    if (-not (Test-Path -LiteralPath $from -PathType Leaf)) {
+        Write-Step "${Name}: failed, not found in $Source"
+        throw "$Name is missing from $Source; nothing is ever downloaded here"
+    }
+    $part = "$path.part"
+    # a file in the Hugging Face cache is a symbolic link to a blob: File.Copy follows it, so the copy holds
+    # the blob's content (it is checked below that it is not a link)
+    [IO.File]::Copy($from, $part, $true)
+    $isLink = [bool]((Get-Item -LiteralPath $part -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)
+    if ($isLink -or (Get-FileHash -LiteralPath $part -Algorithm SHA256).Hash -ne $Sha256) {
+        Remove-Item -LiteralPath $part -Force
+        Write-Step "${Name}: failed, does not match its pinned hash"
+        throw "$Name does not match its pinned hash"
+    }
+    Move-Item -LiteralPath $part -Destination $path -Force
+    Write-Step "${Name}: OK"
+}
+
+function Get-WhisperSnapshot([string]$Hub) {
+    # The newest snapshot folder of Whisper base.en in the Hugging Face cache that holds model.bin; nothing if
+    # there is none.
+    # shortcut: with two snapshots only the newest is tried; if it is not the pinned one, the step refuses.
+    $snapshots = Join-Path $Hub 'models--Systran--faster-whisper-base.en\snapshots'
+    if (-not (Test-Path -LiteralPath $snapshots -PathType Container)) { return }
+    Get-ChildItem -LiteralPath $snapshots -Directory |
+        Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName 'model.bin') } |
+        Sort-Object LastWriteTime -Descending |
+        Select-Object -First 1 -ExpandProperty FullName
+}
+
+function Install-CallModel([string]$Work, [string]$Hub, [string]$Voice) {
+    # The folders are made inside the shared work folder and take its access list, which already gives you and
+    # ahmad Modify. Core copies and hashes these files again before it loads them.
+    if (-not (Test-Path -LiteralPath $Work)) { throw 'run the user step first (elevated)' }
+    $snapshot = Get-WhisperSnapshot $Hub
+    if (-not $snapshot) {
+        throw "the Whisper base.en model is not in the Hugging Face cache at $Hub. This step never downloads anything: put the model there first (spec/SPEC-calls.md, section 11.3), then run it again"
+    }
+    Write-Step "Whisper base.en: copying from the Hugging Face snapshot $(Split-Path -Leaf $snapshot)"
+    $folder = Join-Path $Work "calls\models\$WhisperDir"
+    New-Item -ItemType Directory -Force -Path $folder | Out-Null
+    foreach ($name in $WhisperFiles.Keys) { Install-PinnedFile $snapshot $folder $name $WhisperFiles[$name] }
+    # the video factory needs the Kokoro files in the same place, so they are copied only if not already there
+    Write-Step "Kokoro voice files: from $Voice (install-voice.ps1 puts them there)"
+    $folder = Join-Path $Work 'video\models'
+    New-Item -ItemType Directory -Force -Path $folder | Out-Null
+    foreach ($name in $KokoroFiles.Keys) { Install-PinnedFile $Voice $folder $name $KokoroFiles[$name] }
+    Write-Step 'the speech models are in place. Core checks them when it starts: if it is running, restart it (elevated: svc restart)'
+}
+
 function Get-ReleaseScript([string]$Builder, [string]$Sha, [string]$Owner) {
     # The builder and its arguments as one script, for a shell that reads it from stdin.
     $quoted = $Owner -replace "'", "''"
@@ -432,6 +508,8 @@ as yourself, from the repository:
   search      run SearXNG (pinned image) in Docker Desktop on 127.0.0.1:$SearxPort
   deploy      build the committed HEAD as a new release for $AhmadUser, then switch to it
   import-env  move keys from ~\.ahmad-staging\ahmad.env into $AhmadUser's ahmad.env, then destroy it
+  calls       copy the speech models of two-way calls from your own folders into the shared work folder,
+              each one checked against its pinned hash (nothing is downloaded)
   logs        show the end of core's log
   doctor      run 'ahmad doctor' as $AhmadUser
 "@)
@@ -460,6 +538,9 @@ function Invoke-Step([string]$Name, [string]$Verb) {
                 Invoke-Fed -Program (Join-Path $SystemDir 'cmd.exe') -Arguments $command -InputBytes $Data -Password (Read-AhmadPassword)
             }
             Write-Step 'core reads ahmad.env when it starts: if it is running, restart it (elevated: svc restart)'
+        }
+        'calls' {
+            Install-CallModel $WorkDir (Join-Path $env:USERPROFILE '.cache\huggingface\hub') (Join-Path $env:LOCALAPPDATA 'Ahmad\voice')
         }
         'logs' {
             $code = Invoke-AsAhmad 'powershell -NoProfile -Command "Get-Content -Tail 200 -Encoding UTF8 -LiteralPath (Join-Path $env:USERPROFILE ''.ahmad\core.log'')"'

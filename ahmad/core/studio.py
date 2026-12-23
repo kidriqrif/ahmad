@@ -298,11 +298,16 @@ async def draw(
 # --- voice, captions, render --------------------------------------------------------------------------
 
 
-def ensure_models(source: Path, target: Path) -> Path:
-    """Copy the two voice files from the shared folder into core's own, but only if they match their hash.
-    Returns the folder core loads them from (the owner's side can no longer change what core loads)."""
+def ensure_models(source: Path, target: Path, files: dict[str, str] | None = None) -> Path:
+    """Copy the model files from the shared folder into core's own, but only if they match their hash.
+    `files` maps each file name to its SHA-256 and is the two voice files when not given (the speech models of
+    two-way calls pass their own). Returns the folder core loads them from (the owner's side can no longer
+    change what core loads)."""
+    # None instead of `files=MODEL_FILES`: a default is fixed when the function is defined, and tests (and
+    # any later change of the table) replace studio.MODEL_FILES afterwards
+    files = MODEL_FILES if files is None else files
     target.mkdir(parents=True, exist_ok=True)
-    for name, want in MODEL_FILES.items():
+    for name, want in files.items():
         if (target / name).exists() and _sha(target / name) == want:
             continue
         if not (source / name).exists() or _sha(source / name) != want:

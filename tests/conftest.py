@@ -6,6 +6,7 @@ import pytest
 
 from ahmad import brains as brains_module
 from ahmad.brains import BrainError
+from ahmad.core import callctl
 from ahmad.core.config import Settings
 from ahmad.core.store import open_store
 
@@ -16,6 +17,14 @@ FIND_CLAUDE = brains_module.find_claude
 def no_real_claude(monkeypatch):
     """No test may start the real claude.exe. Tests that run a stand-in replace Claude.launcher."""
     monkeypatch.setattr(brains_module, "find_claude", lambda: None)
+
+
+@pytest.fixture(autouse=True)
+def no_failed_calls_remembered(monkeypatch):
+    """callctl keeps the count of failed calls in the process (spec section 10). A test neither starts with a
+    count left by another test nor leaves one behind: monkeypatch puts the old values back at the end."""
+    monkeypatch.setattr(callctl, "_streak", 0)
+    monkeypatch.setattr(callctl, "_last_failure", 0.0)
 
 
 class FakeBrain:

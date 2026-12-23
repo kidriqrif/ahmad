@@ -157,6 +157,54 @@ def test_voice_files_are_copied_only_when_their_hash_matches(tmp_path, monkeypat
         studio.ensure_models(source, target)
 
 
+def own_files(folder, **contents):
+    """Write some files and return the table of their hashes, as callmodels holds one for the speech files."""
+    folder.mkdir(parents=True, exist_ok=True)
+    for name, data in contents.items():
+        (folder / name).write_bytes(data)
+    return {name: studio._sha(folder / name) for name in contents}
+
+
+def test_ensure_models_takes_its_own_table_of_files(tmp_path):
+    source, target = tmp_path / "src", tmp_path / "nested" / "dst"
+    files = own_files(source, **{"model.bin": b"weights", "config.json": b"{}"})
+    assert studio.ensure_models(source, target, files) == target
+    assert sorted(p.name for p in target.iterdir()) == ["config.json", "model.bin"]  # exactly those, no .part
+    assert (target / "model.bin").read_bytes() == b"weights"
+    # the voice files are not asked for when another table is given, and nothing is copied twice
+    (source / "model.bin").write_bytes(b"swapped afterwards")
+    assert studio.ensure_models(source, target, files) == target
+    assert (target / "model.bin").read_bytes() == b"weights"
+
+
+def test_ensure_models_with_its_own_table_refuses_a_wrong_hash_and_leaves_no_file(tmp_path):
+    source, target = tmp_path / "src", tmp_path / "dst"
+    files = own_files(source, **{"a.bin": b"one", "b.bin": b"two"})
+    (source / "b.bin").write_bytes(b"not the pinned file")
+    with pytest.raises(studio.Failed):
+        studio.ensure_models(source, target, files)
+    assert [p.name for p in target.iterdir()] == [
+        "a.bin"
+    ]  # the good one was copied; the bad one left nothing
+    with pytest.raises(studio.Failed):
+        studio.ensure_models(tmp_path / "missing", tmp_path / "other", files)  # nothing to copy from
+    (target / "a.bin").write_bytes(b"tampered")
+    (source / "b.bin").write_bytes(b"two")
+    assert (
+        studio.ensure_models(source, target, files) == target
+    )  # a changed copy is replaced from a good source
+    assert (target / "a.bin").read_bytes() == b"one"
+
+
+def test_ensure_models_without_a_table_still_uses_the_current_voice_files(tmp_path, monkeypatch):
+    source, target = tmp_path / "src", tmp_path / "dst"
+    files = own_files(source, **{"only.bin": b"x"})
+    monkeypatch.setattr(
+        studio, "MODEL_FILES", files
+    )  # looked up when called, not when the function was defined
+    assert studio.ensure_models(source, target) == target and (target / "only.bin").read_bytes() == b"x"
+
+
 def test_captions_cover_the_whole_narration_in_bursts_and_carry_no_markup():
     text = studio.captions(["One two three four five six seven {x}", "Eight nine."], [4.0, 2.5])
     dialogue = [line for line in text.splitlines() if line.startswith("Dialogue")]
