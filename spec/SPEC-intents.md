@@ -37,6 +37,8 @@ answers in plain English.
 | resume autonomy | resume autonomy, you can do things on your own (again) | yes |
 | start fresh | start fresh, start over, new conversation, forget this conversation | no |
 | status | are you there, status, are you stopped | no |
+| read the laptop lessons | what have you learnt/learned | no |
+| forget the laptop lessons | forget what/everything you('ve/have) learnt/learned | no |
 | read rules | what are my rules, what are your rules, read me my rules | no |
 | what's waiting | what's waiting (for me), is anything waiting (for me), any approvals | no |
 | recap | what did you do today, what have you done today, recap, give me a recap | no |

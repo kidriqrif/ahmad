@@ -137,7 +137,7 @@ TOLD = {
 MAIL_KINDS = {"read.email", "draft"}  # read aloud or sent to a model only when it is surely the owner
 PLAIN_COMMANDS = {
     "resume", "pause_autonomy", "resume_autonomy", "start_fresh", "status", "text_control_on",
-    "text_control_off",
+    "text_control_off", "forget_lessons",
 }  # fmt: skip
 NOT_VERIFIED = "I can only do that when I'm sure it's you, so I've left things as they are."
 YES_UNVERIFIED = "I can only take a yes when I'm sure it's you. Press the key and say yes."
@@ -153,6 +153,12 @@ FACT_IS_TASK = "That sounds like a reminder. Say remind me, then when and what, 
 NO_FACTS = "Nothing yet. Say remember that, and then something about you."
 # they all go into the prompt of every chat turn
 MAX_FACTS, MAX_FACT = 30, 160
+NO_LESSONS = "Nothing yet. When a laptop job goes wrong first and then works, I note what worked."
+LESSONS_FORGOTTEN = "Okay, I've forgotten what I learnt from laptop jobs."
+MAX_LESSONS = 20  # they go with every planned laptop job; the oldest makes room
+# A lesson is written by a model that has read the screen, and every later job sees it. So it is only words:
+# no digit, path, address or second line gets through, and no look-alike letter that hides a private word.
+_LESSON = re.compile(r"[A-Za-z](?:[A-Za-z ,'\"()&+’-]|\.(?!\w))*")
 _SECRET_FACT = re.compile(
     r"\b(?:passwords?|passcode|passphrase|pin|otp|cvv|card number|api key|secret key)\b|\d(?:[ -]?\d){6,}",
     re.I,
@@ -396,7 +402,12 @@ class Assistant:
             or is_private(result.say)
             or any(m["private"] for m in past)  # the planner saw them, so it may have repeated one
         )
-        self._remember(epoch, request, result.say, private)
+        self._remember(epoch, request, result.say, private)  # without the lesson: chat is not told those
+        lesson = result.lesson.strip(" .")
+        # said as it is kept, so the owner hears a wrong one; not after a "forget" that came during the job
+        if not private and epoch == self.epoch and self._learn(lesson):
+            stop = "" if result.say.endswith((".", "!", "?")) else "."
+            result.say += f"{stop} Noted for next time: {lesson}."
         if trace is not None:
             trace["private"] = private
             trace["done"] = result.done
@@ -607,6 +618,27 @@ class Assistant:
         """What the owner has asked Ahmad to remember about themselves."""
         return json.loads(get_state(self.conn, "owner.facts") or "[]")
 
+    def lessons(self) -> list[str]:
+        """What laptop jobs that went wrong first have taught him, oldest first."""
+        return json.loads(get_state(self.conn, "computer.lessons") or "[]")
+
+    def _learn(self, lesson: str) -> bool:
+        """Keep a lesson if it is only words, clear of private ones, and new."""
+        kept = self.lessons()
+        if (
+            len(lesson) > MAX_FACT
+            or not _LESSON.fullmatch(lesson)
+            or is_private(lesson)
+            or _SECRET_FACT.search(lesson)
+            or hide_keys(lesson) != lesson
+            or lesson.casefold() in (k.casefold() for k in kept)
+        ):
+            return False
+        # before the lesson itself, so none is kept without it; never the words
+        audit(self.conn, "core", "computer.lesson", "saved")
+        set_state(self.conn, "computer.lessons", json.dumps([*kept, lesson][-MAX_LESSONS:]))
+        return True
+
     def _was_told(self, text: str) -> bool:
         """A question the owner's own facts speak to ("where do I work"), so no job for the laptop."""
         n = intents.normalise(text)
@@ -669,12 +701,18 @@ class Assistant:
             case "text_control_off":
                 set_state(self.conn, "computer.by_text", "0")
                 return "Okay, no more working the laptop by text."
-            case "start_fresh":
-                self.history.clear()
+            case "start_fresh" | "forget_lessons":
+                self.history.clear()  # an earlier reply that followed a lesson still carries it
                 self.epoch += 1
                 if not texted:  # at the laptop it drops the texted question too; a text leaves the laptop's
                     self.open_texted = None
-                return "Okay, fresh start."
+                if cmd.name == "start_fresh":
+                    return "Okay, fresh start."
+                set_state(self.conn, "computer.lessons", "[]")
+                return LESSONS_FORGOTTEN
+            case "read_lessons":
+                said = " ".join(f"{lesson}." for lesson in self.lessons())
+                return f"Here's what I've learnt. {said}" if said else NO_LESSONS
             case "read_rules":
                 return self._read_rules()
             case "whats_waiting":
