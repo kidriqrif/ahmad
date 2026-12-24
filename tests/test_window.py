@@ -141,6 +141,7 @@ async def test_a_voice_turn_is_not_written_out_in_the_window(root, settings, con
         await until(root, lambda: srv.clients, "the alert subscription")
         voice = CoreClient(settings.ahmad_pipe)  # the voice daemon is another client of the same core
         await voice.connect(alerts=True)
+        await until(root, lambda: "Connected to Ahmad." in transcript(chat), "the connection note")
         assert [x async for x in voice.ask("how are you")] == ["from nim"]
         before = transcript(chat), chat.tabs.tabs()
         await settle(root, 0.4)
