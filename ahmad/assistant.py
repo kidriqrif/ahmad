@@ -634,9 +634,8 @@ class Assistant:
             or lesson.casefold() in (k.casefold() for k in kept)
         ):
             return False
-        audit(
-            self.conn, "core", "computer.lesson", "saved"
-        )  # first: none is kept without it. Never the words
+        # before the lesson itself, so none is kept without it; never the words
+        audit(self.conn, "core", "computer.lesson", "saved")
         set_state(self.conn, "computer.lessons", json.dumps([*kept, lesson][-MAX_LESSONS:]))
         return True
 
