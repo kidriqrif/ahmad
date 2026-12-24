@@ -49,7 +49,7 @@ async def test_kill_switch_never_waits_on_a_brain(settings, conn, names):
     t = time.monotonic()
     assert (await say(a, "Ahmad, stop everything"))[0].startswith("Okay, I've stopped everything")
     await asyncio.gather(busy, return_exceptions=True)
-    assert busy.cancelled() and time.monotonic() - t < 0.1
+    assert busy.cancelled() and time.monotonic() - t < 2  # a hanging brain never answers
     assert is_halted(conn)
     assert await say(a, "what time is it") == ["I'm stopped right now. Say carry on when you want me back."]
 

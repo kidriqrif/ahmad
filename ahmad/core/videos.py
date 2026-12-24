@@ -315,6 +315,7 @@ async def tick(
     else:
         created = now()
         n = conn.execute("SELECT COUNT(*) FROM videos").fetchone()[0] % len(brief.angles)
+        set_state(conn, "video.cut", "0")  # a crash right after the last video was made can leave its count
         job = conn.execute(
             "INSERT INTO videos(created, angle, state) VALUES (?,?,'making')", (created, n)
         ).lastrowid

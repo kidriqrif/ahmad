@@ -224,6 +224,22 @@ async def test_a_render_cut_off_by_a_restart_or_a_stop_carries_on(s, conn, fakes
     assert conn.execute("SELECT COUNT(*) FROM videos").fetchone()[0] == 1
 
 
+async def test_a_new_video_does_not_take_over_the_count_of_the_last_one(s, conn, fakes, monkeypatch):
+    set_state(conn, "video.cut", str(videos.CUT_LAST))  # a crash between the two writes that end a render
+
+    class Died(BaseException):
+        pass
+
+    async def dies(*a, **k):
+        raise Died
+
+    with monkeypatch.context() as patch:
+        patch.setattr(comfy, "clips", dies)
+        with pytest.raises(Died):
+            await videos.tick(s, conn)
+    assert await videos.tick(s, conn) == "upload"
+
+
 async def cut_off(s, conn, monkeypatch, n=1):
     """A video put down with `n` of its 3 clips made."""
     folder = s.video_dir / "jobs" / "1"

@@ -478,6 +478,13 @@ async def test_a_failure_that_names_a_private_file_is_private(settings, conn, br
     assert out.private
 
 
+async def test_a_missing_key_file_is_still_told_as_a_failure(settings, conn, brains, laptop):
+    brains["claude"] = Script(act("see.file", path="~/Documents/missing.env"), '{"say": "It is not there."}')
+    out = await assistant(settings, conn, brains).computer.plan("open that file")
+    assert out.private and "Failed:" in brains["claude"].seen[1][-1]["content"]
+    assert "missing.env" not in brains["claude"].seen[1][-1]["content"]
+
+
 async def test_a_step_that_fails_stops_the_ones_after_it(settings, conn, brains, laptop):
     d, _ = laptop
     three = "\n".join(act("act.click", element=e) for e in ("e2", "e9", "e1"))

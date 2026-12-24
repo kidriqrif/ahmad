@@ -129,7 +129,7 @@ _MORE_TO_DO = re.compile(
     re.I,
 )
 TIDY_MAX = 100
-KEY_FILE_SEEN = "Done. What it returned is not shown: it looks like it holds keys."
+KEY_FILE_SEEN = "What it returned is not shown: it looks like it holds keys."
 _SECRET_FILE = re.compile(r"\.(env|pem|key|pfx|p12|kdbx)\b|id_rsa|id_ed25519|[\\/]\.ssh\b", re.I)
 
 
@@ -530,7 +530,8 @@ class Computer:
                             try:
                                 seen, hidden = await self._look(kind, args)
                             except HandsError as e:
-                                (seen, hidden), failed = _readable(f"Failed: {e}", args), True
+                                (why, hidden), failed = _readable(str(e), args), True
+                                seen = f"Failed: {why}"
                             private = private or hidden
                             results.append(f"Result of step {step}:\n{_quoted(seen)}")
                             if failed:
