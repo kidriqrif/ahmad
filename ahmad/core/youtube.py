@@ -232,7 +232,8 @@ async def _report(
         body = r.json()
         views, watched = body["rows"][0] if body.get("rows") else (0, 0)  # no rows: nobody watched it
         good = r.status_code == 200 and body["kind"] == "youtubeAnalytics#resultTable"
-        return (int(views), float(watched)) if good and views >= 0 and watched >= 0 else None
+        # the upper limits keep out infinity and what the database cannot hold: one such row breaks every pick
+        return (int(views), float(watched)) if good and 0 <= views < 1e15 and 0 <= watched < 1e6 else None
     except (ValueError, OverflowError, KeyError, IndexError, TypeError, AttributeError):
         return None
 
@@ -265,6 +266,7 @@ async def results(
                 got = await _report(client, token, day, day + timedelta(days=6), video)
             except Unreadable as e:
                 if failed:  # one bad video must not cost the others; a second failure is YouTube or the line
+                    failed = e if isinstance(e, NotAllowed) else failed  # the owner can fix that one
                     break
                 failed = e
                 continue

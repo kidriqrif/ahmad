@@ -279,6 +279,9 @@ async def test_the_first_week_of_each_video_is_read(settings):
         table([5]),
         table([-1, 5]),
         httpx.Response(200, text='{"kind": "youtubeAnalytics#resultTable", "rows": [[1e999, 5]]}'),
+        httpx.Response(200, text='{"kind": "youtubeAnalytics#resultTable", "rows": [[0, 1e999]]}'),
+        httpx.Response(200, text='{"kind": "youtubeAnalytics#resultTable", "rows": [[5, NaN]]}'),
+        table([10**20, 5]),
     ],
 )
 async def test_an_answer_that_makes_no_sense_is_not_taken_for_a_zero(settings, bad):
@@ -332,6 +335,14 @@ async def test_one_failure_costs_one_video_and_a_second_ends_the_reading(setting
     videos = [(v, UP) for v in answers]
     got = await youtube.results(s, videos, stop=bool, transport=plays(answers, seen))
     assert set(got) == {"a", "c"} and len(seen) == 4
+
+
+@pytest.mark.parametrize("order", ["ab", "ba"])
+async def test_the_failure_the_owner_can_fix_is_the_one_told(settings, order):
+    s = settings.model_copy(update=CONFIGURED)
+    answers = {"a": httpx.ReadTimeout("slow"), "b": httpx.Response(403)}
+    with pytest.raises(youtube.NotAllowed):
+        await youtube.results(s, [(v, UP) for v in order], stop=bool, transport=plays(answers))
 
 
 async def test_a_stop_ends_the_reading(settings):

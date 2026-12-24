@@ -219,8 +219,9 @@ The script may use only the allowed claims.
   count, and no later than 30 days after. An answer without rows means nobody watched it. Only videos uploaded
   while `YOUTUBE_PRIVACY` was `public` count: a private one gets no views whatever its angle. Core notes that at the
   upload, so videos uploaded before this version, or by an older one after a rollback, are never read.
-- The first week is YouTube's own seven reporting days (Pacific time), from the day of the upload. One reading takes about
-  two minutes at most; what is left waits for the next day, so uploads are not held up.
+- The first week is YouTube's own seven reporting days (Pacific time), from the day of the upload. After two minutes a
+  reading starts no new request, and what is left waits for the next day. Uploads wait only for the request that is
+  still running then.
 - **The score** of a video is its views times the share watched. The score of an angle is the middle one (median) of
   its videos from the last 60 days, so one lucky video does not decide. An angle counts from 5 results on.
 - **The choice.** Until an angle has 5 results and a score above zero, the angles take turns, as before. After that every third
