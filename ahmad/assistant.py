@@ -157,8 +157,8 @@ NO_LESSONS = "Nothing yet. When a laptop job goes wrong first and then works, I 
 LESSONS_FORGOTTEN = "Okay, I've forgotten what I learnt from laptop jobs."
 MAX_LESSONS = 20  # they go with every planned laptop job; the oldest makes room
 # A lesson is written by a model that has read the screen, and every later job sees it. So it is only words:
-# no digit, path, address, command or second line gets through.
-_LESSON = re.compile(r"[^\W\d_](?:[^\W\d_]|[ ,'\"()&+’-]|\.(?!\w))*")
+# no digit, path, address or second line gets through, and no look-alike letter that hides a private word.
+_LESSON = re.compile(r"[A-Za-z](?:[A-Za-z ,'\"()&+’-]|\.(?!\w))*")
 _SECRET_FACT = re.compile(
     r"\b(?:passwords?|passcode|passphrase|pin|otp|cvv|card number|api key|secret key)\b|\d(?:[ -]?\d){6,}",
     re.I,
@@ -402,10 +402,12 @@ class Assistant:
             or is_private(result.say)
             or any(m["private"] for m in past)  # the planner saw them, so it may have repeated one
         )
+        self._remember(epoch, request, result.say, private)  # without the lesson: chat is not told those
+        lesson = result.lesson.strip(" .")
         # said as it is kept, so the owner hears a wrong one; not after a "forget" that came during the job
-        if not private and epoch == self.epoch and self._learn(result.lesson.strip()):
-            result.say += f" Noted for next time: {result.lesson.strip()}"
-        self._remember(epoch, request, result.say, private)
+        if not private and epoch == self.epoch and self._learn(lesson):
+            stop = "" if result.say.endswith((".", "!", "?")) else "."
+            result.say += f"{stop} Noted for next time: {lesson}."
         if trace is not None:
             trace["private"] = private
             trace["done"] = result.done
@@ -705,11 +707,11 @@ class Assistant:
                     self.open_texted = None
                 return "Okay, fresh start."
             case "read_lessons":
-                said = " ".join(f"{lesson.rstrip('.')}." for lesson in self.lessons())
+                said = " ".join(f"{lesson}." for lesson in self.lessons())
                 return f"Here's what I've learnt. {said}" if said else NO_LESSONS
             case "forget_lessons":
                 set_state(self.conn, "computer.lessons", "[]")
-                self.history.clear()  # or an earlier reply still carries them
+                self.history.clear()  # or an earlier reply that followed one still carries it
                 self.epoch += 1
                 return LESSONS_FORGOTTEN
             case "read_rules":

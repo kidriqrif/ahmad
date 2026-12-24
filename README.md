@@ -70,7 +70,7 @@ action passes one policy gate and lands in an append-only audit log. See
 - **Lessons from laptop jobs:** when a step of a longer job fails and another way then works, Ahmad may keep a one-line
   note, such as "In Notepad, Save is under the File menu", and he says it when he keeps it ("Noted for next time").
   The notes (at most 20, the oldest makes room) go with every later planned job to whichever model plans it, online
-  ones included. Nothing is kept from a job that touched something private, and a note with a digit, a path or an
+  ones included. Nothing is kept from a job he recognises as private, and a note with a digit, a path or an
   address in it is dropped. "What have you learnt" reads them back, "forget what you learnt" clears them all and
   starts a fresh chat. A note can still be wrong: if one sounds odd, clear them.
 - **Volume, music and lock (instant, no model):** say "turn the volume up" or "down" (or "louder", "quieter", "volume

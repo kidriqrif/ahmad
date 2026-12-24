@@ -232,7 +232,8 @@ def parse(answer: str) -> dict | None:
         return None
     if obj.get("do") == "say":  # how the 8B model writes its closing line
         args = obj.get("args")
-        obj = {"say": args.get("text") or args.get("say") if isinstance(args, dict) else args}
+        args = args if isinstance(args, dict) else {"text": args}
+        obj = {"say": args.get("text") or args.get("say"), "lesson": args.get("lesson", obj.get("lesson"))}
     if isinstance(obj.get("say"), str):
         lesson = obj.get("lesson")
         return {"say": obj["say"]} | ({"lesson": lesson} if isinstance(lesson, str) else {})
@@ -248,7 +249,9 @@ def _readable(seen: str, args: dict) -> tuple[str, bool]:
     keys = any(map(SECRET_LINE.match, seen.splitlines()))
     if keys or _SECRET_FILE.search(json.dumps(args, default=str)):
         return KEY_FILE_SEEN, True
-    return seen, KEYS_HIDDEN in seen or is_private(seen) or hide_keys(seen) != seen
+    # what was typed, or the file a program was given, is not always in what comes back
+    given = " ".join(str(x) for v in args.values() for x in (v if isinstance(v, list) else [v]))
+    return seen, KEYS_HIDDEN in seen or is_private(f"{seen} {given}") or hide_keys(seen) != seen
 
 
 def parse_all(answer: str) -> list[dict]:

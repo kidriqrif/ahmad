@@ -47,7 +47,7 @@ COMMANDS: dict[str, tuple[bool, list[str]]] = {
     ),
     "text_control_off": (False, ["stop controlling the laptop by text", "stop laptop control by text"]),
     # what laptop jobs taught him (assistant.py)
-    "read_lessons": (False, [f"what {v}" for v in ("have you learnt", "have you learned", "did you learn")]),
+    "read_lessons": (False, ["what have you learnt", "what have you learned"]),
     "forget_lessons": (
         False,
         [
