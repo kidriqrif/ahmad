@@ -46,6 +46,23 @@ COMMANDS: dict[str, tuple[bool, list[str]]] = {
         ],
     ),
     "text_control_off": (False, ["stop controlling the laptop by text", "stop laptop control by text"]),
+    # what laptop jobs taught him (assistant.py)
+    "read_lessons": (False, [f"what {v}" for v in ("have you learnt", "have you learned", "did you learn")]),
+    "forget_lessons": (
+        False,
+        [
+            f"forget {w} {v}"
+            for w in ("what", "everything")
+            for v in (
+                "you learnt",
+                "you learned",
+                "youve learnt",
+                "youve learned",
+                "you have learnt",
+                "you have learned",
+            )
+        ],
+    ),
     # undo doesn't loosen: the inverse action goes through the gate like anything else
     "undo": (False, ["undo that", "undo", "cancel that", "take that back"]),
 }

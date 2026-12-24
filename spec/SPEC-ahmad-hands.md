@@ -334,6 +334,16 @@ The first version is a strict subset of the design above. Each limit below only 
   a step: nothing is called done before its result was looked at. After a click or typing, core reads the same window again
   and shows it, which saves the model asking. Measured once on a pretend form with Claude Haiku, two runs each: 40 and 49 s
   with 4 and 5 answers, against 79 and 86 s with 9 and 10 before.
+- **Lessons** (owner, 2026-12-24). The closing answer may carry a `lesson`: one sentence for next time. Core, not the
+  model, decides whether it may be kept: a step failed (a program that ended with a code other than 0 counts) and an
+  action worked after that, and nothing in the job, the request, the reply or the turns before it was private. The
+  model that writes it has read the screen, and every later job sees it, so it may hold only words and simple
+  punctuation (160 characters, no digit, path, address or second line), nothing on the private word list and nothing
+  shaped like a key. Ahmad says it when he keeps it. At most 20 are kept, in core's state under `computer.lessons`;
+  they go into the planner's first message as quoted background, never into its instructions or a chat prompt. The
+  audit log records only that one was saved. "Forget what you learnt" clears them and starts a fresh chat. Known
+  limit: a harmless-looking sentence that is wrong, was planted by text on the screen, or names a person can pass.
+  It gives no permission: every step still goes through the gate.
 - **No offline model** (owner, 2026-12-14: "get rid of this local model", then "2", send everything online). The
   owner's request and what hands reads go to NIM or Claude, private or not. What is held back is decided in code, not
   by a model: text shaped like an API key, a bot token or a private key is hidden before a brain sees it (a request
