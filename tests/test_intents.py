@@ -1,6 +1,15 @@
 import pytest
 
-from ahmad.intents import COMMANDS, DASHBOARD, is_dashboard, is_kill, match_command, normalise, split_override
+from ahmad.intents import (
+    COMMANDS,
+    DASHBOARD,
+    is_kill,
+    match_command,
+    match_fact,
+    normalise,
+    page_asked,
+    split_override,
+)
 
 
 @pytest.mark.parametrize(
@@ -67,9 +76,9 @@ def test_brain_override(said, brain, rest):
 
 @pytest.mark.parametrize("phrase", DASHBOARD)
 def test_every_dashboard_phrasing(phrase):
-    assert is_dashboard(phrase)
-    assert is_dashboard(f"Hey Ahmad, please {phrase}!")
-    assert is_dashboard(f"{phrase}, please")
+    assert page_asked(phrase)
+    assert page_asked(f"Hey Ahmad, please {phrase}!")
+    assert page_asked(f"{phrase}, please")
 
 
 @pytest.mark.parametrize(
@@ -85,4 +94,45 @@ def test_every_dashboard_phrasing(phrase):
     ],
 )
 def test_dashboard_needs_the_whole_utterance(said):
-    assert not is_dashboard(said)
+    assert not page_asked(said)
+
+
+@pytest.mark.parametrize(
+    ("said", "page"),
+    [
+        ("Ahmad, go to the chat", "chat"),
+        ("open details please", "details"),
+        ("show me my reminders", "reminders"),
+        ("show my videos", "videos"),
+        ("go home", "dashboard"),
+        ("open my videos", None),  # the folder on the laptop
+        ("what are my reminders", None),  # answered aloud
+        ("show me the details of the plan", None),
+    ],
+)
+def test_pages_that_can_be_asked_for(said, page):
+    assert page_asked(said) == page
+
+
+@pytest.mark.parametrize(
+    "said", ["how do I use Claude Code", "how do I use Claude?", "should I ask Claude or ChatGPT about taxes"]
+)
+def test_a_question_about_a_brain_does_not_force_it(said):
+    assert split_override(said) == (None, said)
+
+
+def test_a_fact_after_a_colon_is_a_fact():
+    assert match_fact("remember: I am diabetic") == ("add", "I am diabetic")
+
+
+@pytest.mark.parametrize(
+    ("said", "brain"),
+    [
+        ("my diary is private, keep it local please", "local"),
+        ("summarise this but keep it local thanks", "local"),
+        ("eh ask Claude what a monad is", "claude"),
+        ("plan my week, use Claude please", "claude"),
+    ],
+)
+def test_a_forced_brain_is_heard_with_a_polite_word_around_it(said, brain):
+    assert split_override(said)[0] == brain

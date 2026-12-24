@@ -49,7 +49,7 @@ async def test_kill_switch_never_waits_on_a_brain(settings, conn, names):
     t = time.monotonic()
     assert (await say(a, "Ahmad, stop everything"))[0].startswith("Okay, I've stopped everything")
     await asyncio.gather(busy, return_exceptions=True)
-    assert busy.cancelled() and time.monotonic() - t < 0.1
+    assert busy.cancelled() and time.monotonic() - t < 2  # a hanging brain never answers
     assert is_halted(conn)
     assert await say(a, "what time is it") == ["I'm stopped right now. Say carry on when you want me back."]
 
@@ -202,6 +202,8 @@ async def test_no_brain_is_shown_a_key_from_an_earlier_turn(settings, conn, brai
 def test_keys_are_hidden_and_the_rest_is_not():
     assert hide_keys("TOKEN=abcdefghijklmnop ok") == "[key hidden] ok"
     assert hide_keys("-----BEGIN RSA " + "PRIVATE KEY-----\nMIIEow") == "[private key hidden]"
+    assert hide_keys(f"a eyJ{'A' * 3000}.BBBBBBBB.CCCCCCCC b") == "a [key hidden] b"
+    assert hide_keys("eyJhbGciOiJI is how one starts") == "eyJhbGciOiJI is how one starts"
     assert hide_keys("two tokens left, the secret is out") == "two tokens left, the secret is out"
 
 

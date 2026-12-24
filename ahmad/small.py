@@ -10,6 +10,7 @@ import secrets
 _ASK = re.compile(r"^(?:what(?:'s|s| is)|calculate|work out|compute|how much is)\s+(.+?)[\s?.!]*$", re.I)
 _SUBS = [  # spoken forms to Python, in the order they must apply
     (r"(?<=\d)\s*(?:percent|%)\s*of\b", "*0.01*"),
+    (r"%", "?"),  # any other percent is not a sum this can do, and Python's % would be a wrong answer
     (r"(?<=\d)\s*squared\b", "**2"),
     (r"(?<=\d)\s*cubed\b", "**3"),
     (r"\b(?:to the power of|raised to)\b", "**"),

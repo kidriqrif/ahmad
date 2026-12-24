@@ -139,7 +139,7 @@ def is_kill(text: str) -> bool:
     return any(r.search(n) for r in _KILL_RE)
 
 
-# Opens the window on its Dashboard tab. Handled inline by the server, never by a brain. The whole utterance
+# Puts a page of the window in front. Handled inline by the server, never by a brain. The whole utterance
 # must be one of these (plus "ahmad", "please" and the like), so "the dashboard looks ugly" does not match.
 DASHBOARD = [
     "show the dashboard",
@@ -148,11 +148,42 @@ DASHBOARD = [
     "bring up the dashboard",
     "show me the dashboard",
     "dashboard",
+    "go home",
+    "go to home",
+    "go to the home screen",
+    "show the home screen",
 ]
+_SHOW = ("show", "show me", "open", "go to", "switch to", "bring up", "pull up")
+PAGES: dict[str, list[str]] = {
+    "dashboard": DASHBOARD,
+    "chat": [f"{v} {n}" for v in _SHOW for n in ("chat", "the chat")],
+    "details": [f"{v} {n}" for v in _SHOW for n in ("details", "the details")],
+    # not "open my videos": that is the folder on the laptop
+    "reminders": [f"{v} {n}" for v in ("show", "show me") for n in ("reminders", "my reminders")],
+    "videos": [f"{v} my videos" for v in ("show", "show me")],
+}
 
 
-def is_dashboard(text: str) -> bool:
-    return _plain(text) in DASHBOARD
+def page_asked(text: str) -> str | None:
+    n = _plain(text)
+    return next((page for page, phrases in PAGES.items() if n in phrases), None)
+
+
+# A text that makes Ahmad ring the owner (texting.py). Only these small words may stand around the request, so
+# "call me a taxi", "call me at 5", "don't call me" and "why did you call me" do not match.
+_CALL_ME = re.compile(
+    r"(?:(?:hey|hi|hello|yo|oi|eh|ok|okay|ahmad|ahmed|bro|pls|plz|please|can|could|would|will|you|u|ya|just|now"
+    r"|i|id|like|want|wan|need|to)\s+)*"
+    r"(?:(?:call|ring|phone|dial) me|(?:give|gimme)(?: me)? a (?:call|ring)|(?:call|ring|phone) my phone"
+    r"|(?:make|start|place|trigger) (?:a|the) call(?: to me)?)"
+    r"(?:\s+(?:back|again|up|now|right|away|rn|asap|quick|quickly|first|pls|plz|please|thanks|bro|lah|la|leh|can"
+    r"|on|via|by|through|over|in|my|the|tele|telegram|tg|phone))*"
+)
+
+
+def is_call_me(text: str) -> bool:
+    n = _plain(text)
+    return n == "call" or bool(_CALL_ME.fullmatch(n))  # "/call" is "call" here
 
 
 @dataclass
@@ -224,11 +255,11 @@ def match_name(text: str) -> str | None:
     return " ".join(w if w in ("bin", "binti", "binte") else w[0].upper() + w[1:] for w in words)
 
 
-# "remember that I ..." is something the owner wants kept about themselves; only the laptop's own model is
-# ever shown it (assistant.py). "remember to ..." is a task, not one of these.
+# "remember that I ..." is something the owner wants kept about themselves; it goes with chat turns at the
+# laptop to whichever online model answers (assistant.py). "remember to ..." is a task, not one of these.
 _FACT = re.compile(
     r"(?:(?:hey|ok|okay|eh|oi|yo|ahmad|ahmed|please|can you|could you)\b[ ,.]*)*"
-    r"remember(?:[ ,]+that)?[ ,]+(?P<fact>(?:i|im|ive|my|we|our)\b.+)",
+    r"remember(?:[ ,]+that)?[ ,:]+(?P<fact>(?:i|im|ive|my|we|our)\b.+)",
     re.I,
 )
 _LIST_FACTS = {
@@ -270,13 +301,26 @@ def is_about_me(text: str) -> bool:
     return bool(_ABOUT_ME.search(normalise(text)))
 
 
+_BEFORE = re.compile(r"(?:(?:hey|ok|okay|eh|oi|yo|ahmad|ahmed|please|can you|could you)\b[ ,.]*)*")
+_AFTER = re.compile(r"[ ,.!?]*(?:(?:please|thanks|thank you|ahmad|ahmed)\b[ ,.!?]*)*")
+_ASKED_ABOUT = re.compile(r"\b(?:i|we|you|to|or|and|should|can|when|not|dont|don't|people)\s*$")
+
+
 def split_override(text: str) -> tuple[str | None, str]:
-    """('claude', 'rest of the request') if the owner forced a brain, else (None, text)."""
+    """('claude', 'rest of the request') if the owner forced a brain, else (None, text). Claude and
+    NIM only at the start or the end: "how do I use Claude Code" is a question about it."""
     low = text.lower()
     for brain, phrases in OVERRIDES.items():
         for p in phrases:
             m = _phrase_re(p).search(low)
-            if m:
+            if (
+                m
+                and (
+                    brain == "local"  # wherever it is said: a mistake there only means that nothing is sent
+                    or _BEFORE.fullmatch(low[: m.start()])
+                    or (_AFTER.fullmatch(low[m.end() :]) and not _ASKED_ABOUT.search(low[: m.start()]))
+                )
+            ):
                 rest = (text[: m.start()] + text[m.end() :]).strip(" ,.;:-")
                 return brain, " ".join(rest.split())
     return None, text

@@ -3,13 +3,14 @@
 import asyncio
 import json
 import sqlite3
-from datetime import timedelta
+from datetime import datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
 from pydantic import SecretStr
 
 from ahmad import server as server_module
+from ahmad import texting
 from ahmad.assistant import Assistant
 from ahmad.core import callctl, callproto, freebusy, notify, ringer, store, win32
 from ahmad.core.store import open_store
@@ -969,7 +970,7 @@ async def test_an_error_in_the_loop_is_audited_and_ahmad_waits_again(taking, con
     srv.listening.cancel()
     await until(lambda: calls.waits > seen)
     (error,) = conn.execute("SELECT detail FROM audit WHERE kind='core.error'").fetchall()
-    assert json.loads(error["detail"]) == {"error": "OSError"}
+    assert json.loads(error["detail"]) == {"error": "OSError", "where": "call"}
 
 
 def test_after_a_restart_the_child_of_the_old_core_is_gone_before_a_new_one_connects():
@@ -983,3 +984,158 @@ def test_a_pause_after_failed_calls_does_not_stop_ahmad_from_answering(settings,
         monkeypatch.setattr(callctl, "unavailable_reason", lambda _s, r=reason: r)
         assert callctl.can_answer(on) is answers
     assert not callctl.can_answer(settings)
+
+
+# --- the owner texts "call me" ----------------------------------------------------------------------------
+
+
+async def test_call_me_stops_the_waiting_and_calls_once_with_no_approval(taking, conn):
+    srv, a, calls = taking
+    said = []
+
+    async def say(text):
+        said.append(text)
+
+    await until(lambda: ringer.lock.locked())
+    store.set_state(conn, "ring.last", store.now())  # the gap between rings is for calls nobody asked for
+    assert srv.call_me(say) == texting.CALLING
+    assert srv.call_me(say) == texting.ON_A_CALL
+    await until(lambda: not srv.calling)
+    assert calls.stopped >= 1 and [(p["approvals"], p["tracked"]) for p in srv.placed] == [([], True)]
+    assert said == []
+    await until(lambda: ringer.lock.locked())  # and it listens again
+
+
+async def test_no_ring_for_an_approval_during_a_call_the_owner_asked_for(taking, conn, monkeypatch):
+    srv, a, _ = taking
+    n = await due(srv, a, conn)
+    placed = []
+
+    async def place(*_a, **kw):
+        placed.append(kw["approvals"])
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(callctl, "place", place)
+    srv.call_me(None)
+    await until(lambda: placed)
+    assert await srv.send_alerts() == 1  # the text still goes out
+    assert placed == [[]] and row(conn, n)["rings"] == 0
+    a.halt()  # hangs up
+    await until(lambda: not srv.calling)
+
+
+async def test_a_halt_before_the_call_starts_does_not_block_the_next_one(taking):
+    srv, a, _ = taking
+    srv.call_me(None)
+    a.halt()
+    await until(lambda: not srv.calling)
+    assert srv.placed == []
+
+
+@pytest.mark.parametrize(
+    ("reason", "connected", "told"),
+    [
+        ("no_answer", False, False),
+        ("declined", False, False),
+        ("owner_hung_up", True, False),
+        ("media_failed", False, True),
+        ("child_died", True, True),  # it broke off in the middle
+        ("max_time", True, True),  # it hung before a word was said
+        (None, False, True),
+    ],
+)
+async def test_the_owner_is_told_when_the_call_they_asked_for_fails(
+    taking, monkeypatch, reason, connected, told
+):
+    srv, _, _ = taking
+    said = []
+
+    async def say(text):
+        said.append(text)
+
+    async def place(*_a, **_kw):
+        if reason is None:
+            raise ringer.RingFailed("the call was refused")
+        return callctl.Outcome(reason, 0, 0, connected)
+
+    monkeypatch.setattr(callctl, "place", place)
+    srv.call_me(say)
+    await until(lambda: not srv.calling)
+    assert said == ([texting.CALL_FAILED] if told else [])
+
+
+async def test_a_slow_failure_text_does_not_hold_the_call(taking, monkeypatch):
+    srv, _, _ = taking
+    sent = asyncio.Event()
+
+    async def say(text):
+        await sent.wait()
+
+    async def place(*_a, **_kw):
+        raise ringer.RingFailed("the call was refused")
+
+    monkeypatch.setattr(callctl, "place", place)
+    assert srv.call_me(say) == texting.CALLING
+    await until(lambda: not srv.calling)  # while the text is still being sent
+    assert srv.call_me(say) == texting.CALLING
+    sent.set()
+    await until(lambda: not srv.calling and not srv.pending)
+
+
+async def test_an_urgent_approval_rings_at_once_when_the_text_is_refused(box, conn, monkeypatch):
+    srv, a = box
+
+    async def refused(_s, urgent=False):
+        raise notify.Refused("HTTP 403")
+
+    monkeypatch.setattr(notify, "push", refused)
+    n = await queue(a)
+    await srv.send_alerts()
+    assert row(conn, n)["rings"] == 1
+    m = await queue(a, target="Kim")
+    await srv.send_alerts()  # the phone rang a moment ago, so not now ...
+    assert row(conn, m)["rings"] == 0
+    age_alert(conn, m)
+    store.set_state(conn, "ring.last", store.now(-timedelta(minutes=10)))
+    await srv.send_alerts()  # ... but it is not forgotten
+    assert row(conn, m)["rings"] == 1
+
+
+async def test_a_ring_that_began_a_little_late_does_not_cost_the_next_one(box, conn):
+    srv, a = box
+    n = await queue(a)
+    await srv.send_alerts()
+    age_alert(conn, n)
+    before = store.now(-timedelta(minutes=9, seconds=59))
+    store.set_state(conn, "ring.last", before)
+    await srv.send_alerts()
+    assert row(conn, n)["rings"] == 1
+    gap = datetime.fromisoformat(store.get_state(conn, "ring.last")) - datetime.fromisoformat(before)
+    assert gap >= timedelta(minutes=10)  # it waited: one ring in any ten minutes
+
+
+async def test_a_call_that_is_up_is_never_cut_off_by_ahmad_calling(taking, conn, monkeypatch):
+    srv, a, calls = taking
+    over = asyncio.Event()
+
+    async def talk(picked):
+        picked()
+        await over.wait()
+
+    calls.do = talk
+    await until(lambda: srv.on_call)
+    stopped = calls.stopped
+    await srv.stop_listening()
+    await srv._call_owner(None)  # "call me", with the owner's own call coming in first
+    assert calls.stopped == stopped and srv.on_call and srv.placed == []
+
+    async def free(ids):  # the owner calls while the calendar is being read
+        srv.on_call = True
+        return True
+
+    srv.on_call = False
+    monkeypatch.setattr(srv, "owner_is_free", free)
+    n = await queue(a)
+    await srv.ring_owner([n])
+    assert srv.placed == [] and row(conn, n)["rings"] == 0
+    over.set()

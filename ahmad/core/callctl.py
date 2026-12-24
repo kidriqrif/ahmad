@@ -10,7 +10,7 @@ The rules this code exists to keep:
   the laptop. An answer is either heard through or held. A halt from outside cancels both.
 - This module never logs, audits or puts in an exception what was said by either side, and writes it down only
   when an answer is held for the laptop. What a request does, the assistant stores and audits as usual.
-- An answer that is private, or that nobody judged clear, is never said on the call: it goes to the laptop.
+- Every answer is said on the call, private ones too (owner, 2026-12-23). Texts still keep those off Telegram.
 - One process holds the ringer session at a time: place() holds ringer.lock until the child is gone, and the
   fallback ring runs inside that same lock. Core imports no speech, telephony or Telegram-call module here
   (the heavy parts live in the child)."""
@@ -37,7 +37,7 @@ from ahmad.core import calltext, ringer, studio
 from ahmad.core.config import Settings
 from ahmad.core.store import audit, is_halted
 from ahmad.speakable import sentences
-from ahmad.texting import DONE, FIXED, NOT_DONE, WAITING
+from ahmad.texting import FIXED
 
 if TYPE_CHECKING:
     from ahmad.assistant import Assistant
@@ -90,6 +90,21 @@ _failure: str | None = None  # why the last prepare() failed: "models_missing" o
 # Spec section 10, "Systematic failures". A call that ends before `connected` with one of these reasons counts
 # as a failure. The reasons that already fall back to the plain ring (callproto.FALLBACK_REASONS) never count.
 FAILURE_REASONS = frozenset({"ring_failed", "media_failed", "child_died"})
+# How a call may end with nothing wrong: whoever asked for it is told about any other ending
+ENDED_WELL = frozenset(
+    {
+        "owner_hung_up",
+        "said_bye",
+        "silence",
+        "declined",
+        "busy",
+        "no_answer",
+        "max_time",
+        "hangup_by_core",
+        "halted",
+    }
+)
+WENT_WRONG = "Sorry, something went wrong on my side."
 FAILURE_LIMIT = 2  # counted failures with no connected call between them, after which two-way calling pauses
 COOL_DOWN_SECONDS = 6 * 60 * 60  # the pause: from the last counted failure, then the next call is a probe
 # Memory of this core process only: a restart forgets it, which is as good a moment as any to try again.
@@ -485,7 +500,8 @@ class _Call:
                     lines.append(line)
         except Exception as e:  # one bad turn must not end the call. Never repr(e): it may hold text
             audit(self.a.conn, "core", "core.error", "failed", error=type(e).__name__)
-            return "", None, ""
+            # not "didn't catch that": a yes may have been used up, so it must not be said again for nothing
+            return WENT_WRONG, f"Answer to your call: {WENT_WRONG}", ""
         finally:  # a question put on a call is not left open for a yes at the laptop to land on
             ours = [("approval", i) for i in (asked, trace.get("asked")) if i is not None]
             if self.a.open in ours:
@@ -504,14 +520,9 @@ class _Call:
             question = self.a.gate.ask(asked, call=True)
         answer = "\n".join(_CALL_LINES.get(line, line) for line in lines)
         ask = "" if new is None else self.a.gate.ask(new, call=True)
-        # the question is always said, or it could not be answered: only what comes before it can be private
+        # held if it is not heard through: without the question, which stays waiting anyway
         body = answer.removesuffix(ask).strip().removesuffix("Next one.").strip()
         keep = f"Answer to your call: {body}" if body else None
-        clear = trace.get("private") is False or all(line in _CALL_LINES for line in lines)
-        if keep and not clear:  # private, or a path that never said it was clear (as for a text)
-            self.hold(keep)
-            told = WAITING if "done" not in trace else DONE if trace["done"] else NOT_DONE
-            return f"{told} {ask}".strip(), None, question
         return answer, keep, question
 
     async def _talk(self, spawn_child: Spawn) -> None:
@@ -542,7 +553,7 @@ class _Call:
         self.connected_at = self.loop.time()
         self._audit("call answered")
         max_at = self.connected_at + soft_limit()
-        if self.picked:
+        if self.picked or not self.approvals:  # the owner called, or asked to be called
             self._say("hello")
         else:
             self._say(calltext.opening_key(self.urgent), listen=False)
@@ -678,11 +689,13 @@ async def place(
     hold: Callable[[str], None],
     spawn: Spawn = spawn,
 ) -> Outcome:
-    """Call the owner for these approvals, two-way. Holds ringer.lock until the child has gone (so the ringer
-    session has one holder), audits spec section 9, and rings the plain way once, inside the same lock, only
-    when the rule of section 10 allows. Raises ringer.RingFailed only when the owner's phone never rang;
-    returns the Outcome otherwise. A halt cancels it: the child is killed and "call ended" says "halted".
-    Every call that returns or raises RingFailed is counted by _record (spec section 10); a halt is not."""
+    """Call the owner for these approvals, two-way, or with none because the owner asked for a call: that
+    one never falls back to a plain ring, which would say nothing. Holds ringer.lock until the child has
+    gone (so the ringer session has one holder), audits spec section 9, and rings the plain way once, inside
+    the same lock, only when the rule of section 10 allows. Raises ringer.RingFailed only when the owner's
+    phone never rang; returns the Outcome otherwise. A halt cancels it: the child is killed and "call ended"
+    says "halted". Every call that returns or raises RingFailed is counted by _record (spec section 10); a
+    halt is not."""
     if not ringer.configured(s):  # before the lock, as ring() does: a call that cannot work never waits
         raise ringer.RingFailed("the ringer is not set up")
     async with ringer.lock:
@@ -693,7 +706,9 @@ async def place(
         # Telegram refused never rang
         if call.rang and out.reason != "ring_failed":
             return out
-        if out.reason in cp.FALLBACK_REASONS:  # section 10, and the child is gone: once, inside the lock
+        if (
+            approvals and out.reason in cp.FALLBACK_REASONS
+        ):  # section 10, and the child is gone: once, inside the lock
             await ringer.ring_locked(s)
             return out
         raise ringer.RingFailed(_NEVER_RANG.get(out.reason, "the call did not start"))

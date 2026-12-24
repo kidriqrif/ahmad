@@ -107,7 +107,9 @@ class Voiceprint:
             # someone else who pressed the hotkey, or a noisy turn, scores low and is left out
             kept = [p for p, s in zip(prints, scores, strict=True) if s >= MATCH]
             if len(kept) >= LEARN - 1:
-                np.save(self.folder / PRINT, unit(sum(kept)).astype(np.float32), allow_pickle=False)
+                whole = self.folder / f"new-{PRINT}"  # half a print would let anybody in
+                np.save(whole, unit(sum(kept)).astype(np.float32), allow_pickle=False)
+                whole.replace(self.folder / PRINT)
                 partial.unlink(missing_ok=True)
                 self.log("voice: learnt; only this voice is answered now")
                 return

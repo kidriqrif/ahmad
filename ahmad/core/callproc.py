@@ -47,7 +47,8 @@ CHUNK_BYTES = 480  # ... which is 240 samples of 16 bit mono at 24 kHz; whether 
 # chunks of this size is unverified (spec/SPEC-calls-api-notes.md, section 5)
 HEAD_START_SECONDS = 0.2  # the sender may be this far ahead of real time, never more
 HEARD_BACKLOG = 3000  # incoming frames kept while nobody listens (a minute or so); the oldest are dropped
-OPENING_KEYS = ("alert_urgent", "alert_calm")  # rendered before the phone rings: core says one of them first
+# rendered before the phone rings: core says one of them first
+OPENING_KEYS = ("alert_urgent", "alert_calm", "hello")
 ANSWER_KEYS = ("hello",)  # the same for a call from the owner
 
 # What the child may send before "ringing" (spec section 4.2). Anything else is turned into internal_error.
@@ -83,46 +84,6 @@ class Phone(Protocol):
     async def hang_up(self) -> None: ...
 
     async def close(self) -> None: ...
-
-
-class FakePhone:
-    """A phone that talks to nobody, for tests (and for an in-process child). `fail` is the reason code that
-    dial() raises. The owner is played by the test: owner_says() puts audio in `heard`, owner_hangs_up() sets
-    `hung_up`."""
-
-    def __init__(self, fail: str | None = None) -> None:
-        self.heard: asyncio.Queue[bytes] = asyncio.Queue()
-        self.hung_up = asyncio.Event()
-        self.fail = fail
-        self.sent: list[bytes] = []
-        self.calls: list[str] = []  # "dial", "hang_up" and "close", in the order they happened
-        self.asked = asyncio.Event()
-
-    async def incoming(self) -> None:
-        await self.asked.wait()
-
-    async def dial(self) -> None:
-        self.calls.append("dial")
-        if self.fail:
-            raise CallFailed(self.fail)
-
-    async def send(self, pcm: bytes) -> None:
-        self.sent.append(pcm)
-
-    async def hang_up(self) -> None:
-        self.calls.append("hang_up")
-
-    async def close(self) -> None:
-        self.calls.append("close")
-
-    def owner_says(self, pcm: bytes) -> None:
-        self.heard.put_nowait(pcm)
-
-    def owner_calls(self) -> None:
-        self.asked.set()
-
-    def owner_hangs_up(self) -> None:
-        self.hung_up.set()
 
 
 def _quiet_loggers() -> None:
@@ -329,7 +290,7 @@ def _prepare_voice(s: Settings, voice: Any, keys: tuple[str, ...] = OPENING_KEYS
         try:
             from ahmad.core import callaudio  # imports numpy, faster-whisper and kokoro: only here
 
-            voice = callaudio.Voice(s.models_dir, s.ahmad_voice)
+            voice = callaudio.Voice(s.models_dir, s.ahmad_call_voice)
         except ImportError:  # the calls extra is not installed
             raise CallFailed("internal_error") from None
         except Exception:  # a file that is missing or will not load

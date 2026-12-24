@@ -45,7 +45,7 @@ answers in plain English.
 | just do X | (you can) just do/handle X (yourself), stop asking me about/before X, you can do/handle X yourself | yes |
 | approval reply: yes | yes, yeah, yep, yup, okay, ok, sure, yes/yeah/okay do it, (just) do it, go ahead, confirm | yes |
 | approval reply: no | no, nope, no thanks, don't, don't do it, no don't, leave it, not now, cancel that, cancel it | no |
-| force a brain | use Claude (for this), ask Claude, use NIM, do it locally, keep it local (anywhere in the request) | no |
+| force a brain | use Claude (for this), ask Claude, use NIM, do it locally, keep it local (at the start or the end of the request, but not after "and", "to" and the like, which make it part of the request; the local ones anywhere) | no |
 | owner's name | my name is X, my name's X, remember (that) my name is X | needs a verified speaker |
 | forget the name | forget my name | no |
 | keep a fact about the owner | remember (that) I …, remember (that) my … | needs a verified speaker |

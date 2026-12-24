@@ -12,8 +12,8 @@ from tests.test_freebusy import answers, browser, exchange_transport
 
 CLIENT = "client-id-1.apps.example"
 SECRET = "client-secret-SECRET-0123"  # noqa: S105  (a fake)
-REFRESH = "refresh-token-SECRET-0123"  # noqa: S105  (a fake)
-ACCESS = "access-token-SECRET-0123"  # noqa: S105  (a fake)
+REFRESH = "refresh-token-SECRET-0123"
+ACCESS = "access-token-SECRET-0123"
 SESSION = "https://www.googleapis.com/upload/youtube/v3/videos?upload_id=abc"
 CONFIGURED = {
     "youtube_client_id": CLIENT,
@@ -58,11 +58,11 @@ def done(video_id="abcDEF12345"):
 
 
 def test_it_is_configured_only_with_all_three_settings(settings):
-    assert not youtube.configured(settings) and not youtube.partial(settings)
+    assert not youtube.configured(settings)
     s = settings.model_copy(update=CONFIGURED)
-    assert youtube.configured(s) and not youtube.partial(s)
+    assert youtube.configured(s)
     half = s.model_copy(update={"youtube_refresh_token": None})
-    assert not youtube.configured(half) and youtube.partial(half)
+    assert not youtube.configured(half)
 
 
 def test_anything_but_the_three_words_means_private(settings):
@@ -105,13 +105,24 @@ async def test_no_channel_is_a_fixed_reason_without_server_text(settings, video)
     assert "no YouTube channel" in str(e.value) and REFRESH not in str(e.value)
 
 
-async def test_the_token_never_goes_to_a_stranger(settings, video):
+@pytest.mark.parametrize("where", ["https://evil.example/steal", "http://www.googleapis.com/upload"])
+async def test_the_token_never_goes_to_a_stranger_or_unencrypted(settings, video, where):
     seen = []
-    bad = httpx.Response(200, headers={"Location": "https://evil.example/steal"})
+    bad = httpx.Response(200, headers={"Location": where})
     s = settings.model_copy(update=CONFIGURED)
     with pytest.raises(oauth.Unreadable):
         await youtube.upload(s, video, "t", "d", transport=fake(start=bad, seen=seen))
     assert all(r.url.host in ("oauth2.googleapis.com", "www.googleapis.com") for r in seen)
+    assert all(r.url.scheme == "https" for r in seen)
+
+
+async def test_a_strange_id_and_a_huge_file_are_refused(settings, video, monkeypatch):
+    s = settings.model_copy(update=CONFIGURED)
+    with pytest.raises(crosspost.MaybePosted):
+        await youtube.upload(s, video, "t", "d", transport=fake(puts=[done("../x y")]))
+    monkeypatch.setattr(youtube, "MAX_BYTES", 5)
+    with pytest.raises(oauth.Unreadable, match="too big"):
+        await youtube.upload(s, video, "t", "d", transport=fake())
 
 
 async def test_a_dropped_upload_resumes_where_it_stopped(settings, video):

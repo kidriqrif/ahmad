@@ -13,7 +13,7 @@ from ahmad.voice import audio, daemon, speech, wake  # noqa: E402
 from ahmad.voice import cli as voice_cli  # noqa: E402
 from ahmad.voice.audio import MIC_RATE, WavSink, read_wav, resample, write_wav  # noqa: E402
 from ahmad.voice.speech import Ears  # noqa: E402
-from ahmad.voice.voiceprint import Voiceprint  # noqa: E402
+from ahmad.voice.voiceprint import PRINT, Voiceprint  # noqa: E402
 
 VOICE_DIR = voice_cli.VOICE_DIR
 
@@ -707,3 +707,40 @@ async def test_the_longest_utterance_is_counted_from_its_first_word(monkeypatch)
     assert np.count_nonzero(kept) == 5 * MIC_RATE  # the 4 quiet seconds do not eat into the 6
     cut = await Ears.capture(thinking_then_talking(9), start_timeout=5, max_seconds=6)
     assert 6 * MIC_RATE <= np.count_nonzero(cut) < 7 * MIC_RATE
+
+
+async def test_an_answer_cut_off_by_core_going_away_is_said_to_be_cut_off():
+    class DyingCore(FakeCore):
+        async def ask(self, text, verified=True, voice=False):
+            yield "It's"
+            raise ConnectionError("core went away")
+
+    v, said = voice(core=DyingCore()), []
+    speak = v.speak
+
+    async def heard(text):
+        said.append(text)
+        return await speak(text)
+
+    v.speak = heard
+    await v.reply("hello", True)
+    assert said == ["It's", daemon.CANT_REACH]
+
+
+def test_only_the_owner_is_answered_and_the_open_mic_waits_until_his_voice_is_learnt(tmp_path, monkeypatch):
+    served = []
+
+    async def serve(self, key):
+        served.append(self)
+
+    monkeypatch.setattr(voice_cli, "SETTINGS", tmp_path / "voice.env")
+    monkeypatch.setattr(voice_cli, "_models", lambda *a, **k: (FakeEars(), FakeMouth()))
+    monkeypatch.setattr(wake, "ready", lambda folder: True)
+    monkeypatch.setattr(wake, "load", lambda folder: object())
+    monkeypatch.setattr(daemon.Voice, "serve", serve)
+    r = CliRunner().invoke(voice_cli.app, ["run", "--voice-dir", str(tmp_path)])
+    assert r.exit_code == 0, r.output
+    (v,) = served
+    assert isinstance(v.mine, Voiceprint) and not v.wake_ready()
+    (tmp_path / PRINT).touch()
+    assert v.wake_ready()

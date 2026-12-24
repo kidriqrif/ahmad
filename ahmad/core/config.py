@@ -44,6 +44,9 @@ class Settings(BaseSettings):
     ahmad_image_url: str = "https://ai.api.nvidia.com/v1/genai"
     ahmad_image_model: str = "black-forest-labs/flux.2-klein-4b"
     ahmad_voice: str = "am_michael"
+    # his voice on a phone call: the one the owner picked for the laptop (AHMAD_VOICE in voice.env, which core
+    # cannot read), and not the one the videos use
+    ahmad_call_voice: str = "bm_george"
     # the owner's own ComfyUI, for moving pictures; used while it is running, "off" means never (comfy.py)
     ahmad_comfy_url: str = "http://127.0.0.1:8188"
     # Singapore by default (Open-Meteo)
@@ -84,8 +87,6 @@ class Settings(BaseSettings):
     # Crossposting (spec/SPEC-uploads.md, section 8). Nothing is posted anywhere until a platform's name is in
     # crosspost_to (comma separated: facebook, instagram, tiktok) AND its own settings below are filled in.
     crosspost_to: str = ""
-    meta_app_id: str = ""
-    meta_app_secret: SecretStr | None = None
     meta_page_id: str = ""
     meta_page_token: SecretStr | None = None
     meta_instagram_id: str = ""

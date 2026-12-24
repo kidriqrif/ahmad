@@ -52,7 +52,6 @@ def test_empty_database_has_every_key_with_zeros_and_empties(settings, conn):
         "configured": False,
         "privacy": "private",
         "today": 0,
-        "cap": 3,
         "counts": {"making": 0, "rendered": 0, "uploaded": 0, "failed": 0},
         "posts": {},
         "recent": [],
@@ -108,7 +107,7 @@ def test_videos_counts_links_and_the_daily_number(settings, conn):
     video(conn, "failed", title="broke", youtube_id="NOTLINKED2")
     v = snap(conn, s)["videos"]
     assert v["counts"] == {"making": 2, "rendered": 1, "uploaded": 2, "failed": 2}
-    assert (v["today"], v["cap"], v["privacy"]) == (1, 3, "unlisted")
+    assert (v["today"], v["privacy"]) == (1, "unlisted")
     assert [r["id"] for r in v["recent"]] == [7, 6, 5, 4, 3, 2]  # newest first, six of them
     by_title = {r["title"]: r for r in v["recent"]}
     assert by_title["today"]["link"] == "https://youtu.be/abcDEF12345"

@@ -13,6 +13,7 @@ from pydantic import SecretStr
 
 from ahmad import texting
 from ahmad.assistant import (
+    CALL_HINT,
     FACT_UNVERIFIED,
     FACTS_FORGOTTEN,
     LAPTOP_NOT_BY_TEXT,
@@ -42,7 +43,7 @@ def tx(settings, conn, brains, monkeypatch):
     s = settings.model_copy(update=WITH_BOT)
     a = Assistant(s, conn, brains)
     srv = Server(s, conn, a, owner_sid=win32.current_sid())
-    t = Texting(s, conn, a, srv.hold)
+    t = Texting(s, conn, a, srv.hold, srv.call_me)
     t.sent = []
 
     async def fake_send(_settings, text):
@@ -78,6 +79,17 @@ def reminders(conn):
 async def test_a_plain_question_is_answered_on_telegram(tx):
     await feed(tx, msg("what is the capital of France"))
     assert tx.sent == ["from nim"]
+
+
+async def test_an_error_while_answering_is_recorded_without_its_words(tx, conn, monkeypatch):
+    async def broken(text, **k):
+        raise ValueError(f"could not read {text}")
+        yield
+
+    monkeypatch.setattr(tx.a, "hear", broken)
+    await feed(tx, msg("my secret"))
+    ((detail,),) = conn.execute("SELECT detail FROM audit WHERE kind='core.error'").fetchall()
+    assert json.loads(detail) == {"error": "ValueError", "where": "text"} and tx.sent == [texting.FAILED]
 
 
 async def test_a_private_answer_stays_off_telegram(tx, conn):
@@ -262,7 +274,7 @@ async def test_texts_that_are_not_requests(tx, over, reply):
 async def test_the_next_offset_is_kept_in_the_database(tx, conn, settings):
     await feed(tx, msg("hello", 41), msg("hello again", 42))
     assert get_state(conn, texting.OFFSET) == "43"
-    again = Texting(tx.s, conn, tx.a, tx.hold)  # a restart
+    again = Texting(tx.s, conn, tx.a, tx.hold, tx.call)  # a restart
     assert again.offset() == 43
 
 
@@ -403,3 +415,98 @@ async def test_a_held_question_says_how_to_answer_it_at_the_laptop(tx, conn):
     await feed(tx, msg("undo that"))
     assert tx.sent == [texting.WAITING]
     assert [r for r in reminders(conn) if r.endswith(texting.ASK_THERE)]
+
+
+# --- "call me" --------------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "call me",
+        "Call me please!",
+        "/call",
+        "Ahmad, can you call me now?",
+        "pls call me",
+        "can u call me lah",
+        "hey call me",
+        "call me on tele",
+        "i want you to call me",
+        "call me rn bro",
+        "Give me a call",
+        "ring me",
+        "trigger a call",
+        "Call me \U0001f4de",
+        "call me again",
+    ],
+)
+async def test_call_me_starts_a_call_and_asks_no_brain(tx, text):
+    calls = []
+    tx.call = lambda say: calls.append(say) or texting.CALLING
+    tx.a.open_texted = ("approval", 1)
+    await feed(tx, msg(text))
+    assert len(calls) == 1 and tx.sent == [texting.CALLING] and tx.a.open_texted is None
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "call me a taxi",
+        "remind me to call mum",
+        "don't call me",
+        "who called",
+        "call me at 5",
+        "call me later",
+        "why did you call me",
+        "call me Mat",
+        "can i call you",
+        "did you call me",
+        "you can call the bank",
+    ],
+)
+async def test_other_words_about_calling_start_no_call(tx, text):
+    tx.call = lambda _say: pytest.fail("no call was asked for")
+    await feed(tx, msg(text))
+    assert texting.CALLING not in tx.sent
+
+
+async def test_a_wording_that_is_missed_is_answered_with_what_to_type(tx, monkeypatch):
+    """Only a text is told so: the brain would otherwise claim to call, or that it cannot."""
+    prompts = []
+
+    async def think(_chain, _msgs, system=None):
+        prompts.append(system)
+        return "ok", None
+
+    monkeypatch.setattr(tx.a, "think", think)
+    await feed(tx, msg("i would love to hear your voice on the phone"))
+    async for _ in tx.a.hear("i would love to hear your voice", verified=False, call=True):
+        pass
+    assert [CALL_HINT in p for p in prompts] == [True, False]
+
+
+async def test_a_stop_behind_call_me_does_not_wait_for_the_answer_to_go_out(tx, conn, monkeypatch):
+    slow = asyncio.Event()
+
+    async def send(_s, text):
+        if text == texting.CALLING:
+            await slow.wait()
+
+    monkeypatch.setattr(notify, "send", send)
+    tx.call = lambda _say: texting.CALLING
+    await asyncio.wait_for(tx.handle([msg("call me", 1), msg("stop everything", 2)]), 5)
+    assert is_halted(conn)
+    slow.set()
+
+
+async def test_someone_else_cannot_make_ahmad_call(tx):
+    tx.call = lambda _say: pytest.fail("not the owner")
+    await feed(tx, msg("call me", **{"from": {"id": SOMEONE, "is_bot": False}}))
+    assert tx.sent == []
+
+
+async def test_call_me_says_so_when_calls_are_off_or_ahmad_is_stopped(tx, conn):
+    await feed(tx, msg("call me", 1))
+    set_state(conn, "halt", "1")
+    await feed(tx, msg("call me", 2))
+    assert tx.sent == [texting.CANT_CALL, FIXED[HALTED]]

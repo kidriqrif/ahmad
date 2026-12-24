@@ -1,120 +1,14 @@
 """The parts of the real desktop that can be tried without touching anybody's screen, keys or clipboard."""
 
-import ctypes
-import importlib.util
-import os
 import sys
 import threading
 import time
-from ctypes import wintypes as w
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 
 from ahmad.core import win32
 from ahmad.hands import desktop
-
-
-def registered() -> dict[int, int]:
-    """usage -> window, for the raw input this process is signed up to: 2 is the mouse, 6 the keyboard."""
-    size, count = ctypes.sizeof(desktop._RawDevice), w.UINT(0)
-    get = ctypes.windll.user32.GetRegisteredRawInputDevices
-    get(None, ctypes.byref(count), size)
-    if not count.value:
-        return {}
-    devices = (desktop._RawDevice * count.value)()
-    got = get(devices, ctypes.byref(count), size)
-    return {d.usUsage: d.hwndTarget for d in devices[:got]}
-
-
-def until(check) -> bool:
-    end = time.monotonic() + 3
-    while not check() and time.monotonic() < end:
-        time.sleep(0.05)
-    return check()
-
-
-def test_closing_an_older_watcher_leaves_the_newer_one_listening():
-    d = desktop.Desktop()
-    older = d.watch(lambda device: None)
-    newer = d.watch(lambda device: None)
-    try:
-        before = registered()
-        assert set(before) == {2, 6}
-        older()
-        time.sleep(0.5)  # it closes on its own thread: give it the chance to do harm
-        assert registered() == before
-    finally:
-        newer()
-    assert until(lambda: registered() == {})
-
-
-def test_no_watch_if_windows_will_not_report_input(monkeypatch):
-    monkeypatch.setattr(desktop, "_register_raw", lambda *args: 0)
-    with pytest.raises(OSError):
-        desktop.Desktop().watch(lambda device: None)
-
-
-def test_a_watcher_that_is_late_never_takes_the_input(monkeypatch):
-    create, registered_by, gone = desktop._create_window, [], threading.Event()
-    monkeypatch.setattr(desktop, "WATCH_START", 0.05)
-    monkeypatch.setattr(desktop, "_create_window", lambda *args: time.sleep(0.3) or create(*args))
-    monkeypatch.setattr(desktop, "_register_raw", lambda *args: registered_by.append(args) or 1)
-    destroy = desktop._destroy_window
-    monkeypatch.setattr(desktop, "_destroy_window", lambda window: (destroy(window), gone.set()))
-    with pytest.raises(OSError):
-        desktop.Desktop().watch(lambda device: None)
-    assert gone.wait(3) and registered_by == []
-
-
-def noticed(monkeypatch, *events) -> list[str]:
-    """What the watcher reports when Windows hands it (seconds after it starts, "key" | "mouse", fields).
-    No real input is read."""
-    queue, seen, clock = list(events), [], [100.0]
-
-    def get_message(msg, *args):
-        if not queue:
-            return 0
-        msg._obj.message = 0x00FF  # WM_INPUT
-        return 1
-
-    def raw_data(handle, command, buffer, size, header):
-        at, kind, fields = queue.pop(0)
-        clock[0] = 100.0 + at
-        head = desktop._RawHeader(dwType=1 if kind == "key" else 0, hDevice=fields.pop("device", 1))
-        body = desktop._RawKey(**fields) if kind == "key" else desktop._RawMouse(**fields)
-        ctypes.memmove(buffer, bytes(head) + bytes(body), ctypes.sizeof(head) + ctypes.sizeof(body))
-        return ctypes.sizeof(head) + ctypes.sizeof(body)
-
-    monkeypatch.setattr(desktop, "time", SimpleNamespace(monotonic=lambda: clock[0]))
-    monkeypatch.setattr(desktop, "_register_raw", lambda *args: 1)
-    monkeypatch.setattr(desktop, "_get_message", get_message)
-    monkeypatch.setattr(desktop, "_raw_data", raw_data)
-    desktop._watch(seen.append, threading.Event(), [], threading.Event())
-    return seen
-
-
-@pytest.mark.parametrize(
-    "event, device",
-    [
-        ((0.1, "key", {}), "keyboard"),  # keys and buttons count from the first moment
-        ((0.1, "mouse", {"ulButtons": 0x0001}), "mouse"),
-        ((0.1, "mouse", {"lLastX": 200}), None),  # the hand that asked is still leaving
-        ((1.5, "mouse", {"lLastX": 200}), "mouse"),
-        ((1.5, "mouse", {"lLastX": 3}), None),  # jitter
-        ((1.5, "key", {"Flags": 1}), None),  # a key coming up
-        ((1.5, "key", {"device": 0}), None),  # injected, not the owner
-    ],
-)
-def test_what_counts_as_the_owner_touching_the_laptop(monkeypatch, event, device):
-    at, kind, fields = event
-    assert noticed(monkeypatch, (at, kind, dict(fields))) == ([device] if device else [])
-
-
-def test_movement_from_the_first_second_is_not_carried_over(monkeypatch):
-    moved = [(0.9, "mouse", {"lLastX": 200}), (1.1, "mouse", {"lLastX": 1})]
-    assert noticed(monkeypatch, *moved) == []
 
 
 def run(code: str, seconds: float = 20) -> tuple[int | None, str]:
@@ -166,20 +60,6 @@ def test_clipboard_text_is_written_with_a_window_to_own_it(monkeypatch, works):
         with pytest.raises(OSError):
             desktop.Desktop().clipboard_write("hi")
     assert opened[0] and len(freed) == (0 if works else 1)
-
-
-def test_the_input_check_tells_an_administrator_program_from_the_rest():
-    path = Path(__file__).parents[1] / "ops" / "check-input.py"
-    spec = importlib.util.spec_from_file_location("check_input", path)
-    check = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(check)
-    assert check.elevated(os.getpid()) is bool(ctypes.windll.shell32.IsUserAnAdmin())
-    assert check.elevated(0) is None  # the idle process: Windows will not say
-    assert [check.verdict(9, True), check.verdict(1, True), check.verdict(0, False)] == [
-        "PASS",
-        "NOT SEEN",
-        "NOT TESTED",
-    ]
 
 
 def test_opening_my_desktop_opens_the_one_windows_shows(tmp_path, monkeypatch):
@@ -252,3 +132,12 @@ def test_recycling_asks_for_the_recycle_bin(tmp_path, monkeypatch):
     monkeypatch.setattr(desktop, "_drive_type", lambda anchor: 3)
     desktop.Desktop().recycle(tmp_path / "not there")  # the shell is never reached
     assert asked[0] & 0x40  # FOF_ALLOWUNDO: without it the delete is for good
+
+
+def test_a_drive_without_a_recycle_bin_is_refused_before_the_shell_is_asked(tmp_path, monkeypatch):
+    asked = []
+    monkeypatch.setattr(desktop, "_file_operation", lambda op: asked.append(op) or 0)
+    monkeypatch.setattr(desktop, "_drive_type", lambda anchor: 2)  # a USB stick
+    with pytest.raises(OSError, match="Recycle Bin"):
+        desktop.Desktop().recycle(tmp_path / "a.txt")
+    assert not asked

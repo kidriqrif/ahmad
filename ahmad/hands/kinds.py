@@ -20,6 +20,7 @@ from ahmad.hands.rules import Refused
 MAX_SCREEN = 4000  # characters of one window. The on-laptop label reads all of it: about 4 per 15 ms
 MAX_TEXT = 16000  # characters of a file, the clipboard or a program's output
 MAX_ENTRIES = 200
+MAX_SHORTCUT = 65536  # bytes of a .url file; a real one holds a few lines
 DOCUMENT = 2000  # characters shown of a document's text; other values are cut at 200
 CLICKS = ("invoke", "toggle", "select", "expand")
 PROGRAMS = (".exe", ".lnk", ".cmd", ".bat", ".appref-ms")
@@ -40,17 +41,36 @@ def cap(text: str, limit: int = MAX_TEXT) -> str:
     return text if len(text) <= limit else text[:limit] + "\n(more not shown)"
 
 
-def full_path(said: object) -> Path:
-    """The real file behind what was asked for. Relative paths are refused: they'd mean hands' own folder."""
+def _named(said: object) -> Path:
+    """The path as it was said. Relative ones are refused: they'd mean hands' own folder."""
     if not isinstance(said, str) or not said.strip():
         raise Refused("unidentifiable", "I need the path of a file or folder.")
     path = Path(os.path.expandvars(os.path.expanduser(said.strip())))
     if not path.is_absolute():
         raise Refused("unidentifiable", "I need the full path, such as ~/Documents/notes.txt.")
-    path = win32.real_folder(path.resolve())
+    return path
+
+
+def full_path(said: object) -> Path:
+    """The real file behind what was asked for."""
+    path = win32.real_folder(_named(said).resolve())
     # only managers: a folder called Opera or Arc is just a folder
     if any(map(rules.password_manager, path.parts)):
         raise Refused("refused", "I won't go into a password manager's files.")
+    return path
+
+
+def _removable(said: object) -> Path:
+    """full_path, for something that will be gone from there: never a drive, the home folder or above."""
+    path, named = full_path(said), _named(said)
+    if named.is_symlink() or named.is_junction():  # what it points at would go, not the link that was named
+        raise Refused("refused", f"{named.name} is only a link to somewhere else, so I'm leaving it alone.")
+    home = Path.home().resolve()
+    # the files themselves are compared: \\?\C:\Users and \\localhost\C$\Users are C:\Users too
+    if path == Path(path.anchor) or (
+        path.exists() and any(p.exists() and path.samefile(p) for p in (home, *home.parents))
+    ):
+        raise Refused("refused", "I won't delete or move a whole drive or your whole home folder.")
     return path
 
 
@@ -127,7 +147,13 @@ class Kinds:
         return Target("list your open windows", {}, run)
 
     def see_window(self, args: dict) -> Target:
-        window = self._window(args.get("window"))
+        ref = args.get("window")
+        if "element" in args:  # core reads again the window it acted on, which may not be in front any more
+            known = self.element_refs.get(args["element"])
+            if known is None:
+                raise Refused("unidentifiable", "I don't know that control. Read the window again.")
+            ref = self._ref(known[0])
+        window = self._window(ref)
 
         def run(stop: threading.Event) -> str:
             elements, address = self._contents(window)
@@ -235,6 +261,14 @@ class Kinds:
         if found is None:
             raise Refused("unidentifiable", f"I can't find anything called {said}.")
         target, spoken = found
+        if target.lower().endswith(".url") and os.path.isfile(target):  # judged by the address it holds
+            with open(target, "rb") as f:
+                held = f.read(MAX_SHORTCUT + 1)
+            lines = held.decode("utf-8", errors="replace").split("\n")
+            address = next((x[4:].strip() for x in lines if x[:4].lower() == "url="), "")
+            if not address or len(held) > MAX_SHORTCUT:
+                raise Refused("unidentifiable", f"I can't tell what {spoken} opens.")
+            target = address
         # a password manager found by name is a program here, not an address
         program = target if rules.file_name(target).endswith(PROGRAMS) else ""
         if why := rules.never_touch(program=program, address=target):
@@ -310,12 +344,12 @@ class Kinds:
         op = args.get("op")
         if op not in ("write", "copy", "move"):
             raise Refused("unidentifiable", "I can write, copy or move a file.")
-        path = full_path(args.get("path"))
+        path = _removable(args.get("path")) if op == "move" else full_path(args.get("path"))
         if op == "write":
             text = _string(args, "text")
 
             def write(stop: threading.Event) -> str:
-                self._put(path, lambda p: p.write_text(text, encoding="utf-8"), _discard, stop)
+                self._put(path, lambda p: p.write_text(text, encoding="utf-8", newline=""), _discard, stop)
                 return f"Wrote {path}."
 
             return Target(f"write {path.name}", {"op": op, "path": str(path)}, write)
@@ -347,11 +381,9 @@ class Kinds:
         return Target(f"{op} {path.name}", {"op": op, "path": str(path), "to": str(to)}, transfer)
 
     def act_delete(self, args: dict) -> Target:
-        path = full_path(args.get("path"))
+        path = _removable(args.get("path"))
         if not path.exists():
             raise Refused("unidentifiable", f"There is no {path.name} there.")
-        if path == Path(path.anchor) or path == Path.home().resolve():
-            raise Refused("refused", "I won't delete a whole drive or your whole home folder.")
 
         def run(stop: threading.Event) -> str:
             self.desktop.recycle(path)
@@ -363,12 +395,13 @@ class Kinds:
         argv = args.get("argv")
         if not (isinstance(argv, list) and argv and all(isinstance(a, str) for a in argv)):
             raise Refused("unidentifiable", "A program needs a list of arguments.")
-        program = shutil.which(argv[0])
+        cwd = full_path(args.get("cwd") or "~")
+        # a program given by its place is looked for from cwd, not from hands' own folder
+        program = shutil.which(str(cwd / argv[0]) if os.path.dirname(argv[0]) else argv[0])
         if program is None:
             raise Refused("unidentifiable", f"I can't find a program called {argv[0]}.")
         if rules.vault_tool(program):
             raise Refused("refused", "I'm not running that: it hands out stored passwords.")
-        cwd = full_path(args.get("cwd") or "~")
         seconds = args.get("seconds", 30)
         if isinstance(seconds, float) and not math.isfinite(seconds):
             raise Refused("unidentifiable", "That needs 'seconds' as a number.")

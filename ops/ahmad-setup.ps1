@@ -214,8 +214,8 @@ function Install-Account {
         Write-Step "creating the standard user '$AhmadUser'"
         $password = Read-Host -AsSecureString "Choose a password for the new '$AhmadUser' account"
         New-LocalUser -Name $AhmadUser -Password $password -PasswordNeverExpires -Description 'Runs Ahmad core. Standard user.' | Out-Null
-        Add-LocalGroupMember -SID $UsersGroup -Member $AhmadUser
     }
+    if ($UsersGroup -notin @(Get-GroupSid $AhmadUser)) { Add-LocalGroupMember -SID $UsersGroup -Member (Get-LocalUser -Name $AhmadUser) }
     Assert-AhmadAccount
 }
 
@@ -563,7 +563,7 @@ function Invoke-Step([string]$Name, [string]$Verb) {
             Install-CallModel $WorkDir (Join-Path $env:USERPROFILE '.cache\huggingface\hub') (Join-Path $env:LOCALAPPDATA 'Ahmad\voice')
         }
         'logs' {
-            $code = Invoke-AsAhmad 'powershell -NoProfile -Command "Get-Content -Tail 200 -Encoding UTF8 -LiteralPath (Join-Path $env:USERPROFILE ''.ahmad\core.log'')"'
+            $code = Invoke-AsAhmad 'powershell -NoProfile -Command "[Console]::OutputEncoding = [Text.Encoding]::UTF8; Get-Content -Tail 200 -Encoding UTF8 -LiteralPath (Join-Path $env:USERPROFILE ''.ahmad\core.log'')"'
             if ($code -ne 0) { throw 'could not read the log' }
         }
         'doctor' {

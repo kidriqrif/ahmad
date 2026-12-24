@@ -31,15 +31,25 @@ is a separate channel for alerts and texts when the owner is away (`spec/SPEC-co
 - **Reconnecting.** If core is not up, or restarts, the window says so once and tries again every 5 seconds. A line
   typed while there is no connection is not sent; the window says it could not reach Ahmad's background service
   ("core" in this spec: the owner-facing text never says core).
-- **Closing it** closes the program. The shortcut starts it again at the next sign-in.
+- **Closing it** hides it in the system tray (owner, 2026-12-24). A click on the icon there opens it again, and a right
+  click offers Open and Quit. It also comes back by itself when there is something to tell, or on "show the dashboard".
+  A second start opens the one that is running. If Windows does not take the icon, closing puts it on the taskbar.
+- **The icon** is the moon of the painting (`ahmad/ahmad.ico`): tray, title bar, taskbar and startup shortcuts.
 
 ## Home and the tabs that come and go (changed 2026-12-23, owner request)
-- **Permanent tabs.** Home, then Chat. Home shows only the core: no words or figures in or around it. Its colour
-  is the state: teal running, amber while an approval waits or the data is not understood, red halted, grey not
-  reachable or not heard from yet. The one text is a small "Details" control in the corner (also F2).
+- **Permanent pages.** Home, then Chat. Home shows Ahmad's state, what comes next and a few figures (see Look). The dot
+  beside the state is green running, amber while an approval waits or the data is not understood, red halted, grey not
+  reachable. Details is in the menu (also F2), and so is "Exit full screen" (also F11).
+- **Full screen** (owner, 2026-12-23). The program starts full screen. F11 or the item in the menu turns it off and on;
+  Escape closes the page in front, or leaves full screen from Home and Chat. Another program still opens over it.
+- **Answer** (owner, 2026-12-23) opens when the owner says something aloud at the laptop, and fills the window with no menu:
+  first the question, then the answer, its first sentence large and the others one by one at about the speed Ahmad
+  speaks. A question about reminders or videos also gets their list, from the dashboard answer. A line along the foot
+  shows how much of its time has gone; then it closes, and the page before it is back. With no answer it closes after
+  60 seconds. It does not open while the owner types, and it never raises the window. Calls and texts do not show here.
 - **Your okay** is open while approvals wait: how many, whether any is urgent, and "Ask me what's waiting."
   Never what an approval would do.
-- **Message** opens for an alert (a reminder, a nudge, a held answer) and shows it large; a later one joins it,
+- **Message** opens for an alert (a reminder, a nudge, a held answer) and shows it large, with no menu, like Answer; a later one joins it,
   newest first, at most five. The text also goes to the Chat transcript, and the window is summoned with the bell.
 - **Video** opens when a video becomes uploaded or failed after the window first got data (never for old ones),
   with a button to open an uploaded one (https only).
@@ -69,6 +79,8 @@ is a separate channel for alerts and texts when the owner is away (`spec/SPEC-co
   to 200 characters so one answer always fits the pipe's line limit.
 - **No new dependency, no listener.** Tk and ttk only, over the existing pipe. A web page on localhost was
   rejected because it needs a network listener.
+- **Other pages on request** (owner, 2026-12-23). "Show the chat", "show details", "show my reminders" and "show my videos"
+  work the same way as the dashboard below; the phrases are `intents.PAGES`, and `what` names the page.
 - **Opening it on request** (owner request: "ahmad should pull it up when i ask it to"). When the whole
   utterance, typed or spoken, is "show the dashboard", "open the dashboard", "pull up the dashboard", "bring up
   the dashboard", "show me the dashboard" or "dashboard" (with "please", "ahmad" or "hey ahmad" around it), core
@@ -85,21 +97,30 @@ is a separate channel for alerts and texts when the owner is away (`spec/SPEC-co
 - **Later.** A stop
   button and approval buttons stay out of scope until the owner asks (this spec's "Ask first").
 
-## Look (changed 2026-12-23, owner request: a Jarvis-like core)
-- **The core.** A ring of thick blocks (lit ones: today's uploads, by shape; always at least one), a bright
-  partial arc (refused and failed in the last 24 hours at its end), a ring of dashes, a bright inner ring round a
-  glowing centre, and a 24 hour dial with a mark for each reminder due. Teal on almost black. Drawn anti-aliased
-  with Windows' GDI+ (`ahmad/gdip.py`) into pictures that a Tk canvas shows. No image files, no new dependency.
-- **Motion.** The dashes turn and the centre breathes, about 6 frames a second, only while Home is on screen,
-  and not at all when Windows' "show animations" setting is off.
+## Look (changed 2026-12-24, owner: away from the Jarvis style; a painting and smoked glass, and some data is fine)
+- **The painting** is Van Gogh's "The Starry Night" (owner's choice), one JPEG in the package (`ahmad/starry-night.jpg`,
+  public domain, Google Art Project, from Wikimedia Commons). It fills the window, cut to fit. Without the file the
+  page is plain dark blue.
+- **Glass.** Everything to read is on a pane: the painting, softened, under a dark tint with a fine light edge. The tint
+  is strong enough for 4.5 to 1 contrast over white paint (tested). Drawn with Windows' GDI+ (`ahmad/gdip.py`) into
+  pictures that Tk shows; no new dependency. Tables and the transcript stand on a plain dark surface.
+- **Home** has a greeting with Ahmad's state, the next three reminders, a "Talk to Ahmad" bar that leads to the chat, and
+  four cards: your okay, videos today, the last 24 hours, connections. They sit low, so the sky stays open. With no
+  answer from core the cards show dashes, never old figures.
+- **The menu** is a pane down the left side: Home, Chat, Reminders, Videos, Details, then pages that came up by
+  themselves, and full screen at the foot. Mouse, or Tab to it, then Up, Down and Return. Answer, Message and Video hide it.
+- **A stage** (`hud.Stage`) is a page for one thing on one pane. Long text gets smaller, and in the end is cut; the
+  chat has it all. On Answer a small pane at the foot says "Thinking..." or "Ahmad is speaking". That Ahmad is
+  listening is not shown: the voice program does not tell the window.
+- **Motion.** None, but for the line that shows the time a page has left.
 - **Type.** Bahnschrift, or Segoe UI. Sentence case. The pages that come and go hold one
-  large text in the middle and no frame.
+  large text in the middle.
 - **Readable.** Any text that carries meaning has a contrast of at least 4.5 to 1 against the colour behind it
   (tested).
 - **Tables.** A cell too long for its column ends in an ellipsis, and shows whole again when the column is wider.
-- **Keyboard.** Ctrl+Tab and Ctrl+Shift+Tab switch tabs; controls, tables, the transcript and the message text
-  take the focus and show a teal edge. Enter in the entry sends.
-- **Size.** The window opens at 1180 by 760, or smaller on a smaller screen, and cannot be made smaller than the
+- **Keyboard.** Ctrl+Tab and Ctrl+Shift+Tab switch tabs; controls, tables and the transcript
+  take the focus and show a yellow edge. Enter in the entry sends.
+- **Size.** Out of full screen the window is 1180 by 760, or smaller on a smaller screen, and cannot be made smaller than the
   Details page needs.
 
 ## What the window does when core says "show the dashboard" (added 2026-12-21)
@@ -122,11 +143,10 @@ is a separate channel for alerts and texts when the owner is away (`spec/SPEC-co
 
 ## Boundaries
 - Always: talk to core only through the pipe; Tk calls only on the main thread.
-- Ask first: a tray icon (needs a dependency), buttons that approve or loosen anything, any dependency, a
+- Ask first: buttons that approve or loosen anything, any dependency, a
   dashboard that shows anything beyond what the "Home and the tabs" section lists.
 - Never: import numpy or the speech models; send a line marked verified from anything but this keyboard.
 
 ## Out of scope (deferred)
 - A stop button and buttons for waiting approvals. "Stop everything" and "what's waiting" work typed.
-- A tray icon. The laptop is dedicated to Ahmad, so a plain window on the screen is enough.
 - Reaching the owner away from the laptop: see `spec/SPEC-computer-control.md`.

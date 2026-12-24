@@ -19,7 +19,9 @@ READY_SECONDS = 45  # core waits this long for "ready"
 MAX_CALL_SECONDS = 420  # from "connected" to hang-up: 7 minutes in all
 SILENCE_SECONDS = 15  # the owner has this long to start talking
 LISTEN_MAX_SECONDS = 20  # longest single utterance
-SETTLE_SECONDS = 0.7  # silence after Ahmad stops speaking
+# Deaf for this long after Ahmad stops speaking (his echo). At 0.7 it cut off the start of quick replies on a
+# real call: "hello" became "low". The echo itself is left to the phone, which removes it (unverified).
+SETTLE_SECONDS = 0.3
 HARD_LIMIT_SECONDS = 570  # the child's whole life, enforced by both sides
 EXIT_GRACE_SECONDS = 10  # between a hang-up request and kill()
 # The whole line counts, the LF included: the same rule for encode and decode, and the stricter reading.

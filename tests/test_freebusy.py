@@ -18,8 +18,8 @@ from ahmad.core import freebusy, oauth
 
 CLIENT = "client-id-1.apps.example"
 SECRET = "client-secret-SECRET-0123"  # noqa: S105  (a fake)
-REFRESH = "refresh-token-SECRET-0123"  # noqa: S105  (a fake)
-ACCESS = "access-token-SECRET-0123"  # noqa: S105  (a fake)
+REFRESH = "refresh-token-SECRET-0123"
+ACCESS = "access-token-SECRET-0123"
 CONFIGURED = {
     "google_calendar_client_id": CLIENT,
     "google_calendar_client_secret": SecretStr(SECRET),
@@ -202,7 +202,7 @@ def test_a_silent_connection_does_not_block_the_sign_in(monkeypatch):
     silent = socket.create_connection(("127.0.0.1", port))  # like Chrome's spare connection: sends nothing
 
     def real():
-        urllib.request.urlopen(f"http://127.0.0.1:{port}/?state=right&code=the-code", timeout=5).read()  # noqa: S310
+        urllib.request.urlopen(f"http://127.0.0.1:{port}/?state=right&code=the-code", timeout=5).read()
 
     threading.Timer(0.1, real).start()
     try:

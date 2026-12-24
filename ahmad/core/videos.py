@@ -2,14 +2,16 @@
 brief, upload it to the owner's YouTube channel, and text the owner the link. Every outside step is passed in
 or reached through a fake-able module, so tests never touch the network, a voice or ffmpeg.
 
-Rules kept here: nothing while halted; no video until the brief file exists and is complete; at most 3
-uploads a day and a new video only every 8 hours (every 24 after three failures in a row); the same file is
-never uploaded twice; the owner is texted once per run of failures, with a fixed reason and nothing else."""
+Rules kept here: nothing while halted; no video until the brief file exists and is complete; no limit on
+videos a day but the platforms' own (owner, 2026-12-24); after a failed video a wait of 8 hours (24 after
+three in a row); the same file is never uploaded twice; the owner is texted once per run of failures, with a
+fixed reason and nothing else."""
 
 from __future__ import annotations
 
 import asyncio
 import hashlib
+import json
 import shutil
 from datetime import timedelta
 from pathlib import Path
@@ -20,11 +22,12 @@ from ahmad.core import comfy, crosspost, notify, oauth, studio, youtube
 from ahmad.core.config import Settings
 from ahmad.core.store import audit, get_state, is_halted, now, set_state
 
-EVERY = timedelta(hours=8)  # a new video no sooner than this after the last one began
+AFTER_FAIL = timedelta(hours=8)  # after a failed video, a new one no sooner than this
 PAUSE = timedelta(hours=24)  # ... and this long after three failures in a row
-MAX_PER_DAY = 3
-UPLOAD_TRIES = 3
-STUCK = timedelta(hours=2)  # a job still "making" after this died with the service
+UPLOAD_TRIES = 3  # one after the other; the video is kept, and later tries are AFTER_FAIL apart
+UPLOAD_LAST = 6  # a day or so in all, long enough for a day's quota to come back; then it is given up
+COMFY_WAIT = timedelta(days=1)  # how long a half-made video waits for ComfyUI to be started again
+CUT_LAST = 3  # a render cut off this many times in a row is a failure: it may be what stops the service
 BRIEF = "brief.md"
 
 
@@ -46,9 +49,13 @@ def _flag(conn, key: str, on: bool) -> bool:
 
 async def _fail(s: Settings, conn, job: int, reason: str, step: str) -> None:
     conn.execute("UPDATE videos SET state='failed' WHERE id=?", (job,))
+    set_state(conn, "video.failed_at", now())
+    set_state(conn, "video.cut", "0")
+    tries = conn.execute("SELECT tries FROM videos WHERE id=?", (job,)).fetchone()[0]
     audit(conn, "core", f"video.{step}", "failed", 1, job=job, reason=reason)
     shutil.rmtree(s.video_dir / "jobs" / str(job), ignore_errors=True)
-    if _flag(conn, "video.failing", True):  # reset by the next upload that works
+    # texted once until an upload works again, but an owner who was told "I'll keep it" hears how it ended
+    if _flag(conn, "video.failing", True) or tries > UPLOAD_TRIES:
         await tell(s, f"A video did not get made: {reason}.")
 
 
@@ -88,12 +95,6 @@ async def _crosspost(s: Settings, conn, transport, video: int | None = None) -> 
             continue
         if not public:  # nothing goes public elsewhere while YouTube is not; the row and its files stay
             continue
-        done = conn.execute(
-            "SELECT COUNT(*) FROM posts WHERE platform=? AND state='posted' AND at > ?",
-            (platform, now(-timedelta(days=1))),
-        ).fetchone()[0]
-        if done >= MAX_PER_DAY:  # this platform's own daily cap: wait, and do not spend a try
-            continue
         title, text = conn.execute("SELECT title, description FROM videos WHERE id=?", (vid,)).fetchone()
         path = crosspost.folder_of(s, vid) / "video.mp4"
         if not path.exists():
@@ -109,6 +110,12 @@ async def _crosspost(s: Settings, conn, transport, video: int | None = None) -> 
             await _post_fail(s, conn, vid, platform, str(e))
             continue
         except (oauth.Unreadable, OSError) as e:
+            if is_halted(conn):  # nothing went out, so it waits with no try spent
+                conn.execute(
+                    "UPDATE posts SET state='waiting', tries=? WHERE video=? AND platform=?",
+                    (tries, vid, platform),
+                )
+                return
             reason = str(e) if isinstance(e, oauth.Unreadable) else "the video file could not be read"
             audit(
                 conn,
@@ -142,22 +149,55 @@ async def _crosspost(s: Settings, conn, transport, video: int | None = None) -> 
 
 
 async def _make(
-    s: Settings, conn, job: int, brief: studio.Brief, angle: str, folder: Path, transport
+    s: Settings, conn, job: int, brief: studio.Brief, angle: str, folder: Path, wait: bool, transport
 ) -> None:
-    folder.mkdir(parents=True, exist_ok=True)
+    """Make one video. With `wait`, clips already made are kept for a ComfyUI that is not running yet."""
+
+    def go_on() -> None:
+        if is_halted(conn):
+            raise comfy.Paused("I was stopped")
+
     models = await asyncio.to_thread(studio.ensure_models, s.video_dir / "models", s.models_dir)
-    script = await studio.write_script(s, brief, angle, transport=transport)
-    moving = await comfy.clips(s, script, brief, folder, stop=lambda: is_halted(conn), transport=transport)
-    if not moving:
-        await studio.draw(s, script, brief, folder, transport=transport)
+    saved = (
+        folder / "script.json"
+    )  # there when a stop or a restart cut this video off: its clips are kept too
+    mark = hashlib.sha256(repr(brief).encode()).hexdigest()
+    try:
+        text = saved.read_text("utf-8", errors="replace")
+        if mark not in text:
+            raise studio.Failed("the brief changed")
+        script = studio.check_script(text, brief, angle)
+    except (OSError, studio.Failed):  # a new video, or the brief it was written from has changed
+        if folder.exists():
+            shutil.rmtree(folder)  # an error ends this video: an old clip must not get into the new one
+        folder.mkdir(parents=True)
+        script = await studio.write_script(s, brief, angle, transport=transport)
+        scenes = [{"narration": n, "picture": p} for n, p in script.scenes]
+        saved.write_text(
+            json.dumps(
+                {"title": script.title, "description": script.description, "scenes": scenes, "brief": mark}
+            ),
+            "utf-8",
+        )
+    go_on()
+    made = len(list(folder.glob("scene*.mp4")))
+    if wait and s.ahmad_comfy_url and 0 < made < len(script.scenes) and not await comfy.awake(s, transport):
+        raise comfy.Paused("ComfyUI is not running")
+    # the voice first: a problem with it then shows before an hour of clips, not after
     lines = [n for n, _ in script.scenes]
     lengths = await asyncio.to_thread(studio.narrate, models, s.ahmad_voice, lines, folder / "voice.wav")
+    go_on()
+    moving = await comfy.clips(s, script, brief, folder, stop=lambda: is_halted(conn), transport=transport)
+    if not moving:
+        await studio.draw(s, script, brief, folder, stop=lambda: is_halted(conn), transport=transport)
+    go_on()
     video = await asyncio.to_thread(studio.render, folder, lines, lengths)
     sha = await asyncio.to_thread(lambda: hashlib.sha256(video.read_bytes()).hexdigest())
     conn.execute(
         "UPDATE videos SET state='rendered', title=?, description=?, sha=? WHERE id=?",
         (script.title, studio.description(script, brief), sha, job),
     )
+    set_state(conn, "video.cut", "0")
     audit(
         conn,
         "core",
@@ -187,9 +227,13 @@ async def _upload(s: Settings, conn, row, name: str, folder: Path, transport) ->
     except (oauth.Unreadable, OSError) as e:
         reason = str(e) if isinstance(e, oauth.Unreadable) else "the video file could not be read"
         audit(conn, "core", "video.upload", "failed", 1, job=job, reason=reason, tries=tries + 1)
-        if tries + 1 >= UPLOAD_TRIES:
+        if tries + 1 >= UPLOAD_LAST:
             return await _fail(s, conn, job, reason, "upload")
         conn.execute("UPDATE videos SET state='rendered' WHERE id=?", (job,))
+        if tries + 1 >= UPLOAD_TRIES:
+            set_state(conn, "video.upload_after", now(AFTER_FAIL))
+            if _flag(conn, "video.failing", True):
+                await tell(s, f"A video is ready but did not go up: {reason}. I'll keep it and try later.")
         return
     except Exception as e:  # type only: never the text (it can hold an upload address)
         reason = f"an unexpected error ({type(e).__name__}), so check the channel"
@@ -235,10 +279,9 @@ async def tick(
         await _fail(
             s, conn, job, "an upload was cut off, so check the channel before anything else", "upload"
         )
-    for (job,) in conn.execute(
-        "SELECT id FROM videos WHERE state='making' AND created < ?", (now(-STUCK),)
-    ).fetchall():
-        await _fail(s, conn, job, "a video job died with the service", "make")
+    for (job,) in conn.execute("SELECT id FROM videos WHERE state='making'").fetchall():
+        if int(get_state(conn, "video.cut", "0")) >= CUT_LAST:  # else it is carried on with below
+            await _fail(s, conn, job, "the service stopped in the middle of it again and again", "make")
     for vid, platform in conn.execute("SELECT video, platform FROM posts WHERE state='posting'").fetchall():
         name = crosspost.NAMES.get(platform, platform)
         await _post_fail(s, conn, vid, platform, f"a post was cut off, so check {name} before anything else")
@@ -250,19 +293,15 @@ async def tick(
     if row := conn.execute(
         "SELECT id, title, description, sha, tries FROM videos WHERE state='rendered' ORDER BY id LIMIT 1"
     ).fetchone():
+        if get_state(conn, "video.upload_after") > now():
+            return "waiting"
         brief = studio.parse_brief(_read(s))
         await _upload(s, conn, row, brief.name if brief else "Video", jobs / str(row[0]), transport)
         await _crosspost(s, conn, transport, video=row[0])
         return "upload"
-    if conn.execute("SELECT 1 FROM videos WHERE state='making'").fetchone():
-        return "busy"
-    last = conn.execute("SELECT MAX(created) FROM videos").fetchone()[0]
     recent = [r[0] for r in conn.execute("SELECT state FROM videos ORDER BY id DESC LIMIT 3")]
-    gap = PAUSE if len(recent) == 3 and set(recent) == {"failed"} else EVERY
-    day = conn.execute(
-        "SELECT COUNT(*) FROM videos WHERE uploaded > ?", (now(-timedelta(days=1)),)
-    ).fetchone()[0]
-    if day >= MAX_PER_DAY or (last and last > now(-gap)):
+    gap = PAUSE if len(recent) == 3 and set(recent) == {"failed"} else AFTER_FAIL
+    if recent and recent[0] == "failed" and get_state(conn, "video.failed_at") > now(-gap):
         return "waiting"
     brief = studio.parse_brief(_read(s))
     if _flag(conn, "video.no_brief", brief is None):
@@ -271,13 +310,23 @@ async def tick(
         )
     if brief is None:
         return "no brief"
-    n = conn.execute("SELECT COUNT(*) FROM videos").fetchone()[0]
-    job = conn.execute(
-        "INSERT INTO videos(created, angle, state) VALUES (?,?,'making')", (now(), n % len(brief.angles))
-    ).lastrowid
+    if row := conn.execute("SELECT id, angle, created FROM videos WHERE state='making'").fetchone():
+        job, n, created = row
+    else:
+        created = now()
+        n = conn.execute("SELECT COUNT(*) FROM videos").fetchone()[0] % len(brief.angles)
+        set_state(conn, "video.cut", "0")  # a crash right after the last video was made can leave its count
+        job = conn.execute(
+            "INSERT INTO videos(created, angle, state) VALUES (?,?,'making')", (created, n)
+        ).lastrowid
+    set_state(conn, "video.cut", str(int(get_state(conn, "video.cut", "0")) + 1))  # 0 again once it ends
     try:
-        await _make(s, conn, job, brief, brief.angles[n % len(brief.angles)], jobs / str(job), transport)
+        angle, wait = brief.angles[n % len(brief.angles)], created > now(-COMFY_WAIT)
+        await _make(s, conn, job, brief, angle, jobs / str(job), wait, transport)
     except (studio.Failed, OSError) as e:
+        if is_halted(conn) or isinstance(e, comfy.Paused):
+            set_state(conn, "video.cut", "0")
+            return "off"  # the row stays "making", so a later pass carries on with it
         reason = str(e) if isinstance(e, studio.Failed) else "a file could not be written or read"
         await _fail(s, conn, job, reason, "make")
         return "failed"
@@ -285,6 +334,13 @@ async def tick(
         await _fail(s, conn, job, f"an unexpected error ({type(e).__name__})", "make")
         return "failed"
     return await tick(s, conn, transport=transport, _again=True)
+
+
+def settled(conn) -> bool:
+    """Nothing is waiting for another try, so the next video can start at once."""
+    return not conn.execute(
+        "SELECT 1 FROM videos WHERE state='rendered' UNION ALL SELECT 1 FROM posts WHERE state='waiting'"
+    ).fetchone()
 
 
 def _read(s: Settings) -> str:

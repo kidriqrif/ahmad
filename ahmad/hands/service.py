@@ -1,6 +1,6 @@
 """`ahmad-handsw`: hands' pipe. One client (core), one request at a time. Closing the pipe stops the task.
 
-    {"id", "op": "hello", "watch": true}                        a task starts: real input will end it
+    {"id", "op": "hello"}                                       a task starts
     {"id", "op": "identify", "kind", "args"}                    -> class, digest, summary; touches nothing
     {"id", "op": "perform", "kind", "args", "digest", "expires", "level"}  -> text
     {"id", "op": "halt"}
@@ -14,7 +14,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
-import subprocess  # noqa: S404 (restarts this same program)
+import subprocess
 import sys
 import threading
 import time
@@ -32,15 +32,11 @@ MAX_LINE = 64 * 1024
 BRAKE = 120  # changes in a minute: a runaway loop, not a person's request
 HUNG_LIMIT = 3  # after this many calls that never came back, start over
 SECONDS = {"act.shell": 70}  # how long a request may take before its worker is given up on
-OWNER_STOPPED = {
-    "halted": "I stopped.",
-    "interrupted": "You touched the mouse or keyboard, so I stopped.",
-    "unwatched": "I can't watch your mouse and keyboard, so I won't start.",
-}
+STOPPED = {"ok": False, "error": "halted", "why": "I stopped."}
 
 
 def restart() -> None:
-    subprocess.Popen([sys.executable, "-m", "ahmad.hands", "--after", "2"], creationflags=0x08000000)  # noqa: S603
+    subprocess.Popen([sys.executable, "-m", "ahmad.hands", "--after", "2"], creationflags=0x08000000)
     os._exit(0)  # a thread stuck inside a frozen program never lets a normal exit finish
 
 
@@ -52,7 +48,7 @@ class Hands:
         self.hung = 0
         # the connection being served. Only core can connect, and it runs one task at a time, so a new
         # connection means the old one has finished or is dying: it is let go, not waited for.
-        self.client: tuple[asyncio.StreamWriter, Callable[[str], None]] | None = None
+        self.client: tuple[asyncio.StreamWriter, Callable[[], None]] | None = None
         self.changes: deque[float] = deque()
 
     def _new_pool(self) -> ThreadPoolExecutor:
@@ -61,19 +57,14 @@ class Hands:
     # ---- one connection ----------------------------------------------------------------------------------
 
     async def on_client(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
-        loop = asyncio.get_running_loop()
         stop = threading.Event()  # what the running request's worker watches: each request has its own
         stopped = asyncio.Event()  # the same, for the loop
-        why = ["halted"]
         job: asyncio.Task | None = None
-        unwatch = None
         mine = False
 
-        def end(reason: str) -> None:
-            if not stopped.is_set():
-                why[0] = reason
-                stop.set()
-                stopped.set()
+        def end() -> None:
+            stop.set()
+            stopped.set()
 
         try:
             while line := await reader.readline():
@@ -83,7 +74,7 @@ class Hands:
                         break
                     if self.client is not None:
                         before, let_go = self.client
-                        let_go("halted")
+                        let_go()
                         before.close()
                     self.client, mine = (writer, end), True
                 try:
@@ -92,32 +83,21 @@ class Hands:
                 except (ValueError, KeyError, TypeError):
                     continue
                 if op == "halt":
-                    end("halted")
+                    end()
                     await self._send(writer, {"id": mid, "ok": True})
                 elif op == "hello":
-                    if msg.get("watch") and unwatch is None:
-                        try:
-                            unwatch = self.desktop.watch(
-                                lambda *_: loop.call_soon_threadsafe(end, "interrupted")
-                            )
-                        except OSError:  # never carry on unwatched: this connection is over
-                            end("unwatched")
-                    reply = {"ok": True}
-                    if stopped.is_set():
-                        reply = {"ok": False, "error": why[0], "why": OWNER_STOPPED[why[0]]}
+                    reply = STOPPED if stopped.is_set() else {"ok": True}
                     await self._send(writer, {"id": mid, **reply})
                 elif job is not None and not job.done():
                     busy = {"id": mid, "ok": False, "error": "busy", "why": "My hands are busy."}
                     await self._send(writer, busy)
                 else:
                     stop = threading.Event()  # end() sets whichever is current
-                    job = asyncio.create_task(self._serve(writer, msg, stop, stopped, why))
+                    job = asyncio.create_task(self._serve(writer, msg, stop, stopped))
         except (OSError, ValueError, asyncio.LimitOverrunError):
             pass
         finally:
-            end("halted")  # the pipe is gone: fail stopped
-            if unwatch is not None:
-                unwatch()
+            end()  # the pipe is gone: fail stopped
             if job is not None:
                 await asyncio.wait([job])
             if mine and self.client and self.client[0] is writer:
@@ -133,14 +113,11 @@ class Hands:
         except ConnectionError:
             pass
 
-    async def _serve(self, writer, msg: dict, stop, stopped: asyncio.Event, why: list[str]) -> None:
+    async def _serve(self, writer, msg: dict, stop, stopped: asyncio.Event) -> None:
         mid, kind = msg.get("id"), str(msg.get("kind"))[:40]
 
-        def stopped_reply() -> dict:
-            return {"ok": False, "error": why[0], "why": OWNER_STOPPED[why[0]]}
-
         if stopped.is_set():
-            await self._send(writer, {"id": mid, **stopped_reply()})
+            await self._send(writer, {"id": mid, **STOPPED})
             return
         work = asyncio.get_running_loop().run_in_executor(self.pool, self.handle, msg, stop)
         work.add_done_callback(lambda f: f.cancelled() or f.exception())  # an abandoned one fails quietly
@@ -153,7 +130,7 @@ class Hands:
             # a program we started is killed within this; a call stuck in a frozen window is thrown away
             if not (await asyncio.wait({work}, timeout=0.5))[0]:
                 self._abandon()
-            reply = stopped_reply()
+            reply = STOPPED
         elif work not in done:
             stop.set()  # the abandoned thread runs on: it must not finish what is reported as failed
             self._abandon()
@@ -203,7 +180,7 @@ class Hands:
         if not isinstance(expires, (int, float)) or not time.time() <= expires <= time.time() + 10:
             raise Refused("expired", "That took too long, so I haven't done it.")
         if stop.is_set():
-            raise Refused("halted", OWNER_STOPPED["halted"])
+            raise Refused("halted", STOPPED["why"])
         if cls == "change":
             self._brake()
         return {"class": cls, "text": target.run(stop)}

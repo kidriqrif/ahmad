@@ -1,6 +1,6 @@
 # SPEC: Two-way phone calls (Ahmad speaks on the call and listens to the owner)
 
-Status: stages 0 to 2 are built, with the failure pause of section 10. No real call has been placed yet (stage 3).
+Status: stages 0 to 2 are built, with the failure pause of section 10. Stage 3 is the live test.
 The owner can also call Ahmad (owner, 2026-12-23; section 3.1): built. On the first real call
 (2026-12-23) Telegram delivered the call, and the child hung while it loaded its voice (section 4.1, fixed).
 Decided 2026-12-21 (owner: "i want 2 way calling"): the call is two-way. The owner's conversation change of the
@@ -46,8 +46,8 @@ These are decided. Do not re-open them.
    in again. So while two-way calling is on, every use of the ringer session, including the plain ring, goes
    through one place that holds `ringer.lock` for as long as a process holds the session (section 7.3).
 3. **Ahmad talks.** He speaks the fixed lines of `ahmad/core/calltext.py`, and for an answer the text that the
-   assistant wrote for the owner's turn, model text included (owner, 2026-12-21). A private answer is not
-   spoken: it is kept for the laptop (owner, 2026-12-22; section 6.2). If the call ends before an
+   assistant wrote for the owner's turn, model text included (owner, 2026-12-21). A private answer is
+   spoken too (owner, 2026-12-23; section 6.2). If the call ends before an
    answer is spoken, the answer is held on the laptop as a text answer is (section 6.5). Limits: 420 seconds
    (7 minutes) in all, 15 seconds of silence with no turn running, and no cap on the number of turns.
 4. **The owner's spoken reply is a turn that is not verified** (`verified=False`, `call=True`). It can do what
@@ -147,6 +147,18 @@ The owner calls the ringer account from their own Telegram account. (A bot canno
 
 A ring for an approval goes first: `ring_owner` stops the waiting child and only then calls (section 7.3). While the
 owner is on the phone with Ahmad there is no ring, and it does not count as one; the text still goes out.
+
+### 3.2 The owner texts "call me" (owner, 2026-12-23)
+A text to the bot that is, as a whole, a plain request to be called (`intents.is_call_me`) makes Ahmad call the owner. `Server.call_me` starts the
+call and `Texting` sends back its answer at once: calling, already on a call, calls not available, or stopped.
+
+- The owner asked, so the calendar check, the gap between rings, the 3 rings of an approval and the pause after failed
+  calls do not apply. One call at a time: `Server.calling` and `on_call` block a second one, and a ring for an approval.
+- `callctl.place` gets no approvals. It opens with `hello`, and a first "yes" approves nothing, as in section 3.1.
+- It never falls back to the plain ring, which would say nothing. If the call fails, the bot says so by text. If the
+  owner does not pick up, nothing more happens.
+- A wording it misses goes to the chat brain, which is told (`CALL_HINT`) to answer with what to type.
+- Only the owner's own account can text the bot, and only the owner's own number is ever called.
 
 ## 4. The child process and the protocol between core and child
 
@@ -254,8 +266,6 @@ Child to core:
   recognition code is written.
 - **Half duplex.** While Ahmad speaks, and for `SETTLE_SECONDS` after, the queue is drained and thrown away.
   There is no barge-in. The owner's phone may or may not cancel echo (unverified): this design works either way.
-- **Fallback if ntgcalls does not honour the rates** (unverified): send and receive at 48000 Hz and use
-  `callaudio.resample` (numpy interpolation, 2 to 1 and 3 to 1 steps are enough).
 - **Constants** (module `ahmad/core/callproto.py`; changing one is a code change with a test, not a setting):
 
 | Name | Value | Meaning |
@@ -265,7 +275,7 @@ Child to core:
 | `MAX_CALL_SECONDS` | 420 | from `connected` to hang-up: 7 minutes in all |
 | `SILENCE_SECONDS` | 15 | the owner has this long to start talking (and the call ends after it, with no turn running) |
 | `LISTEN_MAX_SECONDS` | 20 | longest single utterance |
-| `SETTLE_SECONDS` | 0.7 | silence after Ahmad stops speaking |
+| `SETTLE_SECONDS` | 0.3 | silence after Ahmad stops speaking (0.7 until 2026-12-23: it cut the start off quick replies on a real call) |
 | `HARD_LIMIT_SECONDS` | 570 | child's whole life, enforced by both sides; must hold `READY_SECONDS + RING_SECONDS + DIAL_SLACK_SECONDS + MAX_CALL_SECONDS + EXIT_GRACE_SECONDS` (section 13) |
 | `DIAL_SLACK_SECONDS` | 30 | time after `RING_SECONDS` for the key exchange and media after the answer (in `ahmad.core.callproc`, child only) |
 | `SPEAK_WAIT_SECONDS` | 20 | the most core waits for a closing line to be spoken before it hangs up |
@@ -290,8 +300,7 @@ Child to core:
 | `didnt_catch` | Sorry, I didn't catch that. |
 | `goodbye` | Goodbye. |
 
-These are the only lines sent by key. An answer is spoken as `speak` text (section 6.2), and so are the three lines of
-`texting.py` that stand in for a private answer. The module
+These are the only lines sent by key. An answer is spoken as `speak` text (section 6.2). The module
 imports nothing heavy, so core and child share it. The lines are not tied to the wording of `notify` or `texting`.
 No line may contain a name, a number, a time or an action, so that a line is safe to say on a call that someone else
 may overhear.
@@ -322,22 +331,17 @@ count.
 
 The reply text is what `hear` returns for the turn, spoken as it is, model text included (owner, 2026-12-21).
 
-**A private answer is never spoken (owner, 2026-12-22).** An answer is spoken only when `trace["private"]` is False or
-every line of it is one of the fixed lines in `_CALL_LINES`; a path that says nothing counts as private. Otherwise the
-answer is held on the laptop at once, and Ahmad says a fixed line of `ahmad/texting.py`: `WAITING`, or for a laptop task
-`DONE` or `NOT_DONE`. The check is the one texts use (the word list on the request and the reply, notes, reminders and
-other stored things, the recap, the rules and "undo"), with these differences on a call: "what's waiting", a rule, and
-the result of a yes or no are judged too, and a laptop task that is judged clear is spoken
-(owner, 2026-12-22). Earlier private turns are
-left out of the history a call turn sees. An approval question is always read out, because the owner cannot answer
-one they did not hear. Limit: private details that use no listed word are missed, on the screen as well.
+**A private answer is spoken too (owner, 2026-12-23).** From 2026-12-22 until then such an answer was held for the
+laptop, but the owner calls from away, and the word list caught nearly every answer about the screen. Texts still keep
+private answers off Telegram. Earlier private turns are left out of the history a call turn sees. An approval question
+is always read out.
 
 A
 refusal is spoken as the refusal: saving a name, saving or listing personal facts, the email skill, resuming, relaxing a rule, turning on text control and
 a request to stop asking are refused on a call, as they are by text. The mail refusal is replaced by a call sentence
 (`_CALL_LINES`). `on_it` is spoken with `listen` false when the assistant yields its ON_IT line, unless the call is
-already closing. A turn that raises is audited as `core.error` with the exception class only; Ahmad says `didnt_catch`,
-and the call goes on.
+already closing. A turn that raises is audited as `core.error` with the exception class only; Ahmad says that something
+went wrong (held for the laptop if the call is over), and the call goes on.
 
 ### 6.3 Which approvals a spoken yes or no can answer
 - Only level 3 actions enter the `approvals` queue (`Gate.run` queues only when the level is 3), so every approval here
@@ -376,9 +380,9 @@ and the call goes on.
   or no and did not ask a new question), Ahmad answers that and then reads the question again. Each question is read
   again at most once. As at the laptop, a turn that is not a yes or no closes the question.
 - If the owner hangs up, or the time limit comes, while a turn is running, the turn still finishes. If the call is
-  still up, its answer is spoken unless it is private (section 6.2); otherwise the answer is held on the laptop as a reminder, the same way a text answer
+  still up, its answer is spoken; otherwise the answer is held on the laptop as a reminder, the same way a text answer
   is, as `Answer to your call: ` followed by the answer.
-- Held on the laptop: a private answer (at once, call up or not), a turn's answer that was not heard through (its text was queued in `speak` and not spoken when the
+- Held on the laptop: a turn's answer that was not heard through (its text was queued in `speak` and not spoken when the
   call ended), and a turn that finishes after the call ended. A question that was only read out is not held.
 - At the soft limit, `soft_limit()` = `MAX_CALL_SECONDS - SPEAK_WAIT_SECONDS` = 400 seconds after `connected`, core
   closes the call (section 3, step 10): it says `result_later` if a turn is still running, then `goodbye`, and hangs up
@@ -453,7 +457,7 @@ Two-way calls add a `call` flag (owner, 2026-12-21):
   b. `_reply` accepts a yes for `("approval", id)` (section 6.3). A yes for `("offer", kind)` stays
      `YES_UNVERIFIED`. Resume, relaxing a rule, text control, name, facts and mail stay refused, as before;
   c. ON_IT yields as it does for a text, in both places (`chain[0] == "claude"` and before the laptop plan);
-  d. the history is not filtered the way a text's history is;
+  d. private turns are left out of the history, as they are for a text;
   e. `_reply` does not propose learning: `offer_due` is not asked and `offered` is not called.
 - `Gate.ask(approval, call=False)`: with `call=True` the text is "I want to {summary or 'do something new'}. I'm
   asking because {WHY}. If you leave it, nothing happens. What do you say?". Every approval question read out on a
@@ -501,7 +505,7 @@ Always:
   pytgcalls would otherwise let Telethon ask for a phone number on standard input, which is the protocol pipe.
 - Core records only fixed reason codes, seconds and counts.
 - Privacy cost, which follows from the decision to speak answers: anyone near the owner's phone can hear them.
-  Private answers are kept for the laptop (section 6.2). The approval question is always read out. The call audio runs through Telegram. Spoken words are not
+  That includes private ones (section 6.2). The approval question is always read out. The call audio runs through Telegram. Spoken words are not
   written to disk, the audit log or `core.log`. An answer that cannot be spoken before the call ends is held on the
   laptop as a reminder (section 6.5).
 
@@ -518,7 +522,7 @@ Never:
 - Start the child from anything but `callctl.place` and `callctl.answer`, or let a model, a text or a spoken reply start a call.
 - Store the child's standard error, or put an exception message in an audit row (use the fixed code).
 - Download a model at run time. The child runs offline.
-- Override Do Not Disturb or the calendar check, or ring more than the caps allow.
+- Override Do Not Disturb or the calendar check, or ring more than the caps allow, except when the owner texts "call me" (section 3.2).
 
 ## 9. Audit rows
 Kind `message.owner`, written by core with the same actor as today's `rang` row. `detail` never holds a
@@ -693,7 +697,7 @@ Public names only; private helpers (leading underscore) are not listed. Heavy im
 # ahmad/core/callproto.py   standard library only; imported by core and by the child
 PROTOCOL_VERSION = 1
 RING_SECONDS = 30; READY_SECONDS = 45; MAX_CALL_SECONDS = 420; SILENCE_SECONDS = 15
-LISTEN_MAX_SECONDS = 20; SETTLE_SECONDS = 0.7
+LISTEN_MAX_SECONDS = 20; SETTLE_SECONDS = 0.3
 HARD_LIMIT_SECONDS = 570; EXIT_GRACE_SECONDS = 10; MAX_LINE_BYTES = 4096; MAX_HEARD_CHARS = 500
 MAX_SPEAK_CHARS = 900; SPEECH_KEY = "speech"
 CHILD_REASONS: frozenset[str]     # codes the child may send (section 4.2)
@@ -723,8 +727,6 @@ def ready(s: Settings) -> bool                # all six files are in s.models_di
 ```python
 # ahmad/core/callaudio.py   child only; numpy, faster_whisper and kokoro_onnx are imported inside
 END_SILENCE_SECONDS = 0.8
-def resample(pcm: bytes, src: int, dst: int) -> bytes        # the fallback of section 5
-def drain(pcm_in: asyncio.Queue[bytes]) -> int               # throws away what is queued; returns the count
 class Voice:
     def __init__(self, models: Path, voice: str) -> None     # loads Mouth and Ears: blocking, run in a thread
     def render(self, key: str) -> bytes                      # 24 kHz s16le mono PCM for calltext.line(key); cached
@@ -737,7 +739,7 @@ class Voice:
 # ahmad/core/callproc.py    the child: python -m ahmad.core.callproc
 TICK = 0.1; CLEANUP_SECONDS = 4; DIAL_SLACK_SECONDS = 30; TRANSCRIBE_SLACK_SECONDS = 10
 CHUNK_SECONDS = 0.01; CHUNK_BYTES = 480; HEAD_START_SECONDS = 0.2; HEARD_BACKLOG = 3000
-OPENING_KEYS = ("alert_urgent", "alert_calm"); ANSWER_KEYS = ("hello",)
+OPENING_KEYS = ("alert_urgent", "alert_calm", "hello"); ANSWER_KEYS = ("hello",)
 class CallFailed(Exception):
     reason: str                                # a code from callproto.CHILD_REASONS
 class Phone(Protocol):                         # the only thing that talks to Telegram and ntgcalls
@@ -748,7 +750,6 @@ class Phone(Protocol):                         # the only thing that talks to Te
     async def send(self, pcm: bytes) -> None   # one 10 ms chunk
     async def hang_up(self) -> None
     async def close(self) -> None
-class FakePhone                                # tests only
 async def open_phone(s: Settings) -> Phone     # connects, checks authorisation, seeds the owner, starts PyTgCalls
 async def run(s: Settings, *, commands: asyncio.Queue[bytes | None], emit: Callable[[dict], None],
               open_phone=open_phone, voice=None, clock=time.monotonic, answer=False) -> str   # returns the ended reason
@@ -802,7 +803,7 @@ async def answer(s: Settings, conn: sqlite3.Connection, a: Assistant, *, hold: C
 - **Stage 1 (in parallel, four people).**
   - A: `callctl.py` and the `server.py` change (7.2), with a fake `Child` that runs `callproc.run` in-process.
   - B: `callaudio.py` and `callmodels.py` (with tests that use fake Mouth, Ears and file sets).
-  - C: `callproc.py` with a `FakePhone`, and the real `open_phone` / `TelegramPhone` (the only code that
+  - C: `callproc.py` with a `FakePhone` in `tests/fakephone.py`, and the real `open_phone` / `TelegramPhone` (the only code that
     imports `telethon` and `pytgcalls`), written from `spec/SPEC-calls-api-notes.md`.
   - D: `pyproject.toml`, `uv.lock`, `ops/ahmad-release.ps1`, `ops/ahmad-setup.ps1` (the `calls` step),
     `ahmad.env.example`, the README paragraph and `tests/test_voice_imports.py`.
@@ -819,7 +820,7 @@ everywhere: no network, no Telegram, no sound device, no real model. Grouped by 
 listed for the older files.
 - `tests/test_callproto.py`: `test_roundtrip_every_event`, `test_every_event_name_and_every_child_reason_is_covered_by_the_roundtrip`, `test_encode_is_compact_utf8_with_one_lf`, `test_encode_refuses_a_line_over_the_limit`, `test_encode_refuses_nan_and_infinity`, `test_the_longest_transcript_of_four_byte_characters_still_fits`, `test_decode_cuts_a_long_transcript_instead_of_refusing_it`, `test_decode_refuses_unknown_event_and_unknown_reason`, `test_decode_refuses_a_line_that_is_not_one_valid_message`, `test_decode_refuses_text_that_is_not_bytes`, `test_decode_ignores_unknown_fields`, `test_a_protocol_error_never_holds_the_line_or_its_cause`, `test_protocol_error_is_a_value_error`, `test_roundtrip_commands`, `test_a_missing_listen_becomes_false`, `test_an_unknown_say_key_is_not_for_the_decoder_to_refuse`, `test_speak_takes_text_up_to_the_limit`, `test_the_longest_speech_of_four_byte_characters_fits_one_line`, `test_the_speech_key_is_not_a_fixed_line`, `test_decode_command_refuses_a_malformed_command`, `test_hard_limit_shorter_than_alert_interval`, `test_ring_seconds_match_ringer`, `test_max_call_is_within_hard_limit_with_ring_and_ready`, `test_the_numbers_of_section_5`, `test_the_reason_sets_are_the_ones_of_section_4_and_10`, `test_a_reason_that_has_rung_the_phone_never_falls_back`, `test_the_module_imports_only_the_standard_library`
 - `tests/test_calltext.py`: `test_the_table_has_exactly_the_lines_of_the_contract`, `test_on_it_matches_the_assistant`, `test_the_new_lines_say_what_the_spec_says`, `test_templates_do_not_match_any_intent`, `test_the_echo_check_does_catch_a_line_that_would_match`, `test_every_key_is_plain_text_without_digits_or_names`, `test_unknown_key_raises`, `test_opening_key_follows_urgent`, `test_the_module_imports_only_the_standard_library`
-- `tests/test_callaudio.py`: `test_resample_length`, `test_render_is_s16le_mono_24k`, `test_render_says_only_the_fixed_line_for_the_key`, `test_render_is_cached_by_key`, `test_speak_says_the_text_and_never_caches_it`, `test_the_synthesis_library_cannot_log_the_phonemes`, `test_a_voice_that_makes_no_audio_is_an_error_not_a_silent_line`, `test_the_models_load_from_core_own_copy_by_path_not_by_name`, `test_listen_returns_none_on_silence`, `test_listen_returns_text`, `test_listen_returns_an_empty_string_for_a_phantom`, `test_listen_drops_audio_while_speaking`, `test_drain_counts_what_it_drops`, `test_listen_joins_a_sample_split_across_two_frames`, `test_listen_ends_when_the_frames_stop_and_when_the_time_is_up`, `test_listen_cuts_a_long_transcript_to_fit_one_protocol_line`, `test_listen_can_be_cancelled_and_closes_the_stream`, `test_the_transcript_is_only_returned_never_logged_printed_or_written`, `test_an_ears_failure_does_not_put_the_transcript_in_the_error`, `test_importing_the_audio_modules_costs_nothing`
+- `tests/test_callaudio.py`: `test_render_is_s16le_mono_24k`, `test_render_says_only_the_fixed_line_for_the_key`, `test_render_is_cached_by_key`, `test_speak_says_the_text_and_never_caches_it`, `test_the_synthesis_library_cannot_log_the_phonemes`, `test_a_voice_that_makes_no_audio_is_an_error_not_a_silent_line`, `test_the_models_load_from_core_own_copy_by_path_not_by_name`, `test_listen_returns_none_on_silence`, `test_listen_returns_text`, `test_listen_returns_an_empty_string_for_a_phantom`, `test_listen_drops_audio_while_speaking`, `test_listen_joins_a_sample_split_across_two_frames`, `test_listen_ends_when_the_frames_stop_and_when_the_time_is_up`, `test_listen_cuts_a_long_transcript_to_fit_one_protocol_line`, `test_listen_can_be_cancelled_and_closes_the_stream`, `test_the_transcript_is_only_returned_never_logged_printed_or_written`, `test_an_ears_failure_does_not_put_the_transcript_in_the_error`, `test_importing_the_audio_modules_costs_nothing`
 - `tests/test_callmodels.py`: `test_prepare_copies_and_verifies`, `test_prepare_rejects_a_wrong_hash_and_leaves_no_file`, `test_prepare_refuses_a_missing_file_and_names_it`, `test_prepare_replaces_a_tampered_copy_only_from_a_good_source`, `test_prepare_leaves_no_part_file`, `test_an_os_error_becomes_a_fixed_failure_without_its_text`, `test_ready_false_when_any_file_missing`, `test_whisper_table_has_the_four_files_with_64_hex_hashes`, `test_whisper_table_is_the_one_in_the_spec`
 - `tests/test_callproc.py` (fake phone, fake voice, in-process queues): `test_full_dialogue_emits_events_in_order`, `test_every_line_of_the_table_can_be_said`, `test_child_refuses_unknown_say_text`, `test_unknown_commands_are_refused_without_effect`, `test_hangup_command_waits_for_the_goodbye_before_ending`, `test_silence_ends_the_call`, `test_an_empty_transcript_is_heard_not_silence`, `test_there_is_no_limit_on_the_number_of_exchanges`, `test_speak_plays_the_parts_in_order_with_one_spoke_and_then_listens`, `test_speak_without_listen_does_not_listen`, `test_owner_hangup_during_a_long_text_ends_at_once`, `test_a_hangup_does_not_wait_for_a_render`, `test_free_text_never_leaves_the_child`, `test_the_longest_transcript_still_fits_one_protocol_line`, `test_a_long_transcript_is_cut`, `test_audio_is_paced_in_real_time_in_10ms_chunks`, `test_nothing_is_waiting_when_the_listening_begins`, `test_echo_never_reaches_the_listener`, `test_decline_busy_and_no_answer_map_to_codes`, `test_a_hangup_update_during_the_ring_does_not_override_the_dial_outcome`, `test_media_failure_maps_to_media_failed`, `test_a_dial_that_never_ends_is_media_failed`, `test_owner_hangup_ends_with_owner_hung_up`, `test_owner_hangup_while_speaking_stops_the_speech`, `test_stdin_end_means_hangup`, `test_stdin_end_means_hangup_during_the_ring`, `test_stdin_end_before_ringing_ends_without_ringing`, `test_a_hangup_command_before_ringing_stops_the_ring`, `test_max_call_time_hangs_up`, `test_max_call_time_counts_from_connected_not_from_the_start`, `test_hard_limit_ends_the_child`, `test_hard_limit_before_ringing_is_an_internal_error`, `test_not_signed_in_is_reported_before_ringing`, `test_before_ringing_only_the_allowed_codes_are_sent`, `test_after_ringing_every_child_code_goes_through`, `test_a_code_that_is_not_a_reason_becomes_internal_error`, `test_the_voice_is_loaded_from_the_models_folder_and_the_openings_rendered_before_ready`, `test_models_that_cannot_load_end_before_ringing`, `test_the_missing_calls_extra_is_an_internal_error`, `test_a_voice_that_cannot_render_the_openings_is_audio_failed`, `test_error_text_never_leaves_the_child`, `test_the_transcript_is_only_ever_in_heard_text`, `test_the_stdin_reader_cuts_long_lines_and_marks_the_end`, `test_stdout_is_protocol_only_even_after_a_stray_print_and_a_raw_fd_write`, `test_the_child_exits_by_itself_at_the_hard_limit`, `test_importing_the_child_pulls_in_no_heavy_module`, `test_notice_flag_set_before_start_and_owner_seeded_with_a_list`, `test_registers_only_two_handlers`, `test_loggers_are_critical`
 - `tests/test_callctl.py` (a fake child that runs `callproc.run` in-process, an in-memory database, a fake assistant): `test_two_way_dialogue_end_to_end`, `test_a_calm_alert_opens_with_the_calm_line`, `test_an_approval_answered_already_is_not_read_out`, `test_audit_rows_are_placed_answered_ended`, `test_nothing_said_by_either_side_reaches_the_audit_or_the_log`, `test_a_failing_turn_audits_only_the_error_class_and_keeps_the_question`, `test_yes_approves_only_the_question_just_read_then_the_next`, `test_okay_in_conversation_approves_nothing`, `test_a_yes_lands_on_the_question_read_out_whatever_the_laptop_has_open`, `test_a_question_put_on_a_call_is_not_left_open_for_the_laptop`, `test_a_yes_does_nothing_once_the_question_was_answered_elsewhere`, `test_spoken_no_rejects_the_one_read_out`, `test_a_fixed_reply_leaves_the_question_open_and_never_reaches_hear`, `test_our_own_line_played_back_is_an_echo`, `test_a_piece_of_what_was_just_said_is_an_echo_only_if_long_or_a_reply`, `test_leave_it_refuses_although_the_question_says_those_words`, `test_okay_answers_the_second_question_although_the_answer_before_it_said_okay`, `test_bye_hangs_up`, `test_loosening_is_still_refused_on_a_call_in_call_words`, `test_there_is_no_cap_on_the_number_of_turns`, `test_pieces_are_whole_sentences_within_the_limit_and_nothing_unsayable`, `test_a_long_answer_goes_in_parts_and_only_the_last_listens`, `test_an_answer_with_nothing_to_say_is_didnt_catch`, `test_on_it_comes_first_and_a_slow_task_says_it_is_still_going`, `test_a_task_that_outlives_the_call_finishes_once_and_is_held_once`, `test_an_answer_cut_off_by_a_hang_up_is_held`, `test_at_the_time_limit_a_text_still_playing_is_cut_and_held`, `test_a_question_cut_off_is_not_held`, `test_max_call_time_says_goodbye_and_hangs_up`, `test_core_closes_before_the_child_would_cut_it_off`, `test_a_halt_during_a_task_cancels_it_and_holds_nothing`, `test_a_halt_raised_by_the_task_ends_the_call_and_the_task_still_finishes`, `test_halt_from_another_task_cancels_the_call_and_audits_halted`, `test_cancelled_call_still_audits_call_ended`, `test_halt_cancels_and_kills_the_child`, `test_a_second_halt_cannot_skip_the_cleanup`, `test_hard_limit_kills_and_records_hard_limit`, `test_a_hard_limit_before_ringing_is_not_reported_as_a_ring`, `test_protocol_error_hangs_up_then_kills`, `test_a_line_that_is_too_long_is_a_protocol_error`, `test_a_ring_seen_while_hanging_up_still_forbids_the_plain_ring`, `test_an_event_out_of_place_after_connected_is_a_protocol_error`, `test_the_owner_hanging_up_is_recorded`, `test_child_that_cannot_start_falls_back_to_plain_ring`, `test_a_child_that_is_never_ready_is_killed_and_falls_back`, `test_child_dead_before_ringing_falls_back_to_plain_ring_once`, `test_no_plain_ring_after_ringing`, `test_any_sign_of_a_ring_forbids_the_plain_ring`, `test_a_child_that_ends_itself_follows_the_rule`, `test_fallback_runs_only_for_the_listed_reasons_and_only_before_ringing`, `test_not_signed_in_raises_ring_failed_and_does_not_fall_back`, `test_declined_busy_no_answer_do_not_ring_again`, `test_the_plain_ring_failing_is_the_callers_to_audit`, `test_a_ringer_that_is_not_set_up_never_waits_or_starts_a_child`, `test_ringer_lock_is_held_for_the_whole_call_and_the_fallback`, `test_the_plain_ring_waits_until_the_child_has_exited`, `test_second_call_waits_for_the_first`, `test_enabled_needs_the_switch_and_a_configured_ringer`, `test_unavailable_reason_names_the_first_thing_that_is_missing`, `test_the_counted_reasons_are_real_codes_and_never_those_that_already_fall_back`, `test_two_failed_calls_in_a_row_stop_two_way_calling`, `test_the_three_reasons_count_together`, `test_one_failure_then_a_connected_call_keeps_two_way_calling`, `test_a_connected_call_resets_the_count`, `test_a_call_that_dies_after_connecting_is_not_a_failure`, `test_a_normal_hang_up_does_not_count`, `test_a_decline_a_busy_phone_and_no_answer_do_not_count`, `test_no_other_reason_counts_even_before_connected`, `test_a_call_that_is_halted_is_not_counted`, `test_two_way_calling_resumes_after_the_cool_down_and_the_next_call_is_a_probe`, `test_a_missing_part_is_named_before_recent_failures`, `test_the_modules_looked_for_are_the_calls_extra_and_none_is_imported`, `test_prepare_remembers_a_fixed_code_and_never_raises_or_repeats_the_error`, `test_child_env_has_no_secret_keys`, `test_child_finds_the_env_file_with_only_the_scrubbed_environment`, `test_spawn_starts_the_child_the_way_section_4_says`, `test_the_real_process_wrapper_reads_writes_waits_and_survives_a_dead_child`
@@ -848,8 +849,8 @@ Owner decisions of 2026-12-21 (items 1, 2, 4, 5, 6 and 8) and open items (3, 7, 
    asked, and Whisper sometimes writes "No." for noise, which rejects the approval just asked; the owner can ask again at the laptop. Mitigations in the design:
    the existing phantom list and log-probability filter, the voice detector's minimum speech length, and the
    half-duplex rule so Ahmad's own voice is not heard.
-4. Decided 2026-12-21: answers are spoken, model text included. Decided 2026-12-22: private answers are not;
-   they are kept for the laptop (section 6.2).
+4. Decided 2026-12-21: answers are spoken, model text included. Decided 2026-12-23: private answers too
+   (section 6.2).
 5. Decided 2026-12-21: the owner accepts the extra Telegram risk of real calls, and the caps stay. Unverified: the ban
    risk for real calls may be larger than for ringing.
 6. Decided 2026-12-21: the owner approved downloading the libraries. Licence: `py-tgcalls` and `ntgcalls` are LGPL 3.0

@@ -19,15 +19,14 @@ from ahmad.assistant import (
     ON_IT,
     Assistant,
 )
-from ahmad.computer import ASK_FIRST, BUSY, HALTED, MUDDLED, NO_HANDS, YOURS, parse
-from ahmad.core import pipes, win32
+from ahmad.computer import ASK_FIRST, BUSY, HALTED, MUDDLED, NO_HANDS, YOURS, parse, parse_all
+from ahmad.core import pipes, store, win32
 from ahmad.core.store import set_state
 from ahmad.hands import kinds
 from ahmad.hands.service import Hands
 from ahmad.server import Server
 
 ME = win32.current_sid()
-TOUCHED = "You touched the mouse or keyboard, so I stopped."
 
 
 class Script(FakeBrain):
@@ -54,6 +53,7 @@ async def say(a, text, verified=True, **kw):
 @pytest.fixture
 async def laptop(settings, monkeypatch):
     monkeypatch.setattr("shutil.which", lambda name: rf"C:\tools\{name}.exe")
+    monkeypatch.setattr(computer, "SETTLE", 0)
     d = FakeDesktop()
     d.screen[1] = [e for e in d.screen[1] if not e.password]  # a screen with nothing private on it
     service = Hands(d, {ME})
@@ -136,7 +136,7 @@ async def test_a_task_is_planned_with_what_was_said_before_it(settings, conn, br
     assert await say(a, "let me see my charts") == ["Done."]
     [first] = brains["claude"].seen[0]  # one message: the planner is asked for commands, not for speech
     assert first["role"] == "user"
-    assert "Owner: the support one is my work account\nAhmad: Okay, the support one." in first["content"]
+    assert "| Owner: the support one is my work account\n| Ahmad: Okay, the support one." in first["content"]
     assert first["content"].endswith("The owner asks: let me see my charts")
 
 
@@ -444,6 +444,96 @@ async def test_a_step_that_fails_goes_back_to_the_planner(settings, conn, brains
     assert "Failed:" in brains["claude"].seen[1][-1]["content"]
 
 
+async def test_several_steps_in_one_answer_run_in_order_and_the_window_is_shown_again(
+    settings, conn, brains, laptop
+):
+    d, _ = laptop
+    both = act("act.type", element="e1", text="milk") + "\n" + act("act.click", element="e2")
+    brains["claude"] = Script(act("see.window"), both, '{"say": "Saved it."}')
+    a = assistant(settings, conn, brains)
+    assert await say(a, "type milk in notepad and click save") == ["Saved it."]
+    assert d.log == [("set_value", "Text editor", "milk"), ("click", "Save")]
+    assert brains["claude"].calls == 3  # one answer for both
+    result = brains["claude"].seen[2][-1]["content"]
+    assert "Result of step 2:" in result and "Result of step 3:" in result
+    assert "The window now:\n| Window: Untitled - Notepad" in result
+    kinds_run = [r[0] for r in conn.execute("SELECT kind FROM audit WHERE kind LIKE 'act.%' ORDER BY id")]
+    assert {"act.type", "act.click"} <= set(kinds_run)  # each one passed the gate by itself
+
+
+async def test_the_window_shown_again_is_the_one_that_was_clicked(
+    settings, conn, brains, laptop, monkeypatch
+):
+    d, _ = laptop
+    real = d.click
+    monkeypatch.setattr(d, "click", lambda e: (real(e), monkeypatch.setattr(d, "front", lambda: 2)))
+    brains["claude"] = Script(act("see.window"), act("act.click", element="e2"), '{"say": "Saved it."}')
+    await say(assistant(settings, conn, brains), "click save on my screen")
+    assert "The window now:\n| Window: Untitled - Notepad" in brains["claude"].seen[2][-1]["content"]
+
+
+async def test_a_failure_that_names_a_private_file_is_private(settings, conn, brains, laptop):
+    brains["claude"] = Script(act("see.file", path="~/Documents/salary.csv"), '{"say": "It is not there."}')
+    out = await assistant(settings, conn, brains).computer.plan("open that file")
+    assert out.private
+
+
+async def test_a_missing_key_file_is_still_told_as_a_failure(settings, conn, brains, laptop):
+    brains["claude"] = Script(act("see.file", path="~/Documents/missing.env"), '{"say": "It is not there."}')
+    out = await assistant(settings, conn, brains).computer.plan("open that file")
+    assert out.private and "Failed:" in brains["claude"].seen[1][-1]["content"]
+    assert "missing.env" not in brains["claude"].seen[1][-1]["content"]
+
+
+async def test_a_step_that_fails_stops_the_ones_after_it(settings, conn, brains, laptop):
+    d, _ = laptop
+    three = "\n".join(act("act.click", element=e) for e in ("e2", "e9", "e1"))
+    brains["claude"] = Script(act("see.window"), three, '{"say": "Only the first worked."}')
+    await say(assistant(settings, conn, brains), "click save on my screen")
+    assert d.log == [("click", "Save")]
+    result = brains["claude"].seen[2][-1]["content"]
+    assert "Failed:" in result and "Not run because of that: the 1 after it." in result
+    assert "The window now" not in result
+
+
+async def test_a_sending_press_among_several_steps_still_ends_the_task(settings, conn, brains, laptop):
+    d, _ = laptop
+    both = act("act.click", element="e3") + act("act.click", element="e2")
+    brains["claude"] = Script(act("see.window"), both)
+    assert await say(assistant(settings, conn, brains), "click it on my screen") == [YOURS]
+    assert d.log == []
+
+
+async def test_steps_in_one_answer_count_towards_the_limit(settings, conn, brains, laptop):
+    d, _ = laptop
+    five = "\n".join([act("act.clipboard", text="x")] * 5)
+    brains["claude"] = Script(*[five] * 10)
+    out = await say(assistant(settings, conn, brains), "copy x on my laptop again and again")
+    assert out[-1] == computer.TOO_MANY and len(d.log) == computer.MAX_STEPS
+
+
+CLICK, READ = {"do": "act.click", "args": {"element": "e1"}}, {"do": "see.window", "args": {}}
+SHELL = {"do": "act.shell", "args": {"argv": ["backup"]}}
+
+
+@pytest.mark.parametrize(
+    ("answer", "steps"),
+    [
+        (f"{json.dumps(CLICK)}\n{json.dumps(CLICK)}", 2),
+        (f"```json\n[{json.dumps(CLICK)}, {json.dumps(CLICK)}]\n```", 2),
+        (json.dumps(CLICK) * 9, computer.MAX_BATCH),
+        (f"{json.dumps(READ)}\n{json.dumps(CLICK)}", 1),  # e1 would mean something it has not seen
+        (f"{json.dumps(SHELL)}\n{json.dumps(CLICK)}", 1),  # it may have failed
+        (f"{json.dumps(CLICK)}\nResult of step 1:\n| Clicked.\n{json.dumps(CLICK)}", 1),  # imagined
+        (f'{json.dumps(CLICK)}\n{{"say": "Done."}}', 1),  # not done before it was looked at
+        (f'{json.dumps(CLICK)}\n{{"do": 5}}', 1),
+        ("no json", 0),
+    ],
+)
+def test_which_steps_of_an_answer_count(answer, steps):
+    assert len(parse_all(answer)) == steps
+
+
 # ---- privacy --------------------------------------------------------------------------------------------
 
 
@@ -640,25 +730,10 @@ async def test_a_short_request_that_fails_is_kept_off_the_phone(settings, conn, 
     d.open = broken
     failed = await computer_.direct("open https://example.invalid/sk-" + "A" * 24)
     assert (failed.done, failed.private) == (False, True)
-    d.unwatchable = True
-    unwatched = await computer_.direct("open https://example.invalid/sk-" + "A" * 24)
     assert (refused.done, refused.private) == (False, True)
-    assert (unwatched.done, unwatched.private) == (False, True)
 
 
 # ---- stopping -------------------------------------------------------------------------------------------
-
-
-@pytest.mark.parametrize("request_", ["open notepad", "click save on my screen"])
-async def test_every_task_is_watched_and_none_starts_unwatched(settings, conn, brains, laptop, request_):
-    d, _ = laptop
-    brains["claude"] = Script('{"say": "done"}')
-    a = assistant(settings, conn, brains)
-    await say(a, request_)
-    assert d.watched == 1  # the short ones too
-    d.unwatchable, d.log[:] = True, []
-    out = await say(a, request_)
-    assert out[-1] == "I can't watch your mouse and keyboard, so I won't start." and d.log == []
 
 
 async def _start_blocked_task(a, d, request="run the command git log"):
@@ -670,13 +745,13 @@ async def _start_blocked_task(a, d, request="run the command git log"):
     return task
 
 
-async def test_touching_the_mouse_ends_the_task_and_a_second_request_waits(settings, conn, brains, laptop):
+async def test_a_second_request_waits_for_the_first(settings, conn, brains, laptop):
     d, _ = laptop
     a = assistant(settings, conn, brains)
     task = await _start_blocked_task(a, d)
     assert a.computer.busy and await say(a, "open notepad") == [BUSY]
-    d.watching()  # a real mouse or key, as hands' watcher would report it
-    assert await asyncio.wait_for(task, 5) == [TOUCHED]
+    a.halt()
+    await asyncio.gather(task, return_exceptions=True)
     assert not a.computer.busy
 
 
@@ -736,8 +811,8 @@ async def test_nothing_counts_as_the_owner_while_the_laptop_is_being_worked(sett
         )
         assert [m["text"] for m in await _until_done(r, 1)] == [NOT_VERIFIED]
         w.close()
-    d.watching()
-    await task
+    a.halt()
+    await asyncio.gather(task, return_exceptions=True)
 
 
 # ---- the planner's answer -------------------------------------------------------------------------------
@@ -891,7 +966,7 @@ async def test_a_long_desktop_says_there_is_more(settings, conn, brains, laptop,
     out = await say(assistant(settings, conn, brains), "tidy my desktop")
     assert out == [
         "Done. I put 2 loose files in a new folder called Tidied on your desktop, sorted by kind. "
-        "There are more on your desktop that I didn't look at, so ask me again."
+        "There are more on your desktop that I didn't get to, so ask me again in a minute."
     ]
 
 
@@ -979,3 +1054,30 @@ async def test_asking_first_means_no_tidy(settings, conn, brains, laptop, deskto
 )
 def test_only_the_plain_request_is_a_tidy(said):
     assert computer._TIDY.fullmatch(computer.plain(said)) is None
+
+
+async def test_a_very_full_desktop_is_tidied_without_tripping_the_brake(
+    settings, conn, brains, laptop, desktop
+):
+    for i in range(130):
+        (desktop / f"{i}.txt").write_text("x", encoding="utf-8")
+    (desktop / "Goal Keeper.png").write_text("x", encoding="utf-8")  # hands takes it for a password manager's
+    a = assistant(settings, conn, brains)
+    (out,) = await say(a, "tidy my desktop")
+    assert out.startswith("Done. I put 100 loose files") and "I left 1 file alone" in out
+    assert out.endswith("ask me again in a minute.") and not store.is_halted(conn)
+
+
+async def test_the_brake_halts_ahmad(settings, conn, brains):
+    a = assistant(settings, conn, brains)
+    with pytest.raises(computer.Stop):
+        a.computer._ended(computer.HandsError("brake", "too fast"))
+    assert store.is_halted(conn)
+
+
+async def test_what_the_planner_says_after_a_private_turn_stays_off_the_phone(settings, conn, brains, laptop):
+    brains["judge"], brains["claude"] = FakeBrain("yes"), Script('{"say": "Acme it is."}')
+    a = assistant(settings, conn, brains)
+    a._remember(a.epoch, "where do I work", "At Acme.", True)
+    trace: dict = {}
+    assert await say(a, "let me see my charts", trace=trace) == ["Acme it is."] and trace["private"] is True

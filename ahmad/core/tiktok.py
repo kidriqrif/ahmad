@@ -40,17 +40,16 @@ import httpx
 from ahmad.core import oauth, store
 from ahmad.core.config import Settings
 from ahmad.core.crosspost import MaybePosted
-from ahmad.core.importenv import append_lines
+from ahmad.core.importenv import STAGING, already_set, append_lines
 from ahmad.core.oauth import Unreadable
 
 SCOPE = "video.publish"
 AUTH_URL = "https://www.tiktok.com/v2/auth/authorize/"
 API = "https://open.tiktokapis.com"
-TOKEN_URL = f"{API}/v2/oauth/token/"  # noqa: S105  (an address)
+TOKEN_URL = f"{API}/v2/oauth/token/"
 CREATOR_URL = f"{API}/v2/post/publish/creator_info/query/"
 INIT_URL = f"{API}/v2/post/publish/video/init/"
 STATUS_URL = f"{API}/v2/post/publish/status/fetch/"
-DEFAULT_ENV = Path.home() / ".ahmad-staging" / "ahmad.env"
 # Private to the owner. TikTok only lets an app it has not audited post like this. After TikTok audits the
 # app, the owner changes this one word (and nothing else) to publish to everyone.
 PRIVACY = "SELF_ONLY"
@@ -83,7 +82,6 @@ REASONS = {
     "scope_not_authorized": "TikTok refused the sign-in; run the login again",
     "access_token_invalid": "TikTok refused the sign-in; run the login again",
 }
-_KEYS = re.compile(r"\s*(?:export\s+)?TIKTOK_\w*\s*=\s*\S", re.IGNORECASE)  # a non-blank value
 
 
 def configured(s: Settings) -> bool:
@@ -253,7 +251,9 @@ async def _send(client: httpx.AsyncClient, where: str, path: Path, size: int, ch
                     raise MaybePosted(MAYBE)
                 if r.status_code == 403:
                     return False
-                if 200 <= r.status_code < 300:  # not an answer TikTok documents, so what it did is unknown
+                # an answer TikTok does not document: what it did with the last chunk is unknown
+                unknown = final and r.status_code >= 500 and r.status_code not in RETRY
+                if unknown or 200 <= r.status_code < 300:
                     raise MaybePosted(MAYBE)
                 if r.status_code not in RETRY:  # a 4xx will not get better by trying again
                     raise Unreadable(f"TikTok did not take the video (HTTP {r.status_code})")
@@ -409,9 +409,7 @@ def _cmd_login(
 ) -> int:
     """Sign in once and append TIKTOK_CLIENT_KEY, _CLIENT_SECRET and _REFRESH_TOKEN to env_file. Prints no
     secret. Returns the exit code."""
-    old = env_file.read_text("utf-8-sig", errors="replace") if env_file.exists() else ""
-    if any(_KEYS.match(line) for line in old.splitlines()):
-        print(f"{env_file} already has TIKTOK_ settings; delete those lines first, nothing changed")
+    if already_set(env_file, "TIKTOK_"):
         return 1
     client_key = ask("TikTok client key: ").strip()
     client_secret = ask_secret("TikTok client secret: ").strip()
@@ -447,7 +445,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m ahmad.core.tiktok", description=__doc__.split("\n")[0])
     sub = parser.add_subparsers(dest="command", required=True)
     login = sub.add_parser("login", help="sign in to TikTok and save the TikTok settings")
-    login.add_argument("--env-file", type=Path, default=DEFAULT_ENV)
+    login.add_argument("--env-file", type=Path, default=STAGING)
     login.add_argument(
         "--port",
         type=int,

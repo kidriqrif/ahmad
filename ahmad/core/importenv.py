@@ -11,6 +11,7 @@ from pathlib import Path
 
 from ahmad.core import win32
 
+STAGING = Path.home() / ".ahmad-staging" / "ahmad.env"  # where the logins save, for import-env to take in
 LINE = re.compile(r"^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*?)\s*$")
 
 
@@ -37,8 +38,20 @@ def parse(data: bytes, where: str) -> dict[str, str]:
     return out
 
 
+def already_set(path: Path, prefix: str) -> bool:
+    """True, and says so, when the file has a value for any PREFIX setting: a login never replaces one."""
+    old = path.read_text("utf-8-sig", errors="replace") if path.exists() else ""
+    key = re.compile(rf"\s*(?:export\s+)?{prefix}\w*\s*=\s*\S", re.IGNORECASE)  # blank ones are fine
+    if any(key.match(line) for line in old.splitlines()):
+        print(f"{path} already has {prefix} settings; delete those lines first, nothing changed")
+        return True
+    return False
+
+
 def append_lines(path: Path, lines: list[str]) -> None:
     """Add lines to the end of a file, on a line of their own. Nothing already there is changed."""
+    if any(len(line.splitlines()) != 1 for line in lines):  # or a token could add a setting
+        sys.exit("a value has a line break in it; nothing saved")
     old = path.read_text("utf-8-sig", errors="replace") if path.exists() else ""
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a", encoding="utf-8", newline="\n") as f:

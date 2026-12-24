@@ -147,6 +147,17 @@ async def test_a_busy_image_service_fails_with_a_fixed_reason(settings):
             await studio.picture(settings, client, "a desk", 7, "")
 
 
+async def test_a_stop_between_two_pictures_asks_for_no_more(settings, brief, tmp_path, monkeypatch):
+    async def picture(*a):
+        return b"a picture"
+
+    monkeypatch.setattr(studio, "picture", picture)
+    script, said = studio.Script("Title", "About", (("One.", "a desk"),) * 3), iter([False, True])
+    with pytest.raises(studio.Failed, match="stopped"):
+        await studio.draw(settings, script, brief, tmp_path, stop=lambda: next(said))
+    assert [p.name for p in tmp_path.glob("scene*")] == ["scene0.img"]
+
+
 def test_voice_files_are_copied_only_when_their_hash_matches(tmp_path, monkeypatch):
     source, target = tmp_path / "src", tmp_path / "dst"
     source.mkdir()
@@ -269,3 +280,66 @@ def test_a_number_must_be_a_whole_number_the_brief_holds():
     studio.check_script(good(title="Ready in 10 minutes"), brief, "a calm morning")
     with pytest.raises(studio.Failed):  # "1" is inside "10" but is not the number the brief holds
         studio.check_script(good(title="Ready in 1 minute"), brief, "a calm morning")
+
+
+def test_a_render_past_two_cycles_with_a_still_scene_keeps_every_frame(tmp_path, monkeypatch):
+    ffmpeg = pytest.importorskip("imageio_ffmpeg").get_ffmpeg_exe()
+    subprocess.run(  # noqa: S603
+        [ffmpeg, "-y", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc=s=96x168:r=8"]
+        + ["-frames:v", "16", "-pix_fmt", "yuv420p", str(tmp_path / "scene0.mp4")],
+        check=True,
+    )
+    subprocess.run(  # noqa: S603
+        [ffmpeg, "-y", "-loglevel", "error", "-f", "lavfi", "-i", "color=c=0x3355aa:s=752x1392"]
+        + ["-frames:v", "1", "-f", "image2", "-c:v", "png", str(tmp_path / "scene1.img")],
+        check=True,
+    )
+    with wave.open(str(tmp_path / "voice.wav"), "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(24000)
+        w.writeframes(b"\0\0" * 24000 * 11)
+    runs, real = [], studio._ffmpeg
+    monkeypatch.setattr(studio, "_ffmpeg", lambda args, cwd: (runs.append(args), real(args, cwd)))
+    video = studio.render(tmp_path, ["Hello there friend.", "Try it today."], [9.37, 1.01])
+    second = next(a for a in runs if a[-1] == "clip1.mp4")
+    assert "setpts=PTS+281/(30*TB),subtitles=" in second[second.index("-vf") + 1]  # its own captions
+    info = subprocess.run(  # noqa: S603
+        [ffmpeg, "-hide_banner", "-i", str(video), "-map", "0:v", "-f", "null", "-"],
+        capture_output=True,
+        text=True,
+    ).stderr
+    assert "frame=  311" in info  # 281 + 30
+
+
+def test_a_jpeg_scene_keeps_its_brightness(tmp_path):
+    ffmpeg = pytest.importorskip("imageio_ffmpeg").get_ffmpeg_exe()
+    subprocess.run(  # noqa: S603
+        [ffmpeg, "-y", "-loglevel", "error", "-f", "lavfi", "-i", "color=white:s=752x1392"]
+        + [
+            "-frames:v",
+            "1",
+            "-pix_fmt",
+            "yuvj420p",
+            "-f",
+            "image2",
+            "-c:v",
+            "mjpeg",
+            str(tmp_path / "scene0.img"),
+        ],
+        check=True,
+    )
+    with wave.open(str(tmp_path / "voice.wav"), "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(24000)
+        w.writeframes(b"\0\0" * 12000)
+    video = studio.render(tmp_path, ["Hello."], [0.2])
+    look = "crop=100:100:0:0,signalstats,metadata=print"
+    out = subprocess.run(  # noqa: S603
+        [ffmpeg, "-hide_banner", "-i", str(video), "-vf", look, "-frames:v", "1", "-f", "null", "-"],
+        capture_output=True,
+        text=True,
+    ).stderr
+    white = float(out.split("signalstats.YAVG=")[1].split()[0])
+    assert 233 <= white <= 237  # white in a video is 235, not 255

@@ -1,6 +1,6 @@
 # Spec: ahmad-hands, the executor — V0, approved 2026-12-09
 
-Status: **approved by the owner, 2026-12-09. Nothing is built yet.** The approval allows the spike on this laptop
+Status: **approved by the owner, 2026-12-09. Built: `ahmad/hands`.** The approval allowed the spike on this laptop
 (the section "Needs a test"), and then code, one module at a time. Written after the owner approved
 `spec/SPEC-computer-control.md` (full access, asked first only before spending). That file says the executor
 needs its own spec before any code; this is it. Depends on `policy`, `core` (pipes, audit, halt) and
@@ -16,7 +16,7 @@ rights, so it stays small, takes few dependencies and trusts nothing it is told.
 - Full access: everything is level 1 (reading) or level 2 (acting), except spending, which is level 3 and always
   needs a verified "yes" from the owner at the laptop. The owner can add "ask me before X" rules for a kind.
 - Never typed into: password managers and Windows security prompts. Nothing hides an action from the owner.
-- Kill switch: "stop everything", or moving the real mouse, halts Ahmad within 100 ms with every brain hanging:
+- Kill switch: "stop everything" halts Ahmad within 100 ms with every brain hanging:
   nothing new starts and held input is released. An action already issued to a program cannot be recalled.
 - The level comes from the effect, not the kind. A Send is held still from its last read to the send itself.
 - Claude keeps running with no tools. Only the gate runs a handler, and every action is audited before and after.
@@ -158,12 +158,9 @@ opened with `act.open`, and the page's controls are clicked and typed like any o
   asynchronously. So the `halted` answer names the action that was in flight, core's audit records it as "issued,
   outcome unknown", and Ahmad tells the owner which one it was. To keep that window small, each request is one
   pattern call or a few input events with a deadline, and no request starts once the flag is set.
-- **Real input aborts.** Hands listens for Raw Input from a real device while it acts. A real mouse move or key
-  press halts the action and says why. Events it injects itself carry no device and are ignored. It does not use a
-  low-level hook, because Windows silently removes a hook that answers too slowly, which would end the kill switch
-  without a sound.
 - A request stops at its `expires` time. A program started by `act.shell` runs inside a Windows job object, so a
-  halt ends it and everything it started.
+  halt while it runs ends it and everything it started. What it left running after it finished (an app a script
+  opened) is not ended by a later halt.
 - If the pipe breaks or core goes silent, hands fails stopped: it lets go of everything, drops the request and
   refuses until core connects again. It starts idle and acts only on a valid request.
 - On start it releases every modifier key, in case it died between a key down and its key up.
@@ -249,8 +246,7 @@ Decided by the owner, 2026-12-09:
   elevated copy and the `ahmad` account's password.
 - **Two consequences, recorded so the specs agree.** (1) The two limits in section 5 bind hands' own actions.
   A program started by `act.shell` is not watched, so it could type into a password manager or answer a Windows
-  security prompt: the owner accepted that gap with option (c). (2) The kill switch ("stop everything", moving the
-  mouse) is hands' own halt. If Ahmad changed or stopped hands, the switch might not stop it, and only the
+  security prompt: the owner accepted that gap with option (c). (2) The kill switch ("stop everything") is hands' own halt. If Ahmad changed or stopped hands, the switch might not stop it, and only the
   owner's own steps would: ending the process, or the `svc stop` and shortcut steps in the README.
 
 - **One new dependency: `comtypes`** (MIT licence, checked on PyPI), for UI Automation. It is an optional extra,
@@ -263,8 +259,7 @@ Core runs these through `act.shell`, so the kinds, levels and section 5 are unch
 a whole request by its wording alone (no model is asked) and gives one fixed argument list: `powershell` pressing
 the keyboard's own volume and media keys with `WScript.Shell.SendKeys`, or `rundll32.exe user32.dll,LockWorkStation`.
 Nothing the owner said goes into the program. It goes through the same gate, digest, level 2 and audit as any other
-`act.shell`, and only with a verified turn. Keys sent this way carry no device handle, so they do not trip the
-raw-input watch. A level cannot be set directly, so "volume to N percent" presses all the way down, then up.
+`act.shell`, and only with a verified turn. A level cannot be set directly, so "volume to N percent" presses all the way down, then up.
 
 
 ## Tidy my desktop (2026-12-19): no new kind
@@ -296,11 +291,11 @@ The first version is a strict subset of the design above. Each limit below only 
   A new file is made the same way, so a copy that fails leaves nothing half made under its name. A move that fails
   partway keeps what it copied under a `~ahmad-` name and says so. A request given up on for taking too long is
   stopped like a halted one, so it replaces nothing afterwards.
-- **Real input ends the task, not Ahmad.** Hands listens from the start of a task to its end: a key or button
-  going down, a wheel turn, or the mouse moving 30 units within half a second ends it (less is taken for
-  jitter, so a very slow drift does not count). Movement in the first second is not counted: that is the hand
-  leaving the mouse after asking. This holds for short requests too. If Windows will not report input, the
-  task does not start. "Stop everything" halts Ahmad as before.
+- **The owner's own mouse and keyboard end nothing** (owner, 2026-12-24: "dont stop work when i touch mouse", then
+  "press key also keep working"). Until then hands listened for real input and stopped at it. What stops a task now is
+  "stop everything", by voice, in the window or by text. Hands acts on elements by identity and sends no pointer or
+  key events, so the owner's input cannot redirect a click. But hands brings windows forward, so keys the owner is
+  typing can land in one of them, and the owner can change or close what a task is working on.
 - **A control with lookalikes** (same role, name and id) is told apart by order, so it is refused once their number
   changes. A list that is reordered and keeps the same number is not noticed.
 - **Policy:** `see.*` is level 1 and `act.*` level 2. The floors and the other changes in the section above wait
@@ -325,13 +320,20 @@ The first version is a strict subset of the design above. Each limit below only 
 - **Long numbers are not said.** In a laptop reply, five or more digits in a row, or grouped digits such as a card
   number, are replaced by "a number": a window title can hold an account number. This changes the reply only, not
   what the planner reads.
-- **Everything else is planned one step at a time.** A simple task goes to NIM first, the fast free model, and Claude
+- **Everything else is planned a few steps at a time.** A simple task goes to NIM first, the fast free model, and Claude
   takes over for the rest of the task if NIM fails or writes something unreadable. A complex one (the chat split's
-  words, or over 25 words) goes to Claude first. Owner, 2026-12-13; how well NIM plans is not measured yet. The planning model has no tools: it answers with one JSON object, either
-  `{"do": kind, "args": {...}}` or `{"say": "..."}` to finish. Core checks it, asks hands to identify the target,
-  runs it through the gate, and gives the model the result for the next step. At most 15 steps and 5 minutes. Output that is not one of the two shapes ends the task
-  after one retry; NIM's is not retried: Claude answers the same turn instead, without seeing it. A halt, a real
-  input or a refusal ends it.
+  words, or over 25 words) goes to Claude first. Owner, 2026-12-13; how well NIM plans is not measured yet. The planning model has no tools: it answers with JSON objects, either
+  `{"do": kind, "args": {...}}` or `{"say": "..."}` to finish. Core checks each one, asks hands to identify the target,
+  runs it through the gate, and gives the model the results. At most 15 steps and 5 minutes. Output that is not one of the two shapes ends the task
+  after one retry; NIM's is not retried: Claude answers the same turn instead, without seeing it. A halt
+  or a refusal ends it.
+- **Several steps in one answer** (owner, 2026-12-24: make laptop work faster, after OpenUltron's Pilot). One answer may
+  hold up to 5 steps. They run in order, each identified and gated by itself and each counted towards the 15; the first
+  that fails stops the rest, and the model is told how many did not run. A read of the windows ends an answer, because it
+  gives the refs new meanings. So do words between the objects (a model imagining the results) and a closing line after
+  a step: nothing is called done before its result was looked at. After a click or typing, core reads the same window again
+  and shows it, which saves the model asking. Measured once on a pretend form with Claude Haiku, two runs each: 40 and 49 s
+  with 4 and 5 answers, against 79 and 86 s with 9 and 10 before.
 - **No offline model** (owner, 2026-12-14: "get rid of this local model", then "2", send everything online). The
   owner's request and what hands reads go to NIM or Claude, private or not. What is held back is decided in code, not
   by a model: text shaped like an API key, a bot token or a private key is hidden before a brain sees it (a request
@@ -356,8 +358,7 @@ The first version is a strict subset of the design above. Each limit below only 
 4. A client that is not the `ahmad` account gets nothing, and core refuses a pipe the owner did not make.
 5. A halt reaches a worker hung in a call within 100 ms, releases held input, names the action in flight, and
    its late result is discarded.
-6. A real mouse move or key press during an action aborts it; an injected one does not (checked by hand on the
-   laptop, not in CI).
+6. (Dropped 2026-12-24: real input no longer aborts an action.)
 7. A broken pipe leaves hands idle and refusing until core reconnects.
 8. A send whose recipient, text or attachment changes between the last read and the send is refused, and so is
    one whose attachment changed under the same name or cannot be read. A send hands

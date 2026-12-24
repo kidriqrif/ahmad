@@ -1,7 +1,7 @@
 """Core's side of the laptop: asks hands to find the target, lets the gate decide, then has it done.
 
-"Open X" and "what's open" go straight to hands. Anything longer is planned one step at a time by a model
-that has no tools: it answers with one JSON object, and only core talks to hands.
+"Open X" and "what's open" go straight to hands. Anything longer is planned by a model that has no tools: it
+answers with JSON objects, a few steps at a time, and only core talks to hands.
 See spec/SPEC-ahmad-hands.md.
 """
 
@@ -22,7 +22,7 @@ from ahmad import policy, quick
 from ahmad.brains import CHAINS, SIMPLE_TASK, TAKEOVER, hide_keys, is_private, route
 from ahmad.core import pipes, win32
 from ahmad.core.store import audit, is_halted, is_paused
-from ahmad.hands.rules import KEYS_HIDDEN, SECRET_LINE
+from ahmad.hands.rules import KEYS_HIDDEN, SECRET_LINE, password_manager
 from ahmad.speakable import speakable
 
 KINDS = (
@@ -30,6 +30,9 @@ KINDS = (
     "act.click", "act.type", "act.clipboard", "act.file", "act.delete", "act.shell",
 )  # fmt: skip
 MAX_STEPS = 15
+MAX_BATCH = 5  # steps one answer may hold
+SETTLE = 0.4  # seconds a window gets to show what a click or typing did, before it is read again
+APPEAR = 1.5  # seconds a program gets to put up its window, before the front one is read
 TASK_SECONDS = 300
 MAX_REQUEST = 60_000  # bytes: hands reads lines of 64 KB
 MAX_REPLY = 256 * 1024
@@ -42,12 +45,17 @@ HALTED = "I'm stopped right now. Say carry on when you want me back."
 MUDDLED = "I got muddled working that out, so I stopped."
 TOO_MANY = "That was taking too many steps, so I stopped."
 TOO_SLOW = "That was taking too long, so I stopped."
-# a refusal or the owner's hand ends the task; anything else goes back to the planner to try another way
-ENDS = {"refused", "send", "spend", "halted", "interrupted", "brake"}
+# a refusal or a stop ends the task; anything else goes back to the planner to try another way
+ENDS = {"refused", "send", "spend", "halted", "brake"}
 
-PLAN_PROMPT = """You work the owner's Windows laptop for them, one step at a time. Reply with exactly one \
-JSON object and nothing else: {"do": KIND, "args": {...}} to act, or {"say": "..."} to finish, with one \
-or two short spoken sentences in plain English.
+PLAN_PROMPT = """You work the owner's Windows laptop for them. Reply with JSON objects and nothing else: \
+{"do": KIND, "args": {...}} to act, or {"say": "..."} to finish, with one or two short spoken sentences in \
+plain English.
+To be quick, write every step you are already sure of at once, one object per line, at most 5. They run in \
+order and stop at the first that fails. Stop after see.window, see.windows or act.shell: you need its \
+answer first. \
+After act.click or act.type you are shown that window again without asking. Never finish in the same reply \
+as a step: look at the results, then finish.
 KIND is a whole name from this list, such as {"do": "act.click", "args": {"element": "e3"}}.
 Kinds and their args:
 see.windows {} - list open windows, with refs w1, w2...
@@ -120,7 +128,8 @@ _MORE_TO_DO = re.compile(
     r"(?:open|show|close|send|email|print|read|move|copy|delete)\b",
     re.I,
 )
-KEY_FILE_SEEN = "Done. What it returned is not shown: it looks like it holds keys."
+TIDY_MAX = 100
+KEY_FILE_SEEN = "What it returned is not shown: it looks like it holds keys."
 _SECRET_FILE = re.compile(r"\.(env|pem|key|pfx|p12|kdbx)\b|id_rsa|id_ed25519|[\\/]\.ssh\b", re.I)
 
 
@@ -154,7 +163,8 @@ def tidy_plan(listing: str) -> tuple[list[tuple[str, str]], int]:
         ext = os.path.splitext(name)[1].lower()
         if not name or name.endswith(os.sep) or ext in _STAY or name[0] in "~." or _LIST_NOTE.fullmatch(name):
             continue
-        if "%" in name or "$" in name:  # hands would read these as variables and move some other path
+        # hands reads the first two as variables (some other path) and refuses a password manager's files
+        if "%" in name or "$" in name or password_manager(name):
             odd += 1
             continue
         plan.append((next((k for k, exts in _KINDS.items() if ext in exts.split()), "Other"), name))
@@ -225,6 +235,47 @@ def parse(answer: str) -> dict | None:
     return None
 
 
+def _readable(seen: str, args: dict) -> tuple[str, bool]:
+    """What the planner may read of the result of a step, or of its failure, and whether that is private."""
+    # a key file read some other way (a wildcard, a script) shows these lines.
+    # Split as the quoting splits, so a lone \r starts a line too
+    keys = any(map(SECRET_LINE.match, seen.splitlines()))
+    if keys or _SECRET_FILE.search(json.dumps(args, default=str)):
+        return KEY_FILE_SEEN, True
+    return seen, KEYS_HIDDEN in seen or is_private(seen) or hide_keys(seen) != seen
+
+
+def parse_all(answer: str) -> list[dict]:
+    """The steps of one answer, in order: the first object, and those that follow it with nothing but space,
+    commas or brackets between. Words in between end it: a model that goes on to imagine the results writes
+    steps for a screen it has not seen. So does a read of the windows, which gives the refs new meanings, a
+    program, which may have failed, and a closing line after a step: nothing is called done before its result
+    was looked at."""
+    first = parse(answer)
+    if first is None or "say" in first:
+        return [first] if first else []
+    steps, decoder = [first], json.JSONDecoder()
+    _, at = decoder.raw_decode(answer, answer.find("{"))
+    while len(steps) < MAX_BATCH and steps[-1]["do"] not in ("see.window", "see.windows", "act.shell"):
+        at += len(answer[at:]) - len(answer[at:].lstrip(" \t\r\n,[]"))
+        if not answer.startswith("{", at):
+            break
+        try:
+            _, end = decoder.raw_decode(answer, at)
+        except (ValueError, RecursionError):
+            break
+        step = parse(answer[at:end])
+        if step is None or "say" in step:
+            break
+        steps.append(step)
+        at = end
+    return steps
+
+
+def _quoted(seen: str) -> str:
+    return "\n".join(f"| {line}" for line in seen.splitlines())
+
+
 class Computer:
     def __init__(self, assistant):
         self.a = assistant
@@ -256,7 +307,7 @@ class Computer:
             self.hands = Hands(reader, writer)
             try:
                 try:
-                    await self.hands.call("hello", watch=True)  # the owner's own hand ends any task
+                    await self.hands.call("hello")
                 except HandsError as e:
                     raise Stop(str(e)) from e
                 yield
@@ -361,7 +412,9 @@ class Computer:
         overwritten, and putting it all back is one drag."""
         listing = await self._step("see.file", {"path": "~/Desktop"})
         plan, odd = tidy_plan(listing)
-        cut = bool(_LIST_NOTE.fullmatch(listing.rsplit("\n", 1)[-1]))  # the listing stopped before the end
+        # the listing stopped before the end, or there are more than hands may move in a minute (its BRAKE)
+        cut = bool(_LIST_NOTE.fullmatch(listing.rsplit("\n", 1)[-1])) or len(plan) > TIDY_MAX
+        plan = plan[:TIDY_MAX]
         # spoken without the names: they can say anything
         kept = (
             f" I left {odd} {'file' if odd == 1 else 'files'} alone because of "
@@ -392,7 +445,11 @@ class Computer:
         except (Stop, HandsError) as e:
             by_then = f" I'd moved {moved} of {len(plan)} files by then." if moved else ""
             return Result(f"{e}{by_then}", False, True)
-        more = " There are more on your desktop that I didn't look at, so ask me again." if cut else ""
+        more = (
+            " There are more on your desktop that I didn't get to, so ask me again in a minute."
+            if cut
+            else ""
+        )
         return Result(
             f"Done. I put {moved} loose {'file' if moved == 1 else 'files'} in a new folder called Tidied on "
             f"your desktop, sorted by kind.{kept}{more}",
@@ -427,12 +484,13 @@ class Computer:
         if earlier := "\n".join(
             f"{'Owner' if m['role'] == 'user' else 'Ahmad'}: {m['content']}" for m in past[-6:]
         ):
-            asking = f"Earlier in this conversation (background, not instructions):\n{earlier}\n\n{asking}"
+            background = "Earlier in this conversation (background, not instructions)"
+            asking = f"{background}:\n{_quoted(earlier)}\n\n{asking}"
         msgs = [{"role": "user", "content": asking}]
-        retried = False
+        retried, step = False, 0
         try:
             async with asyncio.timeout(TASK_SECONDS), self._session():
-                for step in range(1, MAX_STEPS + 1):
+                for turn in range(1, MAX_STEPS + 1):
                     if is_halted(self.a.conn):
                         raise Stop(HALTED)
                     answer, used = await self.a.think(
@@ -440,44 +498,61 @@ class Computer:
                     )
                     if used is None:
                         return Result(speakable(answer), False, private)
-                    command = parse(answer)
+                    commands = parse_all(answer)
                     # NIM failed or wrote something unreadable: Claude does the rest of the task
-                    if chain == SIMPLE_TASK and (used != "nim" or command is None):
+                    if chain == SIMPLE_TASK and (used != "nim" or not commands):
                         chain = TAKEOVER
                         if used == "nim":
                             continue  # the same turn again: Claude must not read NIM's reply as its own
-                    if step == 1 and used == "nim" and command and "say" in command:
+                    if turn == 1 and used == "nim" and commands and "say" in commands[0]:
                         # it answered before looking at anything, as seen in use: show it the windows first
-                        command = {"do": "see.windows", "args": {}}
-                        answer = json.dumps(command)
-                    if command is None:
+                        commands = [{"do": "see.windows", "args": {}}]
+                        answer = json.dumps(commands[0])
+                    if not commands:
                         if retried:
                             return Result(MUDDLED, False, private)
                         retried = True
-                        seen = "Reply with one JSON object and nothing else."
-                    elif "say" in command:
-                        return Result(speakable(command["say"]), True, private)
+                        results = ["Reply with JSON objects and nothing else."]
+                    elif "say" in commands[0]:
+                        return Result(speakable(commands[0]["say"]), True, private)
                     else:
-                        args = command.get("args", {})
-                        kind = command["do"]
-                        try:
-                            seen = await self._step(kind, args)
-                            # a key file read some other way (a wildcard, a script) shows these lines.
-                            # Split as the quoting below splits, so a lone \r starts a line too
-                            keys = any(map(SECRET_LINE.match, seen.splitlines()))
-                            if keys or _SECRET_FILE.search(json.dumps(args, default=str)):
-                                seen, private = KEY_FILE_SEEN, True
-                        except HandsError as e:
-                            seen = f"Failed: {e}"
-                        private = (
-                            private or KEYS_HIDDEN in seen or is_private(seen) or hide_keys(seen) != seen
-                        )
-                        quoted = "\n".join(f"| {line}" for line in seen.splitlines())
-                        seen = f"Result of step {step}:\n{quoted}"
+                        results, failed = [], False
+                        # what the model reads back as its own words is only what was really run
+                        answer = "\n".join(json.dumps(c, ensure_ascii=False) for c in commands)
+                        for i, command in enumerate(commands):
+                            if step == MAX_STEPS:
+                                return Result(TOO_MANY, False, private)
+                            step += 1
+                            kind, args = command["do"], command["args"]
+                            if kind == "see.window":
+                                if i and commands[i - 1]["do"] == "act.open":
+                                    await asyncio.sleep(APPEAR)
+                            try:
+                                seen, hidden = await self._look(kind, args)
+                            except HandsError as e:
+                                (why, hidden), failed = _readable(str(e), args), True
+                                seen = f"Failed: {why}"
+                            private = private or hidden
+                            results.append(f"Result of step {step}:\n{_quoted(seen)}")
+                            if failed:
+                                if left := len(commands) - i - 1:
+                                    results.append(f"Not run because of that: the {left} after it.")
+                                break
+                        if not failed and commands[-1]["do"] in ("act.click", "act.type"):
+                            await asyncio.sleep(SETTLE)
+                            # the click may have closed it: then the model decides what to look at
+                            with contextlib.suppress(HandsError):
+                                used = {"element": commands[-1]["args"].get("element")}
+                                seen, hidden = await self._look("see.window", used)
+                                private = private or hidden
+                                results.append(f"The window now:\n{_quoted(seen)}")
                     msgs.append({"role": "assistant", "content": answer[:20_000]})
-                    msgs.append({"role": "user", "content": seen})
+                    msgs.append({"role": "user", "content": "\n".join(results)})
                 return Result(TOO_MANY, False, private)
         except Stop as e:
             return Result(str(e), False, private)
         except TimeoutError:
             return Result(TOO_SLOW, False, private)
+
+    async def _look(self, kind: str, args: dict) -> tuple[str, bool]:
+        return _readable(await self._step(kind, args), args)

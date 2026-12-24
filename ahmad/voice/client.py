@@ -24,8 +24,8 @@ class CoreClient:
         self.replies: dict[int, asyncio.Queue] = {}
         self.alerts: asyncio.Queue[str] = asyncio.Queue()  # reminders and other unprompted speech
         # called with ("you" or "ahmad", text) for a voice turn another frontend is having: shown, not spoken
-        self.on_heard: Callable[[str, str], None] | None = None
-        # called with what core asks to be shown (so far only "dashboard"); unset means nothing happens
+        self.on_heard: Callable[[str, str, object], None] | None = None
+        # called with what core asks to be shown (a page of intents.PAGES); unset means nothing happens
         self.on_show: Callable[[str], None] | None = None
         self.writer: asyncio.StreamWriter | None = None
         self.reader_task: asyncio.Task | None = None
@@ -58,7 +58,7 @@ class CoreClient:
                         and isinstance(msg.get("text"), str)
                         and msg.get("who") in ("you", "ahmad")
                     ):
-                        self.on_heard(msg["who"], msg["text"])
+                        self.on_heard(msg["who"], msg["text"], msg.get("turn"))
                 elif msg.get("type") == "show":  # no id: never an answer to an ask or a dash
                     if self.on_show and isinstance(msg.get("what"), str):
                         with contextlib.suppress(Exception):  # a broken callback must not stop the reader
@@ -70,7 +70,7 @@ class CoreClient:
                 # anything else answers a request we've given up on (a barge-in): drop it
         finally:
             for q in self.replies.values():  # wake anyone waiting on a reply
-                await q.put({"type": "done"})
+                await q.put({"type": "lost"})
 
     async def ask(self, text: str, verified: bool = True, voice: bool = False) -> AsyncIterator[str]:
         """Send one transcript and yield each line Ahmad says back. verified=False for speech heard
@@ -87,6 +87,8 @@ class CoreClient:
                 msg["voice"] = True
             await self._send(msg)
             while (msg := await q.get())["type"] != "done":
+                if msg["type"] == "lost":
+                    raise ConnectionError("core went away")
                 if msg.get("text"):
                     yield msg["text"]
         finally:

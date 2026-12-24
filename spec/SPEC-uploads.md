@@ -1,13 +1,13 @@
 # SPEC: Video uploads to the owner's short-video accounts
 
-Status: YouTube factory built on agent-staging, pending merge and first private upload; crossposting planned.
+Status: YouTube factory built on agent-staging, pending merge and first private upload; crossposting built (section 8), not tried live.
 
 ## 1. What was asked
 
 The owner wants Ahmad to help upload videos to the owner's own short-video accounts.
 This spec checks the official APIs for YouTube, Instagram and TikTok.
 It states what the owner must set up, what is free, what is restricted, and how Ahmad would work with them.
-Nothing here is coded. No account was tried.
+Sections 1 to 6 are the research from before it was built; section 7 describes the code.
 
 ## 2. Rules (set by the owner)
 
@@ -140,8 +140,8 @@ that draft is dropped.
    after each scene).
 4. **Captions.** An ASS subtitle file, shown in bursts of five words spread over each scene.
 5. **Render.** ffmpeg (from `imageio-ffmpeg`) turns each scene into a clip (a ComfyUI clip is played forward and
-   back and smoothed to 30 frames per second; a picture is slowly zoomed), then joins the
-   clips with the narration and the captions into one 1080x1920 file at 30 frames per second, H.264 video and
+   back and smoothed to 30 frames per second; a picture is slowly zoomed) with its captions
+   burned in, then joins the clips with the narration, without encoding the picture again, into one 1080x1920 file at 30 frames per second, H.264 video and
    AAC audio. It runs at below-normal priority, and each ffmpeg run may take at most 15 minutes. Core then
    stores the file's SHA-256.
 6. **Upload.** YouTube resumable upload with `status.containsSyntheticMedia=true` and
@@ -162,10 +162,14 @@ NVIDIA pictures are the fallback. Whether NVIDIA pictures work at all now is unv
 - One clip per scene: SD 1.5 (DreamShaper 8) with AnimateDiff and the LCM LoRA, 384x672, 16 frames at 8 a second.
   The clip is played forward and back, and ffmpeg smooths it to 30 frames per second (step 5).
 - A character is not the same from one scene to the next.
-- It is slow without a GPU. The owner's earlier script measured 18 to 21 minutes per scene, so a video of 4 to 6
-  scenes takes roughly 1.5 to 2 hours. One clip may take at most 45 minutes. "Stop" cancels the running clip.
-- If ComfyUI is not running, or a clip fails, the whole video is drawn as pictures with NVIDIA, as before, and
-  the clips already made for it are deleted.
+- It is slow without a GPU. With 4 steps and the two start options below, a scene took 8 to 10 minutes on
+  2026-12-24, so a video of 4 to 6 scenes takes roughly 35 to 60 minutes. With 6 steps it was 14 to 17, and the
+  owner's earlier script measured 18 to 21 with neither option. Memory is tight: 0.35 to 0.9 GB stayed free.
+- Start options for `run_comfyui.bat`, after `--cpu`: `--fp16-unet` (the model takes half the memory; without it
+  a small test left 0.04 GB free) and `--use-pytorch-cross-attention` (about 20% less time per step).
+- One clip may take at most 45 minutes. "Stop" cancels the running clip.
+- If ComfyUI is not running, or a clip fails, the whole video is drawn as pictures with NVIDIA, as before. But when
+  at least half of its clips are made, those are used a second time for the scenes that miss one.
 - No ComfyUI prompt and no server text is put in an error or a log.
 - The tests use a fake ComfyUI (`tests/test_comfy.py`). On 2026-12-23 a shortened clip (8 small frames, 1 step)
   was made through the real ComfyUI with this code, and the renderer joined real full-size clips correctly.
@@ -180,16 +184,21 @@ The script may use only the allowed claims.
 
 ### Rules the code keeps
 
-- At most 3 uploads a day (counted over the last 24 hours), and a new video only 8 hours after the last one
-  began. The same file (by SHA-256) is never uploaded twice. Nothing is made or uploaded while Ahmad is halted
+- No limit on videos a day (owner, 2026-12-24; it was 3 a day, one every 8 hours). The next one starts
+  a few seconds after the last is up (about 10 minutes when something waits for another try), so only the time to make one and the platforms' own limits
+  (section 3) count. A platform that refuses fails that video or post, with the reason. After a failed video the next
+  waits 8 hours, and 24 after three in a row, so a refusal or an outage is not hammered. The same file
+  (by SHA-256) is never uploaded twice. Nothing is made or uploaded while Ahmad is halted
   ("stop" halts it). A halt that arrives during a pass also stops the next post and the next upload from
   starting; they wait, spend no try, and carry on after a resume.
-- A job that is still `making` after 2 hours is written off as failed (it died with the service). A render that
-  is ready is uploaded with up to 3 tries, and after the third failure the job fails.
+- A render cut off by a restart or by "stop" is no failure: its script and finished clips are kept, and the next
+  pass carries on with it (but three in a row cut off by the service stopping are one failure). When the brief
+  has changed since, they are thrown away and a new script is written. When ComfyUI is not running at that
+  point, the video waits for it, for up to a day after it was begun. A render that is
+  ready is uploaded with 3 tries one after the other, then one every 8 hours; the video is kept
+  meanwhile, and after the sixth failure the job fails.
   If YouTube may already have the whole file (the reply was lost, or named no video), the job fails at once
   and is never sent again; the reason tells the owner to check the channel.
-  The 2 hours only matter after a restart: one loop makes one video at a time, so a running job, however slow,
-  is never checked against it.
 - A failure is texted once, with a fixed reason only: never a prompt, a script, a key or server text.
 - Pictures never ask for text, logos or real people, and clips ask for scenery with no humans
   (the fast LCM sampler ignores a negative prompt, so faces, letters or logos can still appear in a clip).
@@ -210,8 +219,8 @@ finishes a render goes straight on to upload it. There is no new scheduled task.
 ### States (table `videos`)
 
 `making` (script, pictures, voice and render are in progress) -> `rendered` (the video exists and its hash is
-stored) -> `uploaded`, or `failed` (a step failed, the job was stuck as `making` for 2 hours, the same file had
-already been uploaded, YouTube may already have it, or all 3 upload tries failed).
+stored) -> `uploaded`, or `failed` (a step failed, the same file had
+already been uploaded, YouTube may already have it, or all 6 upload tries failed).
 
 ### Not verified against live services
 
@@ -224,7 +233,7 @@ the first public video. First live upload: private.
 
 The owner asked for the finished videos of section 7 to go to Instagram, Facebook and TikTok as well. The order
 is: YouTube first (section 7, built), then Facebook Page and Instagram together (they share one Meta developer
-app), then TikTok. Nothing in this section is coded, and no account or app was tried. As in section 3,
+app), then TikTok. It is coded, and no account or app was tried. As in section 3,
 "verified" means the official page named in the line said it; everything else is marked "unverified". Where this
 section disagrees with section 3, this section is newer. In particular, section 3 worried about a public hosting
 place for an Instagram `video_url`; that worry only applies if the resumable upload below does not work.
@@ -239,9 +248,9 @@ place for an Instagram `video_url`; that worry only applies if the resumable upl
 - Every post is labelled as made with AI. The caption always says so. Platform AI labels are used where the
   platform offers one: TikTok has the `is_aigc` flag (below); for Facebook and Instagram the API field for an AI
   label is unverified.
-- The same hash and caps as YouTube apply: core keeps the SHA-256 of every file it posts on each platform and
-  never posts the same file twice to the same platform; at most 3 posts a day per platform; nothing while Ahmad
-  is halted. These caps are far below each platform's own limit, so the platform limits below are for reference.
+- The same hash rule as YouTube applies: core keeps the SHA-256 of every file it posts on each platform and
+  never posts the same file twice to the same platform; nothing while Ahmad is halted. There is no daily cap of
+  its own: a platform over its limit refuses, and that post is given up after 3 tries.
 - Each platform gets its own module, like `ahmad/core/youtube.py`, with a one-time login that the owner runs in
   the owner's terminal. Ahmad never creates an account or a developer app and never types a password: the owner
   creates every new account and developer app and types the secrets.
@@ -280,7 +289,7 @@ place for an Instagram `video_url`; that worry only applies if the resumable upl
   hosting. To be verified on the first live post. If it does not work, the `video_url` method of section 3 needs
   a public place for the file, and free public hosting is unverified.
 - Limit: 100 API-published posts per 24 hours. The carousel section of the same page says 50. This is
-  unresolved, and the 3-a-day cap makes it harmless.
+  unresolved; a post over it is refused and given up after 3 tries.
 - Unverified: how to keep the first Reel private.
 
 ### Meta, both platforms (unverified)
@@ -325,9 +334,7 @@ place for an Instagram `video_url`; that worry only applies if the resumable upl
 - **Only after YouTube is public.** Crossposting starts only once `YOUTUBE_PRIVACY=public`, so the first video is
   checked privately on YouTube first, and videos made while it was private are never crossposted afterwards.
   Waiting posts are not tried while the setting is back on private or unlisted, but a waiting post for a platform
-  that was removed from `CROSSPOST_TO` (or is no longer set up) is failed at once, in any state. Each platform also
-  takes at most 3 posts in any 24 hours (counted from when each post finished); a waiting post over that limit
-  stays waiting and does not use up a try. A platform that is switched on but
+  that was removed from `CROSSPOST_TO` (or is no longer set up) is failed at once, in any state. A platform that is switched on but
   not set up gets one text ("... is switched on but not set up, so the video was not posted there"), and another
   only if it was set up in between.
 - **Loop.** After a public YouTube upload, `videos.py` adds one `posts` row (schema 6) for each switched-on platform,

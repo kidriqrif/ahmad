@@ -81,7 +81,7 @@ async def test_a_typed_message_is_answered_and_a_reminder_summons_the_window(
         assert await srv.deliver_due() == 1
         await until(root, lambda: "ahmad: call mum" in transcript(chat), "the reminder")
         assert summoned == [1]
-        assert chat.is_open(chat.message) and "call mum" in chat.message_text.get("1.0", "end")
+        assert chat.is_open(chat.message) and "call mum" in chat.message.shown["title"]
         chat.close()
 
 
@@ -164,7 +164,6 @@ SAMPLE = {
         "configured": True,
         "privacy": "unlisted",
         "today": 1,
-        "cap": 3,
         "counts": {"making": 0, "rendered": 1, "uploaded": 4, "failed": 2},
         "posts": {
             "facebook": {"waiting": 1, "posted": 3, "failed": 0},
@@ -329,7 +328,7 @@ async def test_the_dashboard_tab_shows_what_core_sent(root, settings, monkeypatc
         f"{at(17, 0)}  " + "x" * 79 + "\u2026",
     ]
     assert d.v["Privacy"].cget("text") == "unlisted"
-    assert d.v["Uploaded today"].cget("text") == "1 of 3 today"
+    assert d.v["Uploaded today"].cget("text") == "1 today"
     assert str(d.v["Uploaded today"].cget("fg")) == hud.TEXT
     assert d.v["Counts"].cget("text") == "making 0, rendered 1, uploaded 4, failed 2"
     assert d.posts.cget("text").splitlines()[0] == "Facebook: 3 posted, 1 waiting, 0 failed"
@@ -347,11 +346,6 @@ async def test_the_dashboard_tab_shows_what_core_sent(root, settings, monkeypatc
     calm = {str(d.v[k].cget("fg")) for k in ("Urgent", "Refused", "Failed")}
     assert calm == {hud.MUTED}  # a zero is never a warning
     assert d.v["Oldest waiting"].cget("text") == "-"
-    d.fill({**SAMPLE, "videos": {**SAMPLE["videos"], "today": 3}})  # the daily cap is used up: amber text
-    assert d.v["Uploaded today"].cget("text") == "3 of 3 today"
-    assert str(d.v["Uploaded today"].cget("fg")) == hud.AMBER
-    d.fill({**SAMPLE, "videos": {**SAMPLE["videos"], "today": 2, "cap": 0}})  # no cap: nothing is used up
-    assert str(d.v["Uploaded today"].cget("fg")) == hud.TEXT
     d.fill(SAMPLE)
     noisy = {"ts": "2026-12-21T09:20:00+00:00", "actor": "ahmad", "kind": "text.send"}
     mixed = [
@@ -364,7 +358,7 @@ async def test_the_dashboard_tab_shows_what_core_sent(root, settings, monkeypatc
     d.fill(SAMPLE)
     no_posts = {**SAMPLE, "videos": {k: v for k, v in SAMPLE["videos"].items() if k != "posts"}}
     d.fill(no_posts)  # an older core sends no "posts", and a core with no platform on sends {}
-    assert d.posts.winfo_manager() == "" and d.v["Uploaded today"].cget("text") == "1 of 3 today"
+    assert d.posts.winfo_manager() == "" and d.v["Uploaded today"].cget("text") == "1 today"
     d.fill({**SAMPLE, "videos": {**SAMPLE["videos"], "posts": {}}})
     assert d.posts.winfo_manager() == ""
     d.fill(SAMPLE)
@@ -490,7 +484,7 @@ async def test_an_alert_opens_the_message_tab_reaches_the_chat_and_summons(root,
     chat.pump()
     assert seen[0] == str(chat.message) and len(seen) == 7  # in front when the window is raised
     assert "ahmad: call mum 0" in transcript(chat)  # nothing is lost when the tab closes
-    shown = chat.message_text.get("1.0", "end").split()
+    shown = chat.message.shown["title"].split()
     assert shown[2] == "6" and len(chat.messages) == window.KEPT  # newest first, at most five
     chat.close()
 
@@ -550,9 +544,12 @@ def contrast(a, b):
 
 def test_every_text_colour_reads_clearly_on_the_backgrounds_it_is_used_on():
     assert contrast("#ffffff", "#000000") == pytest.approx(21)  # the formula itself
-    texts = (hud.TEXT, hud.BRIGHT, hud.MUTED, hud.GREY, hud.GREEN, hud.AMBER, hud.RED, hud.CYAN, hud.MID)
+    texts = (hud.TEXT, hud.BRIGHT, hud.MUTED, hud.GREY, hud.GREEN, hud.AMBER, hud.RED, hud.ACCENT)
     for fg in texts:
-        for bg in (hud.BG, hud.PANEL):
+        # a pane over the brightest paint there could be, white
+        tint = [int(hud.GLASS[i : i + 2], 16) * hud.SMOKE + 255 * (1 - hud.SMOKE) for i in (1, 3, 5)]
+        glass = "#" + "".join(f"{round(v):02x}" for v in tint)
+        for bg in (hud.BG, hud.PANEL, glass):
             assert contrast(fg, bg) >= 4.5, (fg, bg)
     for fg in (hud.TEXT, hud.BRIGHT, hud.AMBER, hud.RED):  # the colours a table row can have when selected
         assert contrast(fg, hud.SELECT) >= 4.5, fg
@@ -570,6 +567,7 @@ def test_a_cell_that_does_not_fit_ends_in_an_ellipsis(tk_root):
 
 async def test_table_cells_are_cut_to_their_column_and_whole_again_when_it_widens(root, monkeypatch):
     monkeypatch.setattr(window, "RETRY", 60)
+    monkeypatch.setattr(Chat, "refresh_dash", lambda self: None)  # no answer of its own in between
     chat = Chat(root, FakeCore())
     d = chat.dash
     long_title = "A very long title that will not fit " * 2
@@ -595,6 +593,7 @@ async def test_table_cells_are_cut_to_their_column_and_whole_again_when_it_widen
 
 async def test_letting_go_of_a_dragged_column_separator_cuts_the_cells_again(root, monkeypatch):
     monkeypatch.setattr(window, "RETRY", 60)
+    monkeypatch.setattr(Chat, "refresh_dash", lambda self: None)  # no answer of its own in between
     chat = Chat(root, FakeCore())
     d = chat.dash
     long_title = "A very long title that will not fit " * 2
@@ -732,31 +731,89 @@ async def test_the_status_dot_is_grey_when_nothing_is_known_and_amber_for_data_i
     chat.close()
 
 
-async def test_home_is_the_core_with_no_words_but_details(root, monkeypatch):
+def words_on(canvas):
+    return [canvas.itemcget(i, "text") for i in canvas.find_all() if canvas.type(i) == "text"]
+
+
+async def test_home_greets_and_shows_what_is_next_and_a_few_figures(root, monkeypatch):
     monkeypatch.setattr(window, "RETRY", 60)
     monkeypatch.setattr(Chat, "show_dash", lambda *_: None)  # core's own answer must not land in between
     chat = Chat(root, FakeCore())
-    style = window.ttk.Style(root)
-    assert style.theme_use() == "clam"  # the native Windows theme would ignore the table colours
+    home = chat.dash.home
+    assert window.ttk.Style(root).theme_use() == "clam"  # the native theme would ignore the table colours
     assert str(root.cget("bg")) == hud.BG and root.title() == "AHMAD"
     assert [chat.tabs.tab(t, "text") for t in chat.tabs.tabs()] == ["Home", "Chat"]
-    for data in (SAMPLE, None, {**SAMPLE, "core": {"halted": True, "uptime_s": 1}}):
-        chat.dash.fill(data)
-        root.update()
-        assert [w.cget("text") for w in chat.dash_tab.winfo_children() if "text" in w.keys()] == ["Details"]
-        core = chat.dash.core
-        assert not [i for i in core.find_all() if core.type(i) == "text"]
-    assert chat.dash.core.state["colour"] == hud.RED
+    assert home.state["words"] == window.WAITING  # no verdict before the first answer
     chat.dash.fill(SAMPLE)
-    assert chat.dash.core.state["colour"] == hud.AMBER  # something waits
+    home.delete("all")
+    home.paint(1280, 720)  # the hidden test window is too narrow for whole words
+    words = words_on(home)
+    assert home.state["colour"] == hud.AMBER
+    assert window.waiting_words(SAMPLE["approvals"]) in words
+    assert "call mum" in words and "Talk to Ahmad" in words
+    assert [card[0] for card in home.state["cards"]] == [
+        "Your okay",
+        "Videos today",
+        "Last 24 hours",
+        "Connections",
+    ]
+    assert home.state["cards"][1][1:3] == ("1", "2 failed in total")
+    chat.dash.fill({**SAMPLE, "core": {"halted": True, "uptime_s": 1}})
+    assert home.state["colour"] == hud.RED and "carry on" in home.state["words"]
+    chat.dash.fill(None)  # nothing known: no old figures
+    assert {card[1] for card in home.state["cards"]} == {"-"} and home.state["rows"] == []
+    home.on_talk()
+    assert chat.tabs.select() == str(chat.chat_tab)
     w, h = chat.root.minsize()
     assert 0 < w <= root.winfo_screenwidth() and 0 < h <= root.winfo_screenheight()  # fits this screen
     chat.close()
 
 
-def test_a_panel_is_a_title_with_no_border(tk_root):
+def test_the_greeting_follows_the_clock():
+    said = [window.greeting(h) for h in (4, 5, 11, 12, 17, 18, 23)]
+    assert said == [f"Good {t}." for t in ("evening", *["morning"] * 2, *["afternoon"] * 2, *["evening"] * 2)]
+
+
+def test_a_missing_painting_leaves_a_plain_page(tk_root, monkeypatch, tmp_path):
+    monkeypatch.setattr(hud, "PAINTING", tmp_path / "none.jpg")
+    hud.scene.cache_clear()
+    picture = hud.piece(tk_root, (400, 300), panes=[(10, 10, 200, 100)])
+    assert (picture.width(), picture.height()) == (400, 300)
+    assert picture.get(390, 290) == (7, 13, 28)  # hud.BG
+    hud.scene.cache_clear()
+    monkeypatch.undo()
+    assert hud.piece(tk_root, (400, 300)).get(200, 100) != (7, 13, 28)  # and the real one is there
+
+
+async def test_the_menu_picks_pages_by_mouse_and_keyboard(root, monkeypatch):
+    monkeypatch.setattr(Chat, "summon", lambda self, bell=True: None)
+    chat = await opened(root, monkeypatch)
+    answer(chat, waiting(0))
+    menu = chat.menu
+    assert [label for _, label in menu.items] == ["Home", "Chat", "Reminders", "Videos", "Details"]
+    spots = {label: top for top, _, label in menu.spots()}
+    for label, page in (("Chat", chat.chat_tab), ("Details", chat.dash.details), ("Home", chat.dash_tab)):
+        menu.click(types.SimpleNamespace(y=spots[label] + 5))
+        root.update()
+        assert chat.tabs.select() == str(page) == menu.chosen, label
+    menu.move_to(1)
+    menu.on_pick(menu.items[menu.at][0])  # what Return does
+    assert chat.tabs.select() == str(chat.chat_tab)
+    chat.pick("reminders")
+    root.update()
+    assert chat.tabs.select() == str(chat.answer) and not menu.winfo_manager()  # it fills the window
+    chat.close_tab(chat.answer)
+    root.update()
+    assert menu.winfo_manager() == "place"
+    answer(chat, waiting(1))
+    assert menu.items[-1][1] == "Your okay"  # a page that came up by itself is listed too
+    assert {"<Key-Up>", "<Key-Down>", "<Key-Return>"} <= set(menu.bind())
+    chat.close()
+
+
+def test_a_panel_is_a_title_and_a_body_inside_a_faint_edge(tk_root):
     panel = hud.Panel(tk_root, "Videos")
-    assert int(panel.cget("highlightthickness")) == 0
+    assert int(panel.cget("highlightthickness")) == 1
     (title, body) = panel.winfo_children()
     assert title.cget("text") == "Videos" and body is panel.body
     assert len(hud.Panel(tk_root).winfo_children()) == 1  # no title, no title label
@@ -765,6 +822,7 @@ def test_a_panel_is_a_title_with_no_border(tk_root):
 
 async def test_the_tabs_and_tables_can_be_reached_from_the_keyboard(root, monkeypatch):
     monkeypatch.setattr(window, "RETRY", 60)
+    monkeypatch.setattr(Chat, "refresh_dash", lambda self: None)  # an answer could open a page
     chat = Chat(root, FakeCore())
     root.update()
     chat.tabs.select(chat.chat_tab)
@@ -772,8 +830,7 @@ async def test_the_tabs_and_tables_can_be_reached_from_the_keyboard(root, monkey
     assert str(root.focus_lastfor()) == str(chat.entry)  # the Chat tab puts the typing focus in the entry
     chat.tabs.select(chat.dash_tab)
     assert "<Control-Key-Tab>" in root.bind() and "<Control-Shift-Key-Tab>" in root.bind()
-    assert {"<Key-Left>", "<Key-Right>"} <= set(root.bind_class("TNotebook"))  # arrows on the focused tabs
-    assert chat.tabs.cget("takefocus") in ("ttk::takefocus", "1", 1)
+    assert chat.menu.cget("takefocus") in ("1", 1)  # the menu stands in for the notebook's own tabs
     chat.tabs.select(chat.dash_tab)
     cycle = lambda widget, step: root.tk.eval(f"catch {{ttk::notebook::TLCycleTab {widget} {step}}}")  # noqa: E731
     cycle(chat.entry, 1)  # what Ctrl+Tab does, from the entry
@@ -784,16 +841,15 @@ async def test_the_tabs_and_tables_can_be_reached_from_the_keyboard(root, monkey
     focused = {
         opt: dict(style.map("HUD.Treeview", opt)) for opt in ("bordercolor", "lightcolor", "darkcolor")
     }
-    assert all(m["focus"] == hud.CYAN for m in focused.values())  # a table with the focus has a cyan edge
-    assert style.lookup("HUD.TNotebook.Tab", "focuscolor") == hud.CYAN  # and so do the tabs
+    assert all(m["focus"] == hud.ACCENT for m in focused.values())  # a table with the focus has a accent edge
     assert chat.dash.videos.cget("takefocus") in ("", "ttk::takefocus")  # a table takes the focus by default
-    # the transcript can be reached by Tab, and shows a cyan edge while it has the focus, as a table does
-    assert chat.log.cget("takefocus") in ("1", 1, True) and str(chat.log.cget("highlightcolor")) == hud.CYAN
+    # the transcript can be reached by Tab, and shows a accent edge while it has the focus, as a table does
+    assert chat.log.cget("takefocus") in ("1", 1, True) and str(chat.log.cget("highlightcolor")) == hud.ACCENT
     assert (
         str(chat.log.cget("highlightbackground")) == hud.PANEL
         and int(chat.log.cget("highlightthickness")) == 1
     )
-    page = chat.chat_tab  # Tab follows stacking order, and this window is not on screen to ask Tk
+    page = chat.entry.master.master  # Tab follows stacking order; this window is not on screen to ask Tk
     assert page.winfo_children()[0] is chat.entry.master and chat.log.master.master in page.winfo_children()
     assert chat.entry.bind("<Return>")  # Enter in the entry is still the window's own send handler
     assert "<Key-Return>" not in root.bind()  # and tab traversal did not claim Enter at the top level
@@ -802,11 +858,14 @@ async def test_the_tabs_and_tables_can_be_reached_from_the_keyboard(root, monkey
 
 async def test_shift_tab_leaves_the_transcript_for_the_entry(root, monkeypatch):
     monkeypatch.setattr(window, "RETRY", 60)
+    monkeypatch.setattr(Chat, "refresh_dash", lambda self: None)  # an answer could open a page
     chat = Chat(root, FakeCore())
     chat.tabs.select(chat.chat_tab)
     root.update()
     assert chat.log.bind("<Shift-Tab>")  # Tk's Text class would end it with a bare break, focus unmoved
     chat.log.focus_set()
+    # Tcl could not load its own command for this (seen on a CI machine): the window must not need it
+    monkeypatch.setattr(tk.Misc, "tk_focusPrev", lambda self: pytest.fail("not needed"))
     assert chat.leave_log_backwards(None) == "break"  # and the event goes no further
     assert str(root.focus_lastfor()) == str(chat.entry)  # the entry comes just before the transcript
     chat.close()
@@ -829,17 +888,17 @@ async def test_a_show_that_arrives_while_a_request_is_out_asks_again_when_it_lan
 
 async def test_the_selected_tab_is_the_one_shown_after_every_switch(root, monkeypatch):
     monkeypatch.setattr(window, "RETRY", 60)
+    monkeypatch.setattr(Chat, "refresh_dash", lambda self: None)  # no answer of its own in between
     chat = Chat(root, FakeCore())
-    mapped = dict(window.ttk.Style(root).map("HUD.TNotebook.Tab", "foreground"))
-    assert mapped["selected"] == hud.CYAN  # one source for "which tab is on": the notebook's own state
     for n in (1, 0, 1, 0):
         chat.tabs.select(n)
         root.update()
         assert chat.tabs.index("current") == n and chat.tabs.select() == chat.tabs.tabs()[n]
+        assert chat.menu.chosen == chat.tabs.select()
     chat.close()
 
 
-async def test_the_only_timers_are_the_pump_the_tick_and_the_core_while_home_shows(root, monkeypatch):
+async def test_the_only_timers_are_the_pump_and_the_tick(root, monkeypatch):
     monkeypatch.setattr(window, "RETRY", 60)
 
     def timers():
@@ -848,10 +907,7 @@ async def test_the_only_timers_are_the_pump_the_tick_and_the_core_while_home_sho
     before = timers()
     chat = Chat(root, FakeCore())
     await settle(root, 0.4)
-    assert timers() - before <= {chat.pump_id, chat.tick_id, chat.dash.core.tick_id}
-    chat.tabs.select(chat.chat_tab)
-    await settle(root, 0.4)  # Home is off screen: the core stops moving
-    assert timers() - before == {chat.pump_id, chat.tick_id} and chat.dash.core.tick_id is None
+    assert timers() - before == {chat.pump_id, chat.tick_id}  # nothing moves by itself
     chat.close()
     assert timers() - before == set()  # and a closed window leaves none behind
 
@@ -918,7 +974,7 @@ async def test_your_okay_follows_the_approvals_and_stays_closed_until_more_wait(
     chat = await opened(root, monkeypatch)
     answer(chat, waiting(2, 1))
     assert chat.tabs.select() == str(chat.okay)
-    assert chat.okay_words.cget("text") == "2 things need your okay. One is urgent."
+    assert chat.okay.shown["title"] == "2 things need your okay. One is urgent."
     chat.tabs.select(chat.chat_tab)
     answer(chat, waiting(2, 1))
     assert chat.tabs.select() == str(chat.chat_tab)  # the same news does not take the screen again
@@ -939,16 +995,16 @@ async def test_stopped_opens_for_each_new_outage_and_closes_when_it_is_over(root
     halted = {**waiting(0), "core": {"halted": True, "uptime_s": 1}}
     answer(chat, halted)
     assert chat.tabs.select() == str(chat.stopped)
-    assert chat.stopped_words.cget("text") == "Halted. Say 'carry on' to resume."
+    assert chat.stopped.shown["title"] == "Halted. Say 'carry on' to resume."
     chat.close_current()  # what Ctrl+W does
     answer(chat, halted)
     assert not chat.is_open(chat.stopped)
     answer(chat, None)  # a different outage
-    assert chat.stopped_words.cget("text") == "Ahmad's background service is not reachable"
+    assert chat.stopped.shown["title"] == "Ahmad's background service is not reachable"
     answer(chat, waiting(0))
     assert not chat.is_open(chat.stopped) and chat.tabs.select() == str(chat.dash_tab)
     answer(chat, {"core": {}})
-    assert chat.stopped_words.cget("text") == window.NOT_UNDERSTOOD
+    assert chat.stopped.shown["title"] == window.NOT_UNDERSTOOD
     chat.close()
 
 
@@ -1020,7 +1076,7 @@ async def test_a_message_closes_only_after_it_has_been_seen(root, monkeypatch):
 
 async def test_details_opens_by_key_and_permanent_tabs_cannot_be_closed(root, monkeypatch):
     chat = await opened(root, monkeypatch)
-    chat.dash.to_details.invoke()
+    chat.pick(str(chat.dash.details))
     assert chat.tabs.select() == str(chat.dash.details)
     chat.close_buttons[str(chat.dash.details)].invoke()
     assert not chat.is_open(chat.dash.details) and chat.tabs.select() == str(chat.dash_tab)
@@ -1058,3 +1114,232 @@ async def test_a_second_alert_shows_its_text_or_is_marked_while_typing(root, mon
     assert chat.tabs.select() == str(chat.chat_tab)
     assert chat.tabs.tab(chat.message, "text") == f"{window.ON} Message"
     chat.close()
+
+
+# --- full screen, and the page for what is said aloud -------------------------------------------------------
+
+
+async def test_full_screen_goes_on_and_off_by_its_control_f11_and_escape(root, monkeypatch):
+    chat = await opened(root, monkeypatch)
+    set_to = []
+    monkeypatch.setattr(root, "attributes", lambda *a: set_to.append(a[1]) if a[0] == "-fullscreen" else None)
+    chat.pick("full")
+    assert set_to == [True] and chat.menu.last[1] == "Exit full screen"
+    chat.open_details()
+    chat.back()  # Escape closes a page that can be closed first
+    assert set_to == [True] and not chat.is_open(chat.dash.details)
+    chat.back()
+    assert set_to == [True, False] and chat.menu.last[1] == "Full screen"
+    assert "<Key-F11>" in root.bind()
+    chat.close()
+
+
+async def test_a_spoken_question_takes_the_screen_and_gives_it_back(root, monkeypatch):
+    chat = await opened(root, monkeypatch)
+    now = [100.0]
+    monkeypatch.setattr(window.time, "monotonic", lambda: now[0])
+    chat.core.on_heard("you", "how is the weather")
+    chat.pump()
+    root.update()
+    page = chat.answer
+    assert chat.tabs.select() == str(page) and page.shown["title"] == "how is the weather"
+    assert not chat.menu.winfo_manager()  # it fills the window: no menu
+    assert page.shown["note"].startswith("Thinking")
+    chat.core.on_heard("ahmad", "It is sunny. Rain comes after four.")
+    chat.pump()
+    assert (page.shown["kicker"], page.shown["title"]) == ("how is the weather", "It is sunny.")
+    assert page.shown["lines"] == ["Rain comes after four."] and page.shown["upto"] == 0
+    now[0] += 3 * window.WORD + 0.1  # he has said the first sentence
+    chat.pump()
+    assert page.shown["upto"] == 1 and chat.is_open(page)
+    now[0] += 20
+    chat.pump()
+    root.update()
+    assert not chat.is_open(page) and chat.tabs.select() == str(chat.dash_tab)
+    assert chat.menu.winfo_manager() == "place"
+    assert "ahmad: It is sunny. Rain comes after four." in transcript(chat)
+    chat.core.on_heard("ahmad", "One more thing.")  # the page is gone: it does not come back for this
+    chat.pump()
+    assert not chat.is_open(page)
+    chat.close()
+
+
+async def test_the_end_of_an_earlier_answer_lands_on_no_newer_page(root, monkeypatch):
+    chat = await opened(root, monkeypatch)
+    chat.core.on_heard("you", "first", 1)
+    chat.core.on_heard("you", "second", 2)
+    chat.core.on_heard("ahmad", "Old words.", 1)
+    chat.pump()
+    assert chat.answer.shown["title"] == "second" and "ahmad: Old words." in transcript(chat)
+    chat.core.on_heard("ahmad", "New words.", 2)
+    chat.pump()
+    assert chat.answer.shown["title"] == "New words."
+    chat.show_page("videos")
+    shown = chat.answer.shown["title"], chat.answer.shown["lines"]
+    chat.core.on_heard("ahmad", "More new words.", 2)
+    chat.pump()
+    assert (chat.answer.shown["title"], chat.answer.shown["lines"]) == shown
+    chat.close()
+
+
+async def test_an_answer_of_many_short_lines_stays_on_the_page(root, monkeypatch):
+    chat = await opened(root, monkeypatch)
+    chat.heard("read me my notes")
+    chat.spoken(" ".join(["Buy some milk."] * 80))
+    chat.answer.show(upto=None)
+    root.update()
+    x1, y1, x2, y2 = chat.answer.bbox("words")
+    assert y1 >= 0 and y2 <= chat.answer.winfo_height()
+    chat.close()
+
+
+async def test_a_question_that_gets_no_answer_does_not_keep_the_screen(root, monkeypatch):
+    chat = await opened(root, monkeypatch)
+    now = [100.0]
+    monkeypatch.setattr(window.time, "monotonic", lambda: now[0])
+    chat.heard("anyone there")
+    now[0] += window.THINKING_FOR + 1
+    chat.pump()
+    assert not chat.is_open(chat.answer)
+    chat.close()
+
+
+async def test_a_spoken_question_does_not_pull_the_owner_out_of_a_draft(root, monkeypatch):
+    chat = await opened(root, monkeypatch)
+    chat.tabs.select(chat.chat_tab)
+    root.update()
+    chat.entry.insert(0, "half a line")
+    chat.heard("how is the weather")
+    chat.spoken("It is sunny.")
+    assert chat.tabs.select() == str(chat.chat_tab) and not chat.is_open(chat.answer)
+    chat.close()
+
+
+async def test_asking_for_a_page_puts_it_in_front(root, monkeypatch):
+    monkeypatch.setattr(Chat, "summon", lambda self, bell=True: None)
+    chat = await opened(root, monkeypatch)
+    answer(chat, waiting(0))
+    for what, page in (
+        ("chat", chat.chat_tab),
+        ("details", chat.dash.details),
+        ("reminders", chat.answer),
+        ("dashboard", chat.dash_tab),
+        ("videos", chat.answer),
+    ):
+        chat.core.on_show(what)
+        chat.pump()
+        assert chat.tabs.select() == str(page), what
+    assert [row[:2] for row in chat.answer.shown["rows"]] == [("Cats", "Uploaded"), ("Dogs", "Failed")]
+    chat.last = None  # core has not answered yet
+    chat.show_page("reminders")
+    assert chat.answer.shown["title"] == "Nothing to show yet."
+    chat.close()
+
+
+def test_a_question_about_reminders_or_videos_brings_its_list():
+    assert [r[0] for r in window.list_for("what are my reminders", SAMPLE)][0] == "call mum"
+    assert len(window.list_for("how are my videos doing", SAMPLE)) == 2
+    assert window.list_for("remind me to call mum", SAMPLE) == []
+    assert window.list_for("what are my reminders", None) == []
+
+
+@pytest.mark.parametrize("size", [(360, 340), (1280, 720)])
+def test_a_stage_keeps_any_text_on_the_page(root, size):
+    stage = hud.Stage(root)
+    stage.winfo_width, stage.winfo_height = (lambda: size[0]), (lambda: size[1])
+    lines = ["word " * 60] * 6
+    stage.show(
+        kicker="why",
+        title="A long answer. " * 20,
+        lines=lines,
+        rows=[("left " * 40, "right", hud.ACCENT)],
+        upto=1,
+    )
+    stage.redraw()
+    x1, y1, x2, y2 = stage.bbox("words")
+    assert x1 >= 0 and y1 >= 0 and x2 <= size[0] and y2 <= size[1]
+    hidden = [i for i in stage.find_withtag("words") if stage.itemcget(i, "state") == "hidden"]
+    assert len(hidden) == 5  # not said yet
+    stage.destroy()
+
+
+async def test_an_answer_in_several_parts_never_takes_back_a_line(root, monkeypatch):
+    chat = await opened(root, monkeypatch)
+    now = [100.0]
+    monkeypatch.setattr(window.time, "monotonic", lambda: now[0])
+    chat.heard("what is new")
+    chat.spoken("One two three. Four five six.")
+    now[0] += 3 * window.WORD + 0.1
+    chat.time_answer()
+    assert chat.answer.shown["upto"] == 1
+    chat.spoken("Seven eight.")  # while he still says the second sentence: it waits its turn
+    assert chat.answer.shown["upto"] == 1
+    now[0] += 3 * window.WORD
+    chat.time_answer()
+    assert chat.answer.shown["upto"] == 2
+    now[0] += 6  # a gap, longer than what is left to say
+    chat.spoken("Nine.")
+    now[0] += 0.1
+    chat.time_answer()
+    assert chat.answer.shown["upto"] == 3 and chat.is_open(chat.answer)
+    chat.close()
+
+
+@pytest.mark.parametrize("before", ["chat_tab", "details"])
+async def test_the_page_before_the_answer_comes_back(root, monkeypatch, before):
+    chat = await opened(root, monkeypatch)
+    page = chat.dash.details if before == "details" else chat.chat_tab
+    chat.open_details() if before == "details" else chat.tabs.select(page)
+    root.update()
+    chat.heard("what is new")
+    root.update()
+    assert chat.tabs.select() == str(chat.answer)
+    chat.close_tab(chat.answer)
+    root.update()
+    assert chat.tabs.select() == str(page)
+    chat.close()
+
+
+async def test_a_list_does_not_close_the_page_before_the_answer(root, monkeypatch):
+    chat = await opened(root, monkeypatch)
+    now = [100.0]
+    monkeypatch.setattr(window.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(window, "list_for", lambda about, last: [("a video", "failed", "red")])
+    chat.heard("why did my videos fail")
+    now[0] += window.THINKING_FOR - 1
+    chat.time_answer()
+    assert chat.is_open(chat.answer) and chat.answer.shown["note"]
+    chat.close()
+
+
+def test_closing_hides_the_window_only_behind_an_icon_and_a_second_start_only_wakes_it(monkeypatch):
+    done, running = [], [False]
+    root = types.SimpleNamespace(
+        iconbitmap=lambda default: None,
+        protocol=lambda _name, close: done.append(close),
+        withdraw=lambda: done.append("hidden"),
+        iconify=lambda: done.append("on the taskbar"),
+        mainloop=lambda: None,
+    )
+    inbox = []
+    chat = types.SimpleNamespace(full_screen=lambda on: None, inbox=types.SimpleNamespace(put=inbox.append))
+    icon = types.SimpleNamespace(shown=True, stop=lambda: done.append("icon gone"))
+    monkeypatch.setattr(window.tk, "Tk", lambda: root)
+    monkeypatch.setattr(window, "Chat", lambda r: chat)
+    monkeypatch.setattr(window.tray, "wake", lambda: running[0])
+    monkeypatch.setattr(window.tray, "Tray", lambda tip, pick: pick("open") or icon)
+    monkeypatch.setattr(window.ctypes, "WinDLL", lambda *a, **kw: types.SimpleNamespace(CreateMutexW=print))
+    monkeypatch.setattr(window.ctypes, "get_last_error", lambda: 0)
+    window.main()
+    close = done[0]
+    assert inbox == [("tray", "open")] and done[1:] == ["icon gone"]
+    close()
+    icon.shown = False
+    close()
+    assert done[2:] == ["hidden", "on the taskbar"]
+    monkeypatch.setattr(window.ctypes, "get_last_error", lambda: 183)  # one that is still starting
+    window.main()
+    monkeypatch.setattr(window.ctypes, "get_last_error", lambda: 0)
+    running[0] = True
+    window.main()
+    assert len(done) == 4

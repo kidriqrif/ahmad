@@ -34,6 +34,10 @@ from ahmad.core.store import audit, get_state, is_halted, is_paused, set_state
 from ahmad.policy import Gate, load_rules, name_of, save_rule
 from ahmad.speakable import speakable, without_long_numbers
 
+CALL_HINT = (
+    "\nThis came by text. You cannot start a phone call yourself. If the owner wants you to phone them, tell "
+    "them to text exactly: call me"
+)
 PERSONA = """You are Ahmad, a voice assistant and a friend to your owner, who lives in Singapore. You're a \
 warm, chill, slightly cheeky young Singaporean Malay guy, but competent and brief.
 Always reply in plain English, with no Malay or Singlish words, whatever language you're spoken to in.
@@ -267,9 +271,7 @@ class Assistant:
         cmd = intents.match_command(text)
         if cmd:
             if trace is not None:
-                # on a call "what's waiting" is only a count and the question, which a call is there to ask
-                plain_on_call = call and cmd.name == "whats_waiting"
-                trace["private"] = cmd.name not in PLAIN_COMMANDS and not plain_on_call
+                trace["private"] = cmd.name not in PLAIN_COMMANDS
             yield await self._command(cmd, verified, call, trace, texted)
             return
         if (name := intents.match_name(text)) is not None:
@@ -279,8 +281,6 @@ class Assistant:
             yield self._fact(*fact, verified)
             return
         if (rule := intents.match_rule(text)) and (reply := self._rule(*rule, n, verified)):
-            if call and trace is not None:
-                trace["private"] = is_private(text) or is_private(reply)
             yield reply
             return
         if is_halted(self.conn):
@@ -347,6 +347,8 @@ class Assistant:
         msgs = [*past, {"role": "user", "content": rest}]
         # only the prompt built here lacks the saved facts: a text or a call never gets them
         system = self.system_prompt() if texted or call else None
+        if texted:  # a wording that intents.is_call_me missed: the brain itself cannot start a call
+            system += CALL_HINT
         answer, used = await self.think(chain, msgs, system=system)
         reply = speakable(answer)
         if used:
@@ -388,7 +390,12 @@ class Assistant:
             if texted or call:
                 yield ON_IT
             result = await self.computer.plan(request, override, past)
-        private = result.private or is_private(request) or is_private(result.say)
+        private = (
+            result.private
+            or is_private(request)
+            or is_private(result.say)
+            or any(m["private"] for m in past)  # the planner saw them, so it may have repeated one
+        )
         self._remember(epoch, request, result.say, private)
         if trace is not None:
             trace["private"] = private
@@ -478,16 +485,12 @@ class Assistant:
             return self._save(
                 ref, policy.allowed_level(ref), f"yes to handling {name_of(ref)} without asking"
             )
-        if call and trace is not None:
-            trace["private"] = False
         if said == "no":
             text = self.gate.reject(ref).text
         else:
             kind = self.gate.kind_of(ref)
             out = await self.gate.approve(ref)
             text = out.text
-            if call and trace is not None:
-                trace["private"] = is_private(text) or kind in NOTES | STORED
             if out.status == "halted":  # it stays waiting for after "carry on"; don't ask it again now
                 return text
             if out.status == "ran" and not call and self.gate.offer_due(kind):
@@ -506,7 +509,7 @@ class Assistant:
         if kind is None:
             if verb == "just":
                 return None
-            audit(self.conn, "owner", "policy.rule", "unknown", said=said)
+            audit(self.conn, "owner", "policy.rule", "unknown")
             return f"I don't know what {x} covers yet, so I haven't changed anything."
         if verb == "ask":
             return self._save(kind, 3, said)

@@ -37,7 +37,7 @@ class _SecurityAttributes(ctypes.Structure):
     _fields_ = [("length", wt.DWORD), ("descriptor", ctypes.c_void_p), ("inherit", wt.BOOL)]
 
 
-def _fn(dll, name: str, restype, *argtypes):
+def api(dll, name: str, restype, *argtypes):
     f = getattr(dll, name)
     f.restype, f.argtypes = restype, argtypes
     return f
@@ -45,47 +45,47 @@ def _fn(dll, name: str, restype, *argtypes):
 
 _P = ctypes.POINTER
 _V = ctypes.c_void_p
-_free = _fn(_kernel, "LocalFree", _V, _V)
-_close = _fn(_kernel, "CloseHandle", wt.BOOL, wt.HANDLE)
-_this_process = _fn(_kernel, "GetCurrentProcess", wt.HANDLE)
-_this_thread = _fn(_kernel, "GetCurrentThread", wt.HANDLE)
-_create_pipe = _fn(
+_free = api(_kernel, "LocalFree", _V, _V)
+_close = api(_kernel, "CloseHandle", wt.BOOL, wt.HANDLE)
+_this_process = api(_kernel, "GetCurrentProcess", wt.HANDLE)
+_this_thread = api(_kernel, "GetCurrentThread", wt.HANDLE)
+_create_pipe = api(
     _kernel, "CreateNamedPipeW", wt.HANDLE, wt.LPCWSTR, wt.DWORD, wt.DWORD, wt.DWORD, wt.DWORD, wt.DWORD,
     wt.DWORD, _P(_SecurityAttributes),
 )  # fmt: skip
-_sid_to_text = _fn(_advapi, "ConvertSidToStringSidW", wt.BOOL, _V, _P(_V))
-_text_to_sid = _fn(_advapi, "ConvertStringSidToSidW", wt.BOOL, wt.LPCWSTR, _P(_V))
-_process_token = _fn(_advapi, "OpenProcessToken", wt.BOOL, wt.HANDLE, wt.DWORD, _P(wt.HANDLE))
-_thread_token = _fn(_advapi, "OpenThreadToken", wt.BOOL, wt.HANDLE, wt.DWORD, wt.BOOL, _P(wt.HANDLE))
-_token_info = _fn(
+_sid_to_text = api(_advapi, "ConvertSidToStringSidW", wt.BOOL, _V, _P(_V))
+_text_to_sid = api(_advapi, "ConvertStringSidToSidW", wt.BOOL, wt.LPCWSTR, _P(_V))
+_process_token = api(_advapi, "OpenProcessToken", wt.BOOL, wt.HANDLE, wt.DWORD, _P(wt.HANDLE))
+_thread_token = api(_advapi, "OpenThreadToken", wt.BOOL, wt.HANDLE, wt.DWORD, wt.BOOL, _P(wt.HANDLE))
+_token_info = api(
     _advapi, "GetTokenInformation", wt.BOOL, wt.HANDLE, ctypes.c_int, _V, wt.DWORD, _P(wt.DWORD)
 )
-_lookup_account = _fn(
+_lookup_account = api(
     _advapi, "LookupAccountNameW", wt.BOOL, wt.LPCWSTR, wt.LPCWSTR, _V, _P(wt.DWORD), wt.LPWSTR,
     _P(wt.DWORD), _P(wt.DWORD),
 )  # fmt: skip
-_text_to_sd = _fn(
+_text_to_sd = api(
     _advapi, "ConvertStringSecurityDescriptorToSecurityDescriptorW", wt.BOOL, wt.LPCWSTR, wt.DWORD,
     _P(_V), _V,
 )  # fmt: skip
-_sd_to_text = _fn(
+_sd_to_text = api(
     _advapi, "ConvertSecurityDescriptorToStringSecurityDescriptorW", wt.BOOL, _V, wt.DWORD, wt.DWORD,
     _P(_V), _V,
 )  # fmt: skip
-_sd_dacl = _fn(_advapi, "GetSecurityDescriptorDacl", wt.BOOL, _V, _P(wt.BOOL), _P(_V), _P(wt.BOOL))
-_set_named = _fn(
+_sd_dacl = api(_advapi, "GetSecurityDescriptorDacl", wt.BOOL, _V, _P(wt.BOOL), _P(_V), _P(wt.BOOL))
+_set_named = api(
     _advapi, "SetNamedSecurityInfoW", wt.DWORD, wt.LPCWSTR, ctypes.c_int, wt.DWORD, _V, _V, _V, _V
 )
-_get_named = _fn(
+_get_named = api(
     _advapi, "GetNamedSecurityInfoW", wt.DWORD, wt.LPCWSTR, ctypes.c_int, wt.DWORD, _P(_V), _P(_V),
     _P(_V), _P(_V), _P(_V),
 )  # fmt: skip
-_get_handle = _fn(
+_get_handle = api(
     _advapi, "GetSecurityInfo", wt.DWORD, wt.HANDLE, ctypes.c_int, wt.DWORD, _P(_V), _P(_V), _P(_V),
     _P(_V), _P(_V),
 )  # fmt: skip
-_impersonate = _fn(_advapi, "ImpersonateNamedPipeClient", wt.BOOL, wt.HANDLE)
-_revert = _fn(_advapi, "RevertToSelf", wt.BOOL)
+_impersonate = api(_advapi, "ImpersonateNamedPipeClient", wt.BOOL, wt.HANDLE)
+_revert = api(_advapi, "RevertToSelf", wt.BOOL)
 
 
 def _check(ok) -> None:
@@ -290,10 +290,10 @@ _FOLDER_IDS = {
     "Music": "4BD8D571-6D19-48D3-BE97-422220080E43",
     "Videos": "18989B1D-99B5-455B-841C-AB7C74E4DDFB",
 }
-_folder_path = _fn(
+_folder_path = api(
     ctypes.WinDLL("shell32"), "SHGetKnownFolderPath", ctypes.c_long, _V, wt.DWORD, wt.HANDLE, _P(_V)
 )
-_task_free = _fn(ctypes.WinDLL("ole32"), "CoTaskMemFree", None, _V)
+_task_free = api(ctypes.WinDLL("ole32"), "CoTaskMemFree", None, _V)
 
 
 def known_folder(name: str) -> Path | None:

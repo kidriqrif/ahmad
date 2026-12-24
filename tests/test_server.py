@@ -8,7 +8,7 @@ import pytest
 from conftest import FakeBrain
 
 from ahmad.assistant import Assistant
-from ahmad.core import pipes, win32
+from ahmad.core import pipes, videos, win32
 from ahmad.core.store import is_halted, now, set_state
 from ahmad.policy import LEARN_AFTER, Action, load_rules
 from ahmad.server import Server
@@ -289,8 +289,48 @@ async def test_one_failed_delivery_does_not_stop_the_reminder_loop(settings, con
     with contextlib.suppress(asyncio.CancelledError):
         await task
     assert len(calls) >= 2, "the loop ended after the first failure"
-    assert conn.execute("SELECT count(*) FROM audit WHERE kind='core.error'").fetchone()[0] == 1
+    ((detail,),) = conn.execute("SELECT detail FROM audit WHERE kind='core.error'").fetchall()
+    assert json.loads(detail) == {"error": "ValueError", "where": "reminder"}  # never the error's own words
     assert 60 in waits, "a failing loop must back off, or a lasting fault fills the audit log"
+
+
+async def test_an_error_while_answering_is_recorded_without_its_words(settings, conn):
+    class Broken:
+        async def hear(self, text, verified):
+            raise ValueError(f"could not read {text}")
+            yield
+
+    srv, said = Server(settings, conn, assistant=Broken(), owner_sid=ME), []
+
+    async def send(writer, msg):
+        said.append(msg)
+
+    srv.send = send
+    await srv.respond(None, 1, "my secret")
+    ((detail,),) = conn.execute("SELECT detail FROM audit WHERE kind='core.error'").fetchall()
+    assert json.loads(detail) == {"error": "ValueError", "where": "answer"} and "secret" not in str(said)
+
+
+async def test_the_next_video_starts_soon_only_when_nothing_waits_for_another_try(
+    settings, conn, monkeypatch
+):
+    srv = Server(settings, conn, assistant=object(), owner_sid=ME)
+    waits, settled = [], iter([True, False])
+
+    async def tick(*a):
+        return "upload"
+
+    async def quick(seconds):
+        waits.append(seconds)
+        if len(waits) == 3:
+            raise asyncio.CancelledError
+
+    monkeypatch.setattr(videos, "tick", tick)
+    monkeypatch.setattr(videos, "settled", lambda conn: next(settled))
+    monkeypatch.setattr(asyncio, "sleep", quick)
+    with pytest.raises(asyncio.CancelledError):
+        await srv.video_loop()
+    assert waits == [600, 5, 600]
 
 
 async def _heard(r):
@@ -311,8 +351,12 @@ async def test_a_voice_turn_is_shown_to_the_other_windows_and_never_to_the_one_t
         )
         mine = await _until_done(rv, 1)
         assert [(m["type"], m["text"]) for m in mine] == [("say", "from nim")]  # no copy of its own turn
-        assert await _heard(rw) == {"type": "heard", "who": "you", "text": "how are you"}
-        assert await _heard(rw) == {"type": "heard", "who": "ahmad", "text": "from nim"}
+        asked, answered = await _heard(rw), await _heard(rw)
+        turn = asked.pop("turn")
+        assert asked == {"type": "heard", "who": "you", "text": "how are you"}
+        assert answered == {"type": "heard", "who": "ahmad", "text": "from nim", "turn": turn}
+        wv.write(json.dumps({"type": "hear", "id": 1, "text": "and now", "voice": True}).encode() + b"\n")
+        assert (await _heard(rw))["turn"] != turn  # the same id from a voice that started over
         ww.close()
         wv.close()
 
@@ -393,7 +437,7 @@ async def test_the_client_hands_a_shown_turn_to_its_window_and_nothing_else():
     async with await pipes.serve(pipe, core, allow=ME, limit=1024):
         c = CoreClient(pipe)
         shown = []
-        c.on_heard = lambda who, text: shown.append((who, text))
+        c.on_heard = lambda who, text, _turn: shown.append((who, text))
         await c.connect()
         assert await asyncio.wait_for(c.alerts.get(), 1) == "stretch"  # everything before it has been read
         assert shown == [("you", "open notepad"), ("ahmad", "Opened notepad.")]
@@ -495,6 +539,29 @@ async def test_nothing_is_shown_while_the_computer_is_being_worked(settings, con
         ]
         with pytest.raises(TimeoutError):
             await asyncio.wait_for(rw.readline(), 0.3)
+        ww.close()
+        wa.close()
+
+
+@pytest.mark.parametrize(
+    ("said", "what", "answer"),
+    [
+        ("show me my reminders", "reminders", "Opening your reminders."),
+        ("go to the chat", "chat", "Opening the chat."),
+    ],
+)
+async def test_a_page_asked_for_aloud_is_only_shown_never_mirrored(
+    settings, conn, brains, said, what, answer
+):
+    srv = Server(settings, conn, Assistant(settings, conn, brains), owner_sid=ME)
+    async with await srv.start():
+        rw, ww = await _talk(settings.ahmad_pipe, {"type": "hello", "alerts": True})  # the window
+        await asyncio.sleep(0.05)
+        ra, wa = await _talk(settings.ahmad_pipe, {"type": "hear", "id": 1, "text": said, "voice": True})
+        assert [m["text"] for m in await _until_done(ra, 1)] == [answer]
+        assert await _take(rw, 1) == [{"type": "show", "what": what}]
+        with pytest.raises(TimeoutError):  # no "heard": the question would cover the page
+            await asyncio.wait_for(rw.readline(), 0.2)
         ww.close()
         wa.close()
 
@@ -725,4 +792,25 @@ async def test_a_show_in_the_middle_of_an_ask_or_a_dash_does_not_touch_the_answe
         assert [x async for x in c.ask("hi")] == ["part one", "part two"]
         assert await c.dash() == {"core": "ok"}
         assert shown == ["dashboard"] * 3
+        await c.close()
+
+
+async def test_the_client_says_when_a_turn_is_not_verified_and_when_core_goes_away():
+    got = []
+
+    async def core(r, w):
+        got.append(json.loads(await r.readline()))
+        w.write(b'{"type": "say", "id": 1, "text": "half"}\n')
+        await w.drain()
+        w.close()
+
+    pipe = rf"\\.\pipe\ahmad-test-{uuid.uuid4().hex}"
+    async with await pipes.serve(pipe, core, allow=ME, limit=1024):
+        c = CoreClient(pipe)
+        await c.connect()
+        said = []
+        with pytest.raises(ConnectionError):
+            async for line in c.ask("carry on", verified=False):
+                said.append(line)
+        assert said == ["half"] and got[0]["verified"] is False
         await c.close()

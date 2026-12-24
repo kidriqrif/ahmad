@@ -61,11 +61,11 @@ action passes one policy gate and lands in an append-only audit log. See
   windows that run as administrator, or the lock screen. Text on screen that is shaped like an API key is hidden
   before a model sees it. What he reads is not shown to one when it was asked for by a key file's name (`.env`,
   `.pem`) or holds lines like `API_KEY=...` or `PASSWORD=...`; a key written any other way can get through.
-  Everything else he reads, private or not, goes to NVIDIA or Claude. A longer request is planned one step at a
-  time, at most 15 steps and 5 minutes: a simple one by NVIDIA NIM (Claude takes over if NIM fails) and a
-  complex one by Claude. NIM's planning is not measured yet:
-  watch it, and check what it did. If you touch the mouse or keyboard, he stops at once; keep your hands off while he
-  works. "Stop everything" stops him too. The details are in
+  Everything else he reads, private or not, goes to NVIDIA or Claude. A longer request is planned a few steps at a
+  time (up to 5 in one answer, stopping at the first that fails), at most 15 steps and 5 minutes: a simple one by
+  NVIDIA NIM (Claude takes over if NIM fails) and a complex one by Claude. NIM's planning is not measured yet:
+  watch it, and check what it did. You can use the mouse and keyboard while he works, but he brings
+  windows to the front, so what you type can land in one of them. "Stop everything" is what stops him. The details are in
   [spec/SPEC-ahmad-hands.md](spec/SPEC-ahmad-hands.md).
 - **Volume, music and lock (instant, no model):** say "turn the volume up" or "down" (or "louder", "quieter", "volume
   to 40 percent"), "mute" (it flips mute on and off, like the key), "pause", "resume the music", "skip" or "previous
@@ -200,6 +200,10 @@ he is stopped, or for a few seconds after a call. A small extra process waits fo
 it out. Whoever holds your unlocked phone, or is signed in to your Telegram account, can call him
 whenever they like, work the laptop, and approve what they ask for with a spoken "yes".
 
+**Ask him to call you.** With `AHMAD_CALLS=1`, text the bot "call me" (or `/call`, "pls call me", "give me a call" and the like) and he rings you from the ringer
+account, then talks as above. He rings even when your calendar says you are busy, because you asked. If you do not pick
+up, he does not try again.
+
 **Two-way calls (optional).** With `AHMAD_CALLS=1` in `ahmad.env`, when you answer the ring Ahmad says the alert,
 reads the first approval still waiting, and then talks with you. He listens to each reply and answers out loud, and
 reads the question again if you did not answer it. A spoken "no" rejects the approval he has just read. A spoken "yes"
@@ -207,9 +211,8 @@ approves only that approval, and only while it is still waiting; any other "yes"
 ask by text work on a call, and he can work the laptop on a call even when the by-text switch is off. A name, your
 saved facts (keeping or listing them), the email skill, resuming him and anything that loosens a rule are still
 refused on a call and left for the laptop. A stop word on a call does not halt him: he says it is only taken at the
-laptop or by text. A goodbye ends the call, and a call lasts at most 7 minutes. Anyone near your phone can hear his
-answers, so one that looks private is not said: he tells you it is on the laptop, and keeps it there. He still reads
-out the approval question itself, whatever is in it. What you say goes to the same online models
+laptop or by text. A goodbye ends the call, and a call lasts at most 7 minutes. He says every answer
+on the call, private ones too (your notes, what is on the screen), so anyone near your phone can hear them. What you say goes to the same online models
 as anything else you ask him. No recording or transcript is saved. What a request does (a reminder, a note, a rule, an
 approval) is stored and audited like any other request. A chat answer may use your name (never the facts he keeps), and a
 laptop task may read out what is on the screen. Separately, an answer you did not get to hear is kept on the laptop as
@@ -222,29 +225,32 @@ next 6 hours of rings are plain rings, noted as `call unavailable` (`recent_fail
 connects clears the count, and a restart forgets it. Do not run the ringer's `login` or `ring` commands during a call.
 See `spec/SPEC-calls.md`.
 
-**The window.** Home shows only a glowing core; its colour is how things are. Tabs open by themselves when there
-is something to tell (an approval waiting, a reminder, a video, Ahmad stopped) and close by themselves. "Details"
-(or F2) has everything else (spec/SPEC-window.md). Say or
-type "show the dashboard" (also "open", "pull up" or "bring up the dashboard") and the window comes forward on
-Home.
+**The window.** It starts full screen (F11, or Escape on Home, turns that off). Closing it hides Ahmad in the system
+tray: click the moon there to open him again, or right-click it to quit. Behind it is Van Gogh's "The Starry Night".
+Home has Ahmad's state, your next reminders and a few figures, with a menu on the left.
+Ask something aloud and the answer fills the screen, then the page before it comes back.
+Pages also open by themselves when there is something to tell (an approval waiting, a reminder, a video, Ahmad
+stopped) and close by themselves. "Details" (or F2) has everything else (spec/SPEC-window.md). Say or type "show the
+dashboard" (also "open", "pull up" or "bring up the dashboard") and the window comes forward on Home. "Show my
+reminders", "show my videos", "show the chat" and "show details" do the same for that page.
 
 **Video factory (optional).** Ahmad can make short faceless videos that promote your web app and post them to
 your YouTube channel (spec/SPEC-uploads.md, section 7). Sign in once on your own terminal with
 `uv run python -m ahmad.core.youtube login` (it can only upload videos), then `import-env`. Put a `brief.md`
 (name, URL, what it is, allowed claims, things never to say, angles) in `%PROGRAMDATA%\Ahmad\work\video`, and
-the two Kokoro voice files in its `models` folder; he does nothing until the brief is complete. Every 8 hours
-(3 a day at most) he writes a script that stays inside the brief, makes a moving clip per scene on your own
+the two Kokoro voice files in its `models` folder; he does nothing until the brief is complete. One after the
+other, with no daily limit of his own (only the platforms' limits), he writes a script that stays inside the
+brief, makes a moving clip per scene on your own
 ComfyUI when it is running (you start it; spec section 7), or else draws pictures with your free NVIDIA key, reads it
-in his own voice, burns in captions and uploads it, then texts you the link. With ComfyUI a video takes about 1.5 to 2
-hours on a laptop without a GPU. Videos are private until
+in his own voice, burns in captions and uploads it, then texts you the link. With ComfyUI a video takes about 35 to 60
+minutes on a laptop without a GPU. Videos are private until
 you set `YOUTUBE_PRIVACY=public`. "Stop" halts it. The videos say they are made with AI.
 Crossposting to Facebook, Instagram and TikTok works the same way: log in once per platform
 (`uv run python -m ahmad.core.meta login`, `uv run python -m ahmad.core.tiktok login`), `import-env`, then list the platforms in
 `CROSSPOST_TO`. Nothing is posted anywhere until a platform is listed. Unaudited TikTok apps post privately only.
 Crossposting starts only once `YOUTUBE_PRIVACY=public`, so you check the first video privately on YouTube first, and
 videos made while it was private are never crossposted afterwards. Facebook and Instagram posts are public from the
-first one (only TikTok is held private until it is audited), so switch the platforms on one at a time, and each
-platform takes at most 3 posts a day.
+first one (only TikTok is held private until it is audited), so switch the platforms on one at a time.
 
 **Texting Ahmad.** With the bot set up, text it from your phone. Only plain text from your own Telegram account
 in the private chat counts; anything else is ignored without a reply, and a text older than 10 minutes when core
@@ -254,7 +260,8 @@ the laptop, so a text from a stolen phone or Telegram account cannot approve any
 Two-way calls are different: whoever answers the call can approve the item he reads out and work the laptop, even
 with laptop control by text off. If your request or the answer looks private (a
 list of words: passwords, bank, medical and the like), the answer is not sent to Telegram: the bot says it is waiting
-on the laptop, and the laptop speaks and shows it. A two-way call uses the same check.
+on the laptop, and the laptop speaks and shows it. A two-way call does not: he says
+everything there, to whoever is on the line.
 Turn on Telegram's two-step verification, because whoever controls the account can text Ahmad. Core reads the
 bot keys when it starts, so run `svc restart` (elevated window, step 1) after `deploy` to turn texting on.
 
@@ -298,6 +305,10 @@ The speaker model is [WeSpeaker ResNet34](https://huggingface.co/Wespeaker/wespe
   $ahmad = "$env:ProgramFiles\Ahmad"
   Copy-Item C:\Users\<you>\ahmad\ops\ahmad-setup.ps1 "$ahmad\ahmad-setup.new.ps1"
   fc.exe /L "$ahmad\ahmad-setup.ps1" "$ahmad\ahmad-setup.new.ps1"
+  ```
+  Only when you have read the differences and they are what you expect:
+  ```powershell
+  $ahmad = "$env:ProgramFiles\Ahmad"
   Move-Item -Force "$ahmad\ahmad-setup.new.ps1" "$ahmad\ahmad-setup.ps1"
   ```
 
@@ -307,8 +318,8 @@ restarted itself under Python):
 ```powershell
 Get-CimInstance Win32_Process | Where-Object { $_.Name -match '^(ahmad-handsw|pythonw?)\.exe$' -and
     $_.CommandLine -match 'ahmad-handsw|-m ahmad\.hands\b' } | ForEach-Object { Stop-Process -Id $_.ProcessId -ErrorAction SilentlyContinue }
-``` Also close the Ahmad chat window if it is open: deleting the shortcut does not
-close it, and it keeps retrying core every 5 seconds until you do.
+```
+Also quit the Ahmad window from its tray icon: deleting the shortcut does not close it, and it keeps retrying core every 5 seconds until you do.
 
 ## Development
 ```powershell

@@ -1,5 +1,5 @@
-"""Audio for the call child (spec/SPEC-calls.md, sections 5 and 12.1): Ahmad's mouth, Ahmad's ears, and the
-resampling between Telegram's PCM and the models' rates. Only ahmad.core.callproc imports this.
+"""Audio for the call child (spec/SPEC-calls.md, sections 5 and 12.1): Ahmad's mouth and Ahmad's ears. Only
+ahmad.core.callproc imports this.
 
 The mouth says the fixed lines of calltext (render, by key) and free text from core (speak). The audio lives
 in memory for the length of one call and is never written to disk. The ears turn one utterance into text and
@@ -25,29 +25,6 @@ from ahmad.core.callmodels import WHISPER_DIR
 from ahmad.core.callproto import MAX_HEARD_CHARS
 
 END_SILENCE_SECONDS = 0.8  # an utterance ends after this much silence (spec section 3, step 8)
-
-
-def resample(pcm: bytes, src: int, dst: int) -> bytes:
-    """Signed 16 bit little endian mono PCM from `src` to `dst` hertz: the fallback of spec section 5 when
-    ntgcalls does not honour the rates asked for (48 kHz to 16 kHz, 24 kHz to 48 kHz). A stray odd byte at the
-    end is dropped."""
-    pcm = pcm[: len(pcm) // 2 * 2]
-    if src == dst or not pcm:
-        return pcm
-    from ahmad.voice import audio
-
-    # shortcut: linear interpolation without a low-pass filter; fine for speech going into Whisper. Upgrade to
-    # a proper filter if the fallback is ever used and recognition is poor
-    return audio.to_pcm(audio.resample(audio.from_pcm(pcm), src, dst))
-
-
-def drain(pcm_in: asyncio.Queue[bytes]) -> int:
-    """Throw away everything that is queued. Returns how many items were dropped."""
-    dropped = 0
-    while not pcm_in.empty():
-        pcm_in.get_nowait()
-        dropped += 1
-    return dropped
 
 
 async def _frames(pcm_in: asyncio.Queue[bytes], start_timeout: float, max_seconds: float) -> AsyncIterator:
@@ -121,7 +98,8 @@ class Voice:
 
         Whatever is already queued is dropped first: it arrived while Ahmad was speaking or settling, so it
         may be Ahmad's own voice. Waiting SETTLE_SECONDS after speaking is up to the caller."""
-        drain(pcm_in)
+        while not pcm_in.empty():
+            pcm_in.get_nowait()
         audio = await self._ears.capture(
             _frames(pcm_in, start_timeout, max_seconds),
             start_timeout=start_timeout,

@@ -1,5 +1,6 @@
 """Hands: the rules, the kinds of action and the pipe service, all against a fake desktop."""
 
+import _winapi
 import asyncio
 import json
 import shutil
@@ -345,6 +346,21 @@ def test_delete_goes_to_the_recycle_bin_and_never_a_whole_drive(tmp_path):
         k.identify("act.delete", {"path": Path(tmp_path).anchor})
 
 
+def test_nothing_above_the_home_folder_is_deleted_or_moved(tmp_path, monkeypatch):
+    home = tmp_path / "users" / "me"
+    home.mkdir(parents=True)
+    monkeypatch.setattr(Path, "home", lambda: home)
+    k = Kinds(FakeDesktop())
+    for whole in (home, home.parent, rf"\\?\{home}", rf"\\?\{home.parent}"):
+        for kind, args in (
+            ("act.delete", {}),
+            ("act.file", {"op": "move", "to": str(tmp_path / "elsewhere")}),
+        ):
+            with pytest.raises(Refused) as e:
+                k.identify(kind, {"path": str(whole), **args})
+            assert e.value.code == "refused"
+
+
 def test_shell_runs_a_program_and_refuses_a_vault_tool(monkeypatch):
     d = FakeDesktop()
     k = Kinds(d)
@@ -448,8 +464,7 @@ async def test_the_pipe_serves_core_and_a_new_connection_replaces_the_old(settin
     h = Hands(d, {ME})
     async with await pipes.serve(settings.ahmad_hands_pipe, h.on_client, allow=ME, limit=64 * 1024):
         r, w = await _connect(settings.ahmad_hands_pipe)
-        assert (await _ask(r, w, id=1, op="hello", watch=True))["ok"] is True
-        assert d.watching is not None
+        assert (await _ask(r, w, id=1, op="hello"))["ok"] is True
         info = await _ask(r, w, id=2, op="identify", kind="act.clipboard", args={"text": "zebra"})
         assert info["ok"] and info["class"] == "change" and "zebra" not in json.dumps(info)
         done = await _ask(
@@ -508,19 +523,6 @@ async def test_halt_stops_a_running_program(settings, monkeypatch):
         assert {m["id"] for m in replies} == {3, 4}
         assert next(m for m in replies if m["id"] == 3)["error"] == "halted"
         assert await loop.run_in_executor(None, d.ended.wait, 5) and d.saw_stop  # the worker did stop
-        w.close()
-
-
-async def test_a_task_that_cannot_be_watched_does_not_start(settings):
-    d = FakeDesktop()
-    d.unwatchable = True
-    h = Hands(d, {ME})
-    async with await pipes.serve(settings.ahmad_hands_pipe, h.on_client, allow=ME, limit=64 * 1024):
-        r, w = await _connect(settings.ahmad_hands_pipe)
-        hello = await _ask(r, w, id=1, op="hello", watch=True)
-        assert hello["ok"] is False and hello["error"] == "unwatched"
-        seen = await _ask(r, w, id=2, op="identify", kind="see.windows", args={})
-        assert seen["error"] == "unwatched"  # and nothing else is served on that connection
         w.close()
 
 
@@ -662,3 +664,52 @@ async def test_a_copy_that_runs_out_of_time_is_never_put_there(settings, tmp_pat
         assert d.log == [] and (old.read_text(encoding="utf-8") == "old" if there else not old.exists())
         w.close()
     assert not list(tmp_path.glob("~ahmad-*"))
+
+
+def test_a_link_is_not_deleted_or_moved_in_place_of_what_it_points_at(tmp_path):
+    (tmp_path / "real").mkdir()
+    _winapi.CreateJunction(str(tmp_path / "real"), str(tmp_path / "link"))
+    k = Kinds(FakeDesktop())
+    for kind, args in (("act.delete", {}), ("act.file", {"op": "move", "to": str(tmp_path / "new")})):
+        with pytest.raises(Refused) as e:
+            k.identify(kind, {"path": str(tmp_path / "link"), **args})
+        assert e.value.code == "refused"
+
+
+def test_text_is_written_exactly_as_given(tmp_path):
+    f = tmp_path / "a.txt"
+    see(Kinds(FakeDesktop()), "act.file", {"op": "write", "path": str(f), "text": "a\r\nb\n"})
+    assert f.read_bytes() == b"a\r\nb\n"
+
+
+def test_a_program_given_by_its_place_is_found_from_the_folder_asked_for(tmp_path):
+    (tmp_path / "build.cmd").write_text("", encoding="utf-8")
+    d = FakeDesktop()
+    see(Kinds(d), "act.shell", {"argv": [r".\build.cmd"], "cwd": str(tmp_path)})
+    assert Path(d.log[0][1][0]).resolve() == (tmp_path / "build.cmd").resolve()
+
+
+def test_a_web_shortcut_is_judged_by_the_address_in_it(tmp_path):
+    d = FakeDesktop()
+    f = tmp_path / "link.url"
+    d.known["link"] = (str(f), "link")
+    f.write_text("[InternetShortcut]\nURL=https://example.com/a\n", encoding="utf-8")
+    assert Kinds(d).identify("act.open", {"target": "link"}).identity == {"opens": "https://example.com/a"}
+    for held in (
+        "URL=microsoft-edge:https://example.com",
+        "URL=file:///C:/Program Files/Bitwarden.exe",
+        "nothing",
+        "URL=https://example.com/" + " " * 200_000 + "x",  # at once, not after minutes of matching
+    ):
+        f.write_text(held, encoding="utf-8")
+        with pytest.raises(Refused):
+            Kinds(d).identify("act.open", {"target": "link"})
+
+
+def test_hands_starts_over_after_too_many_stuck_calls():
+    restarted = []
+    h = Hands(FakeDesktop(), {ME}, restart=lambda: restarted.append(1))
+    for _ in range(service.HUNG_LIMIT):
+        assert not restarted
+        h._abandon()
+    assert restarted == [1]

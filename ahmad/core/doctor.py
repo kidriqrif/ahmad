@@ -132,7 +132,6 @@ def _rules() -> Check:
 
 
 def _nim() -> Check:
-
     s = Settings()
     if s.nvidia_api_key is None:
         return Check("nim", False, "NVIDIA_API_KEY not set", f"add it, then: {SETUP} import-env")

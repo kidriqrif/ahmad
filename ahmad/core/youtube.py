@@ -20,12 +20,12 @@ import httpx
 from ahmad.core import oauth
 from ahmad.core.config import Settings
 from ahmad.core.crosspost import MaybePosted
+from ahmad.core.importenv import STAGING
 from ahmad.core.oauth import Unreadable
 
 SCOPE = "https://www.googleapis.com/auth/youtube.upload"
 START_URL = "https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status"
 WHAT = "YouTube"
-DEFAULT_ENV = Path.home() / ".ahmad-staging" / "ahmad.env"
 PRIVACIES = ("private", "unlisted", "public")
 MAX_BYTES = 256 * 1024 * 1024  # a short video is a few megabytes; anything near this is not one of ours
 START_TIMEOUT = 30.0
@@ -57,12 +57,6 @@ def _values(s: Settings) -> tuple[str, str, str]:
 
 def configured(s: Settings) -> bool:
     return all(_values(s))
-
-
-def partial(s: Settings) -> bool:
-    """Some YouTube settings but not all: a sign-in that was started and not finished (or half deleted)."""
-    values = _values(s)
-    return any(values) and not all(values)
 
 
 def privacy(s: Settings) -> str:
@@ -228,7 +222,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m ahmad.core.youtube", description=__doc__.split("\n")[0])
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("login", help="sign in to Google and save the YouTube settings").add_argument(
-        "--env-file", type=Path, default=DEFAULT_ENV
+        "--env-file", type=Path, default=STAGING
     )
     return _cmd_login(parser.parse_args(argv).env_file)
 

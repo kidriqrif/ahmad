@@ -255,7 +255,7 @@ async def test_only_a_call_from_the_owner_is_taken(calls_cls):
 
     await received(requested(fp.OWNER_ID + 1))
     await taken(None, fp.ChatUpdate(fp.OWNER_ID + 1, fp.ChatUpdate.Status.INCOMING_CALL))
-    await asyncio.sleep(0.01)
+    await asyncio.sleep(0.05)  # long enough for a wrong one to be taken
     assert not waiting.done() and client.asked == []  # a stranger learns nothing, not even that it rings
 
     await received(requested(fp.OWNER_ID))

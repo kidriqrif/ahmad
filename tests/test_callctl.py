@@ -15,7 +15,6 @@ import pytest
 
 from ahmad import assistant as assistant_module
 from ahmad import brains as brains_module
-from ahmad import texting
 from ahmad.assistant import Assistant
 from ahmad.core import callctl, calltext, ringer, store, studio
 from ahmad.core import callproto as cp
@@ -256,7 +255,7 @@ async def test_a_failing_turn_audits_only_the_error_class_and_keeps_the_question
     monkeypatch.setattr(env.a, "hear", hear)
     child = FakeChild([MARKER, "yes", SILENCE])
     out = await env.place(child, approvals=[n])
-    assert child.says()[2] == ("didnt_catch", True)  # the call goes on
+    assert callctl.WENT_WRONG in child.words()  # and the call goes on
     assert out.reason == "silence" and env.handled == ["Sam"]  # and the yes still counts
     errors = env.conn.execute("SELECT detail FROM audit WHERE kind='core.error'").fetchall()
     assert [json.loads(r["detail"]) for r in errors] == [{"error": "RuntimeError"}]
@@ -397,32 +396,22 @@ async def test_there_is_no_cap_on_the_number_of_turns(env):
     assert (out.reason, out.exchanges) == ("silence", 6) and len(child.words()) == 6
 
 
-# --- private answers stay on the laptop -----------------------------------------------------------
+# --- private answers are said too (owner, 2026-12-23) ----------------------------------------------
 
 
-@pytest.mark.parametrize(
-    ("trace_says", "told"),
-    [
-        ({"private": True}, texting.WAITING),
-        ({}, texting.WAITING),  # a path that never said it was clear counts as private
-        ({"private": True, "done": True}, texting.DONE),
-        ({"private": True, "done": False}, texting.NOT_DONE),
-    ],
-)
-async def test_a_private_answer_is_held_and_not_said(env, monkeypatch, trace_says, told):
+@pytest.mark.parametrize("trace_says", [{"private": True}, {}, {"private": True, "done": True}])
+async def test_a_private_answer_is_said_on_the_call_and_not_at_the_laptop(env, monkeypatch, trace_says):
     async def hear(text, verified, trace=None, texted=False, call=False):
         trace.update(trace_says)
         yield MARKER
 
     monkeypatch.setattr(env.a, "hear", hear)
-    n = await pending(env.a)
-    child = FakeChild(["what did it say", SILENCE])
-    await env.place(child, approvals=[n])
-    assert child.words() == [question(env, n), told, question(env, n)]
-    assert env.held == [f"Answer to your call: {MARKER}"]  # once, and at once
+    child = FakeChild(["what is on my screen", SILENCE])
+    await env.place(child)
+    assert child.words() == [MARKER] and env.held == []
 
 
-async def test_a_private_answer_that_comes_after_the_call_is_held_once(env, monkeypatch):
+async def test_an_answer_that_comes_after_the_call_is_held_once(env, monkeypatch):
     release = asyncio.Event()
 
     async def hear(text, verified, trace=None, texted=False, call=False):
@@ -441,7 +430,7 @@ async def test_a_private_answer_that_comes_after_the_call_is_held_once(env, monk
     assert env.held == [f"Answer to your call: {MARKER}"]
 
 
-async def test_a_private_result_of_a_yes_is_held_and_the_next_question_is_still_asked(env):
+async def test_the_result_of_a_yes_is_said_and_then_the_next_question(env):
     async def handler(act):
         return "The bank says hello."
 
@@ -449,15 +438,8 @@ async def test_a_private_result_of_a_yes_is_held_and_the_next_question_is_still_
     first, second = await pending(env.a, "A"), await pending(env.a, "B")
     child = FakeChild(["yes", SILENCE])
     await env.place(child, approvals=[first, second])
-    assert child.words()[1] == f"{texting.WAITING} {question(env, second)}"
-    assert env.held == ["Answer to your call: The bank says hello."]
-
-
-@pytest.mark.parametrize("said", ["what is my bank balance", "read my notes", "what are my reminders"])
-async def test_real_private_requests_are_not_answered_aloud(env, said):
-    child = FakeChild([said, SILENCE])
-    await env.place(child)
-    assert child.words() == [texting.WAITING] and len(env.held) == 1
+    assert child.words()[1].startswith("The bank says hello.")
+    assert child.words()[1].endswith(question(env, second)) and env.held == []
 
 
 async def test_a_call_cannot_draw_out_an_earlier_private_turn(env, monkeypatch):
@@ -1364,3 +1346,36 @@ async def test_a_child_that_never_picks_up_is_killed(env, monkeypatch):
     child = FakeChild(prelude=TAKEN[:2])
     out = await asyncio.wait_for(answer(env, child), 5)
     assert out.reason == "ready_timeout" and child.killed
+
+
+# --- a call the owner asked for ---------------------------------------------------------------------------
+
+
+async def test_a_call_with_no_approval_opens_with_hello_and_a_first_yes_approves_nothing(env):
+    n = await pending(env.a)
+    child = FakeChild(["yes", SILENCE])
+    await env.place(child, approvals=[])
+    assert child.says()[0] == ("hello", True) and env.handled == [] and n in env.a.gate.waiting()
+
+
+async def test_a_call_the_owner_asked_for_never_becomes_a_silent_ring(env):
+    async def broken(_s):
+        raise OSError
+
+    with pytest.raises(ringer.RingFailed):
+        await callctl.place(
+            env.s, env.conn, env.a, approvals=[], urgent=False, hold=env.held.append, spawn=broken
+        )
+    assert env.plain == []
+
+
+async def test_a_turn_that_failed_is_held_for_the_laptop_when_the_owner_hangs_up_first(env, monkeypatch):
+    async def hear(text, verified, trace=None, texted=False, call=False):
+        raise RuntimeError("boom")
+        yield
+
+    monkeypatch.setattr(env.a, "hear", hear)
+    child = FakeChild(["yes"])
+    child.on_send = lambda cmd: child.end("owner_hung_up") if "speak" in cmd else None
+    await env.place(child)
+    assert env.held == [f"Answer to your call: {callctl.WENT_WRONG}"]
