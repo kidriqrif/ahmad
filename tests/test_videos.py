@@ -684,3 +684,149 @@ async def test_a_post_stopped_on_its_way_waits_with_no_try_spent(s, conn, fakes,
     monkeypatch.setattr(crosspost, "platforms", lambda: {"facebook": (lambda _s: True, stopped)})
     await videos.tick(s.model_copy(update={"crosspost_to": "facebook", "youtube_privacy": "public"}), conn)
     assert tuple(conn.execute("SELECT state, tries FROM posts").fetchone()) == ("waiting", 0)
+
+
+def went_up(conn, about, days=13, *, public=1, views=None, watched=50.0):
+    """A video that went up `days` ago; with `views`, one whose first week was already read."""
+    n = conn.execute("SELECT COUNT(*) FROM videos").fetchone()[0]
+    at = now(-timedelta(days=days))
+    conn.execute(
+        "INSERT INTO videos(created, angle, state, youtube, uploaded, about, public, views, watched)"
+        " VALUES (?,0,'uploaded',?,?,?,?,?,?)",
+        (at, f"video{n}", at, about, public, views, None if views is None else watched),
+    )
+    return f"video{n}"
+
+
+@pytest.fixture
+def numbers(monkeypatch):
+    """Stands in for YouTube's numbers: `asked` holds each day's question, `answer` what comes back."""
+    state = {"asked": [], "answer": lambda video: (10, 50.0)}
+
+    async def results(_s, wanted, *, transport=None):
+        state["asked"].append(dict(wanted))
+        return {v: got for v, _ in wanted if (got := state["answer"](v))}
+
+    monkeypatch.setattr(youtube, "results", results)
+    return state
+
+
+async def test_only_public_videos_of_the_right_age_are_read_and_only_once(s, conn, fakes, numbers):
+    due = went_up(conn, "one")
+    went_up(conn, "one", public=0)  # nobody could see it, so its zero says nothing about the angle
+    went_up(conn, "one", days=11)  # its week may not be counted yet
+    went_up(conn, "one", days=31)
+    went_up(conn, "one", views=3)
+    await videos.tick(s, conn)
+    assert [list(a) for a in numbers["asked"]] == [[due]]
+    uploaded = conn.execute("SELECT uploaded FROM videos WHERE youtube=?", (due,)).fetchone()[0]
+    assert numbers["asked"][0][due].isoformat() == uploaded[:10]
+    row = conn.execute("SELECT views, watched FROM videos WHERE youtube=?", (due,)).fetchone()
+    assert tuple(row) == (10, 50.0)
+    set_state(conn, "video.read_at", "")
+    await videos.tick(s, conn)
+    assert len(numbers["asked"]) == 1
+
+
+async def test_a_video_without_an_answer_is_asked_again_the_next_day(s, conn, fakes, numbers):
+    video, numbers["answer"] = went_up(conn, "one"), lambda v: None
+    await videos.tick(s, conn)
+    await videos.tick(s, conn)
+    assert len(numbers["asked"]) == 1
+    set_state(conn, "video.read_at", now(-timedelta(hours=25)))
+    await videos.tick(s, conn)
+    assert [list(a) for a in numbers["asked"]] == [[video]] * 2
+
+
+@pytest.mark.parametrize("privacy", ["private", "unlisted", "public"])
+async def test_an_upload_remembers_its_angle_and_whether_people_could_see_it(s, conn, fakes, privacy):
+    await videos.tick(s.model_copy(update={"youtube_privacy": privacy}), conn)
+    row = tuple(conn.execute("SELECT about, public FROM videos").fetchone())
+    assert row == ("one", int(privacy == "public"))
+
+
+@pytest.mark.parametrize(
+    ("error", "texts"),
+    [(youtube.NotAllowed("sign in again"), 1), (oauth.Unreadable("no answer"), 0), (KeyError("SECRET"), 0)],
+)
+async def test_numbers_that_cannot_be_read_never_stop_a_video(
+    s, conn, fakes, numbers, monkeypatch, error, texts
+):
+    async def refused(*a, **k):
+        raise error
+
+    went_up(conn, "one")
+    monkeypatch.setattr(youtube, "results", refused)
+    for _ in range(2):
+        assert await videos.tick(s, conn) == "upload"
+        set_state(conn, "video.read_at", "")
+    told = [t for t in fakes["texts"] if "can't see" in t]
+    assert told == ["I can't see how your videos do. To fix it, sign in again."] * texts
+    assert "SECRET" not in str([tuple(r) for r in conn.execute("SELECT detail FROM audit")])
+
+
+@pytest.mark.parametrize("n", [1, 2, 3, 4, 6])
+def test_every_angle_keeps_its_turn_however_badly_it_does(conn, monkeypatch, n):
+    angles = tuple(f"angle {i}" for i in range(n))
+    for _ in range(videos.ENOUGH):
+        went_up(conn, angles[-1], views=100)
+    monkeypatch.setattr(videos.random, "choices", lambda places, weights: [places[-1]])
+    picked = []
+    for _ in range(3 * n):
+        picked.append(videos._pick(conn, angles))
+        went_up(conn, angles[picked[-1]])
+    assert set(picked) == set(range(n)) and picked.count(n - 1) >= 2 * n
+
+
+def test_an_angle_that_does_better_is_picked_more(conn, monkeypatch):
+    weights = []
+    monkeypatch.setattr(videos.random, "choices", lambda places, w: weights.append(w) or [0])
+    for views in (200, 200, 200, 200, 90_000):  # one lucky video does not decide
+        went_up(conn, "good", views=views)
+    for _ in range(videos.ENOUGH):
+        went_up(conn, "weak", views=100)
+        went_up(conn, "good", days=61, views=1)  # too old to count
+    went_up(conn, "new", views=9_000)  # not enough results yet: taken as average
+    videos._pick(conn, ("weak", "good", "new"))
+    assert weights == [[5_000, 10_000, 7_500]]
+
+
+def test_without_enough_results_the_angles_take_turns(conn, monkeypatch):
+    monkeypatch.setattr(videos.random, "choices", None)
+    picked = []
+    for i in range(4):
+        picked.append(videos._pick(conn, ("one", "two")))
+        went_up(conn, "one", views=0 if i % 2 else None)
+    for _ in range(videos.ENOUGH):
+        went_up(conn, "one", views=0)  # nobody watches anything yet, which says nothing
+        picked.append(videos._pick(conn, ("one", "two")))
+    assert picked == [0, 1, 0, 1, 1, 0, 1, 0, 1]
+
+
+async def test_the_summary_comes_once_a_week_and_names_the_best_and_the_worst(s, conn, fakes, numbers):
+    for _ in range(videos.ENOUGH):
+        went_up(conn, "one")
+        went_up(conn, "two")
+    numbers["answer"] = lambda v: (300, 50.0) if int(v[5:]) % 2 else (10, 50.0)
+    await videos.tick(s, conn)
+    assert fakes["texts"][0] == (
+        "How your videos do: the last 10 I could check got 1,550 views in their first week."
+        ' "two" works best, so I make more of those. "one" works least.'
+    )
+    for days, told in ((6, 1), (8, 2)):
+        went_up(conn, "one")
+        set_state(conn, "video.read_at", "")
+        set_state(conn, "video.told_at", now(-timedelta(days=days)))
+        await videos.tick(s, conn)
+        assert sum("How your videos do" in t for t in fakes["texts"]) == told
+
+
+async def test_a_half_made_video_keeps_its_angle_when_the_brief_is_reordered(s, conn, fakes, monkeypatch):
+    await cut_off(s, conn, monkeypatch)
+    (s.video_dir / "brief.md").write_text(BRIEF.replace("- one\n- two", "- two\n- one"))
+    await videos.tick(s, conn)
+    assert [x[1] for x in fakes["log"] if x[0] == "script"] == ["one", "one"]
+    (s.video_dir / "brief.md").write_text(BRIEF.replace("- one\n- two", "- three"))
+    conn.execute("UPDATE videos SET state='making'")
+    await videos.tick(s, conn)  # its angle is gone from the brief
+    assert conn.execute("SELECT about FROM videos").fetchone()[0] == "three"

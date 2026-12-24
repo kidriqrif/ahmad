@@ -5,16 +5,21 @@ or reached through a fake-able module, so tests never touch the network, a voice
 Rules kept here: nothing while halted; no video until the brief file exists and is complete; no limit on
 videos a day but the platforms' own (owner, 2026-12-24); after a failed video a wait of 8 hours (24 after
 three in a row); the same file is never uploaded twice; the owner is texted once per run of failures, with a
-fixed reason and nothing else."""
+fixed reason and nothing else.
+
+He learns which angles work: each public video's first week is read once, and an angle that does twice as
+well is picked about twice as often. Every third video still takes the next in turn, so none is dropped."""
 
 from __future__ import annotations
 
 import asyncio
 import hashlib
 import json
+import random
 import shutil
-from datetime import timedelta
+from datetime import date, timedelta
 from pathlib import Path
+from statistics import mean, median
 
 import httpx
 
@@ -29,6 +34,10 @@ UPLOAD_LAST = 6  # a day or so in all, long enough for a day's quota to come bac
 COMFY_WAIT = timedelta(days=1)  # how long a half-made video waits for ComfyUI to be started again
 CUT_LAST = 3  # a render cut off this many times in a row is a failure: it may be what stops the service
 BRIEF = "brief.md"
+READ_AFTER = timedelta(days=12)  # a video's first week, plus the 3 days YouTube may take to count it
+READ_LAST = timedelta(days=30)  # a video that could not be read by then is left out
+FRESH = timedelta(days=60)  # older results say little about what works now
+ENOUGH = 5  # results an angle needs before they count
 
 
 async def tell(s: Settings, text: str) -> None:
@@ -148,6 +157,76 @@ async def _crosspost(s: Settings, conn, transport, video: int | None = None) -> 
         _tidy(s, conn, vid)
 
 
+def _scores(conn, angles: tuple[str, ...]) -> dict[str, float]:
+    """How well each angle with enough results does: the middle one of its videos' views times share watched
+    (the middle, so one lucky video does not decide)."""
+    found: dict[str, list[float]] = {}
+    for about, score in conn.execute(
+        "SELECT about, views * watched FROM videos WHERE views IS NOT NULL AND uploaded > ?", (now(-FRESH),)
+    ):
+        found.setdefault(about, []).append(score)
+    return {a: median(found[a]) for a in angles if len(found.get(a, ())) >= ENOUGH}
+
+
+def _pick(conn, angles: tuple[str, ...]) -> int:
+    """The place of the next video's angle in the brief."""
+    made = conn.execute("SELECT COUNT(*) FROM videos").fetchone()[0]
+    scores = _scores(conn, angles)
+    if not any(scores.values()):
+        return made % len(angles)
+    if made % 3 == 0:
+        return made // 3 % len(angles)
+    usual = mean(scores.values())  # an angle without enough results yet is taken as an average one
+    weights = [scores.get(a, usual) for a in angles]
+    return random.choices(range(len(angles)), weights)[0]  # noqa: S311  (not a secret)
+
+
+async def _learn(s: Settings, conn, transport) -> None:
+    """Once a day, read how the videos that are old enough did. A problem here never stops the factory."""
+    if get_state(conn, "video.read_at") > now(-timedelta(days=1)):
+        return
+    due = conn.execute(
+        "SELECT id, youtube, uploaded FROM videos WHERE state='uploaded' AND public=1 AND views IS NULL"
+        " AND uploaded > ? AND uploaded < ? ORDER BY id LIMIT 100",
+        (now(-READ_LAST), now(-READ_AFTER)),
+    ).fetchall()
+    if not due:
+        return
+    set_state(conn, "video.read_at", now())
+    try:
+        found = await youtube.results(
+            s, [(r["youtube"], date.fromisoformat(r["uploaded"][:10])) for r in due], transport=transport
+        )
+    except Exception as e:  # type only, unless it is a fixed reason
+        reason = str(e) if isinstance(e, oauth.Unreadable) else f"an unexpected error ({type(e).__name__})"
+        audit(conn, "core", "video.learn", "failed", 1, reason=reason)
+        if isinstance(e, youtube.NotAllowed) and _flag(conn, "video.unread", True):
+            await tell(s, f"I can't see how your videos do. To fix it, {reason}.")
+        return
+    _flag(conn, "video.unread", False)
+    for r in due:
+        if r["youtube"] in found:
+            conn.execute("UPDATE videos SET views=?, watched=? WHERE id=?", (*found[r["youtube"]], r["id"]))
+    audit(conn, "core", "video.learn", "read", 1, videos=len(found), asked=len(due))
+    if found and get_state(conn, "video.told_at") < now(-timedelta(days=7)):
+        set_state(conn, "video.told_at", now())
+        await tell(s, _summary(s, conn))
+
+
+def _summary(s: Settings, conn) -> str:
+    n, views = conn.execute(
+        "SELECT COUNT(*), SUM(views) FROM videos WHERE views IS NOT NULL AND uploaded > ?",
+        (now(-READ_AFTER - timedelta(days=8)),),
+    ).fetchone()
+    text = f"How your videos do: the last {n} I could check got {views:,} views in their first week."
+    brief = studio.parse_brief(_read(s))
+    scores = _scores(conn, brief.angles) if brief else {}
+    if len(set(scores.values())) > 1:
+        best, worst = max(scores, key=scores.get), min(scores, key=scores.get)
+        text += f' "{best[:80]}" works best, so I make more of those. "{worst[:80]}" works least.'
+    return text
+
+
 async def _make(
     s: Settings, conn, job: int, brief: studio.Brief, angle: str, folder: Path, wait: bool, transport
 ) -> None:
@@ -245,7 +324,8 @@ async def _upload(s: Settings, conn, row, name: str, folder: Path, transport) ->
     conn.execute("BEGIN IMMEDIATE")
     try:
         conn.execute(
-            "UPDATE videos SET state='uploaded', youtube=?, uploaded=? WHERE id=?", (video_id, now(), job)
+            "UPDATE videos SET state='uploaded', youtube=?, uploaded=?, public=? WHERE id=?",
+            (video_id, now(), privacy == "public", job),
         )
         for platform in ready:  # the work files stay until every wanted post is done
             conn.execute(
@@ -286,6 +366,7 @@ async def tick(
         name = crosspost.NAMES.get(platform, platform)
         await _post_fail(s, conn, vid, platform, f"a post was cut off, so check {name} before anything else")
     if not _again:  # the pass after a new render must not try the same waiting posts a second time
+        await _learn(s, conn, transport)
         await _crosspost(s, conn, transport)
     if is_halted(conn):  # "stop" arrived during those posts or this render: start no upload and no new video
         return "off"
@@ -310,19 +391,19 @@ async def tick(
         )
     if brief is None:
         return "no brief"
-    if row := conn.execute("SELECT id, angle, created FROM videos WHERE state='making'").fetchone():
-        job, n, created = row
+    if row := conn.execute("SELECT id, angle, about, created FROM videos WHERE state='making'").fetchone():
+        job, n, about, created = row
     else:
-        created = now()
-        n = conn.execute("SELECT COUNT(*) FROM videos").fetchone()[0] % len(brief.angles)
+        created, about, n = now(), "", _pick(conn, brief.angles)
         set_state(conn, "video.cut", "0")  # a crash right after the last video was made can leave its count
         job = conn.execute(
             "INSERT INTO videos(created, angle, state) VALUES (?,?,'making')", (created, n)
         ).lastrowid
+    angle = about if about in brief.angles else brief.angles[n % len(brief.angles)]
+    conn.execute("UPDATE videos SET about=? WHERE id=?", (angle, job))  # its place changes with the brief
     set_state(conn, "video.cut", str(int(get_state(conn, "video.cut", "0")) + 1))  # 0 again once it ends
     try:
-        angle, wait = brief.angles[n % len(brief.angles)], created > now(-COMFY_WAIT)
-        await _make(s, conn, job, brief, angle, jobs / str(job), wait, transport)
+        await _make(s, conn, job, brief, angle, jobs / str(job), created > now(-COMFY_WAIT), transport)
     except (studio.Failed, OSError) as e:
         if is_halted(conn) or isinstance(e, comfy.Paused):
             set_state(conn, "video.cut", "0")

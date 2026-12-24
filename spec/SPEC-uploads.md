@@ -123,8 +123,8 @@ that draft is dropped.
 
 ### The flow for one video
 
-1. **Script.** Core asks the NVIDIA NIM chat model for a script as JSON. The prompt carries the brief and the
-   next angle, and asks for 4 to 6 scenes. Core then checks the reply, and a script that fails any check is
+1. **Script.** Core asks the NVIDIA NIM chat model for a script as JSON. The prompt carries the brief and
+   one angle, and asks for 4 to 6 scenes. Core then checks the reply, and a script that fails any check is
    thrown away and asked for again, up to three times, after which the job fails. The checks are: 3 to 7 scenes;
    each narration 10 to 200 characters and each picture description 5 to 300; at most 1000 characters of
    narration in total (about 60 seconds spoken); a title of 3 to 100 characters and a description of at most 400;
@@ -179,7 +179,7 @@ NVIDIA pictures are the fallback. Whether NVIDIA pictures work at all now is unv
 The flow does nothing until `brief.md` exists and is complete, and the owner is texted once about a missing
 or incomplete brief. The file has a first-level heading holding the app's name (`# Name`), then `## URL`
 (must start with `https://`), `## What it is`, `## Allowed claims` (a list), `## Never say` (a list),
-`## Angles` (a list; each video takes the next one in turn) and optionally `## Style` (for the pictures).
+`## Angles` (a list; "Learning from results" below says which one a video takes) and optionally `## Style` (for the pictures).
 The script may use only the allowed claims.
 
 ### Rules the code keeps
@@ -206,17 +206,38 @@ The script may use only the allowed claims.
   are accepted. The first uploads stay private while the owner checks them, and the owner then sets
   `YOUTUBE_PRIVACY=public`.
 - After each upload Ahmad texts the owner the link.
-- Sign-in: `python -m ahmad.core.youtube login` (the owner's terminal, scope `youtube.upload` only, like the
+- Sign-in: `python -m ahmad.core.youtube login` (the owner's terminal, scopes `youtube.upload` and `youtube.readonly`, like the
   calendar login). Settings `YOUTUBE_CLIENT_ID`, `YOUTUBE_CLIENT_SECRET`, `YOUTUBE_REFRESH_TOKEN`.
 - The only file core uploads is the `video.mp4` it rendered itself in its own job folder.
 - Nothing is logged except ids, states, timings and error classes.
+
+### Learning from results (owner's yes 2026-12-24)
+
+- **What is read.** Once a day `videos._learn` asks the YouTube Analytics API (`reports.query`, one call per video,
+  `filters=video==<id>`) for `engagedViews` and `averageViewPercentage`. Each video is read once, for its first
+  week, so an older video has no head start. It is read 12 days after the upload, because YouTube takes up to 72 hours to
+  count, and no later than 30 days after. An answer without rows means nobody watched it. Only videos uploaded
+  while `YOUTUBE_PRIVACY` was `public` count: a private one gets no views whatever its angle.
+- **The score** of a video is its views times the share watched. The score of an angle is the middle one (median) of
+  its videos from the last 60 days, so one lucky video does not decide. An angle counts from 5 results on.
+- **The choice.** Until an angle has 5 results with views, the angles take turns, as before. After that every third
+  video still takes the next angle in turn, and the others are drawn at random, weighted by score. An angle without
+  enough results is taken as an average one, so a new angle neither takes over nor is left out.
+- An angle is known by its text (`videos.about`): moving it in the brief changes nothing, rewording it starts it afresh.
+- **The weekly text** gives the number of videos read, their views and the best and the weakest angle. It goes out with a
+  day's reading, at most once in 7 days, and not at all when nothing could be read.
+- **When the numbers cannot be read** (an older sign-in, or the API is not turned on) videos go on as before, and
+  the owner is told once how to fix it.
+- The new permission, `youtube.readonly`, lets core see the account's YouTube data, not only these numbers. Core asks
+  for nothing else. The numbers stay in core's own database.
+- Not tried against a real channel: the query follows Google's pages, and the sign-in runs it once as a check.
 
 ### When it runs
 
 `video_loop` in `ahmad/server.py` runs every 10 minutes, and only when YouTube is configured. A pass that
 finishes a render goes straight on to upload it. There is no new scheduled task.
 
-### States (table `videos`)
+### States (table `videos`, schema 8 adds `about`, `public`, `views` and `watched`)
 
 `making` (script, pictures, voice and render are in progress) -> `rendered` (the video exists and its hash is
 stored) -> `uploaded`, or `failed` (a step failed, the same file had

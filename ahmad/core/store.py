@@ -90,6 +90,12 @@ MIGRATIONS = [
     """
     CREATE INDEX audit_ts ON audit(ts);
     """,
+    """
+    ALTER TABLE videos ADD COLUMN about TEXT NOT NULL DEFAULT '';
+    ALTER TABLE videos ADD COLUMN public INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE videos ADD COLUMN views INTEGER;
+    ALTER TABLE videos ADD COLUMN watched REAL;
+    """,
 ]
 VERSION = len(MIGRATIONS)
 ACTORS = {"owner", "core", "claude", "nim", "haiku", "ahmadctl"}
