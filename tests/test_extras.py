@@ -226,5 +226,7 @@ async def test_what_can_you_do(settings, conn):
     sk = skills.Skills(settings, conn, None)
     gate = Gate(conn, settings.ahmad_home / "autonomy.yaml")
     sk.register(gate)
+    assert m("what are your capabilities").kind == m("what else can you do").kind == "read.help"
+    assert m("what can you do about my back") is None
     out = await gate.run(m("what can you do"))
     assert out.status == "ran" and "draft replies" in out.text and "Just ask." in out.text

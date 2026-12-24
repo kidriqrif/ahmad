@@ -436,6 +436,30 @@ async def test_the_owners_name_outlasts_a_restart_until_forgotten(settings, conn
     assert "Testa" not in str([tuple(row) for row in conn.execute("SELECT * FROM audit")])
 
 
+async def test_chat_is_told_what_he_can_do_here_whatever_the_persona(settings, conn, brains):
+    """Else the model says he can't see the screen, check the weather or search (owner, 2026-12-24)."""
+    settings.ahmad_home.mkdir(parents=True, exist_ok=True)
+    (settings.ahmad_home / "persona.md").write_text("You are Ahmad.", encoding="utf-8")
+    a = Assistant(settings, conn, brains)
+    seen = []
+
+    async def ask(prompt, _messages):
+        seen.append(prompt)
+        return "ok"
+
+    brains["nim"].ask = ask
+    for how in ({"call": True}, {"texted": True}, {}):
+        assert [line async for line in a.hear("how are you", False, **how)]
+    set_state(conn, "computer.by_text", "1")
+    assert [line async for line in a.hear("how are you", False, texted=True)]
+    call, text, spoken, allowed = seen
+    assert all("weather" in p and "Search the web" in p and "See the laptop's screen" in p for p in seen)
+    assert "on a phone call with the owner now" in call and "with no key" in call
+    assert "phone call with" not in text + spoken + allowed
+    assert "let me control the laptop by text" in text and "let me control" not in call + spoken + allowed
+    assert "draft my replies" in spoken and "draft my replies" not in call + text  # refused there
+
+
 async def test_the_laptop_answers_for_itself_and_is_no_secret(settings, conn, brains):
     a = Assistant(settings, conn, brains)
     trace = {}

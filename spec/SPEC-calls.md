@@ -459,6 +459,10 @@ Two-way calls add a `call` flag (owner, 2026-12-21):
   c. ON_IT yields as it does for a text, in both places (`chain[0] == "claude"` and before the laptop plan);
   d. private turns are left out of the history, as they are for a text;
   e. `_reply` does not propose learning: `offer_due` is not asked and `offered` is not called.
+  f. the chat prompt says a call is going on, that the laptop can be worked now with no key, and that email waits
+     for the laptop (`Assistant.abilities`; owner, 2026-12-24: "the tele call sometimes forgets its own
+     capabilities"). Every chat prompt lists what Ahmad can do, whatever the persona file says. "What can you do" gets
+     a call sentence of its own (`_CALL_LINES`), without the key and the email.
 - `Gate.ask(approval, call=False)`: with `call=True` the text is "I want to {summary or 'do something new'}. I'm
   asking because {WHY}. If you leave it, nothing happens. What do you say?". Every approval question read out on a
   call (the skill's `needs_approval`, the "Next one." of `_reply`, `whats_waiting`, `undo`) uses `call=True`, and

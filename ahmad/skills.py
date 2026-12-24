@@ -180,7 +180,10 @@ _NEWS = re.compile(
 )
 _NOTES_READ = re.compile(r"^(?:read (?:me )?my notes|whats in my notes|what notes do i have)$")
 _HELP = re.compile(
-    r"^(?:what can you do|what do you do|what are your (?:skills|features)|how can you help(?: me)?)$"
+    r"^(?:what (?:all |else )?can you (?:do|help me with)(?: for me| on this call| on my laptop)?"
+    r"|what do you do|what are you (?:capable of|able to do)"
+    r"|what are your (?:skills|features|abilities|capabilities)"
+    r"|how can you help(?: me)?)$"
 )
 NEWS_COUNT = 5
 NEWS_BYTES = 300_000
@@ -191,12 +194,19 @@ _TITLE = re.compile(
 )
 _CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]")  # raw escapes, NUL, bidi overrides
 _NOTE_STAMP = re.compile(r"^- \d{4}-\d\d-\d\d \d\d:\d\d: ")
-CAN_DO = (
+_CAN_DO = (
     "I can tell you the time, the date, the weather and the news, and how your laptop is doing. "
-    "I set timers and reminders, keep notes and a to-do list, search the web, give you your brief, "
-    "and look at your new email and draft replies. I turn the volume up or down, play or pause the music, "
-    "lock the laptop and tidy your desktop. With your key I open programs and work the laptop for you. "
-    "Just ask."
+    "I set timers and reminders, keep notes and a to-do list, search the web, {mail}. "
+    "I turn the volume up or down, play or pause the music, "
+    "lock the laptop and tidy your desktop. {laptop} Just ask."
+)
+CAN_DO = _CAN_DO.format(
+    mail="give you your brief, and look at your new email and draft replies",
+    laptop="With your key I open programs and work the laptop for you.",
+)
+CAN_DO_ON_CALL = _CAN_DO.format(  # no key is needed there, and email is refused
+    mail="and give you your brief",
+    laptop="I can also look at your screen, open programs and work the laptop for you while we talk.",
 )
 NO_MAIL = "I haven't got your Gmail yet. Your address and an app password go in my settings file."
 MAIL_LISTED = 5  # senders read out in one go

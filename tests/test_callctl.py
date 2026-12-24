@@ -19,6 +19,7 @@ from ahmad.assistant import Assistant
 from ahmad.core import callctl, calltext, ringer, store, studio
 from ahmad.core import callproto as cp
 from ahmad.policy import Action
+from ahmad.skills import CAN_DO_ON_CALL
 from tests.conftest import FakeBrain, until
 
 START = [("ready", {"v": 1}), ("ringing", {}), ("connected", {})]
@@ -442,6 +443,13 @@ async def test_the_result_of_a_yes_is_said_and_then_the_next_question(env):
     await env.place(child, approvals=[first, second])
     assert child.words()[1].startswith("The bank says hello.")
     assert child.words()[1].endswith(question(env, second)) and env.held == []
+
+
+async def test_asked_what_he_can_do_on_a_call_he_does_not_ask_for_the_key(env):
+    child = FakeChild(["what are you capable of", SILENCE])
+    await env.place(child)
+    assert child.words() == [CAN_DO_ON_CALL]
+    assert "key" not in CAN_DO_ON_CALL and "email" not in CAN_DO_ON_CALL  # neither is true on a call
 
 
 async def test_a_call_cannot_draw_out_an_earlier_private_turn(env, monkeypatch):

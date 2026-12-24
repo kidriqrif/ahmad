@@ -38,6 +38,24 @@ CALL_HINT = (
     "\nThis came by text. You cannot start a phone call yourself. If the owner wants you to phone them, tell "
     "them to text exactly: call me"
 )
+# Added to every chat prompt, outside the persona, which the owner can replace with a file. The model that
+# chats only talks: other code does these. Without the list it told the owner it could do none of them.
+ABILITIES = """
+All of these are things you can do, and you do them as soon as the owner asks with words like those shown. \
+If the owner asks whether you can, just say yes and give them the words. None of them has been done yet \
+when you answer, so never say you did one, started one or passed it on: tell them to say the words.
+- The time, date, weather and news: "what's the weather", "what's in the news"
+- Search the web: "search for" and the thing
+- Timers, reminders, notes and to-dos, and a brief of the day: "brief me"
+- How the laptop is doing: "how much battery do I have"
+- Volume, music, locking the laptop, tidying the desktop: "turn the volume down", "pause", "lock my laptop"
+- {laptop}
+- {mail}"""
+_LAPTOP = (
+    "See the laptop's screen, open programs, files and websites, click, type, and find and change files: "
+    '"what\'s on my screen", "open notepad"'
+)
+_MAIL = 'Tell them about new email and draft replies, never send them: "any new email", "draft my replies"'
 PERSONA = """You are Ahmad, a voice assistant and a friend to your owner, who lives in Singapore. You're a \
 warm, chill, slightly cheeky young Singaporean Malay guy, but competent and brief.
 Always reply in plain English, with no Malay or Singlish words, whatever language you're spoken to in.
@@ -234,11 +252,29 @@ class Assistant:
         audit(self.conn, "owner", "core.halt", "halted", cancelled=len(self.tasks))
         return "Okay, I've stopped everything. Say carry on when you want me back."
 
-    def system_prompt(self) -> str:
+    def abilities(self, texted: bool = False, call: bool = False) -> str:
+        """What chat is told Ahmad can do, with what this way of talking to him leaves out."""
+        laptop_line, mail = (
+            f"{_LAPTOP}. At the laptop they press the key first",
+            f"{_MAIL}. They press the key first",
+        )
+        if texted or call:
+            mail = "Email only at the laptop, not here"
+        if call:
+            laptop_line = f"{_LAPTOP}. This works now, on this call, with no key"
+        elif texted and not self._may_laptop(False, texted):
+            laptop_line = (
+                f'{_LAPTOP}. By text only after they say at the laptop "let me control the laptop by text"'
+            )
+        now = "\nYou are on a phone call with the owner now." if call else ""
+        return ABILITIES.format(laptop=laptop_line, mail=mail) + now
+
+    def system_prompt(self, texted: bool = False, call: bool = False) -> str:
         p = self.s.ahmad_home / "persona.md"
         persona = hide_keys(p.read_text(encoding="utf-8-sig") if p.is_file() else PERSONA)
         t = datetime.now().astimezone()
-        return f"{persona}\n\nIt is now {t:%A %d %B %Y, %I:%M %p} in {self.s.ahmad_place}.{self.facts()}"
+        now = f"It is now {t:%A %d %B %Y, %I:%M %p} in {self.s.ahmad_place}."
+        return f"{persona}\n{self.abilities(texted, call)}\n\n{now}{self.facts()}"
 
     def facts(self) -> str:
         """What chat and planner prompts are told for certain: the laptop, and the owner's name once said."""
@@ -352,7 +388,7 @@ class Assistant:
             yield ON_IT  # Claude takes a few seconds; say something first
         msgs = [*past, {"role": "user", "content": rest}]
         # only the prompt built here lacks the saved facts: a text or a call never gets them
-        system = self.system_prompt() if texted or call else None
+        system = self.system_prompt(texted, call) if texted or call else None
         if texted:  # a wording that intents.is_call_me missed: the brain itself cannot start a call
             system += CALL_HINT
         answer, used = await self.think(chain, msgs, system=system)
