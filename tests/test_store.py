@@ -121,3 +121,17 @@ def test_a_log_folder_it_makes_is_private(tmp_path):
     script = "import sys, pathlib; from ahmad.core.logfile import log_to; log_to(pathlib.Path(sys.argv[1]))"
     subprocess.run([sys.executable, "-c", script, str(log)], check=True, capture_output=True)  # noqa: S603
     open_store(log.parent / "ahmad.db").close()  # the log usually comes first
+
+
+def test_videos_made_before_version_8_are_kept_and_never_scored(tmp_path):
+    path = tmp_path / "v7.db"
+    c = sqlite3.connect(path, isolation_level=None)
+    for m in store.MIGRATIONS[:7]:
+        for stmt in store._split(m):
+            c.execute(stmt)
+    c.execute("PRAGMA user_version=7")
+    c.execute("INSERT INTO videos(created, angle, state) VALUES ('2026-12-01', 1, 'making')")
+    store._migrate(c)
+    row = c.execute("SELECT angle, state, about, public, views, watched FROM videos").fetchone()
+    assert row == (1, "making", "", 0, None, None)
+    c.execute("INSERT INTO videos(created, angle, state) VALUES ('x', 0, 'making')")  # what version 7 writes

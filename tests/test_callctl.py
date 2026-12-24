@@ -19,7 +19,7 @@ from ahmad.assistant import Assistant
 from ahmad.core import callctl, calltext, ringer, store, studio
 from ahmad.core import callproto as cp
 from ahmad.policy import Action
-from tests.conftest import FakeBrain
+from tests.conftest import FakeBrain, until
 
 START = [("ready", {"v": 1}), ("ringing", {}), ("connected", {})]
 SILENCE = object()  # the owner says nothing: the child reports silence
@@ -182,6 +182,7 @@ def slow_hear(env, monkeypatch, release, *lines):
     """Make every turn wait for `release`, then give these lines, judged clear of private details."""
 
     async def hear(text, verified, trace=None, texted=False, call=False):
+        env.asked = True
         await release.wait()
         trace["private"] = False
         for line in lines:
@@ -415,13 +416,14 @@ async def test_an_answer_that_comes_after_the_call_is_held_once(env, monkeypatch
     release = asyncio.Event()
 
     async def hear(text, verified, trace=None, texted=False, call=False):
+        env.asked = True
         await release.wait()
         yield MARKER
 
     monkeypatch.setattr(env.a, "hear", hear)
     child = FakeChild(["what did it say"])
     task = asyncio.ensure_future(env.place(child))
-    await asyncio.sleep(0.05)
+    await until(lambda: hasattr(env, "asked"))
     child.end("owner_hung_up")
     await asyncio.wait_for(task, 5)
     release.set()
@@ -514,6 +516,7 @@ async def test_a_task_that_outlives_the_call_finishes_once_and_is_held_once(env,
     release, runs = asyncio.Event(), []
 
     async def hear(text, verified, trace=None, texted=False, call=False):
+        env.asked = True
         await release.wait()
         runs.append(text)
         yield "Opened it."
@@ -527,7 +530,7 @@ async def test_a_task_that_outlives_the_call_finishes_once_and_is_held_once(env,
     task = asyncio.ensure_future(env.place(child))
     env.a.track(task)
     if ending == "owner_hung_up":
-        await asyncio.sleep(0.05)
+        await until(lambda: hasattr(env, "asked"))
         child.end(ending)
     out = await asyncio.wait_for(task, 5)
     assert out.reason == ending and not ringer.lock.locked() and env.held == []
@@ -583,7 +586,7 @@ async def test_a_halt_during_a_task_cancels_it_and_holds_nothing(env, monkeypatc
     child = FakeChild(["open notepad"])
     task = asyncio.ensure_future(env.place(child))
     env.a.track(task)
-    await asyncio.sleep(0.05)
+    await until(lambda: hasattr(env, "asked"))
     env.a.halt()
     with pytest.raises(asyncio.CancelledError):
         await task
@@ -614,7 +617,7 @@ async def test_halt_from_another_task_cancels_the_call_and_audits_halted(env):
     child = FakeChild([])  # connected, and then nothing is said
     task = asyncio.ensure_future(env.place(child))
     env.a.track(task)
-    await asyncio.sleep(0.05)
+    await until(lambda: len(child.says()) == 2)
     env.a.halt()  # the owner says stop at the laptop
     with pytest.raises(asyncio.CancelledError):
         await task
@@ -626,7 +629,7 @@ async def test_halt_from_another_task_cancels_the_call_and_audits_halted(env):
 async def test_cancelled_call_still_audits_call_ended(env):
     child = FakeChild([], prelude=[("ready", {"v": 1})])  # cancelled before the phone rings
     task = asyncio.ensure_future(env.place(child))
-    await asyncio.sleep(0.05)
+    await until(child.q.empty)
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await task
@@ -638,7 +641,7 @@ async def test_halt_cancels_and_kills_the_child(env):
     child = FakeChild([], stubborn=True)
     task = asyncio.ensure_future(env.place(child))
     env.a.track(task)
-    await asyncio.sleep(0.05)
+    await until(lambda: len(child.says()) == 2)
     env.a.halt()
     with pytest.raises(asyncio.CancelledError):
         await task
@@ -648,7 +651,7 @@ async def test_halt_cancels_and_kills_the_child(env):
 async def test_a_second_halt_cannot_skip_the_cleanup(env):
     child = FakeChild([])
     task = asyncio.ensure_future(env.place(child))
-    await asyncio.sleep(0.05)
+    await until(lambda: len(child.says()) == 2)
     task.cancel()
     await asyncio.sleep(0)
     task.cancel()
@@ -669,7 +672,7 @@ async def test_a_full_disk_at_the_end_of_a_call_still_leaves_no_child(env, monke
     monkeypatch.setattr(callctl, "audit", full)
     child = FakeChild([])
     task = asyncio.ensure_future(env.place(child))
-    await asyncio.sleep(0.05)
+    await until(lambda: len(child.says()) == 2)
     task.cancel()
     with pytest.raises(sqlite3.OperationalError):
         await task
@@ -916,7 +919,7 @@ async def test_second_call_waits_for_the_first(env):
         return spawn
 
     one = asyncio.ensure_future(env.place(None, spawn=spawner(first)))
-    await asyncio.sleep(0.05)
+    await until(lambda: spawned)
     two = asyncio.ensure_future(env.place(None, spawn=spawner(second)))
     await asyncio.sleep(0.1)
     assert spawned == [first]  # the second call has not touched the ringer
@@ -1105,8 +1108,9 @@ async def test_no_other_reason_counts_even_before_connected(can_call, monkeypatc
 async def test_a_call_that_is_halted_is_not_counted(can_call):
     env = can_call
     for _ in range(2):
-        task = asyncio.ensure_future(env.place(FakeChild([], prelude=[("ready", {"v": 1})])))
-        await asyncio.sleep(0.05)
+        child = FakeChild([], prelude=[("ready", {"v": 1})])
+        task = asyncio.ensure_future(env.place(child))
+        await until(child.q.empty)
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
             await task

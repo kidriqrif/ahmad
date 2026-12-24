@@ -1,7 +1,8 @@
-"""Upload one finished video to the owner's YouTube channel (spec/SPEC-uploads.md, section 7). The only
-permission it asks for is `youtube.upload`: it can add a video and nothing else (no reading, no deleting). The
-refresh token is a key to that, so it never goes into an error, a log or the audit log, and every message that
-comes out of here is a fixed short reason, never server text.
+"""Upload one finished video to the owner's YouTube channel, and read how a video did (spec/SPEC-uploads.md,
+section 7). It asks for two permissions: `youtube.upload` (add a video) and `youtube.readonly` (see the
+account's YouTube data). It can never change or delete anything. The refresh token is a key to that, so it
+never goes into an error, a log or the audit log, and every message that comes out of here is a fixed short
+reason, never server text.
 
 The owner signs in once, in their own terminal:  python -m ahmad.core.youtube login"""
 
@@ -11,7 +12,8 @@ import argparse
 import asyncio
 import re
 import urllib.parse
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -23,7 +25,8 @@ from ahmad.core.crosspost import MaybePosted
 from ahmad.core.importenv import STAGING
 from ahmad.core.oauth import Unreadable
 
-SCOPE = "https://www.googleapis.com/auth/youtube.upload"
+SCOPE = "https://www.googleapis.com/auth/youtube.upload https://www.googleapis.com/auth/youtube.readonly"
+RESULTS_URL = "https://youtubeanalytics.googleapis.com/v2/reports"
 START_URL = "https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status"
 WHAT = "YouTube"
 PRIVACIES = ("private", "unlisted", "public")
@@ -45,6 +48,10 @@ REASONS = {
     "forbidden": "YouTube refused the upload for this account",
     "invalidMetadata": "YouTube refused the title or description",
 }
+
+
+class NotAllowed(Unreadable):
+    """YouTube does not let this sign-in read the numbers. An upload can still work."""
 
 
 def _values(s: Settings) -> tuple[str, str, str]:
@@ -199,19 +206,95 @@ async def upload(
     raise Unreadable("YouTube did not take the whole video")
 
 
+async def _report(
+    client: httpx.AsyncClient, token: str, start: date, end: date, video: str = ""
+) -> tuple[int, float] | None:
+    """The engaged views and the average share watched (in percent) of one video, or of the whole channel.
+    None when YouTube gave no usable answer for it."""
+    query = {
+        "ids": "channel==MINE",
+        "startDate": start.isoformat(),
+        "endDate": end.isoformat(),
+        "metrics": "engagedViews,averageViewPercentage",
+    }
+    if video:
+        query["filters"] = f"video=={video}"
+    try:
+        r = await client.get(RESULTS_URL, params=query, headers={"Authorization": f"Bearer {token}"})
+    except httpx.HTTPError:  # its text can hold the address, so it is not kept
+        raise Unreadable("YouTube could not be reached") from None
+    if r.status_code in (401, 403):
+        raise NotAllowed(
+            "turn on the YouTube Analytics API in your Google project, then run the YouTube login again and"
+            " tick both permissions"
+        )
+    try:
+        body = r.json()
+        views, watched = body["rows"][0] if body.get("rows") else (0, 0)  # no rows: nobody watched it
+        good = r.status_code == 200 and body["kind"] == "youtubeAnalytics#resultTable"
+        # the upper limits keep out infinity and what the database cannot hold: one such row breaks every pick
+        return (int(views), float(watched)) if good and 0 <= views < 1e15 and 0 <= watched < 1e6 else None
+    except (ValueError, OverflowError, KeyError, IndexError, TypeError, AttributeError):
+        return None
+
+
+def _pacific_day(at: datetime) -> date:
+    """The day it is for YouTube, which counts in Pacific time. Worked out here because Python has no time
+    zone data on Windows: summer time runs from the second Sunday of March to the first one of November."""
+    start, end = datetime(at.year, 3, 8, 10, tzinfo=UTC), datetime(at.year, 11, 1, 9, tzinfo=UTC)
+    start, end = (d + timedelta(days=6 - d.weekday()) for d in (start, end))
+    return (at.astimezone(UTC) - timedelta(hours=7 if start <= at < end else 8)).date()
+
+
+async def results(
+    s: Settings,
+    videos: Sequence[tuple[str, datetime]],
+    *,
+    stop: Callable[[], bool],
+    transport: httpx.AsyncBaseTransport | None = None,
+) -> dict[str, tuple[int, float]]:
+    """How each video (its id and when it went up) did in its first seven days. One without a usable answer
+    is left out. Raises Unreadable, with a fixed reason, when nothing can be read."""
+    out, failed = {}, None
+    async with httpx.AsyncClient(timeout=START_TIMEOUT, transport=transport) as client:
+        token = await oauth.access_token(client, *_values(s), WHAT)
+        for video, uploaded in videos:
+            if stop():
+                break
+            try:
+                day = _pacific_day(uploaded)
+                got = await _report(client, token, day, day + timedelta(days=6), video)
+            except Unreadable as e:
+                if failed:  # one bad video must not cost the others; a second failure is YouTube or the line
+                    failed = e if isinstance(e, NotAllowed) else failed  # the owner can fix that one
+                    break
+                failed = e
+                continue
+            if got:
+                out[video] = got
+    if failed and not out:
+        raise failed
+    return out
+
+
 def _cmd_login(env_file: Path, **kwargs: Any) -> int:
     """Sign in once and append the three settings to env_file. Takes the keyword arguments of oauth.login."""
 
     async def verify(client_id: str, client_secret: str, refresh: str, transport) -> str:
         async with httpx.AsyncClient(timeout=oauth.TIMEOUT, transport=transport) as client:
-            await oauth.access_token(client, client_id, client_secret, refresh, WHAT)
-        return "Google accepted the sign-in: Ahmad can upload videos to this channel (and nothing else)"
+            token = await oauth.access_token(client, client_id, client_secret, refresh, WHAT)
+            day = date.today() - timedelta(days=1)
+            if await _report(client, token, day, day) is None:
+                raise Unreadable("YouTube did not share the numbers; try again later")
+        return "Google accepted the sign-in: Ahmad can upload videos to this channel and see how they do"
 
     return oauth.login(
         env_file,
         prefix="YOUTUBE_",
         scope=SCOPE,
-        hint="Sign in with the Google account that owns the getlaree channel. Ahmad may only upload videos.",
+        hint="Turn on the YouTube Analytics API in your Google project first. Then sign in with the Google"
+        " account that owns the getlaree channel and tick both permissions: upload videos, and see your"
+        " YouTube data.",
         what=WHAT,
         verify=verify,
         **kwargs,

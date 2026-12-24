@@ -63,6 +63,8 @@ WORDS = {
     "video.make": "Make video",
     "video.upload": "Video upload",
     "video.post": "Video post",
+    "video.learn": "Video results",
+    "read": "Read",
     "ran": "Done",
     "done": "Done",
     "needs_approval": "Needs your okay",

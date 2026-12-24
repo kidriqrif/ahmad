@@ -152,7 +152,7 @@ def login(tmp_path, callback_query, hits, transport, wait=5):
     return code, env
 
 
-def exchange_transport(seen, *, refresh=REFRESH):
+def exchange_transport(seen, *, refresh=REFRESH, answer=None):
     def handler(request):
         seen.append(request)
         if request.url.host == "oauth2.googleapis.com":
@@ -163,7 +163,7 @@ def exchange_transport(seen, *, refresh=REFRESH):
                     body["refresh_token"] = refresh
                 return httpx.Response(200, json=body)
             return httpx.Response(200, json={"access_token": ACCESS})
-        return httpx.Response(200, json={"calendars": {"primary": {"busy": []}}})
+        return answer or httpx.Response(200, json={"calendars": {"primary": {"busy": []}}})
 
     return httpx.MockTransport(handler)
 

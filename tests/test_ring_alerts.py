@@ -16,6 +16,7 @@ from ahmad.core import callctl, callproto, freebusy, notify, ringer, store, win3
 from ahmad.core.store import open_store
 from ahmad.policy import Action
 from ahmad.server import RING_MAX, Server
+from tests.conftest import until
 
 TOKEN = "123456789:AAH_fake-token-0123456789abcdefghijk"  # noqa: S105  (a fake)
 SECRET = "ringer-session-SECRET-0123456789"  # noqa: S105  (a fake)
@@ -579,7 +580,7 @@ def test_a_version_3_database_gets_the_rings_column(tmp_path):
     c.commit()
     c.close()
     c = open_store(path)
-    assert c.execute("PRAGMA user_version").fetchone()[0] == store.VERSION == 7
+    assert c.execute("PRAGMA user_version").fetchone()[0] == store.VERSION == 8
     r = c.execute("SELECT urgent, alerts, rings FROM approvals").fetchone()
     assert tuple(r) == (1, 2, 0)
 
@@ -882,12 +883,6 @@ async def taking(two_way, monkeypatch):
     await asyncio.wait({loop})
     await asyncio.sleep(0)
     assert srv.listening is None and not srv.on_call
-
-
-async def until(ready):
-    async with asyncio.timeout(3):
-        while not ready():
-            await asyncio.sleep(0.005)
 
 
 async def due(srv, a, conn):

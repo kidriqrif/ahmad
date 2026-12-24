@@ -236,7 +236,7 @@ reminders", "show my videos", "show the chat" and "show details" do the same for
 
 **Video factory (optional).** Ahmad can make short faceless videos that promote your web app and post them to
 your YouTube channel (spec/SPEC-uploads.md, section 7). Sign in once on your own terminal with
-`uv run python -m ahmad.core.youtube login` (it can only upload videos), then `import-env`. Put a `brief.md`
+`uv run python -m ahmad.core.youtube login` (it can upload videos and see how they do, never change or delete one), then `import-env`. Put a `brief.md`
 (name, URL, what it is, allowed claims, things never to say, angles) in `%PROGRAMDATA%\Ahmad\work\video`, and
 the two Kokoro voice files in its `models` folder; he does nothing until the brief is complete. One after the
 other, with no daily limit of his own (only the platforms' limits), he writes a script that stays inside the
@@ -245,6 +245,11 @@ ComfyUI when it is running (you start it; spec section 7), or else draws picture
 in his own voice, burns in captions and uploads it, then texts you the link. With ComfyUI a video takes about 35 to 60
 minutes on a laptop without a GPU. Videos are private until
 you set `YOUTUBE_PRIVACY=public`. "Stop" halts it. The videos say they are made with AI.
+He learns from the results: 12 days after a public video goes up he reads the views and the share watched of its
+first week, then makes more of the angles that do well and fewer of the others, and texts you a short summary once a
+week. This needs the YouTube Analytics API turned on in your Google project (free) before you sign in. If you signed in
+before December 24, 2026, delete the `YOUTUBE_CLIENT_ID`, `YOUTUBE_CLIENT_SECRET`, `YOUTUBE_REFRESH_TOKEN` and `YOUTUBE_PRIVACY` lines from
+`~/.ahmad-staging/ahmad.env`, if they are there, sign in again, and put your `YOUTUBE_PRIVACY` line back before `import-env`; uploads keep working until then.
 Crossposting to Facebook, Instagram and TikTok works the same way: log in once per platform
 (`uv run python -m ahmad.core.meta login`, `uv run python -m ahmad.core.tiktok login`), `import-env`, then list the platforms in
 `CROSSPOST_TO`. Nothing is posted anywhere until a platform is listed. Unaudited TikTok apps post privately only.

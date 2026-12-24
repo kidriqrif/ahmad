@@ -140,6 +140,7 @@ def sign_in(
 async def exchange(
     client_id: str,
     client_secret: str,
+    scope: str,
     code: str,
     verifier: str,
     redirect: str,
@@ -161,6 +162,9 @@ async def exchange(
                 "grant_type": "authorization_code",
             },
         )
+    granted = token.get("scope")  # Google's page lets the owner untick a permission
+    if isinstance(granted, str) and set(scope.split()) - set(granted.split()):
+        raise Unreadable("a permission was left unticked; run the login again and tick every one")
     refresh = token.get("refresh_token")
     if not isinstance(refresh, str) or not refresh:
         raise Unreadable("Google sent no refresh token; remove Ahmad at myaccount.google.com/permissions")
@@ -195,7 +199,9 @@ def login(
         print("no sign-in came back (cancelled or too slow); nothing saved")
         return 1
     try:
-        refresh = asyncio.run(exchange(client_id, client_secret, code, verifier, redirect, what, transport))
+        refresh = asyncio.run(
+            exchange(client_id, client_secret, scope, code, verifier, redirect, what, transport)
+        )
         proof = asyncio.run(verify(client_id, client_secret, refresh, transport))  # proves it works
     except Unreadable as e:
         print(f"login failed: {e}")

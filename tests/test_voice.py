@@ -14,6 +14,7 @@ from ahmad.voice import cli as voice_cli  # noqa: E402
 from ahmad.voice.audio import MIC_RATE, WavSink, read_wav, resample, write_wav  # noqa: E402
 from ahmad.voice.speech import Ears  # noqa: E402
 from ahmad.voice.voiceprint import PRINT, Voiceprint  # noqa: E402
+from tests.conftest import until  # noqa: E402
 
 VOICE_DIR = voice_cli.VOICE_DIR
 
@@ -58,12 +59,6 @@ def still_playing():
         await asyncio.Event().wait()
 
     return done, reached
-
-
-async def until(check, timeout=2):
-    async with asyncio.timeout(timeout):
-        while not check():
-            await asyncio.sleep(0.005)
 
 
 class FakeCore:
