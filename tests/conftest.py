@@ -27,6 +27,13 @@ def no_failed_calls_remembered(monkeypatch):
     monkeypatch.setattr(callctl, "_last_failure", 0.0)
 
 
+async def until(check, timeout=5):
+    """Wait for something to happen, instead of guessing how long a busy machine needs for it."""
+    async with asyncio.timeout(timeout):
+        while not check():
+            await asyncio.sleep(0.005)
+
+
 class FakeBrain:
     def __init__(self, reply="fine", fail=False, hang=False):
         self.reply, self.fail, self.hang = reply, fail, hang
