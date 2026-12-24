@@ -3,6 +3,7 @@ fakes, so no network, voice or ffmpeg is used; what is checked is the loop's own
 
 import sqlite3
 from datetime import timedelta
+from types import SimpleNamespace
 
 import pytest
 from pydantic import SecretStr
@@ -720,7 +721,7 @@ async def test_only_public_videos_of_the_right_age_are_read_and_only_once(s, con
     await videos.tick(s, conn)
     assert [list(a) for a in numbers["asked"]] == [[due]]
     uploaded = conn.execute("SELECT uploaded FROM videos WHERE youtube=?", (due,)).fetchone()[0]
-    assert numbers["asked"][0][due].isoformat() == uploaded[:10]
+    assert numbers["asked"][0][due].isoformat() == uploaded
     row = conn.execute("SELECT views, watched FROM videos WHERE youtube=?", (due,)).fetchone()
     assert tuple(row) == (10, 50.0)
     set_state(conn, "video.read_at", "")
@@ -828,16 +829,50 @@ async def test_the_summary_counts_every_video_it_read(s, conn, fakes, numbers):
     assert "the last 1 I could check got 10 views" in fakes["texts"][0]
 
 
+async def test_a_summary_that_did_not_go_out_is_sent_with_the_next_reading(
+    s, conn, fakes, numbers, monkeypatch
+):
+    async def down(*a):
+        raise notify.Unsent("down")
+
+    went_up(conn, "one")
+    with monkeypatch.context() as patch:
+        patch.setattr(notify, "send", down)
+        await videos._learn(s, conn, None)
+    went_up(conn, "one")
+    set_state(conn, "video.read_at", "")
+    await videos._learn(s, conn, None)
+    assert len(fakes["texts"]) == 1 and "the last 2 I could check" in fakes["texts"][0]
+
+
+async def test_a_slow_reading_ends_and_the_video_is_made(s, conn, fakes, monkeypatch):
+    clock, stops = [0.0], []  # checked at the end: a problem inside the reading is never raised
+
+    async def slow(_s, wanted, *, stop, transport=None):
+        stops.append(stop())
+        clock[0] += videos.READ_SECONDS + 1
+        stops.append(stop())
+        return {}
+
+    went_up(conn, "one")
+    monkeypatch.setattr(videos, "time", SimpleNamespace(monotonic=lambda: clock[0]))
+    monkeypatch.setattr(youtube, "results", slow)
+    assert await videos.tick(s, conn) == "upload" and stops == [False, True]
+
+
 async def test_a_stop_during_the_reading_sends_no_summary(s, conn, fakes, monkeypatch):
+    stops = []
+
     async def results(_s, wanted, *, stop, transport=None):
-        assert not stop()
+        stops.append(stop())
         set_state(conn, "halt", "1")
-        assert stop()
+        stops.append(stop())
         return {wanted[0][0]: (10, 50.0)}
 
     went_up(conn, "one")
     monkeypatch.setattr(youtube, "results", results)
     assert await videos.tick(s, conn) == "off" and fakes["texts"] == []
+    assert stops == [False, True]
 
 
 async def test_the_owner_hears_of_each_loss_of_the_numbers_even_when_a_text_fails(

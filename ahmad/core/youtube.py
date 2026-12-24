@@ -13,7 +13,7 @@ import asyncio
 import re
 import urllib.parse
 from collections.abc import Callable, Sequence
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -27,6 +27,9 @@ from ahmad.core.oauth import Unreadable
 
 SCOPE = "https://www.googleapis.com/auth/youtube.upload https://www.googleapis.com/auth/youtube.readonly"
 RESULTS_URL = "https://youtubeanalytics.googleapis.com/v2/reports"
+# YouTube counts in Pacific days. shortcut: in summer an upload from 07:00 to 08:00 UTC counts for the day
+# before, so its week is a day short; upgrade when a dependency brings time zone data (Windows has none)
+PACIFIC = timezone(timedelta(hours=-8))
 START_URL = "https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status"
 WHAT = "YouTube"
 PRIVACIES = ("private", "unlisted", "public")
@@ -233,28 +236,28 @@ async def _report(
         views, watched = body["rows"][0] if body.get("rows") else (0, 0)  # no rows: nobody watched it
         good = r.status_code == 200 and body["kind"] == "youtubeAnalytics#resultTable"
         return (int(views), float(watched)) if good and views >= 0 and watched >= 0 else None
-    except (ValueError, KeyError, IndexError, TypeError, AttributeError):
+    except (ValueError, OverflowError, KeyError, IndexError, TypeError, AttributeError):
         return None
 
 
 async def results(
     s: Settings,
-    videos: Sequence[tuple[str, date]],
+    videos: Sequence[tuple[str, datetime]],
     *,
     stop: Callable[[], bool],
     transport: httpx.AsyncBaseTransport | None = None,
 ) -> dict[str, tuple[int, float]]:
-    """How each video (its id and the day it went up) did in its first week. One that YouTube gave no usable
-    answer for is left out. Raises Unreadable, with a fixed reason, when nothing can be read."""
+    """How each video (its id and when it went up) did in its first seven days. One without a usable answer
+    is left out. Raises Unreadable, with a fixed reason, when nothing can be read."""
     out, failed = {}, None
     async with httpx.AsyncClient(timeout=START_TIMEOUT, transport=transport) as client:
         token = await oauth.access_token(client, *_values(s), WHAT)
-        for video, day in videos:
+        for video, uploaded in videos:
             if stop():
                 break
             try:
-                # YouTube's day is Pacific time, so an upload early in the UTC day belongs to the day before
-                got = await _report(client, token, day - timedelta(days=1), day + timedelta(days=7), video)
+                day = uploaded.astimezone(PACIFIC).date()
+                got = await _report(client, token, day, day + timedelta(days=6), video)
             except Unreadable as e:
                 if failed:  # one bad video must not cost the others; a second failure is YouTube or the line
                     break

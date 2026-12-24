@@ -17,7 +17,8 @@ import hashlib
 import json
 import random
 import shutil
-from datetime import date, timedelta
+import time
+from datetime import datetime, timedelta
 from pathlib import Path
 from statistics import mean, median
 
@@ -38,6 +39,7 @@ READ_AFTER = timedelta(days=12)  # a video's first week, plus the 3 days YouTube
 READ_LAST = timedelta(days=30)  # a video that could not be read by then is left out
 FRESH = timedelta(days=60)  # older results say little about what works now
 ENOUGH = 5  # results an angle needs before they count
+READ_SECONDS = 120  # a slow reading waits for the next day, so it never holds up an upload for long
 
 
 async def tell(s: Settings, text: str) -> bool:
@@ -195,11 +197,12 @@ async def _learn(s: Settings, conn, transport) -> None:
     if not due:
         return
     set_state(conn, "video.read_at", now())
+    end = time.monotonic() + READ_SECONDS
     try:
         found = await youtube.results(
             s,
-            [(r["youtube"], date.fromisoformat(r["uploaded"][:10])) for r in due],
-            stop=lambda: is_halted(conn),
+            [(r["youtube"], datetime.fromisoformat(r["uploaded"])) for r in due],
+            stop=lambda: is_halted(conn) or time.monotonic() > end,
             transport=transport,
         )
     except Exception as e:  # type only, unless it is a fixed reason
@@ -218,8 +221,8 @@ async def _learn(s: Settings, conn, transport) -> None:
             conn.execute("UPDATE videos SET views=?, watched=? WHERE id=?", (*found[r["youtube"]], r["id"]))
     audit(conn, "core", "video.learn", "read", 1, videos=len(found), asked=len(due))
     if found and not is_halted(conn) and get_state(conn, "video.told_at") < now(-timedelta(days=7)):
-        set_state(conn, "video.told_at", now())
-        await tell(s, _summary(s, conn))
+        if await tell(s, _summary(s, conn)):
+            set_state(conn, "video.told_at", now())
 
 
 def _summary(s: Settings, conn) -> str:

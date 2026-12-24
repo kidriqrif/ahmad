@@ -2,7 +2,7 @@
 Every request goes to a fake transport that plays Google's token and upload endpoints."""
 
 import urllib.parse
-from datetime import date
+from datetime import datetime
 
 import httpx
 import pytest
@@ -16,6 +16,7 @@ SECRET = "client-secret-SECRET-0123"  # noqa: S105  (a fake)
 REFRESH = "refresh-token-SECRET-0123"
 ACCESS = "access-token-SECRET-0123"
 SESSION = "https://www.googleapis.com/upload/youtube/v3/videos?upload_id=abc"
+UP = datetime.fromisoformat("2026-12-02T07:59:00+00:00")  # still December 1 for YouTube
 CONFIGURED = {
     "youtube_client_id": CLIENT,
     "youtube_client_secret": SecretStr(SECRET),
@@ -251,16 +252,15 @@ def test_youtube_settings_already_there_are_never_replaced(tmp_path):
 async def test_the_first_week_of_each_video_is_read(settings):
     s, seen = settings.model_copy(update=CONFIGURED), []
     answers = {"good": table([120, 61.5]), "unseen": table()}
-    day = date(2026, 12, 1)
-    got = await youtube.results(s, [(v, day) for v in answers], stop=bool, transport=plays(answers, seen))
+    got = await youtube.results(s, [(v, UP) for v in answers], stop=bool, transport=plays(answers, seen))
     assert got == {"good": (120, 61.5), "unseen": (0, 0)}  # no rows: nobody watched it
     ask = seen[0]
     assert ask.url.host == "youtubeanalytics.googleapis.com" and ACCESS not in str(ask.url)
     assert ask.headers["Authorization"] == f"Bearer {ACCESS}"
     assert dict(ask.url.params) == {
         "ids": "channel==MINE",
-        "startDate": "2026-11-30",
-        "endDate": "2026-12-08",
+        "startDate": "2026-12-01",
+        "endDate": "2026-12-07",
         "metrics": "engagedViews,averageViewPercentage",
         "filters": "video==good",
     }
@@ -278,11 +278,12 @@ async def test_the_first_week_of_each_video_is_read(settings):
         table(["many", 5]),
         table([5]),
         table([-1, 5]),
+        httpx.Response(200, text='{"kind": "youtubeAnalytics#resultTable", "rows": [[1e999, 5]]}'),
     ],
 )
 async def test_an_answer_that_makes_no_sense_is_not_taken_for_a_zero(settings, bad):
     s = settings.model_copy(update=CONFIGURED)
-    videos = [("bad", date(2026, 12, 1)), ("good", date(2026, 12, 1))]
+    videos = [("bad", UP), ("good", UP)]
     got = await youtube.results(s, videos, stop=bool, transport=plays({"bad": bad, "good": table([7, 50])}))
     assert got == {"good": (7, 50)}
 
@@ -298,7 +299,7 @@ async def test_an_answer_that_makes_no_sense_is_not_taken_for_a_zero(settings, b
 async def test_numbers_that_cannot_be_read_are_a_fixed_reason(settings, answer, error):
     s = settings.model_copy(update=CONFIGURED)
     with pytest.raises(error) as e:
-        await youtube.results(s, [("a", date(2026, 12, 1))], stop=bool, transport=plays({"a": answer}))
+        await youtube.results(s, [("a", UP)], stop=bool, transport=plays({"a": answer}))
     assert ACCESS not in str(e.value) and type(e.value) is error
 
 
@@ -306,7 +307,7 @@ async def test_numbers_that_cannot_be_read_are_a_fixed_reason(settings, answer, 
 async def test_one_failure_costs_one_video_and_a_second_ends_the_reading(settings, bad):
     s, seen = settings.model_copy(update=CONFIGURED), []
     answers = {"a": table([1, 50]), "b": bad, "c": table([3, 50]), "d": bad, "e": table([5, 50])}
-    videos = [(v, date(2026, 12, 1)) for v in answers]
+    videos = [(v, UP) for v in answers]
     got = await youtube.results(s, videos, stop=bool, transport=plays(answers, seen))
     assert set(got) == {"a", "c"} and len(seen) == 4
 
@@ -314,7 +315,7 @@ async def test_one_failure_costs_one_video_and_a_second_ends_the_reading(setting
 async def test_a_stop_ends_the_reading(settings):
     s, seen = settings.model_copy(update=CONFIGURED), []
     answers = {v: table([1, 50]) for v in "abc"}
-    videos = [(v, date(2026, 12, 1)) for v in answers]
+    videos = [(v, UP) for v in answers]
     got = await youtube.results(s, videos, stop=lambda: len(seen) == 1, transport=plays(answers, seen))
     assert set(got) == {"a"}
 
