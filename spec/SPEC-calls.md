@@ -262,7 +262,7 @@ Child to core:
   `filters.stream_frame(Direction.INCOMING)` only (not by device), and the handler only puts the bytes on a
   queue. `ahmad.voice.audio.from_pcm` turns them into float32 chunks for `Ears.capture`, which already does
   the voice-activity detection (Silero, shipped inside the faster-whisper wheel) and the end-of-speech cut, and
-  `Ears.transcribe(audio, hint=False)` does the speech to text with the existing phantom filter. No new
+  `Ears.transcribe(audio, LIKELY)`, primed with likely requests (none of which can approve, stop or end anything), does the speech to text with the existing phantom filter. No new
   recognition code is written.
 - **Half duplex.** While Ahmad speaks, and for `SETTLE_SECONDS` after, the queue is drained and thrown away.
   There is no barge-in. The owner's phone may or may not cancel echo (unverified): this design works either way.
@@ -641,18 +641,18 @@ or `ntgcalls`.
 | Set | Source (owner side) | Shared folder | Core's own copy (what the child loads) |
 | --- | --- | --- | --- |
 | Kokoro (2 files) | `%LOCALAPPDATA%\Ahmad\voice` | `work\speech-models` | `s.models_dir` (`~/.ahmad/models`) |
-| Whisper `base.en` (4 files) | the owner's Hugging Face cache | `work\speech-models\faster-whisper-base.en` | `s.models_dir\faster-whisper-base.en` |
+| Whisper `small.en` (4 files) | the owner's Hugging Face cache | `work\speech-models\faster-whisper-small.en` | `s.models_dir\faster-whisper-small.en` |
 | Silero voice detector | none: `silero_vad_v6.onnx` ships inside the faster-whisper 1.2.1 wheel | | |
 
-Pinned hashes. Kokoro's two are the existing `studio.MODEL_FILES`. Whisper's four were computed on 2026-12-21
-over the files in the owner's cache (snapshot `3d3d5dee26484f91867d81cb899cfcf72b96be6c` of
-`Systran/faster-whisper-base.en`; the cache stores them as links into `blobs`, so the content is what is
+Pinned hashes. Kokoro's two are the existing `studio.MODEL_FILES`. Whisper's four were computed on 2026-12-24
+over the files in the owner's cache (snapshot `d1d751a5f8271d482d14ca55d9e2deeebbae577f` of
+`Systran/faster-whisper-small.en`; the cache stores them as links into `blobs`, so the content is what is
 hashed, and the name of the large blob equals its own hash, which supports it being the published file):
 
 | File | Bytes | SHA-256 |
 | --- | --- | --- |
-| `config.json` | 2227 | `f3bc3821e9fc76a27bae538e11ae5b677dcdd352b4600429ce7951d398569aeb` |
-| `model.bin` | 145216508 | `2a166925539a16005f14ff328359f9b9adb9dc4fb631bb3b227526862e93e2ef` |
+| `config.json` | 2657 | `666a9605530ac1f61fa8177f3702b4dacec9966749e42610839fcc32661d5fae` |
+| `model.bin` | 483545366 | `62b2a45b05ee59acb4a5341b33ee35e041395d378d418a18acfe4c9e768ee37a` |
 | `tokenizer.json` | 2128466 | `929c5252409436dce1b38a75d1abbcb5e132d170d8e324e4e04ed915fa2d22df` |
 | `vocabulary.txt` | 422309 | `ff77588746d3a2595d32ab5b69ffd7b95ce2441ac57533cb66fc3eb575a115cf` |
 
@@ -663,11 +663,11 @@ The table lives in `ahmad/core/callmodels.py`, which is plain Python so core can
 ### 11.3 The owner-run copy (a new step `calls` in `ops/ahmad-setup.ps1`)
 The owner runs `ahmad-setup.ps1 calls` once, as the owner, because only the owner can read their own
 `%LOCALAPPDATA%` and Hugging Face cache. The step:
-1. Finds the Whisper snapshot folder in `%USERPROFILE%\.cache\huggingface\hub\models--Systran--faster-whisper-base.en\snapshots\*`
+1. Finds the Whisper snapshot folder in `%USERPROFILE%\.cache\huggingface\hub\models--Systran--faster-whisper-small.en\snapshots\*`
    (the folder with `model.bin`). If it is missing it says so in plain words and stops: it never downloads a
    model.
 2. For each of the four files: copies the CONTENT (the cache files are links, so `Copy-Item` on the resolved
-   target) to `work\speech-models\faster-whisper-base.en\<name>.part`, hashes the copy with
+   target) to `work\speech-models\faster-whisper-small.en\<name>.part`, hashes the copy with
    `Get-FileHash -Algorithm SHA256`, compares it with the pinned table, and renames it into place only when it
    matches. A mismatch deletes the part file and fails the step. This is the pattern `Get-VoiceFile` in
    `ops/install-voice.ps1` uses ("a file is only left in place if it matches the pinned hash").
@@ -722,7 +722,7 @@ def opening_key(urgent: bool) -> str          # "alert_urgent" or "alert_calm"
 
 ```python
 # ahmad/core/callmodels.py  standard library plus ahmad.core.studio (which imports numpy lazily)
-WHISPER_DIR = "faster-whisper-base.en"
+WHISPER_DIR = "faster-whisper-small.en"
 WHISPER_FILES: dict[str, str]                 # name -> SHA-256 (section 11.2)
 def prepare(s: Settings) -> None              # blocking; copies and verifies both sets; raises studio.Failed
 def ready(s: Settings) -> bool                # all six files are in s.models_dir (no hashing; prepare did it)

@@ -122,7 +122,7 @@ def test_ready_false_when_any_file_missing(shared, missing):
 def test_whisper_table_has_the_four_files_with_64_hex_hashes():
     assert set(callmodels.WHISPER_FILES) == {"config.json", "model.bin", "tokenizer.json", "vocabulary.txt"}
     assert all(re.fullmatch(r"[0-9a-f]{64}", h) for h in callmodels.WHISPER_FILES.values())
-    assert callmodels.WHISPER_DIR == "faster-whisper-base.en"
+    assert callmodels.WHISPER_DIR == "faster-whisper-small.en"
 
 
 def test_whisper_table_is_the_one_in_the_spec():

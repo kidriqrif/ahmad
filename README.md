@@ -225,7 +225,8 @@ approval) is stored and audited like any other request. A chat answer may use yo
 laptop task may read out what is on the screen. Separately, an answer you did not get to hear is kept on the laptop as
 a reminder, and the audit log records the call's timing and count. `deploy` installs the `calls` extra; run the
 `calls` step once, the same way as `deploy`, to copy the speech models from your own folders (nothing is downloaded),
-then `svc restart` (elevated window, step 1). If the call program or its speech models fail before the phone rings, you get the plain ring and the
+then `svc restart` (elevated window, step 1). Run `calls` again when an update changes the speech model: until then
+there are no two-way calls. If the call program or its speech models fail before the phone rings, you get the plain ring and the
 text; if the ringer is not set up or signed in, only the text. If two calls in a
 row fail before you could talk (Telegram refuses the call, the audio never connects, or the call process dies), the
 next 6 hours of rings are plain rings, noted as `call unavailable` (`recent_failures`) in the audit log; a call that

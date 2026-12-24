@@ -31,6 +31,26 @@ different: of 16 clips of reversed speech and babble (think of a TV) that got pa
 sentence nobody said for 14 with the hint and for 7 without it. None of those sentences contained a hinted name. So
 the hint is used only on hotkey turns, where the owner has just pressed the key, and never in the follow-up window.
 
+## Speech to text on calls (2026-12-24, Windows, int8, beam 1)
+The owner said calls mishear their accent. 48 requests, spoken by Kokoro (Hindi, Mandarin, American and Italian
+voices) from phonemes changed towards Malay and Singapore English (th to t and d, short vowels, swallowed last
+consonants), cut to a phone's range, with noise at 15 dB. This is made-up speech, not the owner: it compares models,
+and says little about how often a real call goes wrong. "Primed" is a list of likely requests as Whisper's initial prompt; the
+first 24 clips were primed with a list that held three of them, the second 24 with the list now in `callaudio.LIKELY`.
+
+| Model | Exactly right | WER, first 24 | WER, second 24 |
+|---|---|---|---|
+| `base.en` (before) | 29/48 | 11.9% | 19.2% |
+| `base.en`, primed | 32/48 | 8.7% | 12.5% |
+| `small.en` | 33/48 | 9.5% | 13.3% |
+| **`small.en`, primed** (calls) | 36/48 | 7.9% | 10.8% |
+
+`small.en` takes 1.8 s for a short request with 4 threads, about a second more than `base.en`. Beam 5 gained nothing
+worth its time. Of 10 clips of speech played backwards, `small.en` wrote something for 5, and for 7 when primed, so the list
+holds nothing that approves, stops or hangs up. Twenty seconds of such babble took 14.5 s with Whisper's six tries
+and 3.5 s with two. Having Claude Haiku repair the text mended about 4 of 14 mishearings and turned "battery" into
+"data", so it was left out.
+
 ## Text to speech (Kokoro v1.0, `am_michael`)
 | Model | Load | First sentence | Real-time factor |
 |---|---|---|---|

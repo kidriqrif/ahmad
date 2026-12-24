@@ -258,7 +258,11 @@ class Assistant:
         if texted or call:
             mail = "Only at the laptop, not here."
         if call:
-            laptop_now = "This works now, with no key. You are on a phone call with the owner."
+            laptop_now = (
+                "This works now, with no key. You are on a phone call with the owner. Their words reach you "
+                "through speech recognition, which mishears their accent: go by what they most likely said, "
+                "and ask them if you can't tell."
+            )
         elif texted:
             laptop_now = (
                 "This works by text now, with no key."

@@ -45,10 +45,10 @@ $SearxPort = 8888
 # must be: the same tables as WHISPER_FILES in ahmad/core/callmodels.py and MODEL_FILES in ahmad/core/studio.py
 # (a test checks that they agree). Nothing is ever downloaded. The hashes are public SHA-256 digests of model
 # files, not secrets: the gitleaks:allow marker on the tokenizer.json line keeps a secret scanner quiet.
-$WhisperDir = 'faster-whisper-base.en'
+$WhisperDir = 'faster-whisper-small.en'
 $WhisperFiles = [ordered]@{
-    'config.json'     = 'f3bc3821e9fc76a27bae538e11ae5b677dcdd352b4600429ce7951d398569aeb'
-    'model.bin'       = '2a166925539a16005f14ff328359f9b9adb9dc4fb631bb3b227526862e93e2ef'
+    'config.json'     = '666a9605530ac1f61fa8177f3702b4dacec9966749e42610839fcc32661d5fae'
+    'model.bin'       = '62b2a45b05ee59acb4a5341b33ee35e041395d378d418a18acfe4c9e768ee37a'
     'tokenizer.json'  = '929c5252409436dce1b38a75d1abbcb5e132d170d8e324e4e04ed915fa2d22df'  # gitleaks:allow
     'vocabulary.txt'  = 'ff77588746d3a2595d32ab5b69ffd7b95ce2441ac57533cb66fc3eb575a115cf'
 }
@@ -431,10 +431,10 @@ function Install-PinnedFile([string]$Source, [string]$Folder, [string]$Name, [st
 }
 
 function Get-WhisperSnapshot([string]$Hub) {
-    # The newest snapshot folder of Whisper base.en in the Hugging Face cache that holds model.bin; nothing if
+    # The newest snapshot folder of Whisper small.en in the Hugging Face cache that holds model.bin; nothing if
     # there is none.
     # shortcut: with two snapshots only the newest is tried; if it is not the pinned one, the step refuses.
-    $snapshots = Join-Path $Hub 'models--Systran--faster-whisper-base.en\snapshots'
+    $snapshots = Join-Path $Hub 'models--Systran--faster-whisper-small.en\snapshots'
     if (-not (Test-Path -LiteralPath $snapshots -PathType Container)) { return }
     Get-ChildItem -LiteralPath $snapshots -Directory |
         Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName 'model.bin') } |
@@ -469,9 +469,9 @@ function Install-CallModel([string]$Work, [string]$Hub, [string]$Voice) {
     if (-not (Test-Path -LiteralPath $Work)) { throw 'run the user step first (elevated)' }
     $snapshot = Get-WhisperSnapshot $Hub
     if (-not $snapshot) {
-        throw "the Whisper base.en model is not in the Hugging Face cache at $Hub. This step never downloads anything: put the model there first (spec/SPEC-calls.md, section 11.3), then run it again"
+        throw "the Whisper small.en model is not in the Hugging Face cache at $Hub. This step never downloads anything: put the model there first (spec/SPEC-calls.md, section 11.3), then run it again"
     }
-    Write-Step "Whisper base.en: copying from the Hugging Face snapshot $(Split-Path -Leaf $snapshot)"
+    Write-Step "Whisper small.en: copying from the Hugging Face snapshot $(Split-Path -Leaf $snapshot)"
     $models = Join-Path $Work 'speech-models'
     Install-OwnerFolder $models
     $folder = Join-Path $models $WhisperDir
