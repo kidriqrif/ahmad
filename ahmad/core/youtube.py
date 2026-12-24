@@ -13,7 +13,7 @@ import asyncio
 import re
 import urllib.parse
 from collections.abc import Callable, Sequence
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -27,9 +27,6 @@ from ahmad.core.oauth import Unreadable
 
 SCOPE = "https://www.googleapis.com/auth/youtube.upload https://www.googleapis.com/auth/youtube.readonly"
 RESULTS_URL = "https://youtubeanalytics.googleapis.com/v2/reports"
-# YouTube counts in Pacific days. shortcut: in summer an upload from 07:00 to 08:00 UTC counts for the day
-# before, so its week is a day short; upgrade when a dependency brings time zone data (Windows has none)
-PACIFIC = timezone(timedelta(hours=-8))
 START_URL = "https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status"
 WHAT = "YouTube"
 PRIVACIES = ("private", "unlisted", "public")
@@ -240,6 +237,14 @@ async def _report(
         return None
 
 
+def _pacific_day(at: datetime) -> date:
+    """The day it is for YouTube, which counts in Pacific time. Worked out here because Python has no time
+    zone data on Windows: summer time runs from the second Sunday of March to the first one of November."""
+    start, end = datetime(at.year, 3, 8, 10, tzinfo=UTC), datetime(at.year, 11, 1, 9, tzinfo=UTC)
+    start, end = (d + timedelta(days=6 - d.weekday()) for d in (start, end))
+    return (at.astimezone(UTC) - timedelta(hours=7 if start <= at < end else 8)).date()
+
+
 async def results(
     s: Settings,
     videos: Sequence[tuple[str, datetime]],
@@ -256,7 +261,7 @@ async def results(
             if stop():
                 break
             try:
-                day = uploaded.astimezone(PACIFIC).date()
+                day = _pacific_day(uploaded)
                 got = await _report(client, token, day, day + timedelta(days=6), video)
             except Unreadable as e:
                 if failed:  # one bad video must not cost the others; a second failure is YouTube or the line

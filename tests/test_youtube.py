@@ -303,6 +303,28 @@ async def test_numbers_that_cannot_be_read_are_a_fixed_reason(settings, answer, 
     assert ACCESS not in str(e.value) and type(e.value) is error
 
 
+@pytest.mark.parametrize(
+    ("at", "day"),
+    [
+        ("2026-12-02T07:59", "2026-12-01"),
+        ("2026-12-02T08:00", "2026-12-02"),
+        ("2026-07-02T06:59", "2026-07-01"),
+        ("2026-07-02T07:00", "2026-07-02"),
+        ("2026-03-08T07:30", "2026-03-07"),  # summer time starts later that day
+        ("2026-03-09T07:30", "2026-03-09"),
+        ("2026-11-01T07:30", "2026-11-01"),  # and ends later that day
+        ("2026-11-02T07:30", "2026-11-01"),
+        ("2027-03-14T07:30", "2027-03-13"),
+        ("2027-03-15T07:30", "2027-03-15"),
+        ("2027-11-07T07:30", "2027-11-07"),
+        ("2027-11-08T07:30", "2027-11-07"),
+        ("2026-01-01T07:30", "2025-12-31"),
+    ],
+)
+def test_the_day_is_the_one_youtube_counts_in(at, day):
+    assert youtube._pacific_day(datetime.fromisoformat(at + "+00:00")).isoformat() == day
+
+
 @pytest.mark.parametrize("bad", [httpx.ReadTimeout("slow"), httpx.Response(403)])
 async def test_one_failure_costs_one_video_and_a_second_ends_the_reading(settings, bad):
     s, seen = settings.model_copy(update=CONFIGURED), []
