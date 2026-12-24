@@ -69,7 +69,7 @@ class FakeCore:
     async def dash(self):
         return None
 
-    async def ask(self, text, verified=True, voice=False):
+    async def ask(self, text, verified=True):
         self.asked.append((text, verified))
         if self.hang:
             await asyncio.Event().wait()
@@ -98,7 +98,7 @@ async def test_turn_then_unverified_follow_up():
 
 async def test_a_late_sentence_is_counted_as_a_break_in_the_speech():
     class SlowCore(FakeCore):
-        async def ask(self, text, verified=True, voice=False):
+        async def ask(self, text, verified=True):
             yield "First."
             await asyncio.sleep(0.2)
             yield "Second."
@@ -110,7 +110,7 @@ async def test_a_late_sentence_is_counted_as_a_break_in_the_speech():
 
 async def test_a_long_reply_is_made_a_piece_at_a_time():
     class LongCore(FakeCore):
-        async def ask(self, text, verified=True, voice=False):
+        async def ask(self, text, verified=True):
             yield (
                 "You have a chart window, a mail inbox, an untitled note, "
                 "the downloads folder and a music player."
@@ -706,7 +706,7 @@ async def test_the_longest_utterance_is_counted_from_its_first_word(monkeypatch)
 
 async def test_an_answer_cut_off_by_core_going_away_is_said_to_be_cut_off():
     class DyingCore(FakeCore):
-        async def ask(self, text, verified=True, voice=False):
+        async def ask(self, text, verified=True):
             yield "It's"
             raise ConnectionError("core went away")
 

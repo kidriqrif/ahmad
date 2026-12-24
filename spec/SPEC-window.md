@@ -60,7 +60,8 @@ is a separate channel for alerts and texts when the owner is away (`spec/SPEC-co
   for known kinds and decisions; unknown ones are shown as they are. Before the first answer it says "Waiting
   for Ahmad..." with blanks.
 - **Closing.** Your okay and Stopped close when the reason is over. Message and Video close after 30 seconds as
-  the selected tab of the focused window, never before. Each has a Close control; Ctrl+W closes the selected one,
+  the selected tab of the focused window, never before. List closes 30 seconds after it was asked for, seen or not,
+  because its rows are not kept up to date. Each has a Close control; Ctrl+W closes the selected one,
   Escape closes Details. One closed by hand stays closed until something new happens (more approvals, a new
   alert or video, a different outage).
 - **Switching.** A new tab is selected, unless the owner is in the chat entry (with a draft, or with the window

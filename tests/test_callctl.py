@@ -19,7 +19,7 @@ from ahmad.assistant import Assistant
 from ahmad.core import callctl, calltext, ringer, store, studio
 from ahmad.core import callproto as cp
 from ahmad.policy import Action
-from ahmad.skills import CAN_DO_ON_CALL
+from ahmad.skills import CAN_DO_AWAY
 from tests.conftest import FakeBrain, until
 
 START = [("ready", {"v": 1}), ("ringing", {}), ("connected", {})]
@@ -445,11 +445,21 @@ async def test_the_result_of_a_yes_is_said_and_then_the_next_question(env):
     assert child.words()[1].endswith(question(env, second)) and env.held == []
 
 
-async def test_asked_what_he_can_do_on_a_call_he_does_not_ask_for_the_key(env):
+async def test_asked_what_he_can_do_on_a_call_he_says_what_is_true_there(env):
     child = FakeChild(["what are you capable of", SILENCE])
     await env.place(child)
-    assert child.words() == [CAN_DO_ON_CALL]
-    assert "key" not in CAN_DO_ON_CALL and "email" not in CAN_DO_ON_CALL  # neither is true on a call
+    assert child.words() == [CAN_DO_AWAY] == [env.a.history[-1]["content"]]  # and remembers what he said
+    assert "key" not in CAN_DO_AWAY and "email" not in CAN_DO_AWAY
+
+
+async def test_words_dropped_as_an_echo_get_through_when_said_again(env, monkeypatch):
+    async def hear(text, verified, trace=None, texted=False, call=False):
+        yield "Yes, just say turn the volume down." if "can you" in text else "Done."
+
+    monkeypatch.setattr(env.a, "hear", hear)
+    child = FakeChild(["can you do sound", "turn the volume down", "turn the volume down", SILENCE])
+    await env.place(child)
+    assert child.words() == ["Yes, just say turn the volume down.", "Done."]
 
 
 async def test_a_call_cannot_draw_out_an_earlier_private_turn(env, monkeypatch):

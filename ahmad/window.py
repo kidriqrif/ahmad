@@ -29,7 +29,7 @@ MAX_TEXT = 2000  # core cuts a line off here (server.py), so a longer one is ref
 TITLE = "AHMAD"
 NEXT = 3  # the most reminders Home lists
 DASH_EVERY = 5  # seconds between asks for the dashboard, while the window is open
-SEEN_FOR = 30  # seconds a message, video or list tab stays in front of the owner before it closes by itself
+SEEN_FOR = 30  # seconds a message or video tab stays in front of the owner, or a list open, before it closes
 KEPT = 5  # the most messages, or videos, one tab holds
 PLATFORMS = 3  # the most crossposting lines Details can show, for measuring the smallest window
 NOT_UNDERSTOOD = "Dashboard data not understood"  # core answered, but the window cannot draw it (amber)
@@ -494,6 +494,7 @@ class Chat:
         self.videos_seen: dict | None = None  # video id -> state; None until core has first sent them
         self.reached = False  # core is not asked before the first try to connect has ended
         self.seen, self.looked = 0.0, time.monotonic()
+        self.listed_at = 0.0  # when the list on show was asked for
         self.dash_asked, self.closed = False, False  # one dashboard request at a time
         self.dash_again = False  # a "show the dashboard" arrived while a request was out: ask once more
         self.traced = False  # a dashboard traceback is printed once per run, not on every refresh
@@ -750,11 +751,14 @@ class Chat:
         return self.root.focus_get() is not None
 
     def age_tabs(self) -> None:
-        """A message, video or list closes once it has been in front, in the focused window, for SEEN_FOR."""
+        """A message or video closes once it has been in front, in the focused window, for SEEN_FOR. A list
+        closes that long after it was asked for, seen or not: its rows are not kept up to date."""
         now = time.monotonic()
         step, self.looked = min(now - self.looked, 1), now  # a laptop waking up is not time spent looking
+        if now - self.listed_at >= SEEN_FOR:
+            self.close_tab(self.listing)
         current = self.tabs.select()
-        if current in self.whole and self.focused():
+        if current in (str(self.message), str(self.video)) and self.focused():
             self.seen += step
             if self.seen >= SEEN_FOR:
                 self.close_tab(current)
@@ -874,7 +878,7 @@ class Chat:
         elif what in ("reminders", "videos"):
             rows = list_for(what, self.last)
             self.listing.show(title=f"Your {what}", lines=[] if rows else ["Nothing to show yet."], rows=rows)
-            self.seen = 0.0
+            self.listed_at = time.monotonic()
             self.open_tab(self.listing)
             self.tabs.select(self.listing)  # the owner asked, typing or not
         else:

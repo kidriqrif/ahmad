@@ -1155,10 +1155,10 @@ async def test_asking_for_a_page_puts_it_in_front(root, monkeypatch):
     chat.close()
 
 
-async def test_a_list_closes_by_itself_once_seen_and_the_page_before_it_is_back(root, monkeypatch):
+async def test_a_list_closes_by_itself_and_the_page_before_it_is_back(root, monkeypatch):
     monkeypatch.setattr(window, "SEEN_FOR", 0.3)
     monkeypatch.setattr(Chat, "summon", lambda self, bell=True: None)
-    monkeypatch.setattr(Chat, "focused", lambda self: True)
+    monkeypatch.setattr(Chat, "focused", lambda self: False)  # in the tray, or behind another program
     chat = await opened(root, monkeypatch)
     answer(chat, SAMPLE)
     chat.open_details()
@@ -1167,10 +1167,11 @@ async def test_a_list_closes_by_itself_once_seen_and_the_page_before_it_is_back(
     root.update()
     assert chat.tabs.select() == str(chat.listing) and not chat.menu.winfo_manager()
     assert chat.listing.shown["rows"][0][0] == "call mum" and not chat.listing.shown["lines"]
-    chat.seen = 0.2
+    chat.listed_at -= 9
     chat.show_page("reminders")  # asked for again while it is in front: its time starts again
-    assert chat.seen == 0
-    await until(root, lambda: not chat.is_open(chat.listing), "closed once seen")
+    chat.age_tabs()
+    assert chat.is_open(chat.listing)
+    await until(root, lambda: not chat.is_open(chat.listing), "closed, though nobody looked")
     assert chat.tabs.select() == str(chat.dash.details) and chat.menu.winfo_manager() == "place"
     chat.close()
 

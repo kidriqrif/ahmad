@@ -36,7 +36,6 @@ from ahmad.core import callproto as cp
 from ahmad.core import calltext, ringer, studio
 from ahmad.core.config import Settings
 from ahmad.core.store import audit, is_halted
-from ahmad.skills import CAN_DO, CAN_DO_ON_CALL
 from ahmad.speakable import sentences
 from ahmad.texting import FIXED
 
@@ -244,11 +243,7 @@ def _command() -> list[str]:
 # --- what is said -------------------------------------------------------------------------------------------
 
 # the assistant's fixed lines that speak of a key press or a text, reworded for a call
-_CALL_LINES = {
-    **FIXED,
-    MAIL_UNVERIFIED: "I only go into your email at the laptop, so I've left it alone.",
-    CAN_DO: CAN_DO_ON_CALL,
-}
+_CALL_LINES = {**FIXED, MAIL_UNVERIFIED: "I only go into your email at the laptop, so I've left it alone."}
 # a whole utterance that ends the call, as intents.normalise writes it
 _BYE = frozenset(
     {
@@ -437,6 +432,7 @@ class _Call:
     # -- the call itself --
 
     def _say(self, key: str, listen: bool = True) -> None:
+        self.said = ""  # an echo is of the last thing said: words dropped as one get through when repeated
         self._send({"say": key, "listen": listen})
 
     def _speak(self, answer: str, keep: str | None = None, question: str = "") -> None:

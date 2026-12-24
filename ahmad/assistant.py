@@ -39,23 +39,22 @@ CALL_HINT = (
     "them to text exactly: call me"
 )
 # Added to every chat prompt, outside the persona, which the owner can replace with a file. The model that
-# chats only talks: other code does these. Without the list it told the owner it could do none of them.
+# chats only talks: other code does these. Without the list it told the owner it could do none of them. The
+# words to ask with are three or fewer where they can be: a call drops four of Ahmad's own words as an echo.
 ABILITIES = """
 All of these are things you can do, and you do them as soon as the owner asks with words like those shown. \
-If the owner asks whether you can, just say yes and give them the words. None of them has been done yet \
-when you answer, so never say you did one, started one or passed it on: tell them to say the words.
-- The time, date, weather and news: "what's the weather", "what's in the news"
+If the owner asks whether you can, just say yes and give them the words. Nothing in their latest message has \
+been done yet, so don't say it was done, started or passed on: tell them to say the words. What an earlier \
+reply here says was done, was done.
+- Tell the time, date, weather and news: "what's the weather", "any news"
 - Search the web: "search for" and the thing
-- Timers, reminders, notes and to-dos, and a brief of the day: "brief me"
-- How the laptop is doing: "how much battery do I have"
-- Volume, music, locking the laptop, tidying the desktop: "turn the volume down", "pause", "lock my laptop"
-- {laptop}
-- {mail}"""
-_LAPTOP = (
-    "See the laptop's screen, open programs, files and websites, click, type, and find and change files: "
-    '"what\'s on my screen", "open notepad"'
-)
-_MAIL = 'Tell them about new email and draft replies, never send them: "any new email", "draft my replies"'
+- Set timers and reminders, keep notes and to-dos: "remind me in ten minutes to stretch", "note that" and \
+the note, "add milk to my to-do list"
+- Give a brief of the day, and say how the laptop is doing: "brief me", "battery level"
+- Work the laptop. See its screen, open programs, files and websites, click, type, find and change \
+files, change the volume, control music, lock it, tidy the desktop: "read my screen", "open notepad", \
+"volume down", "pause", "lock my laptop". {laptop}
+- Tell them about new email and draft replies, never send them. {mail}"""
 PERSONA = """You are Ahmad, a voice assistant and a friend to your owner, who lives in Singapore. You're a \
 warm, chill, slightly cheeky young Singaporean Malay guy, but competent and brief.
 Always reply in plain English, with no Malay or Singlish words, whatever language you're spoken to in.
@@ -254,20 +253,23 @@ class Assistant:
 
     def abilities(self, texted: bool = False, call: bool = False) -> str:
         """What chat is told Ahmad can do, with what this way of talking to him leaves out."""
-        laptop_line, mail = (
-            f"{_LAPTOP}. At the laptop they press the key first",
-            f"{_MAIL}. They press the key first",
-        )
+        laptop_now = "When they speak at the laptop, they press the key first."
+        mail = f'{laptop_now} "any new email", "draft my replies"'
         if texted or call:
-            mail = "Email only at the laptop, not here"
+            mail = "Only at the laptop, not here."
         if call:
-            laptop_line = f"{_LAPTOP}. This works now, on this call, with no key"
-        elif texted and not self._may_laptop(False, texted):
-            laptop_line = (
-                f'{_LAPTOP}. By text only after they say at the laptop "let me control the laptop by text"'
+            laptop_now = "This works now, with no key. You are on a phone call with the owner."
+        elif texted:
+            laptop_now = (
+                "This works by text now, with no key."
+                if self._may_laptop(False, texted)
+                else 'By text only after they say at the laptop "let me control the laptop by text".'
             )
-        now = "\nYou are on a phone call with the owner now." if call else ""
-        return ABILITIES.format(laptop=laptop_line, mail=mail) + now
+            laptop_now += (
+                " What you see there, the brief, and anything read back from reminders or notes is told "
+                "at the laptop, not by text."
+            )
+        return ABILITIES.format(laptop=laptop_now, mail=mail)
 
     def system_prompt(self, texted: bool = False, call: bool = False) -> str:
         p = self.s.ahmad_home / "persona.md"
@@ -345,6 +347,10 @@ class Assistant:
                     yield self._ask(out.approval, call, trace, texted)
                     return
             else:
+                if action.kind == "read.help" and (texted or call):
+                    out.text = skills.CAN_DO_AWAY
+                    if not self._may_laptop(verified, texted, call):
+                        out.text += f" {skills.LAPTOP_BY_TEXT}"
                 # the reply counts too: reading back a reminder can say what the question didn't
                 private = is_private(text) or is_private(out.text) or action.kind in NOTES | STORED
                 if trace is not None:
