@@ -249,7 +249,7 @@ He learns from the results: 12 days after a public video goes up he reads the vi
 first week, then makes more of the angles that do well and fewer of the others, and texts you a short summary once a
 week. This needs the YouTube Analytics API turned on in your Google project (free) before you sign in. If you signed in
 before December 24, 2026, delete the `YOUTUBE_CLIENT_ID`, `YOUTUBE_CLIENT_SECRET`, `YOUTUBE_REFRESH_TOKEN` and `YOUTUBE_PRIVACY` lines from
-`~/.ahmad-staging/ahmad.env`, if they are there, and sign in again; uploads keep working until then.
+`~/.ahmad-staging/ahmad.env`, if they are there, sign in again, and put your `YOUTUBE_PRIVACY` line back before `import-env`; uploads keep working until then.
 Crossposting to Facebook, Instagram and TikTok works the same way: log in once per platform
 (`uv run python -m ahmad.core.meta login`, `uv run python -m ahmad.core.tiktok login`), `import-env`, then list the platforms in
 `CROSSPOST_TO`. Nothing is posted anywhere until a platform is listed. Unaudited TikTok apps post privately only.

@@ -235,7 +235,8 @@ def test_the_sign_in_saves_three_youtube_settings_and_prints_no_secret(tmp_path,
     out = capsys.readouterr().out
     assert all(x not in out for x in (SECRET, REFRESH, ACCESS, "the-code"))
     assert (
-        hits[0]["scope"] == [youtube.SCOPE]
+        set(hits[0]["scope"][0].split())  # two narrow ones: neither can change or delete a video
+        == {f"https://www.googleapis.com/auth/youtube.{x}" for x in ("upload", "readonly")}
         and urllib.parse.urlsplit(hits[0]["redirect_uri"][0]).hostname == "127.0.0.1"
     )
 
@@ -251,7 +252,7 @@ async def test_the_first_week_of_each_video_is_read(settings):
     s, seen = settings.model_copy(update=CONFIGURED), []
     answers = {"good": table([120, 61.5]), "unseen": table()}
     day = date(2026, 12, 1)
-    got = await youtube.results(s, [(v, day) for v in answers], transport=plays(answers, seen))
+    got = await youtube.results(s, [(v, day) for v in answers], stop=bool, transport=plays(answers, seen))
     assert got == {"good": (120, 61.5), "unseen": (0, 0)}  # no rows: nobody watched it
     ask = seen[0]
     assert ask.url.host == "youtubeanalytics.googleapis.com" and ACCESS not in str(ask.url)
@@ -282,7 +283,7 @@ async def test_the_first_week_of_each_video_is_read(settings):
 async def test_an_answer_that_makes_no_sense_is_not_taken_for_a_zero(settings, bad):
     s = settings.model_copy(update=CONFIGURED)
     videos = [("bad", date(2026, 12, 1)), ("good", date(2026, 12, 1))]
-    got = await youtube.results(s, videos, transport=plays({"bad": bad, "good": table([7, 50])}))
+    got = await youtube.results(s, videos, stop=bool, transport=plays({"bad": bad, "good": table([7, 50])}))
     assert got == {"good": (7, 50)}
 
 
@@ -290,14 +291,54 @@ async def test_an_answer_that_makes_no_sense_is_not_taken_for_a_zero(settings, b
     ("answer", "error"),
     [
         (httpx.Response(403, json={"error": {"message": f"no {ACCESS}"}}), youtube.NotAllowed),
+        (httpx.Response(401), youtube.NotAllowed),
         (httpx.ConnectError(f"no {ACCESS}"), oauth.Unreadable),
     ],
 )
 async def test_numbers_that_cannot_be_read_are_a_fixed_reason(settings, answer, error):
     s = settings.model_copy(update=CONFIGURED)
     with pytest.raises(error) as e:
-        await youtube.results(s, [("a", date(2026, 12, 1))], transport=plays({"a": answer}))
+        await youtube.results(s, [("a", date(2026, 12, 1))], stop=bool, transport=plays({"a": answer}))
     assert ACCESS not in str(e.value) and type(e.value) is error
+
+
+@pytest.mark.parametrize("bad", [httpx.ReadTimeout("slow"), httpx.Response(403)])
+async def test_one_failure_costs_one_video_and_a_second_ends_the_reading(settings, bad):
+    s, seen = settings.model_copy(update=CONFIGURED), []
+    answers = {"a": table([1, 50]), "b": bad, "c": table([3, 50]), "d": bad, "e": table([5, 50])}
+    videos = [(v, date(2026, 12, 1)) for v in answers]
+    got = await youtube.results(s, videos, stop=bool, transport=plays(answers, seen))
+    assert set(got) == {"a", "c"} and len(seen) == 4
+
+
+async def test_a_stop_ends_the_reading(settings):
+    s, seen = settings.model_copy(update=CONFIGURED), []
+    answers = {v: table([1, 50]) for v in "abc"}
+    videos = [(v, date(2026, 12, 1)) for v in answers]
+    got = await youtube.results(s, videos, stop=lambda: len(seen) == 1, transport=plays(answers, seen))
+    assert set(got) == {"a"}
+
+
+@pytest.mark.parametrize("ticked", ["upload", "readonly"])
+def test_a_permission_left_unticked_saves_nothing(tmp_path, capsys, ticked):
+    env = tmp_path / "ahmad.env"
+
+    def google(request):  # what is ticked is only told in the first token answer
+        scope = f"https://www.googleapis.com/auth/youtube.{ticked}"
+        body = {"kind": "youtubeAnalytics#resultTable"}
+        if request.url.host == "oauth2.googleapis.com":
+            body = {"access_token": ACCESS, "refresh_token": REFRESH, "scope": scope}
+        return httpx.Response(200, json=body)
+
+    code = youtube._cmd_login(
+        env,
+        transport=httpx.MockTransport(google),
+        ask=answers(CLIENT),
+        ask_secret=answers(SECRET),
+        open_url=browser(lambda q: [f"state={q['state'][0]}&code=the-code"], []),
+        wait=5,
+    )
+    assert code == 1 and not env.exists() and "left unticked" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize("answer", [httpx.Response(403), httpx.Response(500)])

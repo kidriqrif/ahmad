@@ -7,8 +7,8 @@ videos a day but the platforms' own (owner, 2026-12-24); after a failed video a 
 three in a row); the same file is never uploaded twice; the owner is texted once per run of failures, with a
 fixed reason and nothing else.
 
-He learns which angles work: each public video's first week is read once, and an angle that does twice as
-well is picked about twice as often. Every third video still takes the next in turn, so none is dropped."""
+He learns which angles work: each public video's first week is read once, and the better an angle does, the
+more often it is picked. Every third video still takes the next in turn, so none is dropped."""
 
 from __future__ import annotations
 
@@ -40,13 +40,15 @@ FRESH = timedelta(days=60)  # older results say little about what works now
 ENOUGH = 5  # results an angle needs before they count
 
 
-async def tell(s: Settings, text: str) -> None:
-    """Text the owner. A failed text is not a failed video."""
+async def tell(s: Settings, text: str) -> bool:
+    """Text the owner; True when it went out. A failed text is not a failed video."""
     if notify.configured(s):
         try:
             await notify.send(s, text)
+            return True
         except (notify.Unsent, notify.Refused):
             pass
+    return False
 
 
 def _flag(conn, key: str, on: bool) -> bool:
@@ -195,20 +197,27 @@ async def _learn(s: Settings, conn, transport) -> None:
     set_state(conn, "video.read_at", now())
     try:
         found = await youtube.results(
-            s, [(r["youtube"], date.fromisoformat(r["uploaded"][:10])) for r in due], transport=transport
+            s,
+            [(r["youtube"], date.fromisoformat(r["uploaded"][:10])) for r in due],
+            stop=lambda: is_halted(conn),
+            transport=transport,
         )
     except Exception as e:  # type only, unless it is a fixed reason
         reason = str(e) if isinstance(e, oauth.Unreadable) else f"an unexpected error ({type(e).__name__})"
         audit(conn, "core", "video.learn", "failed", 1, reason=reason)
-        if isinstance(e, youtube.NotAllowed) and _flag(conn, "video.unread", True):
-            await tell(s, f"I can't see how your videos do. To fix it, {reason}.")
+        if isinstance(e, youtube.NotAllowed) and get_state(conn, "video.unread") != "1":
+            # marked only when the text went out: nothing but the fix it asks for would clear the mark
+            _flag(
+                conn, "video.unread", await tell(s, f"I can't see how your videos do. To fix it, {reason}.")
+            )
         return
-    _flag(conn, "video.unread", False)
+    if found:
+        _flag(conn, "video.unread", False)
     for r in due:
         if r["youtube"] in found:
             conn.execute("UPDATE videos SET views=?, watched=? WHERE id=?", (*found[r["youtube"]], r["id"]))
     audit(conn, "core", "video.learn", "read", 1, videos=len(found), asked=len(due))
-    if found and get_state(conn, "video.told_at") < now(-timedelta(days=7)):
+    if found and not is_halted(conn) and get_state(conn, "video.told_at") < now(-timedelta(days=7)):
         set_state(conn, "video.told_at", now())
         await tell(s, _summary(s, conn))
 
@@ -216,7 +225,7 @@ async def _learn(s: Settings, conn, transport) -> None:
 def _summary(s: Settings, conn) -> str:
     n, views = conn.execute(
         "SELECT COUNT(*), SUM(views) FROM videos WHERE views IS NOT NULL AND uploaded > ?",
-        (now(-READ_AFTER - timedelta(days=8)),),
+        (now(-READ_LAST - timedelta(days=1)),),
     ).fetchone()
     text = f"How your videos do: the last {n} I could check got {views:,} views in their first week."
     brief = studio.parse_brief(_read(s))

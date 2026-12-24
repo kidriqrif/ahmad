@@ -220,11 +220,11 @@ The script may use only the allowed claims.
   while `YOUTUBE_PRIVACY` was `public` count: a private one gets no views whatever its angle.
 - **The score** of a video is its views times the share watched. The score of an angle is the middle one (median) of
   its videos from the last 60 days, so one lucky video does not decide. An angle counts from 5 results on.
-- **The choice.** Until an angle has 5 results with views, the angles take turns, as before. After that every third
+- **The choice.** Until an angle has 5 results and a score above zero, the angles take turns, as before. After that every third
   video still takes the next angle in turn, and the others are drawn at random, weighted by score. An angle without
   enough results is taken as an average one, so a new angle neither takes over nor is left out.
 - An angle is known by its text (`videos.about`): moving it in the brief changes nothing, rewording it starts it afresh.
-- **The weekly text** gives the number of videos read, their views and the best and the weakest angle. It goes out with a
+- **The weekly text** gives the number of videos of the last month that were read, their views and the best and the weakest angle. It goes out with a
   day's reading, at most once in 7 days, and not at all when nothing could be read.
 - **When the numbers cannot be read** (an older sign-in, or the API is not turned on) videos go on as before, and
   the owner is told once how to fix it.

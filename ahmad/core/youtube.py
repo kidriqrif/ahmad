@@ -12,7 +12,7 @@ import argparse
 import asyncio
 import re
 import urllib.parse
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
@@ -238,18 +238,32 @@ async def _report(
 
 
 async def results(
-    s: Settings, videos: Sequence[tuple[str, date]], *, transport: httpx.AsyncBaseTransport | None = None
+    s: Settings,
+    videos: Sequence[tuple[str, date]],
+    *,
+    stop: Callable[[], bool],
+    transport: httpx.AsyncBaseTransport | None = None,
 ) -> dict[str, tuple[int, float]]:
     """How each video (its id and the day it went up) did in its first week. One that YouTube gave no usable
     answer for is left out. Raises Unreadable, with a fixed reason, when nothing can be read."""
-    out = {}
+    out, failed = {}, None
     async with httpx.AsyncClient(timeout=START_TIMEOUT, transport=transport) as client:
         token = await oauth.access_token(client, *_values(s), WHAT)
         for video, day in videos:
-            # YouTube's day is Pacific time, so an upload early in the UTC day belongs to the day before
-            got = await _report(client, token, day - timedelta(days=1), day + timedelta(days=7), video)
+            if stop():
+                break
+            try:
+                # YouTube's day is Pacific time, so an upload early in the UTC day belongs to the day before
+                got = await _report(client, token, day - timedelta(days=1), day + timedelta(days=7), video)
+            except Unreadable as e:
+                if failed:  # one bad video must not cost the others; a second failure is YouTube or the line
+                    break
+                failed = e
+                continue
             if got:
                 out[video] = got
+    if failed and not out:
+        raise failed
     return out
 
 

@@ -703,7 +703,7 @@ def numbers(monkeypatch):
     """Stands in for YouTube's numbers: `asked` holds each day's question, `answer` what comes back."""
     state = {"asked": [], "answer": lambda video: (10, 50.0)}
 
-    async def results(_s, wanted, *, transport=None):
+    async def results(_s, wanted, *, stop, transport=None):
         state["asked"].append(dict(wanted))
         return {v: got for v, _ in wanted if (got := state["answer"](v))}
 
@@ -813,12 +813,57 @@ async def test_the_summary_comes_once_a_week_and_names_the_best_and_the_worst(s,
         "How your videos do: the last 10 I could check got 1,550 views in their first week."
         ' "two" works best, so I make more of those. "one" works least.'
     )
-    for days, told in ((6, 1), (8, 2)):
+    for days, told in ((None, 1), (6, 1), (8, 2)):
         went_up(conn, "one")
         set_state(conn, "video.read_at", "")
-        set_state(conn, "video.told_at", now(-timedelta(days=days)))
+        if days:
+            set_state(conn, "video.told_at", now(-timedelta(days=days)))
         await videos.tick(s, conn)
         assert sum("How your videos do" in t for t in fakes["texts"]) == told
+
+
+async def test_the_summary_counts_every_video_it_read(s, conn, fakes, numbers):
+    went_up(conn, "one", days=29)  # after weeks of rest, only old ones are left to read
+    assert await videos.tick(s, conn) == "upload"
+    assert "the last 1 I could check got 10 views" in fakes["texts"][0]
+
+
+async def test_a_stop_during_the_reading_sends_no_summary(s, conn, fakes, monkeypatch):
+    async def results(_s, wanted, *, stop, transport=None):
+        assert not stop()
+        set_state(conn, "halt", "1")
+        assert stop()
+        return {wanted[0][0]: (10, 50.0)}
+
+    went_up(conn, "one")
+    monkeypatch.setattr(youtube, "results", results)
+    assert await videos.tick(s, conn) == "off" and fakes["texts"] == []
+
+
+async def test_the_owner_hears_of_each_loss_of_the_numbers_even_when_a_text_fails(
+    s, conn, fakes, numbers, monkeypatch
+):
+    sent, down = notify.send, [True]
+
+    async def send(_s, text):
+        if down:
+            down.pop()
+            raise notify.Unsent("down")
+        await sent(_s, text)
+
+    def refuse(video):
+        raise youtube.NotAllowed("sign in again")
+
+    monkeypatch.setattr(notify, "send", send)
+    set_state(conn, "video.told_at", now())
+    told = []
+    for answer in (refuse, refuse, refuse, lambda v: (1, 1.0), refuse):
+        went_up(conn, "one")
+        numbers["answer"] = answer
+        set_state(conn, "video.read_at", "")
+        await videos._learn(s, conn, None)
+        told.append(len(fakes["texts"]))
+    assert told == [0, 1, 1, 1, 2]
 
 
 async def test_a_half_made_video_keeps_its_angle_when_the_brief_is_reordered(s, conn, fakes, monkeypatch):
