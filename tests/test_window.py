@@ -132,9 +132,7 @@ def test_the_default_client_uses_the_owners_own_pipe_setting(monkeypatch):
     assert CoreClient().pipe == pipes.CORE_PIPE
 
 
-async def test_a_voice_turn_shows_in_the_window_without_pulling_it_forward(
-    root, settings, conn, brains, monkeypatch
-):
+async def test_a_voice_turn_is_not_written_out_in_the_window(root, settings, conn, brains, monkeypatch):
     summoned = []
     monkeypatch.setattr(Chat, "summon", lambda self: summoned.append(1))
     srv = Server(settings, conn, Assistant(settings, conn, brains), owner_sid=ME)
@@ -143,9 +141,11 @@ async def test_a_voice_turn_shows_in_the_window_without_pulling_it_forward(
         await until(root, lambda: srv.clients, "the alert subscription")
         voice = CoreClient(settings.ahmad_pipe)  # the voice daemon is another client of the same core
         await voice.connect(alerts=True)
-        assert [x async for x in voice.ask("how are you", voice=True)] == ["from nim"]
-        await until(root, lambda: "you (voice): how are you" in transcript(chat), "what was heard")
-        await until(root, lambda: "ahmad: from nim" in transcript(chat), "what was said")
+        assert [x async for x in voice.ask("how are you")] == ["from nim"]
+        before = transcript(chat), chat.tabs.tabs()
+        await settle(root, 0.4)
+        assert (transcript(chat), chat.tabs.tabs()) == before and "how are you" not in before[0]
+        assert "from nim" not in before[0]
         assert not summoned
         await voice.close()
         chat.close()
@@ -801,8 +801,8 @@ async def test_the_menu_picks_pages_by_mouse_and_keyboard(root, monkeypatch):
     assert chat.tabs.select() == str(chat.chat_tab)
     chat.pick("reminders")
     root.update()
-    assert chat.tabs.select() == str(chat.answer) and not menu.winfo_manager()  # it fills the window
-    chat.close_tab(chat.answer)
+    assert chat.tabs.select() == str(chat.listing) and not menu.winfo_manager()  # it fills the window
+    chat.close_tab(chat.listing)
     root.update()
     assert menu.winfo_manager() == "place"
     answer(chat, waiting(1))
@@ -1116,7 +1116,7 @@ async def test_a_second_alert_shows_its_text_or_is_marked_while_typing(root, mon
     chat.close()
 
 
-# --- full screen, and the page for what is said aloud -------------------------------------------------------
+# --- full screen, and the pages asked for -------------------------------------------------------
 
 
 async def test_full_screen_goes_on_and_off_by_its_control_f11_and_escape(root, monkeypatch):
@@ -1134,87 +1134,6 @@ async def test_full_screen_goes_on_and_off_by_its_control_f11_and_escape(root, m
     chat.close()
 
 
-async def test_a_spoken_question_takes_the_screen_and_gives_it_back(root, monkeypatch):
-    chat = await opened(root, monkeypatch)
-    now = [100.0]
-    monkeypatch.setattr(window.time, "monotonic", lambda: now[0])
-    chat.core.on_heard("you", "how is the weather")
-    chat.pump()
-    root.update()
-    page = chat.answer
-    assert chat.tabs.select() == str(page) and page.shown["title"] == "how is the weather"
-    assert not chat.menu.winfo_manager()  # it fills the window: no menu
-    assert page.shown["note"].startswith("Thinking")
-    chat.core.on_heard("ahmad", "It is sunny. Rain comes after four.")
-    chat.pump()
-    assert (page.shown["kicker"], page.shown["title"]) == ("how is the weather", "It is sunny.")
-    assert page.shown["lines"] == ["Rain comes after four."] and page.shown["upto"] == 0
-    now[0] += 3 * window.WORD + 0.1  # he has said the first sentence
-    chat.pump()
-    assert page.shown["upto"] == 1 and chat.is_open(page)
-    now[0] += 20
-    chat.pump()
-    root.update()
-    assert not chat.is_open(page) and chat.tabs.select() == str(chat.dash_tab)
-    assert chat.menu.winfo_manager() == "place"
-    assert "ahmad: It is sunny. Rain comes after four." in transcript(chat)
-    chat.core.on_heard("ahmad", "One more thing.")  # the page is gone: it does not come back for this
-    chat.pump()
-    assert not chat.is_open(page)
-    chat.close()
-
-
-async def test_the_end_of_an_earlier_answer_lands_on_no_newer_page(root, monkeypatch):
-    chat = await opened(root, monkeypatch)
-    chat.core.on_heard("you", "first", 1)
-    chat.core.on_heard("you", "second", 2)
-    chat.core.on_heard("ahmad", "Old words.", 1)
-    chat.pump()
-    assert chat.answer.shown["title"] == "second" and "ahmad: Old words." in transcript(chat)
-    chat.core.on_heard("ahmad", "New words.", 2)
-    chat.pump()
-    assert chat.answer.shown["title"] == "New words."
-    chat.show_page("videos")
-    shown = chat.answer.shown["title"], chat.answer.shown["lines"]
-    chat.core.on_heard("ahmad", "More new words.", 2)
-    chat.pump()
-    assert (chat.answer.shown["title"], chat.answer.shown["lines"]) == shown
-    chat.close()
-
-
-async def test_an_answer_of_many_short_lines_stays_on_the_page(root, monkeypatch):
-    chat = await opened(root, monkeypatch)
-    chat.heard("read me my notes")
-    chat.spoken(" ".join(["Buy some milk."] * 80))
-    chat.answer.show(upto=None)
-    root.update()
-    x1, y1, x2, y2 = chat.answer.bbox("words")
-    assert y1 >= 0 and y2 <= chat.answer.winfo_height()
-    chat.close()
-
-
-async def test_a_question_that_gets_no_answer_does_not_keep_the_screen(root, monkeypatch):
-    chat = await opened(root, monkeypatch)
-    now = [100.0]
-    monkeypatch.setattr(window.time, "monotonic", lambda: now[0])
-    chat.heard("anyone there")
-    now[0] += window.THINKING_FOR + 1
-    chat.pump()
-    assert not chat.is_open(chat.answer)
-    chat.close()
-
-
-async def test_a_spoken_question_does_not_pull_the_owner_out_of_a_draft(root, monkeypatch):
-    chat = await opened(root, monkeypatch)
-    chat.tabs.select(chat.chat_tab)
-    root.update()
-    chat.entry.insert(0, "half a line")
-    chat.heard("how is the weather")
-    chat.spoken("It is sunny.")
-    assert chat.tabs.select() == str(chat.chat_tab) and not chat.is_open(chat.answer)
-    chat.close()
-
-
 async def test_asking_for_a_page_puts_it_in_front(root, monkeypatch):
     monkeypatch.setattr(Chat, "summon", lambda self, bell=True: None)
     chat = await opened(root, monkeypatch)
@@ -1222,25 +1141,38 @@ async def test_asking_for_a_page_puts_it_in_front(root, monkeypatch):
     for what, page in (
         ("chat", chat.chat_tab),
         ("details", chat.dash.details),
-        ("reminders", chat.answer),
+        ("reminders", chat.listing),
         ("dashboard", chat.dash_tab),
-        ("videos", chat.answer),
+        ("videos", chat.listing),
     ):
         chat.core.on_show(what)
         chat.pump()
         assert chat.tabs.select() == str(page), what
-    assert [row[:2] for row in chat.answer.shown["rows"]] == [("Cats", "Uploaded"), ("Dogs", "Failed")]
+    assert [row[:2] for row in chat.listing.shown["rows"]] == [("Cats", "Uploaded"), ("Dogs", "Failed")]
     chat.last = None  # core has not answered yet
     chat.show_page("reminders")
-    assert chat.answer.shown["title"] == "Nothing to show yet."
+    assert chat.listing.shown["lines"] == ["Nothing to show yet."] and not chat.listing.shown["rows"]
     chat.close()
 
 
-def test_a_question_about_reminders_or_videos_brings_its_list():
-    assert [r[0] for r in window.list_for("what are my reminders", SAMPLE)][0] == "call mum"
-    assert len(window.list_for("how are my videos doing", SAMPLE)) == 2
-    assert window.list_for("remind me to call mum", SAMPLE) == []
-    assert window.list_for("what are my reminders", None) == []
+async def test_a_list_closes_by_itself_once_seen_and_the_page_before_it_is_back(root, monkeypatch):
+    monkeypatch.setattr(window, "SEEN_FOR", 0.3)
+    monkeypatch.setattr(Chat, "summon", lambda self, bell=True: None)
+    monkeypatch.setattr(Chat, "focused", lambda self: True)
+    chat = await opened(root, monkeypatch)
+    answer(chat, SAMPLE)
+    chat.open_details()
+    root.update()
+    chat.show_page("reminders")
+    root.update()
+    assert chat.tabs.select() == str(chat.listing) and not chat.menu.winfo_manager()
+    assert chat.listing.shown["rows"][0][0] == "call mum" and not chat.listing.shown["lines"]
+    chat.seen = 0.2
+    chat.show_page("reminders")  # asked for again while it is in front: its time starts again
+    assert chat.seen == 0
+    await until(root, lambda: not chat.is_open(chat.listing), "closed once seen")
+    assert chat.tabs.select() == str(chat.dash.details) and chat.menu.winfo_manager() == "place"
+    chat.close()
 
 
 @pytest.mark.parametrize("size", [(360, 340), (1280, 720)])
@@ -1249,67 +1181,18 @@ def test_a_stage_keeps_any_text_on_the_page(root, size):
     stage.winfo_width, stage.winfo_height = (lambda: size[0]), (lambda: size[1])
     lines = ["word " * 60] * 6
     stage.show(
-        kicker="why",
         title="A long answer. " * 20,
         lines=lines,
         rows=[("left " * 40, "right", hud.ACCENT)],
-        upto=1,
     )
     stage.redraw()
     x1, y1, x2, y2 = stage.bbox("words")
     assert x1 >= 0 and y1 >= 0 and x2 <= size[0] and y2 <= size[1]
-    hidden = [i for i in stage.find_withtag("words") if stage.itemcget(i, "state") == "hidden"]
-    assert len(hidden) == 5  # not said yet
+    stage.show(title="Many.", lines=["Buy some milk."] * 80, rows=[])
+    stage.redraw()
+    x1, y1, x2, y2 = stage.bbox("words")
+    assert y1 >= 0 and y2 <= size[1]
     stage.destroy()
-
-
-async def test_an_answer_in_several_parts_never_takes_back_a_line(root, monkeypatch):
-    chat = await opened(root, monkeypatch)
-    now = [100.0]
-    monkeypatch.setattr(window.time, "monotonic", lambda: now[0])
-    chat.heard("what is new")
-    chat.spoken("One two three. Four five six.")
-    now[0] += 3 * window.WORD + 0.1
-    chat.time_answer()
-    assert chat.answer.shown["upto"] == 1
-    chat.spoken("Seven eight.")  # while he still says the second sentence: it waits its turn
-    assert chat.answer.shown["upto"] == 1
-    now[0] += 3 * window.WORD
-    chat.time_answer()
-    assert chat.answer.shown["upto"] == 2
-    now[0] += 6  # a gap, longer than what is left to say
-    chat.spoken("Nine.")
-    now[0] += 0.1
-    chat.time_answer()
-    assert chat.answer.shown["upto"] == 3 and chat.is_open(chat.answer)
-    chat.close()
-
-
-@pytest.mark.parametrize("before", ["chat_tab", "details"])
-async def test_the_page_before_the_answer_comes_back(root, monkeypatch, before):
-    chat = await opened(root, monkeypatch)
-    page = chat.dash.details if before == "details" else chat.chat_tab
-    chat.open_details() if before == "details" else chat.tabs.select(page)
-    root.update()
-    chat.heard("what is new")
-    root.update()
-    assert chat.tabs.select() == str(chat.answer)
-    chat.close_tab(chat.answer)
-    root.update()
-    assert chat.tabs.select() == str(page)
-    chat.close()
-
-
-async def test_a_list_does_not_close_the_page_before_the_answer(root, monkeypatch):
-    chat = await opened(root, monkeypatch)
-    now = [100.0]
-    monkeypatch.setattr(window.time, "monotonic", lambda: now[0])
-    monkeypatch.setattr(window, "list_for", lambda about, last: [("a video", "failed", "red")])
-    chat.heard("why did my videos fail")
-    now[0] += window.THINKING_FOR - 1
-    chat.time_answer()
-    assert chat.is_open(chat.answer) and chat.answer.shown["note"]
-    chat.close()
 
 
 def test_closing_hides_the_window_only_behind_an_icon_and_a_second_start_only_wakes_it(monkeypatch):

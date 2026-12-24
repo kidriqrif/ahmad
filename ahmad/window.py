@@ -1,15 +1,14 @@
 """`ahmad-window`: the owner's chat window. Type to Ahmad, read the answers, and see reminders arrive.
 It fills the screen. Home greets, and has what comes next and a few figures. Chat is the second permanent
-page. Others open when Ahmad answers aloud or has something to tell, and close by themselves. It runs as
-the owner and talks to core only through the pipe, like the voice frontend. The look is in ahmad/hud.py. See
-spec/SPEC-window.md."""
+page. Others open when Ahmad has something to tell, and close by themselves. What is said aloud is not
+written out here. It runs as the owner and talks to core only through the pipe, like the voice frontend. The
+look is in ahmad/hud.py. See spec/SPEC-window.md."""
 
 from __future__ import annotations
 
 import asyncio
 import ctypes
 import queue
-import re
 import sys
 import threading
 import time
@@ -23,7 +22,6 @@ from tkinter import ttk
 from ahmad import hud, tray
 from ahmad.core.logfile import log_to
 from ahmad.hud import AMBER, GREEN, GREY, RED  # status colours (grey: not reachable, or not set up)
-from ahmad.speakable import sentences
 from ahmad.voice.client import CoreClient
 
 RETRY = 5  # seconds between tries to reach core, which may start after the window does
@@ -31,9 +29,7 @@ MAX_TEXT = 2000  # core cuts a line off here (server.py), so a longer one is ref
 TITLE = "AHMAD"
 NEXT = 3  # the most reminders Home lists
 DASH_EVERY = 5  # seconds between asks for the dashboard, while the window is open
-SEEN_FOR = 30  # seconds a message or video tab stays in front of the owner before it closes by itself
-THINKING_FOR = 60  # seconds the answer page waits for an answer to a spoken question
-WORD = 0.36  # seconds Ahmad takes to say a word, about: the lines of an answer appear as he gets to them
+SEEN_FOR = 30  # seconds a message, video or list tab stays in front of the owner before it closes by itself
 KEPT = 5  # the most messages, or videos, one tab holds
 PLATFORMS = 3  # the most crossposting lines Details can show, for measuring the smallest window
 NOT_UNDERSTOOD = "Dashboard data not understood"  # core answered, but the window cannot draw it (amber)
@@ -209,19 +205,17 @@ def home_of(data: dict | None, odd: bool = False) -> dict:
     return home
 
 
-def list_for(words: str, data: dict | None) -> list[tuple[str, str, str]]:
-    """The rows (left, right, colour) for a question about the owner's reminders or videos; else none."""
+def list_for(what: str, data: dict | None) -> list[tuple[str, str, str]]:
+    """The rows (left, right, colour) of the owner's "reminders" or "videos"."""
     if data is None:
         return []
-    if re.search(r"\b(?:reminders|timers)\b", words, re.I):
+    if what == "reminders":
         return [(clip(r["text"]), local_when(r["due"]), hud.ACCENT) for r in data["reminders"]]
-    if re.search(r"\bvideos\b", words, re.I):
-        tones = {"failed": hud.RED, "uploaded": hud.GREEN}
-        return [
-            (clip(v["title"]), clip(v["state"]).capitalize(), tones.get(v["state"], hud.ACCENT))
-            for v in data["videos"].get("recent", [])[:KEPT]
-        ]
-    return []
+    tones = {"failed": hud.RED, "uploaded": hud.GREEN}
+    return [
+        (clip(v["title"]), clip(v["state"]).capitalize(), tones.get(v["state"], hud.ACCENT))
+        for v in data["videos"].get("recent", [])[:KEPT]
+    ]
 
 
 class Dashboard:
@@ -467,11 +461,6 @@ class Chat:
         self.root, self.core = root, core or CoreClient()
         # (kind, text), or ("dash", the dashboard dict, or None when core did not answer)
         self.inbox: queue.Queue[tuple[str, str | dict | None]] = queue.Queue()
-        # a voice turn is shown here as it happens: what was heard, then what Ahmad said
-        self.core.on_heard = lambda who, text, turn=None: self.inbox.put(
-            ("spoken" if who == "ahmad" else "heard", (text, turn))
-        )
-        self.turn: object = ""  # the voice turn on the answer page; an older core sends None for every turn
         # core can ask the window to show a part of itself ("show the dashboard"): ("show", what)
         self.core.on_show = lambda what: self.inbox.put(("show", what))
         root.title(TITLE)
@@ -502,8 +491,6 @@ class Chat:
         self.lay_menu()
         self.waiting, self.stopped_by = 0, None  # what was last told, so only something new opens a tab
         self.last: dict | None = None  # the last dashboard answer that could be drawn
-        self.said: list[str] = []  # the sentences of the answer on the answer page
-        self.asked_at = 0.0
         self.videos_seen: dict | None = None  # video id -> state; None until core has first sent them
         self.reached = False  # core is not asked before the first try to connect has ended
         self.seen, self.looked = 0.0, time.monotonic()
@@ -589,21 +576,21 @@ class Chat:
 
     def build_pages(self) -> None:
         """The pages of the tabs that come and go. Each is made once, then added and forgotten."""
-        self.answer, self.message, self.video = (hud.Stage(self.tabs) for _ in range(3))
+        self.listing, self.message, self.video = (hud.Stage(self.tabs) for _ in range(3))
         self.okay, self.stopped = (hud.Stage(self.tabs, whole=False) for _ in range(2))
         self.titles = {
             str(self.dash_tab): "Home",
             str(self.chat_tab): "Chat",
-            str(self.answer): "Answer",
+            str(self.listing): "List",
             str(self.okay): "Your okay",
             str(self.message): "Message",
             str(self.video): "Video",
             str(self.stopped): "Stopped",
             str(self.dash.details): "Details",
         }
-        self.whole = {str(p) for p in (self.answer, self.message, self.video)}  # these hide the menu
+        self.whole = {str(p) for p in (self.listing, self.message, self.video)}  # these hide the menu
         self.close_buttons = {str(self.dash.details): self.dash.close_details}
-        for page in (self.answer, self.okay, self.message, self.video, self.stopped):
+        for page in (self.listing, self.okay, self.message, self.video, self.stopped):
             button = Dashboard.button(page, "Close", lambda p=page: self.close_tab(p))
             button.place(relx=1, x=-28, y=24, anchor="ne")
             self.close_buttons[str(page)] = button
@@ -695,66 +682,6 @@ class Chat:
         else:
             self.close_current()
 
-    def present(self, title: str, about: str, note: str = "") -> None:
-        """Put the answer page in front, with the list that `about` speaks of, if any, taken from the
-        dashboard answer: the owner's reminders or videos."""
-        self.said, self.asked_at = [], time.monotonic()
-        self.answer.show(
-            kicker="",
-            title=title,
-            lines=[],
-            rows=list_for(about, self.last),
-            upto=None,
-            note=note,
-        )
-        self.answer.progress(0)
-        self.open_tab(self.answer)
-        self.tabs.select(self.answer)
-
-    def heard(self, question: str, turn: object = None) -> None:
-        """The owner said something aloud: show it at once. A chat being typed is left alone, and the turn is
-        in the transcript there."""
-        self.turn = turn
-        if self.typing():
-            self.close_tab(self.answer)  # an older answer must not take this one's words
-        else:
-            self.present(clip(question, 200), question, "Thinking\u2026")
-
-    def spoken(self, text: str, turn: object = None) -> None:
-        """What Ahmad says to it: the first sentence large, the others as he gets to them."""
-        if not self.is_open(self.answer) or turn != self.turn:  # closed, or the end of an earlier answer
-            return
-        if not self.said:
-            question = self.answer.shown["title"]
-            self.answer.show(kicker=question)
-        before = sum(len(s.split()) for s in self.said) * WORD
-        self.said += sentences(text)
-        self.answer.show(title=self.said[0], lines=self.said[1:], note="Ahmad is speaking")
-        # one clock for the whole answer: this part comes after the parts before it, or now if those are over
-        self.asked_at = max(self.asked_at, time.monotonic() - before)
-        self.time_answer()
-
-    def time_answer(self) -> None:
-        """Bring out the next line, move the line along the top, and close the page when its time is up."""
-        if not self.is_open(self.answer):
-            return
-        gone = time.monotonic() - self.asked_at
-        if not self.said and (self.answer.shown["note"] or not self.answer.shown["rows"]):  # still thinking
-            if gone > THINKING_FOR:
-                self.close_tab(self.answer)
-            return
-        starts, at = [], 0.0
-        for sentence in self.said:
-            starts.append(at)
-            at += len(sentence.split()) * WORD
-        self.answer.show(upto=sum(gone >= t for t in starts[1:]))
-        if gone >= at:  # he has said it all
-            self.answer.show(note="")
-        stay = at + 8 + 2 * len(self.answer.shown["rows"])  # time to look once he has finished
-        self.answer.progress(gone / stay)
-        if gone >= stay:
-            self.close_tab(self.answer)
-
     def add_message(self, text: str) -> None:
         self.messages[:] = [text, *self.messages][:KEPT]
         self.message.show(title=self.messages[0], lines=self.messages[1:])
@@ -823,14 +750,12 @@ class Chat:
         return self.root.focus_get() is not None
 
     def age_tabs(self) -> None:
-        """A message or video tab closes once it has been in front, in the focused window, for SEEN_FOR."""
-        self.time_answer()
+        """A message, video or list closes once it has been in front, in the focused window, for SEEN_FOR."""
         now = time.monotonic()
         step, self.looked = min(now - self.looked, 1), now  # a laptop waking up is not time spent looking
         current = self.tabs.select()
-        if current in (str(self.message), str(self.video)) and self.focused():
+        if current in self.whole and self.focused():
             self.seen += step
-            (self.message if current == str(self.message) else self.video).progress(self.seen / SEEN_FOR)
             if self.seen >= SEEN_FOR:
                 self.close_tab(current)
 
@@ -871,10 +796,9 @@ class Chat:
             asyncio.run_coroutine_threadsafe(self.ask(text), self.loop)
 
     def show(self, who: str, text: str) -> None:
-        kind = "you" if who.startswith("you") else who  # "you (voice)" reads like "you"
         self.log.configure(state="normal")
-        self.log.insert("end", f"{who}: ", ("who", kind))
-        self.log.insert("end", f"{text}\n", (kind,))
+        self.log.insert("end", f"{who}: ", ("who", who))
+        self.log.insert("end", f"{text}\n", (who,))
         self.log.configure(state="disabled")
         self.log.see("end")
 
@@ -902,14 +826,7 @@ class Chat:
             if kind == "show":  # core asked for a part of the window
                 self.show_page(text)
                 continue
-            if kind in ("heard", "spoken"):
-                text, turn = text
-            names = {"say": "ahmad", "spoken": "ahmad", "alert": "ahmad", "heard": "you (voice)"}
-            self.show(names.get(kind, "note"), text)
-            if kind == "heard":
-                self.heard(text, turn)
-            elif kind == "spoken":
-                self.spoken(text, turn)
+            self.show("ahmad" if kind in ("say", "alert") else "note", text)
             if kind == "alert":
                 self.add_message(text)
                 self.summon()
@@ -955,11 +872,11 @@ class Chat:
         elif what == "details":
             self.open_details()
         elif what in ("reminders", "videos"):
-            self.turn = ""  # an answer still being spoken must not land on the list
-            self.present(f"Your {what}", what)
-            if not self.answer.shown["rows"]:
-                self.said = ["Nothing to show yet."]
-                self.answer.show(kicker=f"Your {what}", title=self.said[0])
+            rows = list_for(what, self.last)
+            self.listing.show(title=f"Your {what}", lines=[] if rows else ["Nothing to show yet."], rows=rows)
+            self.seen = 0.0
+            self.open_tab(self.listing)
+            self.tabs.select(self.listing)  # the owner asked, typing or not
         else:
             return
         self.summon(bell=False)

@@ -23,8 +23,6 @@ class CoreClient:
         self.ids = itertools.count(1)
         self.replies: dict[int, asyncio.Queue] = {}
         self.alerts: asyncio.Queue[str] = asyncio.Queue()  # reminders and other unprompted speech
-        # called with ("you" or "ahmad", text) for a voice turn another frontend is having: shown, not spoken
-        self.on_heard: Callable[[str, str, object], None] | None = None
         # called with what core asks to be shown (a page of intents.PAGES); unset means nothing happens
         self.on_show: Callable[[str], None] | None = None
         self.writer: asyncio.StreamWriter | None = None
@@ -52,14 +50,7 @@ class CoreClient:
                     msg = json.loads(line)
                 except ValueError:
                     continue
-                if msg.get("type") == "heard":
-                    if (
-                        self.on_heard
-                        and isinstance(msg.get("text"), str)
-                        and msg.get("who") in ("you", "ahmad")
-                    ):
-                        self.on_heard(msg["who"], msg["text"], msg.get("turn"))
-                elif msg.get("type") == "show":  # no id: never an answer to an ask or a dash
+                if msg.get("type") == "show":  # no id: never an answer to an ask or a dash
                     if self.on_show and isinstance(msg.get("what"), str):
                         with contextlib.suppress(Exception):  # a broken callback must not stop the reader
                             self.on_show(msg["what"])
@@ -72,10 +63,9 @@ class CoreClient:
             for q in self.replies.values():  # wake anyone waiting on a reply
                 await q.put({"type": "lost"})
 
-    async def ask(self, text: str, verified: bool = True, voice: bool = False) -> AsyncIterator[str]:
+    async def ask(self, text: str, verified: bool = True) -> AsyncIterator[str]:
         """Send one transcript and yield each line Ahmad says back. verified=False for speech heard
-        without a key press, so it can never loosen anything. voice=True lets core show the turn in the
-        chat window."""
+        without a key press, so it can never loosen anything."""
         mid = next(self.ids)
         q: asyncio.Queue = asyncio.Queue()
         self.replies[mid] = q
@@ -83,8 +73,6 @@ class CoreClient:
             msg = {"type": "hear", "id": mid, "text": text}
             if not verified:
                 msg["verified"] = False
-            if voice:
-                msg["voice"] = True
             await self._send(msg)
             while (msg := await q.get())["type"] != "done":
                 if msg["type"] == "lost":

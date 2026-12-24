@@ -263,53 +263,39 @@ class Home(Page):
 
 
 class Stage(Page):
-    """A whole page for one thing on one pane of glass: a small line, a large one, more lines under it, and
-    rows of a list. Text that is long gets smaller, and in the end is cut. `show` takes what to say; `upto`
-    is how many of `lines` are out already, and the rest keep their place. `whole`: no menu beside it."""
+    """A whole page for one thing on one pane of glass: a large line, more lines under it, and rows of a
+    list. Text that is long gets smaller, and in the end is cut. `show` takes what to say. `whole`: no menu
+    beside it."""
 
     SCALES = (1, 0.84, 0.7, 0.58, 0.48, 0.4)
 
     def __init__(self, parent, whole: bool = True):
         super().__init__(parent)
         self.whole = whole
-        self.shown = {
-            "kicker": "", "title": "", "lines": [], "rows": [], "upto": None, "colour": BRIGHT, "note": "",
-        }  # fmt: skip
-        self.part = 0.0
-        self.track = (0, 0, 0)  # where the line of time runs: from x, to x, at y
+        self.shown = {"title": "", "lines": [], "rows": [], "colour": BRIGHT}
 
     def show(self, **what) -> None:
         if any(self.shown[k] != v for k, v in what.items()):
             self.shown.update(what)
             self.redraw_soon()
 
-    def progress(self, part: float) -> None:
-        """How much of its time the page has had, as a line along the foot of the pane."""
-        self.part = max(0.0, min(part, 1.0))
-        x1, x2, y = self.track
-        self.coords("time", x1, y, x1 + (x2 - x1) * self.part, y + 3)
-        self.itemconfigure("time", state="normal" if self.part else "hidden")
-
     def words(self, x: int, wide: int, scale: float, cut: int | None, most: int | None = None) -> int:
         """Lay everything out from the top down and return where it ends."""
         s, y = self.shown, 0
 
-        def put(text, size, colour, gap, out=True):
+        def put(text, size, colour, gap):
             nonlocal y
             if text:
                 item = self.create_text(x, y, text=text, anchor="nw", width=wide, fill=colour, tags="words")
                 self.itemconfigure(item, font=font(max(9, round(size * scale)), serif=size > 20))
                 y = self.bbox(item)[3] + round(gap * scale)
-                if not out:  # it keeps its place; only now, because hidden text has no size
-                    self.itemconfigure(item, state="hidden")
 
         def short(text):
             return text if cut is None or len(text) <= cut else text[:cut].rstrip() + "\u2026"
 
-        put(short(s["kicker"]), 13, MUTED, 10)
         put(short(s["title"]), 32, s["colour"], 14)
-        for i, line in enumerate(s["lines"][:most]):
-            put(short(line), 16, TEXT, 8, out=s["upto"] is None or i < s["upto"])
+        for line in s["lines"][:most]:
+            put(short(line), 16, TEXT, 8)
         face, tall = font(max(9, round(13 * scale))), round(42 * scale)
         measure = tkfont.Font(root=self, font=face)
         for left, right, colour in s["rows"]:
@@ -345,14 +331,6 @@ class Stage(Page):
         top = (h - tall) // 2
         self.move("words", 0, top)
         panes = [(x - pad, top - 28, x + wide + pad, top + tall + 34)]
-        if self.shown["note"]:
-            note = self.create_text(w // 2 + 8, h - 52, text=self.shown["note"], fill=BRIGHT, font=font(11))
-            x1, y1, x2, y2 = self.bbox(note)
-            self.create_text(x1 - 12, h - 52, text="\u25cf", fill=ACCENT, font=font(9))
-            panes.append((x1 - 36, y1 - 10, x2 + 20, y2 + 10))
-        self.track = (x, x + wide, top + tall + 14)
-        self.create_rectangle(0, 0, 0, 0, fill=ACCENT, outline="", tags="time")
-        self.progress(self.part)
         self.ground(w, h, soft=self.whole, panes=panes)
 
 

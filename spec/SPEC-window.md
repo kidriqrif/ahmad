@@ -42,14 +42,13 @@ is a separate channel for alerts and texts when the owner is away (`spec/SPEC-co
   reachable. Details is in the menu (also F2), and so is "Exit full screen" (also F11).
 - **Full screen** (owner, 2026-12-23). The program starts full screen. F11 or the item in the menu turns it off and on;
   Escape closes the page in front, or leaves full screen from Home and Chat. Another program still opens over it.
-- **Answer** (owner, 2026-12-23) opens when the owner says something aloud at the laptop, and fills the window with no menu:
-  first the question, then the answer, its first sentence large and the others one by one at about the speed Ahmad
-  speaks. A question about reminders or videos also gets their list, from the dashboard answer. A line along the foot
-  shows how much of its time has gone; then it closes, and the page before it is back. With no answer it closes after
-  60 seconds. It does not open while the owner types, and it never raises the window. Calls and texts do not show here.
+- **What is said aloud is not written out** (owner, 2026-12-24: "i dont want it writing out everything it says and
+  everything i say"). Core sends no copy of a voice turn to the window: no page opens for it, and the Chat transcript
+  holds only typed lines, their answers and alerts. The Answer page and the line that showed its time are gone.
+- **List** opens for "show my reminders" or "show my videos", asked or picked in the menu, with no menu beside it.
 - **Your okay** is open while approvals wait: how many, whether any is urgent, and "Ask me what's waiting."
   Never what an approval would do.
-- **Message** opens for an alert (a reminder, a nudge, a held answer) and shows it large, with no menu, like Answer; a later one joins it,
+- **Message** opens for an alert (a reminder, a nudge, a held answer) and shows it large, with no menu; a later one joins it,
   newest first, at most five. The text also goes to the Chat transcript, and the window is summoned with the bell.
 - **Video** opens when a video becomes uploaded or failed after the window first got data (never for old ones),
   with a button to open an uploaded one (https only).
@@ -88,7 +87,7 @@ is a separate channel for alerts and texts when the owner is away (`spec/SPEC-co
   kind. It needs a verified speaker (a hotkey press, and the computer not being worked); otherwise core says
   "I can only show that to you, and I could not confirm it is you." and sends nothing to any window. A verified
   request sends `{"type": "show", "what": "dashboard"}` to every connected window and voice client subscribed to
-  alerts, the asker included, each with the same short time limit as a mirrored voice line so a stuck client
+  alerts, the asker included, each with a short time limit so a stuck client
   cannot hold the answer up, then replies "Opening the dashboard.". The window selects Home when it
   gets the message (`CoreClient.on_show`). It works while halted. It only displays, so there is no audit row, and
   the phrase is never logged. It is not an answer, so, like any other turn, it closes a question Ahmad has just
@@ -108,11 +107,10 @@ is a separate channel for alerts and texts when the owner is away (`spec/SPEC-co
   four cards: your okay, videos today, the last 24 hours, connections. They sit low, so the sky stays open. With no
   answer from core the cards show dashes, never old figures.
 - **The menu** is a pane down the left side: Home, Chat, Reminders, Videos, Details, then pages that came up by
-  themselves, and full screen at the foot. Mouse, or Tab to it, then Up, Down and Return. Answer, Message and Video hide it.
+  themselves, and full screen at the foot. Mouse, or Tab to it, then Up, Down and Return. List, Message and Video hide it.
 - **A stage** (`hud.Stage`) is a page for one thing on one pane. Long text gets smaller, and in the end is cut; the
-  chat has it all. On Answer a small pane at the foot says "Thinking..." or "Ahmad is speaking". That Ahmad is
-  listening is not shown: the voice program does not tell the window.
-- **Motion.** None, but for the line that shows the time a page has left.
+  chat has it all. That Ahmad is listening or speaking is not shown: the voice program does not tell the window.
+- **Motion.** None.
 - **Type.** Bahnschrift, or Segoe UI. Sentence case. The pages that come and go hold one
   large text in the middle.
 - **Readable.** Any text that carries meaning has a contrast of at least 4.5 to 1 against the colour behind it

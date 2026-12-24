@@ -17,14 +17,12 @@ from __future__ import annotations
 
 import asyncio
 import json
-import secrets
 import sqlite3
 from collections.abc import Coroutine
 from datetime import UTC, datetime, timedelta
 
 from ahmad import intents, laptop, nudges
 from ahmad.assistant import Assistant
-from ahmad.brains import hide_keys
 from ahmad.computer import HALTED
 from ahmad.core import callctl, callproto, dash, freebusy, notify, pipes, ringer, videos, win32, youtube
 from ahmad.core.config import Settings
@@ -46,7 +44,7 @@ ANSWER_RETRY = 60  # ... and after a wait that broke off by itself, such as a lo
 RING_TIMEOUT = 90  # seconds; a call hangs up in about 30, this stops a stuck one from holding the loop
 AWAY_AFTER = timedelta(minutes=3)  # an approval nobody answered at the laptop for this long goes to the phone
 CALENDAR_TIMEOUT = 20  # seconds to learn whether the owner is busy; a stuck answer must not hold the loop
-MIRROR_WAIT = 2  # seconds a window gets to take a mirrored voice line before it is skipped
+SHOW_WAIT = 2  # seconds a window gets to take a "show" line before it is skipped
 
 
 class Server:
@@ -120,9 +118,7 @@ class Server:
                 ):  # handled inline too; it works while halted, it only displays
                     await self.show_page(writer, mid, verified, page)
                     continue
-                task = asyncio.create_task(
-                    self.respond(writer, mid, text, verified, msg.get("voice") is True)
-                )
+                task = asyncio.create_task(self.respond(writer, mid, text, verified))
                 # done comes only from here, once, whether the request finished, failed or was cancelled
                 task.add_done_callback(lambda t, mid=mid: self._send_done(writer, mid))
                 self.a.track(task)
@@ -138,13 +134,6 @@ class Server:
         self.pending.add(t)
         t.add_done_callback(self.pending.discard)
         return t
-
-    async def mirror(self, origin: asyncio.StreamWriter, who: str, text: str, turn) -> None:
-        """Show a voice turn in the other open windows. It is only shown: never spoken, held or logged."""
-        for w in list(self.clients):
-            if w is not origin:
-                # not awaited here: a window that stopped reading must not hold up the voice request
-                self._start(self._show(w, {"type": "heard", "who": who, "text": text, "turn": turn}))
 
     async def show_page(self, writer: asyncio.StreamWriter, mid, verified: bool, page: str) -> None:
         """Open a page in every window, the one that asked included. Display only, like the dash
@@ -164,24 +153,17 @@ class Server:
         await self.send(writer, {"type": "done", "id": mid})
 
     async def _show(self, writer: asyncio.StreamWriter, msg: dict) -> None:
-        """Send one mirrored line, giving up on a window that does not take it within MIRROR_WAIT seconds."""
+        """Send one line, giving up on a window that does not take it within SHOW_WAIT seconds."""
         try:
-            await asyncio.wait_for(self.send(writer, msg), MIRROR_WAIT)
+            await asyncio.wait_for(self.send(writer, msg), SHOW_WAIT)
         except (TimeoutError, OSError):
-            pass  # only a copy for display; the next one tries again
+            pass  # only for display; the next one tries again
 
-    async def respond(
-        self, writer: asyncio.StreamWriter, mid, text: str, verified: bool = True, voice: bool = False
-    ) -> None:
-        turn = secrets.token_hex(4)  # not `mid`: every frontend counts its own from 1
+    async def respond(self, writer: asyncio.StreamWriter, mid, text: str, verified: bool = True) -> None:
         try:
-            if voice:
-                await self.mirror(writer, "you", hide_keys(text), turn)
             async for line in self.a.hear(text, verified=verified):
                 if line:
                     await self.send(writer, {"type": "say", "id": mid, "text": line})
-                    if voice:
-                        await self.mirror(writer, "ahmad", line, turn)
         except Exception as e:  # one bad request must not take the service down
             audit(self.conn, "core", "core.error", "failed", error=type(e).__name__, where="answer")
             await self.send(writer, {"type": "say", "id": mid, "text": callctl.WENT_WRONG})
