@@ -634,8 +634,10 @@ class Assistant:
             or lesson.casefold() in (k.casefold() for k in kept)
         ):
             return False
+        audit(
+            self.conn, "core", "computer.lesson", "saved"
+        )  # first: none is kept without it. Never the words
         set_state(self.conn, "computer.lessons", json.dumps([*kept, lesson][-MAX_LESSONS:]))
-        audit(self.conn, "core", "computer.lesson", "saved")  # never the words
         return True
 
     def _was_told(self, text: str) -> bool:
@@ -700,20 +702,18 @@ class Assistant:
             case "text_control_off":
                 set_state(self.conn, "computer.by_text", "0")
                 return "Okay, no more working the laptop by text."
-            case "start_fresh":
-                self.history.clear()
+            case "start_fresh" | "forget_lessons":
+                self.history.clear()  # an earlier reply that followed a lesson still carries it
                 self.epoch += 1
                 if not texted:  # at the laptop it drops the texted question too; a text leaves the laptop's
                     self.open_texted = None
-                return "Okay, fresh start."
+                if cmd.name == "start_fresh":
+                    return "Okay, fresh start."
+                set_state(self.conn, "computer.lessons", "[]")
+                return LESSONS_FORGOTTEN
             case "read_lessons":
                 said = " ".join(f"{lesson}." for lesson in self.lessons())
                 return f"Here's what I've learnt. {said}" if said else NO_LESSONS
-            case "forget_lessons":
-                set_state(self.conn, "computer.lessons", "[]")
-                self.history.clear()  # or an earlier reply that followed one still carries it
-                self.epoch += 1
-                return LESSONS_FORGOTTEN
             case "read_rules":
                 return self._read_rules()
             case "whats_waiting":

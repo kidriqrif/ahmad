@@ -3,6 +3,7 @@ over a test pipe, on a fake desktop."""
 
 import asyncio
 import json
+import sqlite3
 
 import pytest
 from conftest import FakeBrain
@@ -1157,12 +1158,32 @@ async def test_a_program_that_ends_badly_counts_as_a_failure(settings, conn, bra
     assert a.lessons() == ["The ipconfig program needs a second try"]
 
 
-@pytest.mark.parametrize("argv", [["type", "~/medical/scan.txt"], ["echo", "x\nbank"]])
+@pytest.mark.parametrize(
+    "argv", [["type", "~/medical/scan.txt"], ["echo", "x\nbank"], ["echo", "sk-abcdefghijklmnopqrstuvwx"]]
+)
 async def test_a_job_that_was_given_something_private_is_private(settings, conn, brains, laptop, argv):
     brains["claude"] = Script(WRONG, act("act.shell", argv=argv), closing())
     a, trace = assistant(settings, conn, brains), {}
     assert await say(a, "read the newest scan on my screen", trace=trace) == ["Saved it."]
     assert trace["private"] is True and a.lessons() == []
+
+
+async def test_a_private_word_in_the_part_of_a_reply_that_is_not_said_counts(settings, conn, brains, laptop):
+    line = json.dumps({"say": "One. Two. Three. Four. Your bank page is open.", "lesson": LESSON})
+    brains["claude"] = Script(*rescued().replies[:-1], line)
+    a = assistant(settings, conn, brains)
+    assert "bank" not in (await say(a, "click save on my screen"))[0] and a.lessons() == []
+
+
+def test_no_lesson_is_kept_without_its_audit_row(settings, conn, brains, monkeypatch):
+    def full(*args, **kwargs):
+        raise sqlite3.OperationalError("database or disk is full")
+
+    a = assistant(settings, conn, brains)
+    monkeypatch.setattr("ahmad.assistant.audit", full)
+    with pytest.raises(sqlite3.OperationalError):
+        a._learn(LESSON)
+    assert a.lessons() == []
 
 
 async def test_a_private_job_leaves_no_lesson(settings, conn, brains, laptop):
@@ -1217,9 +1238,10 @@ async def test_lessons_are_kept_once_read_back_and_forgotten(settings, conn, bra
         assert a._learn("Tip " + "x" * (i + 1))
     assert len(a.lessons()) == MAX_LESSONS and a.lessons()[0] == "Tip x"  # the oldest made room
     a.history.append({"role": "user", "content": LESSON, "private": False})
+    a.open_texted = ("approval", 1)
     assert await say(a, "forget what you've learnt", False, trace=trace) == [LESSONS_FORGOTTEN]
     assert trace["private"] is False  # a fixed answer: a text gets it
-    assert a.lessons() == [] and not a.history
+    assert a.lessons() == [] and not a.history and a.open_texted is None
 
 
 async def test_a_lesson_from_a_job_running_when_he_was_told_to_forget_is_dropped(

@@ -341,10 +341,11 @@ The first version is a strict subset of the design above. Each limit below only 
   letters and simple punctuation (160 characters, no digit, path, address or second line), nothing on the private word list and nothing
   shaped like a key. Ahmad says it when he keeps it. At most 20 are kept, in core's state under `computer.lessons`;
   they go into the planner's first message as quoted background, never into its instructions, a chat prompt or the
-  conversation that later turns see. The
-  audit log records only that one was saved. "Forget what you learnt" clears them and starts a fresh chat. Known
-  limit: a harmless-looking sentence that is wrong, was planted by text on the screen, or names a person can pass.
-  It gives no permission: every step still goes through the gate.
+  conversation that later turns see. The audit log records only that one was saved. "Forget what you learnt" clears
+  them and starts a fresh chat; a read-back already waiting on the laptop is still said once. Known limit: a
+  harmless-looking sentence that is wrong, was planted by text on the screen, or names a person can pass. Text on the
+  screen can steer the job that reads it; planted in a lesson, it can also steer later jobs until the lessons are
+  cleared. A lesson raises no level, but `act.*` is level 2, so clicks, deletes and programs run without asking.
 - **No offline model** (owner, 2026-12-14: "get rid of this local model", then "2", send everything online). The
   owner's request and what hands reads go to NIM or Claude, private or not. What is held back is decided in code, not
   by a model: text shaped like an API key, a bot token or a private key is hidden before a brain sees it (a request

@@ -72,7 +72,8 @@ action passes one policy gate and lands in an append-only audit log. See
   The notes (at most 20, the oldest makes room) go with every later planned job to whichever model plans it, online
   ones included. Nothing is kept from a job he recognises as private, and a note with a digit, a path or an
   address in it is dropped. "What have you learnt" reads them back, "forget what you learnt" clears them all and
-  starts a fresh chat. A note can still be wrong: if one sounds odd, clear them.
+  starts a fresh chat. A note can still be wrong, or planted by a web page or file he read, and he does most laptop
+  work without asking first: if one sounds odd, clear them.
 - **Volume, music and lock (instant, no model):** say "turn the volume up" or "down" (or "louder", "quieter", "volume
   to 40 percent"), "mute" (it flips mute on and off, like the key), "pause", "resume the music", "skip" or "previous
   song", and "lock my laptop". Each runs one fixed Windows program through hands, with the hotkey like any laptop

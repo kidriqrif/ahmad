@@ -251,7 +251,8 @@ def _readable(seen: str, args: dict) -> tuple[str, bool]:
         return KEY_FILE_SEEN, True
     # what was typed, or the file a program was given, is not always in what comes back
     given = " ".join(str(x) for v in args.values() for x in (v if isinstance(v, list) else [v]))
-    return seen, KEYS_HIDDEN in seen or is_private(f"{seen} {given}") or hide_keys(seen) != seen
+    both = f"{seen} {given}"
+    return seen, KEYS_HIDDEN in seen or is_private(both) or hide_keys(both) != both
 
 
 def parse_all(answer: str) -> list[dict]:
@@ -530,7 +531,9 @@ class Computer:
                         results = ["Reply with JSON objects and nothing else."]
                     elif "say" in commands[0]:
                         lesson = commands[0].get("lesson", "") if fixed else ""
-                        return Result(speakable(commands[0]["say"]), True, private, lesson)
+                        said = commands[0]["say"]
+                        # checked whole: speakable cuts a long reply short
+                        return Result(speakable(said), True, private or is_private(said), lesson)
                     else:
                         results, failed = [], False
                         # what the model reads back as its own words is only what was really run
