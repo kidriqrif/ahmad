@@ -229,6 +229,16 @@ async def test_a_reminder_approved_later_says_the_clock_time(ahmad, conn):
     assert conn.execute("SELECT count(*) FROM reminders").fetchone()[0] == 1
 
 
+async def test_a_dated_reminder_approved_later_says_the_day(ahmad, conn):
+    set_state(conn, "autonomy_paused", "1")
+    await say(ahmad, "remind me in 3 days to stretch", verified=True)
+    [(n, raw)] = conn.execute("SELECT id, action FROM approvals").fetchall()
+    late = _load(raw)
+    late.details["made"] -= timedelta(minutes=3)
+    conn.execute("UPDATE approvals SET action=? WHERE id=?", (_dump(late), n))
+    assert f" on {late.details['due'].astimezone():%A}, " in await say(ahmad, "yes", verified=True)
+
+
 async def test_a_reminder_approved_after_its_time_isnt_set(ahmad, conn):
     set_state(conn, "autonomy_paused", "1")
     await say(ahmad, "remind me in 5 minutes to stretch", verified=True)

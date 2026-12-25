@@ -1218,6 +1218,50 @@ async def test_two_calls_due_together_ring_one_after_the_other(timed, conn):
     assert len({why for _, why in timed.placed}) == 2 and timed.texts == []
 
 
+async def test_a_cancelled_call_does_not_ring(timed, conn):
+    n = call_set(conn)
+    conn.execute("UPDATE reminders SET cancelled=? WHERE id=?", (store.now(), n))
+    await rung(timed)
+    assert timed.placed == timed.texts == held(conn) == []
+
+
+async def test_a_halt_hangs_up_a_call_set_for_a_time(timed, conn, monkeypatch):
+    started, ended = [], []
+
+    async def place(*_a, **_kw):
+        started.append(True)
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            ended.append(True)
+            raise
+
+    monkeypatch.setattr(callctl, "place", place)
+    call_set(conn)
+    timed.srv.ring_due()
+    await until(lambda: started)
+    timed.a.halt()
+    await until(lambda: not timed.srv.calling)
+    assert ended == [True]
+
+
+async def test_no_ring_when_the_owner_calls_at_that_moment(timed, conn, monkeypatch):
+    async def stop_listening():
+        timed.srv.on_call = True
+
+    monkeypatch.setattr(timed.srv, "stop_listening", stop_listening)
+    call_set(conn)
+    await rung(timed)
+    assert timed.placed == [] and len(held(conn)) == len(timed.texts) == 1
+
+
+async def test_a_call_that_got_stuck_is_told(timed, conn):
+    timed.outcome[0] = callctl.Outcome("max_time", 420, 0, True)
+    call_set(conn)
+    await rung(timed)
+    assert len(timed.texts) == 1
+
+
 async def test_a_call_that_cannot_be_made_is_told_and_kept(timed, conn, monkeypatch):
     monkeypatch.setattr(callctl, "can_answer", lambda _s: False)
     call_set(conn)

@@ -10,7 +10,7 @@ import time
 
 import httpx
 import pytest
-from conftest import FakeBrain
+from conftest import FakeBrain, until
 from fakedesktop import FakeDesktop
 from pydantic import SecretStr
 
@@ -559,6 +559,7 @@ def ears(tx, monkeypatch):
 
     tx.transport = httpx.MockTransport(telegram)
     monkeypatch.setattr(texting, "transcribe", hear)
+    monkeypatch.setattr(texting.importlib.util, "find_spec", lambda _name: True)
     return Ears
 
 
@@ -589,8 +590,7 @@ async def test_a_spoken_stop_halts_and_call_me_rings(tx, conn, ears):
 async def test_a_typed_stop_cancels_a_note_being_worked_on(tx, conn, ears):
     ears.gate.clear()
     await tx.handle([note(1)])
-    await asyncio.sleep(0.05)
-    assert ears.got  # being worked on
+    await until(lambda: ears.got)  # being worked on
     await asyncio.wait_for(tx.handle([msg("stop everything", 2)]), 5)
     await asyncio.gather(*tx.turns, return_exceptions=True)
     assert is_halted(conn) and not tx.turns and tx.sent == [texting.STOPPED]
@@ -617,6 +617,12 @@ async def test_a_note_that_turns_out_too_big_is_not_heard(tx, ears):
     ears.audio = b"x" * (noteproc.MAX_BYTES + 1)
     await feed(tx, note())
     assert tx.sent == [texting.NOTE_TOO_LONG] and ears.got == []
+
+
+async def test_a_note_with_more_words_than_a_text_may_have_is_refused(tx, ears):
+    ears.says = "x" * (texting.MAX_IN + 1)
+    await feed(tx, note())
+    assert tx.sent == [texting.TOO_LONG]
 
 
 async def test_a_note_without_the_speech_model_says_so(tx, ears):

@@ -696,7 +696,7 @@ async def test_a_call_is_listed_as_one_and_refused_when_calls_are_not_set_up(set
     assert not sk.pending()
     monkeypatch.setattr(callctl, "can_answer", lambda _s: True)
     await sk.add_reminder(asked)
-    assert "a call about the dentist at" in await sk.list_reminders(skills.Action("read.reminders"))
+    assert "a call about the dentist " in await sk.list_reminders(skills.Action("read.reminders"))
     assert await sk.cancel_reminders(skills.Action("organise.reminders", target="reminder")) == (
         "Okay, cancelled 1."
     )
