@@ -51,6 +51,7 @@ reply here says was done, was done.
 - Set timers and reminders, keep notes and to-dos: "remind me in ten minutes to stretch", "note that" and \
 the note, "add milk to my to-do list"
 - Give a brief of the day, and say how the laptop is doing: "brief me", "battery level"
+- Say what is on their calendar: "what's on today", "my next meeting"
 - Work the laptop. See its screen, open programs, files and websites, click, type, find and change \
 files, change the volume, control music, lock it, tidy the desktop: "read my screen", "open notepad", \
 "volume down", "pause", "lock my laptop". {laptop}
@@ -144,12 +145,13 @@ KEY_SAID = "That has a key in it, so I haven't sent it anywhere."
 ON_IT = "Sure, give me a moment."
 # skills that read stored things back, and commands whose answer is not a fixed sentence: another channel
 # (see texting.py) must not get these, because a held answer or an old reminder can sit in what they say
-STORED = {"read.reminders", "organise.reminders", "read.brief", "read.email", "draft"}
+STORED = {"read.reminders", "organise.reminders", "read.brief", "read.email", "draft", "read.calendar"}
 # what the history keeps in place of what these read out: senders and subjects are the owner's alone, and a
 # headline is text from outside that no model should be handed as if it were part of the conversation
 TOLD = {
     "read.email": "I looked at your email and told you the result.",
     "read.news": "I read out the news headlines.",
+    "read.calendar": "I looked at your calendar and told you the result.",
 }
 MAIL_KINDS = {"read.email", "draft"}  # read aloud or sent to a model only when it is surely the owner
 PLAIN_COMMANDS = {
@@ -183,6 +185,7 @@ _SECRET_FACT = re.compile(
 _ASKING = ("what ", "whats ", "who ", "whos ", "when ", "where ", "which ", "how old ")
 _SMALL_WORDS = {"what", "whats", "when", "where", "which", "have", "with", "that", "this", "does", "mine"}
 MAIL_UNVERIFIED = "I only go into your email when I'm sure it's you. Press the key and ask again."
+CALENDAR_UNVERIFIED = "I only read your calendar when I'm sure it's you. Press the key and ask again."
 LAPTOP_UNVERIFIED = "I only work the laptop when I'm sure it's you. Press the key and ask again."
 LAPTOP_NOT_BY_TEXT = (
     "I don't work the laptop from texts yet. At the laptop, say: let me control the laptop by text."
@@ -270,8 +273,8 @@ class Assistant:
                 else 'By text only after they say at the laptop "let me control the laptop by text".'
             )
             laptop_now += (
-                " What you see there, the brief, and anything read back from reminders or notes is told "
-                "at the laptop, not by text."
+                " What you see there, the brief, the calendar, and anything read back from reminders or "
+                "notes is told at the laptop, not by text."
             )
         return ABILITIES.format(laptop=laptop_now, mail=mail)
 
@@ -342,6 +345,11 @@ class Assistant:
             if action.kind in MAIL_KINDS and not verified:  # a wake word or follow-up turn is not the key
                 audit(self.conn, "owner", action.kind, "refused_unverified")
                 yield MAIL_UNVERIFIED
+                return
+            # by text the answer stays on the laptop (STORED); on a call it is said, at the owner's word
+            if action.kind == "read.calendar" and not (verified or texted or call):
+                audit(self.conn, "owner", action.kind, "refused_unverified")
+                yield CALENDAR_UNVERIFIED
                 return
             out = await self.gate.run(action)
             if out.status == "needs_approval":

@@ -21,7 +21,7 @@ is also the only thing that runs actions.
 
 | Kind | Base level | Notes |
 |---|---|---|
-| `read.*` (files, email, calendar, web, notifications) | 1 | |
+| `read.*` (files, email, calendar, web, notifications) | 1 | `read.calendar`: `spec/SPEC-calendar.md` |
 | `organise.*` (newsletters and spam, the work folder, notes and to-dos, reminders) | 1 | |
 | `self.reminder`, `self.note`, `self.calendar` | 1 | Only the owner involved |
 | `draft` (prepared, not sent) | 1 | |

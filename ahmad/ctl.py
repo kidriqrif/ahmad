@@ -39,6 +39,7 @@ WITHHELD = {
     "read.brief",
     "read.email",
     "draft",
+    "read.calendar",
 }
 
 app = typer.Typer(add_completion=False, no_args_is_help=True)

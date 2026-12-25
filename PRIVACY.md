@@ -7,7 +7,12 @@ It has no website, no accounts for other people, and no server of its own.
 
 If the owner connects Google Calendar, Ahmad asks Google one question: whether the owner is busy in the
 next minute. It uses the scope `https://www.googleapis.com/auth/calendar.freebusy`, which returns busy
-or free only. It cannot read event titles, attendees, places or notes, and it cannot change anything.
+or free only. That sign-in cannot read event titles, attendees, places or notes, and it cannot change anything.
+
+Separately, if the owner gives Ahmad the calendar's secret iCal address, Ahmad downloads the calendar from
+Google when the owner asks what is on it, and says the times and titles. It can only read. No AI model is
+sent any of it, and it is not logged. The answer is spoken at the computer or on a call with the owner; an
+answer to a text stays on the owner's computer.
 
 ## What it keeps
 
@@ -33,4 +38,5 @@ reminder, as a text answer is.
 ## Stopping it
 
 The owner can remove access at any time at https://myaccount.google.com/permissions, or by deleting the
-three `GOOGLE_CALENDAR_` lines from Ahmad's settings.
+`GOOGLE_CALENDAR_` lines from Ahmad's settings. The secret iCal address stops working when the owner
+presses "Reset" beside it in the calendar's settings.
