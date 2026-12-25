@@ -247,27 +247,16 @@ def test_time_words_set_the_time_and_leave_the_task(said, due, task):
 @pytest.mark.parametrize(
     "said",
     [
-        "remind me at 5 on friday to pay rent",
         "remind me at noon every day to eat",
         "remind me tonight at 8 every day to take my pills",
         "remind me this evening at 7 every day to eat",
-        "remind me today at 5 on friday to pay rent",
         "remind me to take my pills every day tonight at 8",
-        "remind me to pay rent on friday this evening at 7",
-        "remind me about the meeting for friday at 3",
         "remind me to go on tuesday week at 9 pm",
-        "remind me to see her saturday night at 9 pm",
-        "remind me at 8 in the evening on friday to eat",
         "remind me to eat on christmas day at 5",
-        "remind me on friday to pay rent",
-        "remind me to pay rent on friday",
         "remind me to take pills every day at 8",
         "remind me daily to take pills",
         "remind me to call mum at 5 next week",
-        "remind me 5 january to pay rent",
-        "remind me 2 days from now to pay rent",
         "remind me to take pills every weekday at 8",
-        "remind me of the dentist on friday at 3",
     ],
 )
 def test_days_and_repeats_are_refused_not_guessed(said):
@@ -317,6 +306,7 @@ def test_a_long_row_of_numbers_does_not_hang_the_reminder_patterns():
     started = time.perf_counter()
     for text in ("remind me " + "11 " * 600 + "x", "remind me to go friday " + "11 " * 600 + "x"):
         assert not skills._NOT_NOW.match(text)
+        m(text)
     assert time.perf_counter() - started < 1
 
 
@@ -421,10 +411,6 @@ def test_the_part_of_the_day_sets_the_time(said, due, task):
     assert a.details["due"].replace(tzinfo=None) == due and a.details["text"] == f"Reminder: {task}."
 
 
-def test_past_midnight_tomorrow_night_is_refused():
-    assert m("remind me tomorrow night at 12 to lock up").details["answer"] == skills.ONCE_ONLY
-
-
 @pytest.mark.parametrize(
     "said",
     [
@@ -451,6 +437,19 @@ def test_past_midnight_tomorrow_night_is_refused():
         "remind me to call mum at 5 and dad at 6",
         "remind me to finish the report by tomorrow at 5",
         "remind me at 5 to check the oven in 10 minutes",
+        "remind me today at 5 on friday to pay rent",
+        "remind me to pay rent on friday this evening at 7",
+        "remind me about the meeting for friday at 3",
+        "remind me on friday the 5th to pay rent",
+        "remind me on friday or saturday to pay rent",
+        "remind me to pay rent on friday or saturday at 9",
+        "remind me on friday to call mum tomorrow",
+        "remind me on friday to check the oven in 10 minutes",
+        "remind me in 20 minutes on friday to eat",
+        "remind me to eat on friday in 10 minutes",
+        "remind me in 3 days and 2 hours to eat",
+        "remind me on sunday at 7 to eat",  # today's name: tonight, or next week?
+        "remind me tomorrow night at 12 to lock up",
     ],
 )
 def test_a_time_that_can_be_read_two_ways_is_not_guessed(said):
@@ -576,3 +575,67 @@ async def test_a_stop_that_cancels_nothing_still_saves_no_drafts(settings, conn,
     sk = skills.Skills(settings.model_copy(update=creds), conn, None, write)
     with pytest.raises(asyncio.CancelledError):
         await sk.draft_replies(skills.Action("draft"))
+
+
+@pytest.mark.parametrize(
+    ("said", "due", "when"),
+    [  # BASE is Sunday 29 November 2026, 3 pm
+        ("on friday", datetime(2026, 12, 4, 9), "on Friday, 4 December at 9 a.m., as you gave no time"),
+        ("next monday at 9", datetime(2026, 11, 30, 9), "on Monday, 30 November at 9 a.m."),
+        ("at 5 on friday", datetime(2026, 12, 4, 17), "on Friday, 4 December at 5 p.m."),
+        ("saturday night at 9 pm", datetime(2026, 12, 5, 21), "on Saturday, 5 December at 9 p.m."),
+        ("at 8 in the evening on friday", datetime(2026, 12, 4, 20), "on Friday, 4 December at 8 p.m."),
+        ("on sunday at 8 pm", datetime(2026, 11, 29, 20), "on Sunday, 29 November at 8 p.m."),
+        ("on sunday", datetime(2026, 12, 6, 9), "on Sunday, 6 December at 9 a.m., as you gave no time"),
+        ("on 3 january at noon", datetime(2027, 1, 3, 12), "on Sunday, 3 January at noon"),
+        ("on january 3rd 2027 at 9", datetime(2027, 1, 3, 9), "on Sunday, 3 January at 9 a.m."),
+        ("on 1 november at 9", datetime(2027, 11, 1, 9), "on Monday, 1 November at 9 a.m."),
+        ("on the 31st at 9", datetime(2026, 12, 31, 9), "on Thursday, 31 December at 9 a.m."),
+        ("the day after tomorrow at 9", datetime(2026, 12, 1, 9), "on Tuesday, 1 December at 9 a.m."),
+        ("in 3 days at 9", datetime(2026, 12, 2, 9), "on Wednesday, 2 December at 9 a.m."),
+        ("in two weeks at 9", datetime(2026, 12, 13, 9), "on Sunday, 13 December at 9 a.m."),
+        ("2 days from now at 9", datetime(2026, 12, 1, 9), "on Tuesday, 1 December at 9 a.m."),
+        ("tomorrow", datetime(2026, 11, 30, 9), "on Monday, 30 November at 9 a.m., as you gave no time"),
+    ],
+)
+def test_a_day_or_a_date_is_set_and_read_back(said, due, when):
+    for words in (f"remind me {said} to pay rent", f"remind me to pay rent {said}"):
+        a = m(words)
+        assert a.details["due"].replace(tzinfo=None) == due, words
+        assert a.details["confirm"].rstrip(".") == f"Okay, I'll remind you to pay rent {when}".rstrip(".")
+
+
+@pytest.mark.parametrize(
+    ("said", "answer"),
+    [
+        ("on 30 february", skills.NO_DATE),
+        ("on the 32nd", skills.NO_DATE),
+        ("on 3 january 2030", skills.TOO_FAR),
+        ("in 999999999999 days", skills.TOO_FAR),
+        ("on 29 november", skills.PASSED),
+        ("on 3 january 2020", skills.GONE),
+        ("friday evening", skills.NEEDS_CLOCK),
+    ],
+)
+def test_a_date_that_cannot_be_set_is_said_so(said, answer):
+    assert m(f"remind me {said} to pay rent").details["answer"] == answer
+
+
+def test_next_friday_is_asked_about_when_it_could_be_either_of_two():
+    monday = datetime(2026, 11, 30, 15, 0).astimezone()
+    a = skills.match("remind me next friday to pay rent", monday)
+    assert a.details["answer"] == (
+        "Next Friday could be 4 December or 11 December, so I haven't set anything."
+    )
+
+
+def test_a_misheard_day_name_is_that_day_and_never_today():
+    for said in (
+        "remind me to pay rent on fry day at 6 pm",
+        "remind me to pay rent wensday at 6 pm",
+        "remind me at 6 pm to pay rent on tues day",
+        "remind me thurs day at 6 pm to pay rent",
+    ):
+        a = m(said)
+        assert a.details["due"].date() > BASE.date() and a.details["due"].hour == 18, said
+    assert m("remind me at 5 to buy fry day snacks").details["text"] == "Reminder: buy fry day snacks."

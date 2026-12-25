@@ -25,6 +25,10 @@ action passes one policy gate and lands in an append-only audit log. See
   replies like "yes" need the hotkey. If he stops recognising you (a cold, a new microphone), type in the chat
   window, or delete `%LOCALAPPDATA%\Ahmad\voice\owner.npy` to have him learn again. It is a filter, not a
   lock: a recording of you passes, and if the check itself breaks, the hotkey answers whoever presses it.
+- **Reminders:** "remind me at 5 to leave", "remind me in 20 minutes to check the oven", or for a day or a date:
+  "remind me on Friday to pay rent", "next Monday at 9", "on 3 January", "on the 5th", "the day after tomorrow",
+  "in two weeks". With no time he takes 9 in the morning, and he reads back the day, date and time, so listen for a
+  wrong one. When the words can mean two times he asks and sets nothing. Repeating reminders are not supported.
 - **This laptop:** ask "how much battery do I have", "how much RAM is free", "how much disk space is left",
   "how long has my laptop been on", "what are my laptop specs" or "how's my laptop doing". Windows answers at
   once, with no model and no internet. Deeper questions (installed programs, what is using memory) he looks up
