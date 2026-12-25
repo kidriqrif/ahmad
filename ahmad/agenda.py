@@ -18,6 +18,7 @@ from pathlib import Path
 
 import httpx
 
+from ahmad.brains import scrubbed_env
 from ahmad.policy import Action, Failed
 
 # raw escapes, NUL, bidi overrides
@@ -92,6 +93,7 @@ async def _events(data: bytes, start: datetime, end: datetime, mode: str) -> dic
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.DEVNULL,  # a traceback would quote the calendar
             cwd=Path.home(),
+            env=scrubbed_env(),
             creationflags=subprocess.CREATE_NO_WINDOW,
         )
         async with asyncio.timeout(PARSE_WAIT):

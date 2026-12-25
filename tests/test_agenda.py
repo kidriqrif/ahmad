@@ -227,6 +227,20 @@ async def test_not_set_up_says_what_to_do(settings, conn):
     assert [x async for x in a.hear("am i free tomorrow", True)] == [agenda.NOT_SET]
 
 
+async def test_the_child_that_reads_the_calendar_gets_none_of_cores_keys(monkeypatch):
+    monkeypatch.setenv("NVIDIA_API_KEY", "s3cret")
+    start, seen = agenda.asyncio.create_subprocess_exec, []
+
+    async def spy(*args, **how):
+        seen.append(how["env"])
+        return await start(*args, **how)
+
+    monkeypatch.setattr(agenda.asyncio, "create_subprocess_exec", spy)
+    begin, end, _ = agenda._span("tomorrow", NOW)
+    got = await agenda._events(cal(f"DTSTART:{at(9)}\nSUMMARY:Dentist"), begin, end, "span")
+    assert titles(got) == ["Dentist"] and "PATH" in seen[0] and "s3cret" not in str(seen)
+
+
 async def test_one_that_began_before_the_day_asked_is_said_so(monkeypatch):
     data = cal(f"DTSTART:{at(9, -3)}\nDTEND:{at(9, 1)}\nSUMMARY:Camp")
     serve(monkeypatch, lambda r: httpx.Response(200, content=data))
