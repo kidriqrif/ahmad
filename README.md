@@ -228,7 +228,7 @@ up, he does not try again.
 **Calls at a set time.** With `AHMAD_CALLS=1`, say, type or text "call me at 7", "wake me up at 6 30", "call me in
 20 minutes" or "ring me on Friday at 9 about the dentist". He rings at that time and starts by saying why. It works
 with no window open, and even when your calendar says you are busy. If he cannot ring, or you do not pick up, he sends
-one text (without a private reason) and keeps it for the laptop. He rings once. More than 15 minutes late (the laptop
+one text (without the reason) and keeps it for the laptop. He rings once. More than 15 minutes late (the laptop
 was off, or he was stopped), he does not ring and only keeps it as missed. "Wake me up" with no "p.m." means the
 morning. The laptop has to be on and awake.
 
@@ -250,7 +250,7 @@ approval) is stored and audited like any other request. A chat answer may use yo
 laptop task may read out what is on the screen. Separately, an answer you did not get to hear is kept on the laptop as
 a reminder, and the audit log records the call's timing and count. `deploy` installs the `calls` extra; run the
 `calls` step once, the same way as `deploy`, to copy the speech models from your own folders (nothing is downloaded; on a
-new machine first run `& "$env:LOCALAPPDATA\Ahmad\venv\Scripts\ahmad-voice.exe" fetch --stt small.en`),
+new machine do step 7 first, then run `& "$env:LOCALAPPDATA\Ahmad\venv\Scripts\ahmad-voice.exe" fetch --stt small.en`),
 then `svc restart` (elevated window, step 1). Run `calls` again when an update changes the speech model: until then
 there are no two-way calls. If the call program or its speech models fail before the phone rings, you get the plain ring and the
 text; if the ringer is not set up or signed in, only the text. If two calls in a

@@ -1186,16 +1186,20 @@ async def test_a_call_due_rings_once_with_no_window_and_is_not_spoken_as_a_remin
     assert await timed.srv.deliver_due() == 0
 
 
-@pytest.mark.parametrize(
-    ("text", "said"), [("Call: about the dentist.", True), ("Call: about my salary.", False)]
-)
-async def test_a_call_nobody_picks_up_sends_one_text_without_a_private_reason(timed, conn, text, said):
+async def test_a_call_nobody_picks_up_sends_one_text_without_the_reason(timed, conn):
     timed.outcome[0] = callctl.Outcome("no_answer", 0, 0, False)
-    call_set(conn, text=text)
+    call_set(conn, text="Call: about the dentist.")
     await rung(timed)
     (sent,) = timed.texts
     assert sent.startswith("I tried to call you at ") and sent.endswith("It's on your laptop.")
-    assert (text.removeprefix("Call: ").rstrip(".") in sent) is said
+    assert "dentist" not in sent
+
+
+async def test_a_halt_before_the_text_about_a_missed_call_stops_it(timed, conn):
+    timed.srv._tell("I tried to call you.")
+    store.set_state(conn, "halt", "1")  # before the task takes its first step
+    await asyncio.gather(*timed.srv.pending)
+    assert timed.texts == []
 
 
 @pytest.mark.parametrize("busy", ["on_call", "calling"])

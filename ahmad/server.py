@@ -23,7 +23,6 @@ from datetime import UTC, datetime, timedelta
 
 from ahmad import intents, laptop, nudges
 from ahmad.assistant import Assistant
-from ahmad.brains import is_private
 from ahmad.computer import HALTED
 from ahmad.core import callctl, callproto, dash, freebusy, notify, pipes, ringer, videos, win32, youtube
 from ahmad.core.config import Settings
@@ -237,9 +236,8 @@ class Server:
             self.conn.execute("UPDATE reminders SET call=2 WHERE id=?", (r["id"],))
             audit(self.conn, "core", "message.owner", "call due", 1, reminder=r["id"])
             reason, missed = _missed(r)
-            # the text goes through Telegram, so a private reason stays out of it
-            about = "" if reason == NO_REASON or is_private(reason) else f", {reason}"
-            text = f"I tried to call you {spoken_when(due)}{about}".rstrip(".") + ". It's on your laptop."
+            # the text goes through Telegram, so the reason stays out: no word list knows every private one
+            text = f"I tried to call you {spoken_when(due)}".rstrip(".") + ". It's on your laptop."
             if late:
                 self.hold(missed.replace("I tried to call you", "I missed calling you"))
                 self._settled(r["id"])
@@ -279,6 +277,8 @@ class Server:
     def _tell(self, text: str) -> None:
         async def send() -> None:
             for pause in (*TELL_AGAIN, None):  # no internet is a likely reason that the call failed too
+                if is_halted(self.conn):  # the laptop has the line
+                    return
                 try:
                     await notify.send(self.s, text)
                     return
@@ -287,8 +287,6 @@ class Server:
                     if pause is None or isinstance(e, notify.Refused):
                         return
                 await asyncio.sleep(pause)
-                if is_halted(self.conn):  # the laptop has the line
-                    return
 
         if notify.configured(self.s):
             self._start(send())  # not awaited: a slow text must not count as a call still going on

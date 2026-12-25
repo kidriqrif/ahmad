@@ -174,8 +174,8 @@ one.
 - `callctl.place` gets no approvals and `why`: what Ahmad says first, then he listens. The approval ring caps, the
   calendar check and `ring.last` are not used.
 - If a call is going on, it rings when that one is over, up to the same 15 minutes.
-- If calls are off, the call fails or nobody picks up, one text says he tried (without a
-  private reason) and the line is kept for the laptop. A reason that was not heard through is kept too.
+- If calls are off, the call fails or nobody picks up, one text says he tried (without the
+  reason) and the line is kept for the laptop. A reason that was not heard through is kept too.
 
 ## 4. The child process and the protocol between core and child
 
