@@ -48,7 +48,9 @@ LONG_POLL = 50  # seconds Telegram holds a request open while it waits for a mes
 STALE = 600  # a text older than this when it is read (core was off) is not acted on
 MAX_IN = 2000  # characters; the same limit as the pipe
 IGNORED_EVERY = 600  # seconds between audit rows for ignored messages
-NOTE_SECONDS = 180  # for fetching a voice note and turning it into text, each
+FETCH_SECONDS = 60
+# a 106 second note took 188 s on the owner's busy laptop (2026-12-26); a typed "stop" still cancels it
+NOTE_SECONDS = 600
 # a path as getFile gives it ("voice/file_1.oga"): nothing that could change the request address
 FILE_PATH = re.compile(r"(?:[\w-]+/)*[\w-]+(?:\.\w+)?", re.ASCII)
 
@@ -252,7 +254,7 @@ class Texting:
                 folder, callmodels.WHISPER_FILES
             ):
                 return "", NOTES_NOT_SET_UP
-            async with asyncio.timeout(NOTE_SECONDS):
+            async with asyncio.timeout(FETCH_SECONDS):
                 audio = await self._download(voice["file_id"])
             if audio is None:
                 return "", NOTE_TOO_LONG
@@ -280,8 +282,11 @@ class Texting:
             async with httpx.AsyncClient(timeout=30, transport=self.transport) as c:
                 r = await c.post(url, json={"file_id": file_id})
                 notify.check(r)
-                path = r.json()["result"]["file_path"]
-                if not isinstance(path, str) or not FILE_PATH.fullmatch(path):
+                result = r.json()["result"]
+                if isinstance(size := result.get("file_size"), int) and size > noteproc.MAX_BYTES:
+                    return None
+                path = result["file_path"]
+                if not isinstance(path, str) or len(path) > 200 or not FILE_PATH.fullmatch(path):
                     raise notify.Unsent("unreadable answer")
                 base = self.s.ahmad_telegram_url.rstrip("/")
                 data = bytearray()

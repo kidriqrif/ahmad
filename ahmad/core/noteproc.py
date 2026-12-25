@@ -7,6 +7,7 @@ The speech libraries are imported inside `hear`, so core can read the limits her
 from __future__ import annotations
 
 import io
+import itertools
 import json
 import sys
 from pathlib import Path
@@ -25,7 +26,8 @@ def _decode(data: bytes):
     resampler = av.AudioResampler(format="s16", layout="mono", rate=RATE)
     parts, samples = [], 0
     with av.open(io.BytesIO(data)) as container:
-        for frame in [*container.decode(audio=0), None]:  # None empties the resampler
+        # lazy, so that a long note is given up on early; the last None empties the resampler
+        for frame in itertools.chain(container.decode(audio=0), [None]):
             for out in resampler.resample(frame):
                 parts.append(out.to_ndarray()[0])
                 samples += out.samples

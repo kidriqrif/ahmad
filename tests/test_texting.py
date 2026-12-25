@@ -4,9 +4,9 @@ goes out through Telegram."""
 import asyncio
 import io
 import json
+import logging
 import sys
 import time
-import wave
 
 import httpx
 import pytest
@@ -536,6 +536,7 @@ def ears(tx, monkeypatch):
         says = "what is the capital of France"
         audio = b"OggS-audio"
         path = "voice/file_1.oga"
+        size = 9
         got: list = []
         asked: list = []
         gate = asyncio.Event()
@@ -546,7 +547,9 @@ def ears(tx, monkeypatch):
     def telegram(req):
         Ears.asked.append(req.url.path)
         if req.url.path.endswith("/getFile"):
-            return httpx.Response(200, json={"ok": True, "result": {"file_path": Ears.path}})
+            return httpx.Response(
+                200, json={"ok": True, "result": {"file_path": Ears.path, "file_size": Ears.size}}
+            )
         return httpx.Response(200, content=Ears.audio)
 
     async def hear(_folder, audio):
@@ -628,7 +631,7 @@ async def test_a_note_with_no_words_is_asked_for_again(tx, ears):
     assert tx.sent == [texting.NOT_UNDERSTOOD] and tx.a.brains["nim"].calls == 0
 
 
-@pytest.mark.parametrize("bad", ["../secret", "a?x=1", "https://elsewhere/x", "//host/x"])
+@pytest.mark.parametrize("bad", ["../secret", "a?x=1", "https://elsewhere/x", "//host/x", "a" * 5000])
 async def test_a_strange_file_path_is_never_put_into_an_address(tx, ears, bad):
     ears.path = bad
     await feed(tx, note())
@@ -667,11 +670,18 @@ async def test_a_note_child_that_takes_too_long_is_killed(tmp_path, monkeypatch)
     assert await asyncio.wait_for(started[0].wait(), 5) != 0
 
 
-def wav(seconds):
+def opus(seconds):
+    """A silent Ogg/Opus file, which is what a Telegram voice note is."""
+    av = pytest.importorskip("av")
     out = io.BytesIO()
-    with wave.open(out, "wb") as w:
-        w.setparams((1, 2, noteproc.RATE, 0, "NONE", ""))
-        w.writeframes(bytes(2 * int(seconds * noteproc.RATE)))
+    with av.open(out, "w", format="ogg") as container:
+        stream = container.add_stream("libopus", rate=48000, layout="mono")
+        for _ in range(int(seconds * 50)):  # 20 ms frames
+            frame = av.AudioFrame(format="s16", layout="mono", samples=960)
+            frame.planes[0].update(bytes(1920))
+            frame.sample_rate = 48000
+            container.mux(stream.encode(frame))
+        container.mux(stream.encode(None))
     return out.getvalue()
 
 
@@ -687,6 +697,19 @@ def test_the_child_decodes_checks_the_real_length_and_takes_rubbish_as_no_words(
             return f"{len(audio)} samples"
 
     monkeypatch.setattr(speech, "Ears", Ears)
-    assert noteproc.hear(tmp_path, wav(2)) == {"text": f"{2 * noteproc.RATE} samples"}
-    assert noteproc.hear(tmp_path, wav(122)) == {"error": "long"}
+    heard = noteproc.hear(tmp_path, opus(2))["text"]
+    assert abs(int(heard.split()[0]) - 2 * noteproc.RATE) < noteproc.RATE // 10
+    assert noteproc.hear(tmp_path, opus(122)) == {"error": "long"}
     assert noteproc.hear(tmp_path, b"not audio") == {"text": ""}
+
+
+async def test_a_note_telegram_says_is_too_big_is_not_fetched(tx, ears):
+    ears.size = noteproc.MAX_BYTES + 1
+    await feed(tx, note())
+    assert tx.sent == [texting.NOTE_TOO_LONG] and len(ears.asked) == 1
+
+
+async def test_the_request_log_never_holds_the_token(tx, ears, caplog):
+    caplog.set_level(logging.DEBUG)
+    await feed(tx, note())
+    assert TOKEN not in caplog.text

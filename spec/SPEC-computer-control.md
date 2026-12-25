@@ -225,7 +225,7 @@ Code: `ahmad/texting.py`, started by `ahmad/server.py` whenever the bot token an
   photo or file gets "I only read text and voice notes for now."
 - **Voice notes** (built 2026-12-26) are turned into text on the laptop and then handled exactly like that text.
   Core downloads the note through the Bot API and hands the bytes on stdin to a short-lived child
-  (`ahmad/core/noteproc.py`: scrubbed environment, no window, 3 minute limit, killed by a halt), which runs
+  (`ahmad/core/noteproc.py`: scrubbed environment, no window, 10 minute limit, killed by a halt), which runs
   `small.en` from core's own checked copy and answers with one JSON line; nothing is written to disk, and core
   loads no speech library. A note over 120 seconds or 5 MB is refused (the message's numbers and what really
   arrives are both checked). Without the speech model or the `calls` extra the owner is told voice notes aren't
