@@ -35,6 +35,7 @@ from ahmad.texting import CALL_FAILED, CALLING, CANT_CALL, FIXED, ON_A_CALL, Say
 MAX_LINE = 64 * 1024
 LATE = timedelta(minutes=2)
 CALL_LATE = timedelta(minutes=15)  # later than this, a call set for a time is not made
+TELL_AGAIN = (60, 600)  # seconds before the text about a missed call is tried again
 ALERT_EVERY = timedelta(minutes=10)  # an unanswered urgent approval is alerted again
 ALERT_MAX = 12  # two hours of that, then it stops; the approval still waits at the laptop
 RING_MAX = 3  # a repeat alert (never the first) also rings the phone, this many times for each approval
@@ -277,7 +278,7 @@ class Server:
 
     def _tell(self, text: str) -> None:
         async def send() -> None:
-            for pause in (60, 600, None):  # no internet is a likely reason that the call failed too
+            for pause in (*TELL_AGAIN, None):  # no internet is a likely reason that the call failed too
                 try:
                     await notify.send(self.s, text)
                     return
@@ -286,6 +287,8 @@ class Server:
                     if pause is None or isinstance(e, notify.Refused):
                         return
                 await asyncio.sleep(pause)
+                if is_halted(self.conn):  # the laptop has the line
+                    return
 
         if notify.configured(self.s):
             self._start(send())  # not awaited: a slow text must not count as a call still going on

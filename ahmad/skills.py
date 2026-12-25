@@ -565,8 +565,7 @@ def _on_date(
                 "so I haven't set anything."
             )
         if day == today:  # today's own name is a week from today, unless a later time today is said
-            due = at(day)
-            if due and timed and m["rel"] != "next":
+            if timed and m["rel"] != "next" and (due := at(day)):
                 if due > base:
                     return due
                 if not ap and due.hour < 12 and due + timedelta(hours=12) > base:

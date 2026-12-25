@@ -250,7 +250,7 @@ approval) is stored and audited like any other request. A chat answer may use yo
 laptop task may read out what is on the screen. Separately, an answer you did not get to hear is kept on the laptop as
 a reminder, and the audit log records the call's timing and count. `deploy` installs the `calls` extra; run the
 `calls` step once, the same way as `deploy`, to copy the speech models from your own folders (nothing is downloaded; on a
-new machine first run `%LOCALAPPDATA%\Ahmad\venv\Scripts\ahmad-voice.exe fetch --stt small.en`),
+new machine first run `& "$env:LOCALAPPDATA\Ahmad\venv\Scripts\ahmad-voice.exe" fetch --stt small.en`),
 then `svc restart` (elevated window, step 1). Run `calls` again when an update changes the speech model: until then
 there are no two-way calls. If the call program or its speech models fail before the phone rings, you get the plain ring and the
 text; if the ringer is not set up or signed in, only the text. If two calls in a
@@ -341,7 +341,7 @@ The speaker model is [WeSpeaker ResNet34](https://huggingface.co/Wespeaker/wespe
 - **Core:** commit, run `deploy`, then `svc restart` from the elevated copy, in an elevated window (step 1). When the
   speech model changes (last on 2026-12-26, to `small.en`), run `calls` between the two, or calls and voice notes
   stop working. If `calls` says the model is not in the cache, first run
-  `%LOCALAPPDATA%\Ahmad\venv\Scripts\ahmad-voice.exe fetch --stt small.en`.
+  `& "$env:LOCALAPPDATA\Ahmad\venv\Scripts\ahmad-voice.exe" fetch --stt small.en`.
 - **Voice:** run `powershell -NoProfile -ExecutionPolicy RemoteSigned -File ops\install-voice.ps1` again.
   It restarts a running frontend.
 - **The elevated copy**, when `ops/ahmad-setup.ps1` changes: copy it next to the old one, review what changed,

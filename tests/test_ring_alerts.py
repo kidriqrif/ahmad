@@ -1236,26 +1236,25 @@ async def test_a_halt_before_the_call_takes_its_first_step_keeps_it(timed, conn)
     assert timed.placed == [] and len(held(conn)) == 1
 
 
-async def test_the_text_about_a_missed_call_is_tried_again(timed, conn, monkeypatch):
+@pytest.mark.parametrize(("halted", "times"), [(False, 3), (True, 1)])
+async def test_the_text_about_a_missed_call_is_tried_again_but_not_after_a_halt(
+    timed, conn, monkeypatch, halted, times
+):
     timed.outcome[0] = callctl.Outcome("no_answer", 0, 0, False)
-    tries, waits, sleep = [], [], asyncio.sleep
+    tries = []
 
     async def send(_s, text):
         tries.append(text)
+        if halted:
+            store.set_state(conn, "halt", "1")
         if len(tries) < 3:
             raise notify.Unsent("ConnectError")
 
-    async def quick(seconds):
-        waits.append(seconds)
-        await sleep(0)
-
     monkeypatch.setattr(notify, "send", send)
-    monkeypatch.setattr(server_module.asyncio, "sleep", quick)
+    monkeypatch.setattr(server_module, "TELL_AGAIN", (0.01, 0.01))
     call_set(conn)
-    timed.srv.ring_due()
-    for _ in range(200):
-        await sleep(0)
-    assert len(tries) == 3 and waits == [60, 600]
+    await rung(timed)
+    assert len(tries) == times and len(held(conn)) == 1
 
 
 async def test_a_cancelled_call_does_not_ring(timed, conn):
