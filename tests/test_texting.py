@@ -2,8 +2,11 @@
 goes out through Telegram."""
 
 import asyncio
+import io
 import json
+import sys
 import time
+import wave
 
 import httpx
 import pytest
@@ -24,7 +27,7 @@ from ahmad.assistant import (
     Assistant,
 )
 from ahmad.computer import HALTED
-from ahmad.core import notify, pipes, win32
+from ahmad.core import callmodels, noteproc, notify, pipes, win32
 from ahmad.core.store import get_state, is_halted, set_state
 from ahmad.hands.service import Hands
 from ahmad.policy import Action
@@ -510,3 +513,180 @@ async def test_call_me_says_so_when_calls_are_off_or_ahmad_is_stopped(tx, conn):
     set_state(conn, "halt", "1")
     await feed(tx, msg("call me", 2))
     assert tx.sent == [texting.CANT_CALL, FIXED[HALTED]]
+
+
+# --- voice notes ------------------------------------------------------------------------------------------
+
+
+def note(uid=1, **over):
+    update = msg(uid=uid, voice={"file_id": "F1", "duration": 4, "file_size": 9, **over})
+    del update["message"]["text"]
+    return update
+
+
+@pytest.fixture
+def ears(tx, monkeypatch):
+    """A voice note set up with no speech model and no network: ears.says is what gets "heard"."""
+    folder = tx.s.models_dir / callmodels.WHISPER_DIR
+    folder.mkdir(parents=True, exist_ok=True)
+    for name in callmodels.WHISPER_FILES:
+        (folder / name).write_bytes(b"x")
+
+    class Ears:
+        says = "what is the capital of France"
+        audio = b"OggS-audio"
+        path = "voice/file_1.oga"
+        got: list = []
+        asked: list = []
+        gate = asyncio.Event()
+
+    Ears.got, Ears.asked, Ears.gate = [], [], asyncio.Event()
+    Ears.gate.set()
+
+    def telegram(req):
+        Ears.asked.append(req.url.path)
+        if req.url.path.endswith("/getFile"):
+            return httpx.Response(200, json={"ok": True, "result": {"file_path": Ears.path}})
+        return httpx.Response(200, content=Ears.audio)
+
+    async def hear(_folder, audio):
+        Ears.got.append(audio)
+        await Ears.gate.wait()
+        return {"text": Ears.says}
+
+    tx.transport = httpx.MockTransport(telegram)
+    monkeypatch.setattr(texting, "transcribe", hear)
+    return Ears
+
+
+def audit_text(conn):
+    return " ".join(r["detail"] for r in conn.execute("SELECT detail FROM audit"))
+
+
+async def test_a_voice_note_is_handled_like_that_text(tx, conn, ears):
+    ears.says = "remember that my HEARD-WORD is blue"
+    await feed(tx, note())
+    assert ears.got == [ears.audio]
+    assert ears.asked == [f"/bot{TOKEN}/getFile", f"/file/bot{TOKEN}/voice/file_1.oga"]
+    assert tx.sent == [FIXED[FACT_UNVERIFIED]]  # an unverified turn, and nothing echoed
+    assert "HEARD-WORD" not in audit_text(conn) and f'"chars": {len(ears.says)}' in audit_text(conn)
+
+
+async def test_a_spoken_stop_halts_and_call_me_rings(tx, conn, ears):
+    calls = []
+    tx.call = lambda say: calls.append(say) or texting.CALLING
+    ears.says = "Call me, please."
+    await feed(tx, note(1))
+    ears.says = "Stop everything."
+    await feed(tx, note(2))
+    assert len(calls) == 1 and is_halted(conn)
+    assert tx.sent == [texting.CALLING, texting.STOPPED]
+
+
+async def test_a_typed_stop_cancels_a_note_being_worked_on(tx, conn, ears):
+    ears.gate.clear()
+    await tx.handle([note(1)])
+    await asyncio.sleep(0.05)
+    assert ears.got  # being worked on
+    await asyncio.wait_for(tx.handle([msg("stop everything", 2)]), 5)
+    await asyncio.gather(*tx.turns, return_exceptions=True)
+    assert is_halted(conn) and not tx.turns and tx.sent == [texting.STOPPED]
+
+
+async def test_notes_and_texts_are_answered_in_the_order_they_came(tx, ears):
+    ears.gate.clear()
+    ears.says = "what is my bank pin hint"  # held for the laptop
+    await tx.handle([note(1), msg("are you there", 2)])
+    await asyncio.sleep(0.05)
+    assert tx.sent == []  # the text waits for the note in front of it
+    ears.gate.set()
+    await asyncio.gather(*tx.turns)
+    assert tx.sent[0] == texting.WAITING and len(tx.sent) == 2
+
+
+@pytest.mark.parametrize("over", [{"duration": 121}, {"file_size": noteproc.MAX_BYTES + 1}])
+async def test_a_note_that_says_it_is_too_big_is_not_downloaded(tx, ears, over):
+    await feed(tx, note(**over))
+    assert tx.sent == [texting.NOTE_TOO_LONG] and ears.asked == [] and ears.got == []
+
+
+async def test_a_note_that_turns_out_too_big_is_not_heard(tx, ears):
+    ears.audio = b"x" * (noteproc.MAX_BYTES + 1)
+    await feed(tx, note())
+    assert tx.sent == [texting.NOTE_TOO_LONG] and ears.got == []
+
+
+async def test_a_note_without_the_speech_model_says_so(tx, ears):
+    (tx.s.models_dir / callmodels.WHISPER_DIR / "model.bin").unlink()
+    await feed(tx, note())
+    assert tx.sent == [texting.NOTES_NOT_SET_UP] and ears.asked == []
+
+
+async def test_a_note_with_no_words_is_asked_for_again(tx, ears):
+    ears.says = ""
+    await feed(tx, note())
+    assert tx.sent == [texting.NOT_UNDERSTOOD] and tx.a.brains["nim"].calls == 0
+
+
+@pytest.mark.parametrize("bad", ["../secret", "a?x=1", "https://elsewhere/x", "//host/x"])
+async def test_a_strange_file_path_is_never_put_into_an_address(tx, ears, bad):
+    ears.path = bad
+    await feed(tx, note())
+    assert tx.sent == [texting.FAILED] and len(ears.asked) == 1
+
+
+async def test_a_failed_download_logs_no_address(tx, conn, ears):
+    def down(req):
+        raise httpx.ConnectError(f"failed to reach {req.url}")
+
+    tx.transport = httpx.MockTransport(down)
+    await feed(tx, note())
+    assert tx.sent == [texting.FAILED]
+    assert TOKEN not in audit_text(conn) and "Unsent" in audit_text(conn)
+
+
+async def test_the_note_child_gets_the_audio_on_stdin_and_answers_one_line(tmp_path, monkeypatch):
+    code = "import sys,json; print('noise'); print(json.dumps({'text': sys.stdin.buffer.read().decode()}))"
+    monkeypatch.setattr(texting, "_note_command", lambda _f: [sys.executable, "-c", code])
+    assert await texting.transcribe(tmp_path, b"hello") == {"text": "hello"}
+
+
+async def test_a_note_child_that_takes_too_long_is_killed(tmp_path, monkeypatch):
+    started = []
+    real = asyncio.create_subprocess_exec
+
+    async def spawn(*a, **k):
+        started.append(await real(*a, **k))
+        return started[0]
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", spawn)
+    monkeypatch.setattr(texting, "_note_command", lambda _f: [sys.executable, "-c", "input(); input()"])
+    monkeypatch.setattr(texting, "NOTE_SECONDS", 0.2)
+    with pytest.raises(TimeoutError):
+        await texting.transcribe(tmp_path, b"")
+    assert await asyncio.wait_for(started[0].wait(), 5) != 0
+
+
+def wav(seconds):
+    out = io.BytesIO()
+    with wave.open(out, "wb") as w:
+        w.setparams((1, 2, noteproc.RATE, 0, "NONE", ""))
+        w.writeframes(bytes(2 * int(seconds * noteproc.RATE)))
+    return out.getvalue()
+
+
+def test_the_child_decodes_checks_the_real_length_and_takes_rubbish_as_no_words(tmp_path, monkeypatch):
+    pytest.importorskip("faster_whisper")
+    from ahmad.voice import speech
+
+    class Ears:
+        def __init__(self, _folder):
+            pass
+
+        def transcribe(self, audio, _hint):
+            return f"{len(audio)} samples"
+
+    monkeypatch.setattr(speech, "Ears", Ears)
+    assert noteproc.hear(tmp_path, wav(2)) == {"text": f"{2 * noteproc.RATE} samples"}
+    assert noteproc.hear(tmp_path, wav(122)) == {"error": "long"}
+    assert noteproc.hear(tmp_path, b"not audio") == {"text": ""}
