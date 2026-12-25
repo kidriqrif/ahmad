@@ -304,7 +304,8 @@ class Assistant:
         when this turn was judged clear of private details, so a path that says nothing counts as private.
         `texted` marks a message from the owner's own Telegram account.
         `call` marks a turn of a phone call with the owner. It is not `verified`: it only lets the laptop be
-        worked, and lets a yes answer the approval that is open."""
+        worked, and lets a yes answer the approval that is open. `trace["call"]`, if the caller sets it, is a
+        mark of that one phone call: its turns see each other's private answers, which the phone was given."""
         if intents.is_kill(text):  # before anything else, and with no brain involved
             yield self.halt()
             return
@@ -334,6 +335,7 @@ class Assistant:
         if is_halted(self.conn):
             yield HALTED
             return
+        mark = trace.get("call") if call and trace is not None else None
         override, rest = intents.split_override(text)
         refusal = NO_LOCAL if override == "local" else KEY_SAID if hide_keys(rest) != rest else None
         action = skills.match(n, raw=text)
@@ -360,7 +362,7 @@ class Assistant:
                 if trace is not None:
                     trace["private"] = private
                 # a later turn is sent to an online model with this history, so these are only said out loud
-                self._remember(epoch, text, TOLD.get(action.kind, out.text), private)
+                self._remember(epoch, text, TOLD.get(action.kind, out.text), private, mark)
             yield out.text
             return
         epoch = self.epoch  # before any model wait or yield: "start fresh" can arrive during either
@@ -369,8 +371,13 @@ class Assistant:
                 trace["private"] = False
             yield refusal
             return
-        # a text or a call gets only what the phone was given, so no private turn can be repeated back to it
-        past = [m for m in self.history if not ((texted or call) and m["private"])]
+        # a text or a call gets only what the phone was given, so no private turn can be repeated back to it.
+        # A call was given every answer of its own
+        past = [
+            m
+            for m in self.history
+            if not ((texted or call) and m["private"]) or (mark is not None and m.get("call") is mark)
+        ]
         # the question Ahmad ended on, if this turn follows one
         asked = past[-1] if past and "?" in past[-1]["content"] else None
         # asked only of someone who may use the laptop: anyone else is answered, not refused over a guess
@@ -411,7 +418,7 @@ class Assistant:
             or bool(system is None and self.told())  # the prompt held the saved facts: the answer may too
             or any(m["private"] for m in past)  # any earlier turn it saw may be repeated
         )
-        self._remember(epoch, rest, reply, private)
+        self._remember(epoch, rest, reply, private, mark)
         if trace is not None:
             trace["private"] = private
         yield reply
@@ -448,7 +455,9 @@ class Assistant:
             or is_private(result.say)
             or any(m["private"] for m in past)  # the planner saw them, so it may have repeated one
         )
-        self._remember(epoch, request, result.say, private)  # without the lesson: chat is not told those
+        mark = trace.get("call") if call and trace is not None else None
+        # without the lesson: chat is not told those
+        self._remember(epoch, request, result.say, private, mark)
         lesson = result.lesson.strip(" .")
         # said as it is kept, so the owner hears a wrong one; not after a "forget" that came during the job
         if not private and epoch == self.epoch and self._learn(lesson):
@@ -521,11 +530,11 @@ class Assistant:
         answer, used = await self.think(CHAINS["nim"], msgs, system=DRAFT_PROMPT)
         return answer if used else None
 
-    def _remember(self, epoch: int, said: str, reply: str, private: bool) -> None:
+    def _remember(self, epoch: int, said: str, reply: str, private: bool, call: object = None) -> None:
         if epoch != self.epoch:  # "start fresh" ran while this turn was in flight
             return
-        self.history.append({"role": "user", "content": said, "private": private})
-        self.history.append({"role": "assistant", "content": reply, "private": private})
+        self.history.append({"role": "user", "content": said, "private": private, "call": call})
+        self.history.append({"role": "assistant", "content": reply, "private": private, "call": call})
 
     async def _reply(self, said: str, verified: bool, call: bool, trace: dict | None, texted: bool) -> str:
         what, ref = self.open_texted if texted else self.open

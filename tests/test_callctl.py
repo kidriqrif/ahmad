@@ -16,6 +16,7 @@ import pytest
 from ahmad import assistant as assistant_module
 from ahmad import brains as brains_module
 from ahmad.assistant import Assistant
+from ahmad.computer import Result
 from ahmad.core import callctl, calltext, ringer, store, studio
 from ahmad.core import callproto as cp
 from ahmad.policy import Action
@@ -474,6 +475,45 @@ async def test_a_call_cannot_draw_out_an_earlier_private_turn(env, monkeypatch):
     child = FakeChild(["how was the day", SILENCE])
     await env.place(child)
     assert MARKER not in str(seen) and child.words() == ["Nothing much."] and env.held == []
+
+
+async def test_a_call_sees_its_own_private_turns_and_nothing_else_does(env, monkeypatch):
+    seen = []
+
+    async def think(chain, messages, **_kw):
+        seen.append(str(messages))
+        return "Nothing much.", None
+
+    monkeypatch.setattr(env.a, "think", think)
+
+    def at_the_laptop():  # while the call is on
+        env.a._remember(env.a.epoch, "read it", "LAPTOP-ONLY", True)
+        return "and the second one"
+
+    await env.place(FakeChild([f"my password is {MARKER}", at_the_laptop, SILENCE]))
+    assert MARKER in seen[1] and "LAPTOP-ONLY" not in seen[1]
+    assert env.a.history[-1]["private"]  # it saw a private turn, so it may repeat it
+
+    await env.place(FakeChild(["how was the day", SILENCE]))
+    for how in ({"texted": True}, {"call": True}):  # a text, and a call turn with no mark
+        [line async for line in env.a.hear("how was the day", False, **how)]
+    assert len(seen) == 5 and not any(MARKER in s or "LAPTOP-ONLY" in s for s in seen[2:])
+
+
+async def test_a_follow_up_on_a_call_reaches_the_planner_with_the_last_answer(env, monkeypatch):
+    pasts = []
+
+    async def direct(request):
+        return None
+
+    async def plan(request, override, past):
+        pasts.append(str(past))
+        return Result(MARKER, True, True)
+
+    monkeypatch.setattr(env.a.computer, "direct", direct)
+    monkeypatch.setattr(env.a.computer, "plan", plan)
+    await env.place(FakeChild(["open notepad", "open the calculator", SILENCE]))
+    assert MARKER not in pasts[0] and MARKER in pasts[1]
 
 
 # --- long answers, long tasks, and a call that ends first -----------------------------------------
