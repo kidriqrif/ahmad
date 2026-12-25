@@ -334,6 +334,7 @@ class _Call:
         self.connected_at: float | None = None
         self.ended_at: float | None = None
         self.exchanges = 0
+        self.mark = object()  # on this call's turns in the history, so that later ones can see them
         self.reason: str | None = None
         self.reading: asyncio.Future | None = None  # the one readline in flight: never dropped mid-call
         self.turn: asyncio.Task | None = None  # the turn whose answer has not been taken yet
@@ -498,7 +499,7 @@ class _Call:
     async def _turn(self, text: str) -> tuple[str, str | None, str]:
         """Give one utterance to the assistant: (the answer, what to hold if it is not heard, a question to
         put again)."""
-        asked, trace, lines = self.asked, {}, []
+        asked, trace, lines = self.asked, {"call": self.mark}, []
         # no await between this and hear() reading it, so a yes can only land on the question just read out
         self.a.open = None if asked is None else ("approval", asked)
         try:

@@ -333,7 +333,9 @@ The reply text is what `hear` returns for the turn, spoken as it is, model text 
 
 **A private answer is spoken too (owner, 2026-12-23).** From 2026-12-22 until then such an answer was held for the
 laptop, but the owner calls from away, and the word list caught nearly every answer about the screen. Texts still keep
-private answers off Telegram. Earlier private turns are left out of the history a call turn sees. An approval question
+private answers off Telegram. Earlier private turns are left out of the history a call turn sees, except those of the
+same call, which that phone has already been given (`trace["call"]` marks them). Private turns from before the call, from
+an earlier call, or from the laptop or a text during it stay out; a text sees no private turn. An approval question
 is always read out.
 
 A
@@ -459,7 +461,8 @@ Two-way calls add a `call` flag (owner, 2026-12-21):
   b. `_reply` accepts a yes for `("approval", id)` (section 6.3). A yes for `("offer", kind)` stays
      `YES_UNVERIFIED`. Resume, relaxing a rule, text control, name, facts and mail stay refused, as before;
   c. ON_IT yields as it does for a text, in both places (`chain[0] == "claude"` and before the laptop plan);
-  d. private turns are left out of the history, as they are for a text;
+  d. private turns are left out of the history, as they are for a text, except those of the same call: callctl passes
+     a mark of the call as `trace["call"]`, and each history entry keeps it;
   e. `_reply` does not propose learning: `offer_due` is not asked and `offered` is not called.
   f. the chat prompt says a call is going on, that the laptop can be worked now with no key, and that email waits
      for the laptop (`Assistant.abilities`; owner, 2026-12-24: "the tele call sometimes forgets its own
