@@ -1,5 +1,5 @@
 """Audio for the call child (spec/SPEC-calls.md, sections 5 and 12.1): Ahmad's mouth and Ahmad's ears. Only
-ahmad.core.callproc imports this.
+ahmad.core.callproc and ahmad.core.noteproc (LIKELY) import this.
 
 The mouth says the fixed lines of calltext (render, by key) and free text from core (speak). The audio lives
 in memory for the length of one call and is never written to disk. The ears turn one utterance into text and

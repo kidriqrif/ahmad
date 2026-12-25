@@ -16,7 +16,7 @@ def test_core_never_imports_voice_deps():
     uses are never reached from core either: their models must be in memory only while a call runs."""
     code = (
         "import sys, ahmad.cli, ahmad.server, ahmad.voice.cli, ahmad.voice.client; "
-        "bad = {'numpy', 'faster_whisper', 'kokoro_onnx', 'onnxruntime', 'pytgcalls', 'ntgcalls', "
+        "bad = {'av', 'numpy', 'faster_whisper', 'kokoro_onnx', 'onnxruntime', 'pytgcalls', 'ntgcalls', "
         "'ahmad.core.callproc', 'ahmad.core.callaudio'} & set(sys.modules); "
         "assert not bad, bad"
     )
@@ -34,6 +34,7 @@ CALL_MODULES = {
     "callmodels": CALL_LIBS | {"numpy", "telethon"},
     "callctl": CALL_LIBS | {"numpy"},
     "callaudio": CALL_LIBS | {"telethon"},
+    "noteproc": CALL_LIBS | {"av", "numpy", "telethon"},  # core reads its limits
 }
 
 

@@ -280,11 +280,13 @@ Crossposting starts only once `YOUTUBE_PRIVACY=public`, so you check the first v
 videos made while it was private are never crossposted afterwards. Facebook and Instagram posts are public from the
 first one (only TikTok is held private until it is audited), so switch the platforms on one at a time.
 
-**Texting Ahmad.** With the bot set up, text it from your phone. Only plain text from your own Telegram account
+**Texting Ahmad.** With the bot set up, text it from your phone. Only plain text or a voice note from your own Telegram account
 in the private chat counts; anything else is ignored without a reply, and a text older than 10 minutes when core
 reads it (core was off) is not acted on. You can ask for what Ahmad does when you ask by voice. You can say "no"
 or "stop everything" (that halts Ahmad at once). A "yes", "carry on" and rules that loosen something work only at
 the laptop, so a text from a stolen phone or Telegram account cannot approve anything.
+A voice note (up to 2 minutes) is turned into text on the laptop and treated as if you had typed it. It needs
+the speech model that two-way calls set up (`ahmad-setup.ps1 calls`, with calls switched on).
 Two-way calls are different: whoever answers the call can approve the item he reads out and work the laptop, even
 with laptop control by text off. If your request or the answer looks private (a
 list of words: passwords, bank, medical and the like), the answer is not sent to Telegram: the bot says it is waiting
