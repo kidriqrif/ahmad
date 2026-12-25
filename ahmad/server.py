@@ -23,15 +23,18 @@ from datetime import UTC, datetime, timedelta
 
 from ahmad import intents, laptop, nudges
 from ahmad.assistant import Assistant
+from ahmad.brains import is_private
 from ahmad.computer import HALTED
 from ahmad.core import callctl, callproto, dash, freebusy, notify, pipes, ringer, videos, win32, youtube
 from ahmad.core.config import Settings
 from ahmad.core.store import audit, get_state, is_halted, now, open_store, set_state
 from ahmad.policy import Action
+from ahmad.skills import NO_REASON, spoken_when
 from ahmad.texting import CALL_FAILED, CALLING, CANT_CALL, FIXED, ON_A_CALL, Say, Texting
 
 MAX_LINE = 64 * 1024
 LATE = timedelta(minutes=2)
+CALL_LATE = timedelta(minutes=15)  # later than this, a call set for a time is not made
 ALERT_EVERY = timedelta(minutes=10)  # an unanswered urgent approval is alerted again
 ALERT_MAX = 12  # two hours of that, then it stops; the approval still waits at the laptop
 RING_MAX = 3  # a repeat alert (never the first) also rings the phone, this many times for each approval
@@ -188,7 +191,8 @@ class Server:
         if not self.clients or is_halted(self.conn):
             return 0
         rows = self.conn.execute(
-            "SELECT * FROM reminders WHERE delivered IS NULL AND cancelled IS NULL AND due <= ? ORDER BY due",
+            "SELECT * FROM reminders WHERE delivered IS NULL AND cancelled IS NULL AND call=0 AND due <= ?"
+            " ORDER BY due",
             (now(),),
         ).fetchall()
         sent = 0
@@ -212,6 +216,81 @@ class Server:
                 audit(self.conn, "core", "message.owner", "delivered", 1, reminder=r["id"])
                 sent += 1
         return sent
+
+    def ring_due(self) -> None:
+        """Ring the owner for each call he set for now, with no window or voice program needed. It is marked
+        before anything is tried, so that a crash cannot ring again and again."""
+        if is_halted(self.conn):
+            return
+        for r in self.conn.execute(
+            "SELECT * FROM reminders WHERE delivered IS NULL AND cancelled IS NULL AND call=1 AND due <= ?"
+            " ORDER BY due",
+            (now(),),
+        ).fetchall():
+            self.conn.execute("UPDATE reminders SET delivered=? WHERE id=?", (now(), r["id"]))
+            audit(self.conn, "core", "message.owner", "call due", 1, reminder=r["id"])
+            due = datetime.fromisoformat(r["due"]).astimezone()
+            reason = r["text"].removeprefix("Call: ").rstrip(".")
+            about = "" if reason == NO_REASON else f", {reason}"
+            missed = f"I tried to call you {spoken_when(due)}{about}".rstrip(".") + "."
+            # the text goes through Telegram, so a private reason stays out of it
+            text = f"I tried to call you {spoken_when(due)}{'' if is_private(reason) else about}"
+            text = text.rstrip(".") + ". It's on your laptop."
+            if datetime.now(UTC) - due > CALL_LATE:
+                self.hold(missed.replace("I tried to call you", "I missed calling you"))
+            elif self.on_call or self.calling or not callctl.can_answer(self.s):
+                self._not_rung(missed, text)
+            else:
+                self.calling = True
+                why = (f"Hey, it's Ahmad, calling {reason}.", missed)
+                task = asyncio.create_task(self._ring_at_time(why, text))
+                task.add_done_callback(self._called)
+                self.a.track(task)  # a halt hangs up
+
+    def _not_rung(self, missed: str, text: str) -> None:
+        self.hold(missed)
+        self._tell(text)
+
+    def _tell(self, text: str) -> None:
+        async def send() -> None:
+            try:
+                await notify.send(self.s, text)
+            except (notify.Unsent, notify.Refused) as e:
+                audit(self.conn, "core", "message.owner", "failed", 1, via="telegram", error=str(e))
+
+        if notify.configured(self.s):
+            self._start(send())  # not awaited: a slow text must not count as a call still going on
+
+    async def _ring_at_time(self, why: tuple[str, str], text: str) -> None:
+        try:
+            await self.stop_listening()
+        except asyncio.CancelledError:  # halted before the phone was asked to ring
+            self.hold(why[1])
+            raise
+        if self.on_call:  # the owner called first
+            self._not_rung(why[1], text)
+            return
+        kept: list[str] = []
+
+        def hold(line: str) -> None:
+            kept.append(line)
+            self.hold(line)
+
+        try:
+            # the call itself holds `why` for the laptop when it is not heard
+            out = await callctl.place(
+                self.s, self.conn, self.a, approvals=[], urgent=False, hold=hold, why=why
+            )
+            stuck = out.reason == "max_time" and not out.exchanges
+            if out.connected and out.reason in callctl.ENDED_WELL and not stuck:
+                return
+        except ringer.RingFailed as e:  # a fixed short reason, never server text
+            audit(self.conn, "core", "message.owner", "ring failed", 1, error=str(e))
+        except Exception as e:
+            audit(self.conn, "core", "message.owner", "ring failed", 1, error=type(e).__name__)
+        if why[1] not in kept:  # it broke off after he heard why: still kept, as the text says
+            self.hold(why[1])
+        self._tell(text)
 
     async def send_alerts(self, wait: bool = True) -> int:
         """Alert the owner's phone about approvals nobody has answered: the urgent ones at once, any other one
@@ -507,6 +586,7 @@ class Server:
         while True:
             await asyncio.sleep(1)
             try:
+                self.ring_due()  # first: it needs no window, and a slow window must not delay it
                 await self.deliver_due()
             except Exception as e:  # like respond(): one bad reminder must not take the service down
                 audit(self.conn, "core", "core.error", "failed", error=type(e).__name__, where="reminder")

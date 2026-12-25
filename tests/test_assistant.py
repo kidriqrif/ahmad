@@ -465,7 +465,7 @@ async def test_chat_is_told_what_he_can_do_here_whatever_the_persona(settings, c
 
 def test_the_words_chat_tells_the_owner_to_say_do_work(settings, conn, brains):
     said = re.findall(r'"([^"]+)"', Assistant(settings, conn, brains).abilities())
-    assert len(said) == 15
+    assert len(said) == 17
     for words in said:
         whole = f"{words} cats" if words in ("search for", "note that") else words
         n = intents.normalise(whole)

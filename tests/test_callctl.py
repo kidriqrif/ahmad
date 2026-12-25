@@ -152,6 +152,7 @@ def env(settings, conn, brains, monkeypatch):
             urgent=urgent,
             hold=e.held.append,
             spawn=kw.pop("spawn", spawn),
+            why=kw.get("why"),
         )
 
     e.place = place
@@ -1469,3 +1470,40 @@ async def test_a_turn_that_failed_is_held_for_the_laptop_when_the_owner_hangs_up
     child.on_send = lambda cmd: child.end("owner_hung_up") if "speak" in cmd else None
     await env.place(child)
     assert env.held == [f"Answer to your call: {callctl.WENT_WRONG}"]
+
+
+# --- a call set for a time --------------------------------------------------------------------------------
+
+WHY = ("Hey, it's Ahmad, calling about the dentist.", "I tried to call you, about the dentist.")
+
+
+async def test_a_call_set_for_a_time_opens_with_why(env):
+    child = FakeChild([SILENCE])
+    await env.place(child, approvals=[], why=WHY)
+    assert child.says()[0] == (WHY[0], True) and env.held == []
+
+
+@pytest.mark.parametrize(
+    "child",
+    [
+        lambda: FakeChild(
+            prelude=[("ready", {"v": 1}), ("ringing", {}), ("ended", {"reason": "no_answer", "seconds": 0})]
+        ),
+        lambda: FakeChild(mute=lambda _text: True, on_send=None, prelude=[*START, ("silence", {})]),
+    ],
+    ids=["never picked up", "not heard through"],
+)
+async def test_why_is_held_once_when_it_is_not_heard(env, child):
+    await env.place(child(), approvals=[], why=WHY)
+    assert env.held == [WHY[1]]
+
+
+async def test_why_is_held_when_a_halt_cuts_the_ringing(env):
+    child = FakeChild(prelude=[("ready", {"v": 1}), ("ringing", {})])
+    task = asyncio.ensure_future(env.place(child, approvals=[], why=WHY))
+    env.a.track(task)
+    await until(child.q.empty)
+    env.a.halt()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert env.held == [WHY[1]]

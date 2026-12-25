@@ -160,6 +160,20 @@ call and `Texting` sends back its answer at once: calling, already on a call, ca
 - A wording it misses goes to the chat brain, which is told (`CALL_HINT`) to answer with what to type.
 - Only the owner's own account can text the bot, and only the owner's own number is ever called.
 
+### 3.3 A call at a set time (owner, 2026-12-26)
+"Call me at 7", "wake me up at 6 30" or "ring me on Friday at 9 about the dentist", said, typed, texted or on a call.
+It is a row in `reminders` with `call` set, read by the same parser as a reminder, so it is listed, cancelled and
+undone like one. It is refused when asked if calls are not set up (`callctl.can_answer`), and `ahmadctl` cannot set
+one.
+
+- `Server.ring_due` runs beside the reminders and needs no window. The row is marked before anything is tried, so it
+  is due once. While halted nothing happens; more than 15 minutes late there is no ring, only a missed line on the
+  laptop.
+- `callctl.place` gets no approvals and `why`: what Ahmad says first, then he listens. The approval ring caps, the
+  calendar check and `ring.last` are not used.
+- If he is already on a call, calls are off, the call fails or nobody picks up, one text says he tried (without a
+  private reason) and the line is kept for the laptop. A reason that was not heard through is kept too.
+
 ## 4. The child process and the protocol between core and child
 
 ### 4.1 Process rules
@@ -531,7 +545,7 @@ Never:
 - Start the child from anything but `callctl.place` and `callctl.answer`, or let a model, a text or a spoken reply start a call.
 - Store the child's standard error, or put an exception message in an audit row (use the fixed code).
 - Download a model at run time. The child runs offline.
-- Override Do Not Disturb or the calendar check, or ring more than the caps allow, except when the owner texts "call me" (section 3.2).
+- Override Do Not Disturb or the calendar check, or ring more than the caps allow, except when the owner asks for a call (sections 3.2 and 3.3).
 
 ## 9. Audit rows
 Kind `message.owner`, written by core with the same actor as today's `rang` row. `detail` never holds a
@@ -788,7 +802,7 @@ async def spawn(s: Settings, *args: str) -> Child   # the real process
 async def spawn_waiting(s: Settings) -> Child  # the same with --answer (section 3.1)
 def pieces(text: str) -> list[str]             # an answer as "speak" texts: whole sentences up to MAX_SPEAK_CHARS each
 def soft_limit() -> float                      # MAX_CALL_SECONDS - SPEAK_WAIT_SECONDS: when core starts to close
-async def place(s: Settings, conn: sqlite3.Connection, a: Assistant, *, approvals: list[int], urgent: bool,
+async def place(s: Settings, conn: sqlite3.Connection, a: Assistant, *, approvals: list[int], urgent: bool,  # and why (3.3)
                 hold: Callable[[str], None], spawn: Spawn = spawn) -> Outcome
     # holds ringer.lock for the whole call; audits section 9; falls back per section 10;
     # raises ringer.RingFailed only when the owner's phone never rang (section 10)

@@ -301,7 +301,7 @@ async def test_a_snapshot_that_raises_gets_no_data_and_the_connection_lives_on(
 
 
 def test_the_audit_clock_has_an_index_and_the_schema_is_version_8(conn):
-    assert conn.execute("PRAGMA user_version").fetchone()[0] == store.VERSION == 8
+    assert conn.execute("PRAGMA user_version").fetchone()[0] == store.VERSION == 9
     row = conn.execute("SELECT tbl_name, sql FROM sqlite_master WHERE name='audit_ts'").fetchone()
     assert tuple(row) == ("audit", "CREATE INDEX audit_ts ON audit(ts)")
 

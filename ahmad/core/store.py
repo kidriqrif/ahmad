@@ -96,6 +96,9 @@ MIGRATIONS = [
     ALTER TABLE videos ADD COLUMN views INTEGER;
     ALTER TABLE videos ADD COLUMN watched REAL;
     """,
+    """
+    ALTER TABLE reminders ADD COLUMN call INTEGER NOT NULL DEFAULT 0;
+    """,
 ]
 VERSION = len(MIGRATIONS)
 ACTORS = {"owner", "core", "claude", "nim", "haiku", "ahmadctl"}

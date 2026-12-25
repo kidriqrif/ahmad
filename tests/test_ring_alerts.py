@@ -580,7 +580,7 @@ def test_a_version_3_database_gets_the_rings_column(tmp_path):
     c.commit()
     c.close()
     c = open_store(path)
-    assert c.execute("PRAGMA user_version").fetchone()[0] == store.VERSION == 8
+    assert c.execute("PRAGMA user_version").fetchone()[0] == store.VERSION == 9
     r = c.execute("SELECT urgent, alerts, rings FROM approvals").fetchone()
     assert tuple(r) == (1, 2, 0)
 
@@ -1134,3 +1134,97 @@ async def test_a_call_that_is_up_is_never_cut_off_by_ahmad_calling(taking, conn,
     await srv.ring_owner([n])
     assert srv.placed == [] and row(conn, n)["rings"] == 0
     over.set()
+
+
+# --- a call the owner set for a time -----------------------------------------------------------------------
+
+
+def call_set(conn, ago=timedelta(0), text="Call: about the dentist."):
+    return conn.execute(
+        "INSERT INTO reminders(due, text, created, call) VALUES (?,?,?,1)",
+        (store.now(-ago), text, store.now(-ago - timedelta(hours=1))),
+    ).lastrowid
+
+
+def held(conn):
+    return [r["text"] for r in conn.execute("SELECT text FROM reminders WHERE call=0")]
+
+
+@pytest.fixture
+def timed(taking, monkeypatch):
+    srv, a, calls = taking
+    texts, placed, outcome = [], [], [callctl.Outcome("owner_hung_up", 5, 1, True)]
+
+    async def send(_s, text):
+        texts.append(text)
+
+    async def place(*_a, **kw):
+        placed.append((kw["approvals"], kw["why"]))
+        return outcome[0]
+
+    monkeypatch.setattr(notify, "send", send)
+    monkeypatch.setattr(callctl, "place", place)
+    return SimpleNamespace(srv=srv, a=a, calls=calls, texts=texts, placed=placed, outcome=outcome)
+
+
+async def rung(t):
+    t.srv.ring_due()
+    await until(lambda: not t.srv.calling and not t.srv.pending)
+
+
+async def test_a_call_due_rings_once_with_no_window_and_is_not_spoken_as_a_reminder(timed, conn):
+    call_set(conn)
+    await until(lambda: ringer.lock.locked())
+    assert not timed.srv.clients
+    await rung(timed)
+    await rung(timed)
+    ((approvals, why),) = timed.placed
+    assert approvals == [] and why[0] == "Hey, it's Ahmad, calling about the dentist."
+    assert timed.calls.stopped >= 1 and timed.texts == held(conn) == []
+    assert store.get_state(conn, "ring.last") == ""  # approvals keep their own count of rings
+    timed.srv.clients.add(object())
+    assert await timed.srv.deliver_due() == 0
+
+
+@pytest.mark.parametrize(
+    ("text", "said"), [("Call: about the dentist.", True), ("Call: about my salary.", False)]
+)
+async def test_a_call_nobody_picks_up_sends_one_text_without_a_private_reason(timed, conn, text, said):
+    timed.outcome[0] = callctl.Outcome("no_answer", 0, 0, False)
+    call_set(conn, text=text)
+    await rung(timed)
+    (sent,) = timed.texts
+    assert sent.startswith("I tried to call you at ") and sent.endswith("It's on your laptop.")
+    assert (text.removeprefix("Call: ").rstrip(".") in sent) is said
+
+
+@pytest.mark.parametrize("why_not", ["on a call", "calls off"])
+async def test_a_call_that_cannot_be_made_is_told_and_kept(timed, conn, monkeypatch, why_not):
+    if why_not == "on a call":
+        timed.srv.calling = True
+    else:
+        monkeypatch.setattr(callctl, "can_answer", lambda _s: False)
+    call_set(conn)
+    timed.srv.ring_due()
+    await until(lambda: timed.texts)
+    (kept,) = held(conn)
+    assert timed.placed == [] and kept.startswith("I tried to call you at ")
+    assert kept.endswith(", about the dentist.")
+
+
+async def test_no_ring_while_halted_and_a_late_call_is_only_kept_as_missed(timed, conn):
+    store.set_state(conn, "halt", "1")
+    n = call_set(conn, ago=timedelta(minutes=16))
+    await rung(timed)
+    assert conn.execute("SELECT delivered FROM reminders WHERE id=?", (n,)).fetchone()[0] is None
+    store.set_state(conn, "halt", "0")
+    await rung(timed)
+    (kept,) = held(conn)
+    assert timed.placed == timed.texts == [] and kept.startswith("I missed calling you ")
+
+
+async def test_a_call_that_breaks_after_it_was_heard_is_told_and_kept_once(timed, conn):
+    timed.outcome[0] = callctl.Outcome("child_died", 5, 1, True)
+    call_set(conn)
+    await rung(timed)
+    assert len(timed.texts) == len(held(conn)) == 1

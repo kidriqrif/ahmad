@@ -25,6 +25,10 @@ action passes one policy gate and lands in an append-only audit log. See
   replies like "yes" need the hotkey. If he stops recognising you (a cold, a new microphone), type in the chat
   window, or delete `%LOCALAPPDATA%\Ahmad\voice\owner.npy` to have him learn again. It is a filter, not a
   lock: a recording of you passes, and if the check itself breaks, the hotkey answers whoever presses it.
+- **Reminders:** "remind me at 5 to leave", "remind me in 20 minutes to check the oven", or for a day or a date:
+  "remind me on Friday to pay rent", "next Monday at 9", "on 3 January", "on the 5th", "the day after tomorrow",
+  "in two weeks". With no time he takes 9 in the morning, and he reads back the day, date and time, so listen for a
+  wrong one. When the words can mean two times he asks and sets nothing. Repeating reminders are not supported.
 - **This laptop:** ask "how much battery do I have", "how much RAM is free", "how much disk space is left",
   "how long has my laptop been on", "what are my laptop specs" or "how's my laptop doing". Windows answers at
   once, with no model and no internet. Deeper questions (installed programs, what is using memory) he looks up
@@ -210,6 +214,13 @@ whenever they like, work the laptop, and approve what they ask for with a spoken
 **Ask him to call you.** With `AHMAD_CALLS=1`, text the bot "call me" (or `/call`, "pls call me", "give me a call" and the like) and he rings you from the ringer
 account, then talks as above. He rings even when your calendar says you are busy, because you asked. If you do not pick
 up, he does not try again.
+
+**Calls at a set time.** With `AHMAD_CALLS=1`, say, type or text "call me at 7", "wake me up at 6 30", "call me in
+20 minutes" or "ring me on Friday at 9 about the dentist". He rings at that time and starts by saying why. It works
+with no window open, and even when your calendar says you are busy. If he cannot ring, or you do not pick up, he sends
+one text (without a private reason) and keeps it for the laptop. He rings once. More than 15 minutes late (the laptop
+was off, or he was stopped), he does not ring and only keeps it as missed. "Wake me up" with no "p.m." means the
+morning. The laptop has to be on and awake.
 
 **Two-way calls (optional).** With `AHMAD_CALLS=1` in `ahmad.env`, when you answer the ring Ahmad says the alert,
 reads the first approval still waiting, and then talks with you. He listens to each reply and answers out loud, and
