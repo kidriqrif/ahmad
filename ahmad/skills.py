@@ -612,7 +612,10 @@ def _at(hour: str, minute: str | None, ampm: str, day: date | None, base: dateti
         if not ap and 1 <= h <= 5 and hour[0] != "0":
             t += timedelta(hours=12)  # "tomorrow at 3" is the afternoon; "03:00" is not
         # by the wall clock: `base` has today's offset, and that day may be across a change to summer time
-        return t.replace(year=day.year, month=day.month, day=day.day, tzinfo=None).astimezone()
+        wall = t.replace(year=day.year, month=day.month, day=day.day, tzinfo=None)
+        t = wall.astimezone()
+        # None: the clocks skip that time as summer time starts. Only the trip through UTC shows it
+        return t if t.astimezone(UTC).astimezone().replace(tzinfo=None) == wall else None
     either = not ap and h < 12 and hour[0] != "0"  # "7" at 3 pm means 7 pm; "07:00" does not
     while t <= base:
         t += timedelta(hours=12 if either else 24)
