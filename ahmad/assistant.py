@@ -457,7 +457,9 @@ class Assistant:
         )
         mark = trace.get("call") if call and trace is not None else None
         # without the lesson: chat is not told those
-        self._remember(epoch, request, result.say, private, mark)
+        # on a call as it was said: a follow-up there must not bring back a number that was left out
+        kept = without_long_numbers(result.say) if call else result.say
+        self._remember(epoch, request, kept, private, mark)
         lesson = result.lesson.strip(" .")
         # said as it is kept, so the owner hears a wrong one; not after a "forget" that came during the job
         if not private and epoch == self.epoch and self._learn(lesson):

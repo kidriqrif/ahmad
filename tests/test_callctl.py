@@ -508,12 +508,13 @@ async def test_a_follow_up_on_a_call_reaches_the_planner_with_the_last_answer(en
 
     async def plan(request, override, past):
         pasts.append(str(past))
-        return Result(MARKER, True, True)
+        return Result(f"{MARKER} 5551234567", True, True)
 
     monkeypatch.setattr(env.a.computer, "direct", direct)
     monkeypatch.setattr(env.a.computer, "plan", plan)
     await env.place(FakeChild(["open notepad", "open the calculator", SILENCE]))
     assert MARKER not in pasts[0] and MARKER in pasts[1]
+    assert "5551234567" not in pasts[1]  # left out when it was said, so a follow-up cannot bring it back
 
 
 # --- long answers, long tasks, and a call that ends first -----------------------------------------

@@ -219,8 +219,9 @@ ask by text work on a call, and he can work the laptop on a call even when the b
 saved facts (keeping or listing them), the email skill, resuming him and anything that loosens a rule are still
 refused on a call and left for the laptop. A stop word on a call does not halt him: he says it is only taken at the
 laptop or by text. A goodbye ends the call, and a call lasts at most 7 minutes. He says every answer
-on the call, private ones too (your notes, what is on the screen), so anyone near your phone can hear them. Until that
-call ends he remembers them for a follow-up ("open the second one"), so they can go to the online models with it. A call
+on the call, private ones too (your notes, what is on the screen), so anyone near your phone can hear them. He
+remembers them for a follow-up in that call ("open the second one"), and the laptop keeps them in its chat history
+afterwards, so they can go to the online models with what you ask next there. A call
 never sees a private turn from before it, from an earlier call, or one typed or spoken at the laptop or texted meanwhile,
 and a text never sees a private turn. What you say goes to the same online models
 as anything else you ask him. No recording or transcript is saved. What a request does (a reminder, a note, a rule, an
