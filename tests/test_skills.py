@@ -226,6 +226,12 @@ async def test_held_answers_are_not_reminders(settings, conn):
     [
         ("remind me in 1 hour and 30 minutes to leave", datetime(2026, 11, 29, 16, 30), "leave"),
         ("remind me to leave in an hour and a half", datetime(2026, 11, 29, 16, 30), "leave"),
+        ("remind me in one hour and half to leave", datetime(2026, 11, 29, 16, 30), "leave"),
+        (
+            "remind me in an hour and half the team to call",
+            datetime(2026, 11, 29, 16, 0),
+            "and half the team to call",
+        ),
         ("remind me 10 minutes from now to stretch", datetime(2026, 11, 29, 15, 10), "stretch"),
         ("remind me tomorrow to call mum at 5 pm", datetime(2026, 11, 30, 17, 0), "call mum"),
         ("remind me at 5 pm to call mum tomorrow", datetime(2026, 11, 30, 17, 0), "call mum"),

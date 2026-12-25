@@ -355,7 +355,9 @@ went wrong (held for the laptop if the call is over), and the call goes on.
   check (section 15, item 3).
 - **A spoken no rejects the approval just asked**, with `Gate.reject`, which works for any waiting approval.
 - A reply counts as an answer only when `Assistant.open` is set to the question just asked. As at the laptop, a
-  turn that is not a yes or no closes the question; Ahmad reads it again once after answering (section 6.5).
+  turn that is not a yes or no closes the question; Ahmad reads it again once after answering (section 6.5). While
+  it still waits, a bare yes or no that comes later is not acted on: it has the question read again, as the
+  first answers may have been misheard.
 
 ### 6.4 A stop word on a call, and a halt from outside
 - A stop word spoken on a call halts nothing. Core speaks `no_stop` and the call goes on (section 6.2). Stop words
@@ -646,8 +648,7 @@ or `ntgcalls`.
 
 Pinned hashes. Kokoro's two are the existing `studio.MODEL_FILES`. Whisper's four were computed on 2026-12-24
 over the files in the owner's cache (snapshot `d1d751a5f8271d482d14ca55d9e2deeebbae577f` of
-`Systran/faster-whisper-small.en`; the cache stores them as links into `blobs`, so the content is what is
-hashed, and the name of the large blob equals its own hash, which supports it being the published file):
+`Systran/faster-whisper-small.en`):
 
 | File | Bytes | SHA-256 |
 | --- | --- | --- |

@@ -152,7 +152,7 @@ async def test_listen_returns_text(voice):
     queue = asyncio.Queue()
     asyncio.get_running_loop().call_later(0.01, queue.put_nowait, speech(1600, 3277))
     assert await listen(voice, queue, samples=1600) == "yes please do that"
-    assert voice._ears.hints == [callaudio.LIKELY]
+    assert voice._ears.hints == [callaudio.LIKELY] and "weather" in callaudio.LIKELY
     assert voice._ears.args == {"start_timeout": 1.0, "end_silence": 0.8, "max_seconds": 1.0}
     assert voice._ears.heard_audio.dtype == np.float32
     assert np.allclose(voice._ears.heard_audio, np.full(1600, 3277 / 32768, np.float32))  # float32, 16 kHz

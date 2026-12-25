@@ -482,6 +482,15 @@ class _Call:
             self._say("didnt_catch")
         elif n in _BYE:
             raise _End("said_bye", lines=("goodbye",))
+        elif (
+            self.asked is None
+            and intents.match_reply(text)
+            and (still := self.reasked & set(self.a.gate.waiting()))
+        ):
+            # misheard twice, then a clear yes or no: put the question again, or "cancel that" would undo
+            # something else
+            self.asked = min(still)
+            self._speak(self.a.gate.ask(self.asked, call=True))
         else:
             self.turn = asyncio.ensure_future(self._turn(text))
             self.a.track(self.turn)  # a halt cancels it; the set also keeps it alive after the call

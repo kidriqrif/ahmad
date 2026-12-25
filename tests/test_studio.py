@@ -3,6 +3,7 @@ check and the captions. Every request goes to a fake transport; the one real ffm
 video extra is not installed."""
 
 import base64
+import hashlib
 import json
 import subprocess
 import wave
@@ -343,3 +344,18 @@ def test_a_jpeg_scene_keeps_its_brightness(tmp_path):
     ).stderr
     white = float(out.split("signalstats.YAVG=")[1].split()[0])
     assert 233 <= white <= 237  # white in a video is 235, not 255
+
+
+def test_a_copy_that_fails_leaves_no_half_file(tmp_path, monkeypatch):
+    source, target = tmp_path / "source", tmp_path / "target"
+    source.mkdir()
+    (source / "a.bin").write_bytes(b"model")
+
+    def full(_src, dst):
+        dst.write_bytes(b"mo")
+        raise OSError("no space left")
+
+    monkeypatch.setattr(studio.shutil, "copyfile", full)
+    with pytest.raises(OSError):
+        studio.ensure_models(source, target, {"a.bin": hashlib.sha256(b"model").hexdigest()})
+    assert list(target.iterdir()) == []

@@ -287,8 +287,35 @@ async def test_okay_in_conversation_approves_nothing(env, word):
     n = await pending(env.a)
     child = FakeChild(["tell me a joke", "what is a good joke", word, SILENCE])
     await env.place(child, approvals=[n])
-    assert child.words().count(question(env, n)) == 2  # read out, and put again only once
+    assert child.words().count(question(env, n)) == 3  # put again once, and once more for the bare "okay"
     assert decided(env.conn, n)["decided"] is None and env.handled == []
+
+
+@pytest.mark.parametrize(
+    ("reply", "decision"), [("yes", "approved"), ("yes go ahead", "approved"), ("cancel that", "rejected")]
+)
+async def test_a_clear_answer_after_misheard_ones_puts_the_question_again(env, reply, decision):
+    n = await pending(env.a)
+    said = ["remind me in 10 minutes to eat", "yes go a head", "ya", reply, reply, SILENCE]
+    await env.place(FakeChild(said), approvals=[n])
+    assert decided(env.conn, n)["decision"] == decision
+    assert env.conn.execute("SELECT cancelled FROM reminders").fetchone()["cancelled"] is None
+
+
+async def test_a_late_yes_reads_out_no_question_that_is_gone_or_was_never_put(env):
+    n = await pending(env.a)
+
+    def yes():
+        env.conn.execute("UPDATE approvals SET expires=? WHERE id=?", ("2000-01-01", n))
+        return "yes"
+
+    child = FakeChild(["tell me a joke", "another one", yes, SILENCE])
+    await env.place(child, approvals=[n])
+    assert child.words().count(question(env, n)) == 2
+    other = await pending(env.a, "B")
+    child = FakeChild(["yes", SILENCE])
+    await env.place(child, approvals=[])
+    assert question(env, other) not in child.words() and env.handled == []
 
 
 async def test_a_yes_lands_on_the_question_read_out_whatever_the_laptop_has_open(env):

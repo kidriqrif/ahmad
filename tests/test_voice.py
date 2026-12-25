@@ -315,7 +315,7 @@ def test_whisper_is_primed_with_the_names_nothing_or_the_words_given(hint, prime
     ears, seen = Ears.__new__(Ears), []
     ears.model = SimpleNamespace(transcribe=lambda _audio, **how: (seen.append(how), ([], None))[1])
     assert ears.transcribe(np.zeros(10, np.float32), hint) == ""
-    assert seen[0]["initial_prompt"] == primed and len(seen[0]["temperature"]) == 2
+    assert seen[0]["initial_prompt"] == primed and seen[0]["temperature"] == [0.0, 0.4]
 
 
 @pytest.mark.skipif(not (VOICE_DIR / "voices-v1.0.bin").exists(), reason="Kokoro files not downloaded")

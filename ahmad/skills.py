@@ -54,9 +54,10 @@ _NUM = {
 _UNIT = {"second": 1, "sec": 1, "minute": 60, "min": 60, "hour": 3600, "hr": 3600}
 _N = r"(?:\d+|forty five|" + "|".join(k for k in _NUM if k != "forty five") + r")"
 _ONE = rf"{_N}\s*(?:second|sec|minute|min|hour|hr)s?"
+_HALF = r"and (?:a half|half(?! (?:an?|the|of)\b))"  # "one hour and half" too
 # one group: "half an hour", "an hour and a half", "1 hour and 30 minutes" (no "and a second coat")
-DUR = rf"(half an hour|{_N}\s*(?:hour|hr)s? and a half|{_ONE}(?:(?: and | (?!an? )){_ONE})*)"
-_PART = re.compile(rf"\b({_N})\s*(second|sec|minute|min|hour|hr)s?( and a half)?")
+DUR = rf"(half an hour|{_N}\s*(?:hour|hr)s? {_HALF}|{_ONE}(?:(?: and | (?!an? )){_ONE})*)"
+_PART = re.compile(rf"\b({_N})\s*(second|sec|minute|min|hour|hr)s?( {_HALF})?")
 _LONGEST = 366 * 86400  # seconds; far bigger numbers overflow a date
 CLOCK = r"(\d{1,2})(?::|\s)?(\d{2})?(?: ?o ?clock)?\s*(am|pm|a m|p m)?"
 
