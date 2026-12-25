@@ -261,7 +261,11 @@ _ABOUT = re.compile(
     r"(?:^| )(?:for|of|about|before|until|from|to|past|till|the|or|and|after|around"
     r"|(?<!drop )(?<!stop )(?<!come )(?<!swing )(?<!pop )by)$"
 )  # "a table for tonight": tonight is the task
-_PLEASE = re.compile(r"^(?:(?:please|can you|could you|will you|would you) )+(?=remind me )")
+_PLEASE = re.compile(
+    r"^(?:(?:please|can you|could you|will you|would you) )+(?=(?:remind|call|ring|phone|wake) me )"
+)
+# "call me a taxi" is no call: what follows has to say when, or what about
+_CALL = re.compile(r"^(?:(?:call|ring|phone) me(?: back)?|(?P<wake>wake me(?: up)?)) (?P<rest>.+)$")
 _QUESTION = r"(?:of )?(?:what|whats|who|whos|how|hows|why|where|when|which)\b"
 # Repeats, and the days no reminder can be set on. Refused only where they say when: next to the time, or
 # ending the sentence. "buy the friday paper" is a task.
@@ -298,6 +302,7 @@ ONCE_ONLY = "I can only set a reminder once, for a day or a date, so I haven't s
 NO_DATE = "There's no such date, so I haven't set anything."
 TOO_FAR = "That's more than a year away, so I haven't set anything."
 GONE = "That date has already passed, so I haven't set anything."
+NO_REASON = "as you asked"  # a call asked for without saying what about
 TOO_LONG = "That's too long, so I haven't set it."
 WHICH_TIME = "I'm not sure which time you mean, so I haven't set anything."
 PASSED = "That time has already passed today, so I haven't set anything."
@@ -383,7 +388,7 @@ def _timed(ms: list[re.Match]) -> bool:
     return any(m["clock"] or m["name"] for m in ms)
 
 
-def _clock_reminder(n: str, base: datetime) -> Action | None:
+def _clock_reminder(n: str, base: datetime, call: bool, wake: bool) -> Action | None:
     """ "remind me [when] to [task] [when]". What says when is read off the two ends, never from inside the
     task. When it can be read two ways nothing is set, because a reminder at the wrong time is worse."""
     rest = re.sub(r"\bhalf past (\d{1,2})\b", r"\1:30", n.removeprefix("remind me "))
@@ -400,7 +405,8 @@ def _clock_reminder(n: str, base: datetime) -> Action | None:
         return _say(WHICH_TIME)
     # "3 people are coming at 6": without "at" or "to", the first number may be the task
     loose = _timed(head) and not rest.startswith("to ") and not any(m[0].startswith("at ") for m in head)
-    whole = rest = rest.removeprefix("to ")
+    # a call keeps its "to", to say "I'll call you to wake you up"
+    whole = rest = rest if call else rest.removeprefix("to ")
     while m := _WHEN_LAST.search(rest):
         if _timed([m]) and (_timed(tail) or not (m[0].startswith("at ") or m[AMPM])):
             if _timed(tail) and len(tail) > 1:
@@ -422,13 +428,13 @@ def _clock_reminder(n: str, base: datetime) -> Action | None:
         tail, rest = [], whole
     said = head + tail
     a_day = any(m["date"] or "tomorrow" in (m["word"], m["day"]) for m in said)
-    if not (_timed(said) or a_day) or not rest:
+    if not (_timed(said) or a_day) or not (rest or call):
         return None
     if re.match(r"(?:second|sec|minute|min|hour|hr)s?\b", rest) and " at " not in n:
         return _say(NEEDS_CLOCK)  # "10 minutes before my meeting" is not 10 o'clock
-    due = _due(said, base)
+    due = _due(said, base, wake)
     if _timed(head) and parted(tail):  # "at 9 to call about dinner this evening": is that when, or the task?
-        if due != _due(head, base):
+        if due != _due(head, base, wake):
             return _say(WHICH_TIME)
         if not any("tomorrow" in m[0] for m in tail):  # it would be read out tomorrow
             rest = whole
@@ -438,13 +444,13 @@ def _clock_reminder(n: str, base: datetime) -> Action | None:
         when = f"on {_spoken_date(due)} at {_spoken_clock(due)}"
     else:
         when = ("tomorrow at " if due.date() > base.date() else "at ") + _spoken_clock(due)
-    return _reminder(due, rest, when, base, "" if _timed(said) else ", as you gave no time")
+    return _reminder(due, rest, when, base, call, "" if _timed(said) else ", as you gave no time")
 
 
 _PART_24 = {"morning": (), "afternoon": range(13, 19), "evening": range(16, 24), "night": range(18, 24)}
 
 
-def _due(said: list[re.Match], base: datetime) -> datetime | str | None:
+def _due(said: list[re.Match], base: datetime, wake: bool) -> datetime | str | None:
     """The moment these words name, or what to say when they don't name one."""
     clock = next((m for m in said if _timed([m])), None)
     dates = [m for m in said if m["date"]]
@@ -481,6 +487,8 @@ def _due(said: list[re.Match], base: datetime) -> datetime | str | None:
         return WHICH_TIME  # "tomorrow night at 12": that night, or the small hours of that day?
     if parts and not ap and int(hour) < 13:
         ap = "am" if late or "morning" in parts else "pm"
+    if wake and not ap and int(hour) < 12:
+        ap = "am"  # "wake me at 6" is never the evening
 
     def at(day: date | None) -> datetime | None:
         return _at(hour, minute, ap, day, base)
@@ -581,9 +589,9 @@ def _spoken_date(t: datetime) -> str:
     return f"{t:%A}, {t.day} {t:%B}"
 
 
-def _spoken_when(t: datetime) -> str:
+def spoken_when(t: datetime) -> str:
     days = (t.date() - datetime.now().astimezone().date()).days
-    day = "" if days <= 0 else "tomorrow " if days == 1 else f"on {_spoken_date(t)} "
+    day = "" if days == 0 else "tomorrow " if days == 1 else f"on {_spoken_date(t)} "  # a missed one too
     return f"{day}at {_spoken_clock(t)}"
 
 
@@ -627,10 +635,12 @@ def match(n: str, base: datetime | None = None, raw: str = "") -> Action | None:
             summary=f"start a {_spoken_dur(sec, True)} timer",
         )
     asked = _PLEASE.sub("", n)
-    if asked.startswith("remind me "):
+    if asked.startswith(("remind me ", "call me ", "ring me ", "phone me ", "wake me ")):
         asked = _MISHEARD.sub(lambda m: _HEARD[m[0]], asked)
     if asked.startswith("remind me "):
         n = re.sub(r"(?<! say) please(?=$| to )", "", asked)
+    if (m := _CALL.match(asked)) and (a := _call(m, base)):
+        return a
     if a := _remind(n, base):
         return a
     if _LIST.match(n):
@@ -696,7 +706,19 @@ def match(n: str, base: datetime | None = None, raw: str = "") -> Action | None:
     return None
 
 
-def _remind(n: str, base: datetime) -> Action | None:
+def _call(m: re.Match, base: datetime) -> Action | None:
+    """ "call me at 7", "wake me up at 6 30": the words after "call me" are read as a reminder's are."""
+    rest = m["rest"].removesuffix(" please")
+    if not (_WHEN.match(rest) or re.match(rf"{_AFTER}|{_LATER}|(?:to|about) ", rest)):
+        return None
+    wake = bool(m["wake"])
+    a = _remind(f"remind me {rest}", base, call=True, wake=wake)
+    if wake and a and a.details.get("text") == f"Call: {NO_REASON}.":
+        a = _remind(f"remind me {rest} to wake me up", base, call=True, wake=True)
+    return a
+
+
+def _remind(n: str, base: datetime, call: bool = False, wake: bool = False) -> Action | None:
     if _NOT_NOW.match(n):
         return _say(ONCE_ONLY)
     if (m := _IN.match(n)) or (m := _IN_END.match(n)):
@@ -715,16 +737,34 @@ def _remind(n: str, base: datetime) -> Action | None:
             return _say(WHICH_TIME)  # "in 20 minutes on friday to eat"
         if sec > _LONGEST:
             return _say(TOO_LONG)
-        if task:
-            task = task.removeprefix("to ")
-            return _reminder(base + timedelta(seconds=sec), task, f"in {_spoken_dur(sec)}", base)
+        if task or call:
+            if not call:
+                task = task.removeprefix("to ")
+            return _reminder(base + timedelta(seconds=sec), task, f"in {_spoken_dur(sec)}", base, call)
     if re.match(rf"remind me (?!{_QUESTION})", n):
-        return _clock_reminder(n, base)
+        return _clock_reminder(n, base, call, wake)
     return None
 
 
-def _reminder(due: datetime, task: str, when: str, made: datetime, note: str = "") -> Action:
+def _reminder(
+    due: datetime, task: str, when: str, made: datetime, call: bool = False, note: str = ""
+) -> Action | None:
     task = _you(task.strip())
+    if call:
+        if task and not task.startswith(("to ", "about ")):
+            return None
+        return Action(
+            "self.reminder",
+            target="call",
+            details={
+                "due": due,
+                "made": made,
+                "call": True,
+                "text": _dot(f"Call: {task or NO_REASON}"),
+                "confirm": _dot(f"Okay, I'll call you {when} {task}".rstrip() + note),
+            },
+            summary=f"call you {when} {task}".rstrip(),
+        )
     return Action(
         "self.reminder",
         target="reminder",
@@ -822,7 +862,7 @@ class Skills:
         if rows := self.pending():
             due = datetime.fromisoformat(rows[0]["due"]).astimezone()
             many = f"{len(rows)} reminders" if len(rows) > 1 else "one reminder"
-            parts.append(f"You've got {many} coming up, the first {_spoken_when(due)}.")
+            parts.append(f"You've got {many} coming up, the first {spoken_when(due)}.")
         try:
             todo = sum(x.startswith("- [ ] ") for x in self._lines(self._file("todo.md")))
         except Failed:
@@ -951,8 +991,15 @@ class Skills:
         due: datetime = a.details["due"]
         if due <= datetime.now(UTC):  # an approval that sat past the time asked for
             raise Failed(
-                f"That was due {_spoken_when(due.astimezone())}, which has passed, so I haven't set it."
+                f"That was due {spoken_when(due.astimezone())}, which has passed, so I haven't set it."
             )
+        call = bool(a.details.get("call"))
+        if call:
+            from ahmad.core import callctl  # here: callctl imports the assistant, which imports this file
+            from ahmad.texting import CANT_CALL
+
+            if not callctl.can_answer(self.s):
+                raise Failed(f"{CANT_CALL} I haven't set anything.")
         said = a.details["confirm"]
         # approved a while after it was asked for: "in 5 minutes" would be wrong now
         if datetime.now(UTC) - a.details.get("made", due) > timedelta(minutes=1):
@@ -960,8 +1007,8 @@ class Skills:
             day = "" if t.date() == datetime.now().astimezone().date() else f" on {_spoken_date(t)}"
             said = _dot(f"Okay, it's set for {_spoken_clock(t)}{day}")
         cur = self.conn.execute(
-            "INSERT INTO reminders(due, text, created) VALUES (?,?,?)",
-            (due.astimezone(UTC).isoformat(timespec="seconds"), a.details["text"], now()),
+            "INSERT INTO reminders(due, text, created, call) VALUES (?,?,?,?)",
+            (due.astimezone(UTC).isoformat(timespec="seconds"), a.details["text"], now(), call),
         )
         undo = Action(
             "organise.reminders", target="one", details={"id": cur.lastrowid}, summary="cancel that reminder"
@@ -974,7 +1021,8 @@ class Skills:
         rows = self.conn.execute(
             "SELECT * FROM reminders WHERE delivered IS NULL AND cancelled IS NULL ORDER BY due"
         ).fetchall()
-        return [r for r in rows if r["text"].startswith("Reminder: ") or _TIMER_TEXT.fullmatch(r["text"])]
+        kept = ("Reminder: ", "Call: ")
+        return [r for r in rows if r["text"].startswith(kept) or _TIMER_TEXT.fullmatch(r["text"])]
 
     async def list_reminders(self, a: Action) -> str:
         rows = self.pending()
@@ -987,9 +1035,12 @@ class Skills:
         for r in rows[:5]:
             due = datetime.fromisoformat(r["due"]).astimezone()
             what = r["text"].removeprefix("Reminder: ").rstrip(".")
-            if what.startswith("Your "):
+            if r["call"]:
+                about = what.removeprefix("Call: ")
+                what = "a call" if about == NO_REASON else f"a call {about}"
+            elif what.startswith("Your "):
                 what = "a timer"
-            items.append(f"{what} {_spoken_when(due)}")
+            items.append(f"{what} {spoken_when(due)}")
         head = f"You've got {len(rows)}: " if len(rows) > 1 else "You've got one: "
         return _dot(head + ", then ".join(items))
 

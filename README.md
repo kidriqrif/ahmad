@@ -215,6 +215,13 @@ whenever they like, work the laptop, and approve what they ask for with a spoken
 account, then talks as above. He rings even when your calendar says you are busy, because you asked. If you do not pick
 up, he does not try again.
 
+**Calls at a set time.** With `AHMAD_CALLS=1`, say, type or text "call me at 7", "wake me up at 6 30", "call me in
+20 minutes" or "ring me on Friday at 9 about the dentist". He rings at that time and starts by saying why. It works
+with no window open, and even when your calendar says you are busy. If he cannot ring, or you do not pick up, he sends
+one text (without a private reason) and keeps it for the laptop. He rings once. More than 15 minutes late (the laptop
+was off, or he was stopped), he does not ring and only keeps it as missed. "Wake me up" with no "p.m." means the
+morning. The laptop has to be on and awake.
+
 **Two-way calls (optional).** With `AHMAD_CALLS=1` in `ahmad.env`, when you answer the ring Ahmad says the alert,
 reads the first approval still waiting, and then talks with you. He listens to each reply and answers out loud, and
 reads the question again if you did not answer it. A spoken "no" rejects the approval he has just read. A spoken "yes"

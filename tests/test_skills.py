@@ -8,9 +8,9 @@ import pytest
 from pydantic import SecretStr
 
 from ahmad import laptop, mail, skills
-from ahmad.core import store
+from ahmad.core import callctl, store
 from ahmad.intents import normalise
-from ahmad.policy import Gate
+from ahmad.policy import Failed, Gate
 from ahmad.server import Server
 
 BASE = datetime(2026, 11, 29, 15, 0).astimezone()  # 3 pm
@@ -629,12 +629,80 @@ def test_next_friday_is_asked_about_when_it_could_be_either_of_two():
     )
 
 
+@pytest.mark.parametrize(
+    ("said", "due", "confirm"),
+    [
+        ("call me at 7", datetime(2026, 11, 29, 19), "Okay, I'll call you at 7 p.m."),
+        (
+            "call me at 7 to wake me up",
+            datetime(2026, 11, 29, 19),
+            "Okay, I'll call you at 7 p.m. to wake you up.",
+        ),
+        (
+            "call me tomorrow at 3 about the dentist",
+            datetime(2026, 11, 30, 15),
+            "Okay, I'll call you tomorrow at 3 p.m. about the dentist.",
+        ),
+        ("call me in 20 minutes", datetime(2026, 11, 29, 15, 20), "Okay, I'll call you in 20 minutes."),
+        (
+            "wake me up at 6 30",
+            datetime(2026, 11, 30, 6, 30),
+            "Okay, I'll call you tomorrow at 6:30 a.m. to wake you up.",
+        ),
+        (
+            "can you ring me on friday at 9 please",
+            datetime(2026, 12, 4, 9),
+            "Okay, I'll call you on Friday, 4 December at 9 a.m.",
+        ),
+        (
+            "call me friday",
+            datetime(2026, 12, 4, 9),
+            "Okay, I'll call you on Friday, 4 December at 9 a.m., as you gave no time.",
+        ),
+    ],
+)
+def test_a_call_at_a_set_time(said, due, confirm):
+    a = m(said)
+    assert (a.kind, a.details["call"], a.details["confirm"]) == ("self.reminder", True, confirm)
+    assert a.details["due"].replace(tzinfo=None) == due
+
+
+@pytest.mark.parametrize(
+    "said",
+    [
+        "call me a taxi",
+        "call me a taxi at 7",
+        "call me a taxi next week",
+        "call me at 7 a liar",
+        "wake me up",
+    ],
+)
+def test_words_that_ask_for_no_call(said):
+    assert m(said) is None
+
+
+async def test_a_call_is_listed_as_one_and_refused_when_calls_are_not_set_up(settings, conn, monkeypatch):
+    sk = skills.Skills(settings, conn, None)
+    asked = skills.match("call me in 20 minutes about the dentist")
+    monkeypatch.setattr(callctl, "can_answer", lambda _s: False)
+    with pytest.raises(Failed, match="I haven't set anything"):
+        await sk.add_reminder(asked)
+    assert not sk.pending()
+    monkeypatch.setattr(callctl, "can_answer", lambda _s: True)
+    await sk.add_reminder(asked)
+    assert "a call about the dentist at" in await sk.list_reminders(skills.Action("read.reminders"))
+    assert await sk.cancel_reminders(skills.Action("organise.reminders", target="reminder")) == (
+        "Okay, cancelled 1."
+    )
+
+
 def test_a_misheard_day_name_is_that_day_and_never_today():
     for said in (
         "remind me to pay rent on fry day at 6 pm",
         "remind me to pay rent wensday at 6 pm",
         "remind me at 6 pm to pay rent on tues day",
         "remind me thurs day at 6 pm to pay rent",
+        "call me on satur day at 6 pm",
     ):
         a = m(said)
         assert a.details["due"].date() > BASE.date() and a.details["due"].hour == 18, said

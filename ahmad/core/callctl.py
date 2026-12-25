@@ -321,8 +321,10 @@ class _Call:
         urgent: bool,
         hold: Callable[[str], None],
         picked: Callable[[], None] | None = None,
+        why: tuple[str, str] | None = None,
     ):
         self.s, self.conn, self.a = s, conn, a
+        self.why = why  # a call set for a time: (what to say first, what to hold if that is not heard)
         self.picked = picked  # set: this waits for the owner's call, and tells the server when one comes
         self.limit: asyncio.Timeout | None = None
         self.approvals, self.urgent, self.hold = approvals, urgent, hold
@@ -554,7 +556,11 @@ class _Call:
         self.connected_at = self.loop.time()
         self._audit("call answered")
         max_at = self.connected_at + soft_limit()
-        if self.picked or not self.approvals:  # the owner called, or asked to be called
+        if self.why:
+            said, unheard = self.why
+            self.why = None
+            self._speak(said, keep=unheard)
+        elif self.picked or not self.approvals:  # the owner called, or asked to be called
             self._say("hello")
         else:
             self._say(calltext.opening_key(self.urgent), listen=False)
@@ -633,6 +639,8 @@ class _Call:
 
     def _keep_rest(self) -> None:
         """Hold what the owner did not get to hear."""
+        if self.why:  # never picked up
+            self.hold(self.why[1])
         if self.turn:
             self.turn.add_done_callback(self._keep_turn)
         for keep in filter(None, self.unsaid):
@@ -689,6 +697,7 @@ async def place(
     urgent: bool,
     hold: Callable[[str], None],
     spawn: Spawn = spawn,
+    why: tuple[str, str] | None = None,
 ) -> Outcome:
     """Call the owner for these approvals, two-way, or with none because the owner asked for a call: that
     one never falls back to a plain ring, which would say nothing. Holds ringer.lock until the child has
@@ -700,7 +709,7 @@ async def place(
     if not ringer.configured(s):  # before the lock, as ring() does: a call that cannot work never waits
         raise ringer.RingFailed("the ringer is not set up")
     async with ringer.lock:
-        call = _Call(s, conn, a, approvals, urgent, hold)
+        call = _Call(s, conn, a, approvals, urgent, hold, why=why)
         out = await call.run(spawn)
         _record(out)  # before any branch below: a ring_failed call raises RingFailed from here on
         # the phone was asked to ring: that was this slot's ring, whatever came after. Only a request that

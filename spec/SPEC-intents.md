@@ -81,6 +81,7 @@ answers in plain English.
   days off is refused. What says when is read from the two ends of the sentence, and if it can be read two ways
   nothing is set. A few mishearings of day names ("fry day", "wensday") are read as the day where a day says when.
   A repeat, a weekend or "next week" that says when gets a fixed refusal; so does a time over a year.
+  A call at a set time ("call me at 7", "wake me up at 6 30") is read the same way (SPEC-calls.md, section 3.3).
   "Cancel my timers" and "cancel my reminders" each cancel only their own kind; the
   singular cancels only when there is exactly one. "Undo that" brings back what was cancelled, if still to come.
   Answers held for the laptop are neither.

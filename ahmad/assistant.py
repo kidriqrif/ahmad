@@ -50,7 +50,7 @@ reply here says was done, was done.
 - Search the web: "search for" and the thing
 - Set timers and reminders, keep notes and to-dos: "remind me in ten minutes to stretch", "note that" and \
 the note, "add milk to my to-do list"
-- Set a reminder for a day: "remind me on friday to stretch"
+- Set a reminder for a day, or phone them at a set time: "remind me on friday to stretch", "call me friday"
 - Give a brief of the day, and say how the laptop is doing: "brief me", "battery level"
 - Work the laptop. See its screen, open programs, files and websites, click, type, find and change \
 files, change the volume, control music, lock it, tidy the desktop: "read my screen", "open notepad", \
