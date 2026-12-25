@@ -270,10 +270,16 @@ class Server:
         if self.on_call:  # the owner called first
             self._not_rung(why[1], text)
             return
+        kept: list[str] = []
+
+        def hold(line: str) -> None:
+            kept.append(line)
+            self.hold(line)
+
         try:
-            # from here the call itself holds `why` for the laptop when it is not heard
+            # the call itself holds `why` for the laptop when it is not heard
             out = await callctl.place(
-                self.s, self.conn, self.a, approvals=[], urgent=False, hold=self.hold, why=why
+                self.s, self.conn, self.a, approvals=[], urgent=False, hold=hold, why=why
             )
             stuck = out.reason == "max_time" and not out.exchanges
             if out.connected and out.reason in callctl.ENDED_WELL and not stuck:
@@ -282,6 +288,8 @@ class Server:
             audit(self.conn, "core", "message.owner", "ring failed", 1, error=str(e))
         except Exception as e:
             audit(self.conn, "core", "message.owner", "ring failed", 1, error=type(e).__name__)
+        if why[1] not in kept:  # it broke off after he heard why: still kept, as the text says
+            self.hold(why[1])
         self._tell(text)
 
     async def send_alerts(self, wait: bool = True) -> int:

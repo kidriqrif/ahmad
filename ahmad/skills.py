@@ -400,6 +400,9 @@ def _clock_reminder(n: str, base: datetime, call: bool, wake: bool) -> Action | 
         rest = rest[m.end() :].lstrip()
     if _timed(head) and re.match(r"(?:to|past|till|or|and) \d|(?:fifteen|thirty|forty five)\b", rest):
         return _say(WHICH_TIME)  # "at 5 to 6", "at 5 or 6", "at 5 thirty"
+    # "at 6 pm fry day to pay": a day name heard wrong, beside the time, must not be left in the task
+    if head and re.match(rf"(?:{'|'.join(_HEARD)})\b", rest):
+        return _say(WHICH_TIME)
     # "on friday the 5th", "on friday or saturday": the day is not settled
     if dated(head) and re.match(rf"(?:or|and|next) |week\b|{_MONTH}\b|the \d{{1,2}}{_ORD}\b", rest):
         return _say(WHICH_TIME)
@@ -419,6 +422,8 @@ def _clock_reminder(n: str, base: datetime, call: bool, wake: bool) -> Action | 
             break
         tail.append(m)
         rest = rest[: m.start()].rstrip()
+    if tail and re.search(rf"\b(?:{'|'.join(_HEARD)})$", rest):
+        return _say(WHICH_TIME)  # "to pay rent fry day 6 pm"
     if _timed(tail) and (loose or not head and re.search(rf"\bat {CLOCK} and ", rest)):
         return _say(WHICH_TIME)  # "call mum at 5 and dad at 6"
     if any(m["date"] for m in head + tail) and dated(head) and dated(tail):

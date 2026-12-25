@@ -706,4 +706,6 @@ def test_a_misheard_day_name_is_that_day_and_never_today():
     ):
         a = m(said)
         assert a.details["due"].date() > BASE.date() and a.details["due"].hour == 18, said
+    for said in ("to pay rent fry day 6 pm", "to pay rent fry day at noon", "at 6 pm fry day to pay rent"):
+        assert m(f"remind me {said}").details["answer"] == skills.WHICH_TIME, said
     assert m("remind me at 5 to buy fry day snacks").details["text"] == "Reminder: buy fry day snacks."

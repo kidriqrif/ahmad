@@ -1221,3 +1221,10 @@ async def test_no_ring_while_halted_and_a_late_call_is_only_kept_as_missed(timed
     await rung(timed)
     (kept,) = held(conn)
     assert timed.placed == timed.texts == [] and kept.startswith("I missed calling you ")
+
+
+async def test_a_call_that_breaks_after_it_was_heard_is_told_and_kept_once(timed, conn):
+    timed.outcome[0] = callctl.Outcome("child_died", 5, 1, True)
+    call_set(conn)
+    await rung(timed)
+    assert len(timed.texts) == len(held(conn)) == 1
