@@ -304,6 +304,21 @@ async def test_a_clear_answer_after_misheard_ones_puts_the_question_again(env, r
     assert env.conn.execute("SELECT cancelled FROM reminders").fetchone()["cancelled"] is None
 
 
+async def test_a_yes_to_his_own_question_is_answered_before_the_approval_is_read_again(env, monkeypatch):
+    n = await pending(env.a)
+    heard = []
+
+    async def think(_chain, messages, **_kw):
+        heard.append(messages[-1]["content"])
+        return "Cats purr. Want more?", None
+
+    monkeypatch.setattr(env.a, "think", think)
+    child = FakeChild(["tell me about cats", "and about dogs", "yes", SILENCE])
+    await env.place(child, approvals=[n])
+    assert heard == ["tell me about cats", "and about dogs", "yes"]
+    assert child.words()[-1] == question(env, n) and decided(env.conn, n)["decided"] is None
+
+
 async def test_a_late_yes_reads_out_no_question_that_is_gone_or_was_never_put(env):
     n = await pending(env.a)
 
@@ -1481,6 +1496,7 @@ async def test_a_call_set_for_a_time_opens_with_why(env):
     child = FakeChild([SILENCE])
     await env.place(child, approvals=[], why=WHY)
     assert child.says()[0] == (WHY[0], True) and env.held == []
+    assert env.a.history[-1]["content"] == WHY[0] and env.a.history[-1]["private"]  # for a follow-up
 
 
 @pytest.mark.parametrize(

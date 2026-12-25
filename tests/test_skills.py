@@ -749,6 +749,10 @@ async def test_a_planned_call_is_cancelled_by_name_and_the_reminders_stay(settin
     assert [r["text"] for r in sk.pending()] == ["Reminder: eat."]
 
 
+def test_call_me_again_plans_a_call():
+    assert m("call me again in 10 minutes").details == m("call me in 10 minutes").details
+
+
 @pytest.mark.parametrize("said", ["call me tonight", "call me this evening", "ring me in the morning"])
 def test_a_call_with_no_clock_time_is_refused_aloud(said):
     assert m(said).details["answer"] == skills.NEEDS_CLOCK

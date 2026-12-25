@@ -272,7 +272,7 @@ _PLEASE = re.compile(
     r"^(?:(?:please|can you|could you|will you|would you) )+(?=(?:remind|call|ring|phone|wake) me )"
 )
 # "call me a taxi" is no call: what follows has to say when, or what about
-_CALL = re.compile(r"^(?:(?:call|ring|phone) me(?: back)?|(?P<wake>wake me(?: up)?)) (?P<rest>.+)$")
+_CALL = re.compile(r"^(?:(?:call|ring|phone) me(?: back| again)?|(?P<wake>wake me(?: up)?)) (?P<rest>.+)$")
 _QUESTION = r"(?:of )?(?:what|whats|who|whos|how|hows|why|where|when|which)\b"
 # Repeats, and the days no reminder can be set on. Refused only where they say when: next to the time, or
 # ending the sentence. "buy the friday paper" is a task.

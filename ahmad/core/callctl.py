@@ -344,6 +344,7 @@ class _Call:
         self.asked: int | None = None  # the approval a yes or no now answers: the one just read out
         self.reasked: set[int] = set()
         self.said = ""  # the last free text sent, normalised, to know its echo
+        self.asks_back = False  # that text ended with a question of his own, as "Want more?"
         # one entry for each "speak" not yet heard through: what to hold if it never is
         self.unsaid: collections.deque[str | None] = collections.deque()
 
@@ -452,6 +453,7 @@ class _Call:
             self._say("didnt_catch")
             return
         self.said = intents.normalise(" ".join(parts))
+        self.asks_back = parts[-1].rstrip().endswith("?")
         for i, (part, mark) in enumerate(zip(parts, marks, strict=True), 1):
             self.unsaid.append(mark)
             self._send({"speak": part, "listen": i == len(parts)})
@@ -489,6 +491,7 @@ class _Call:
             self.asked is None
             and intents.match_reply(text)
             and (still := self.reasked & set(self.a.gate.waiting()))
+            and not (self.asks_back and intents.match_reply(text) == "yes")  # that yes is for "Want more?"
         ):
             # misheard twice, then a clear yes or no: put the question again, or "cancel that" would undo
             # something else
@@ -531,6 +534,10 @@ class _Call:
             self.reasked.add(asked)
             self.asked = asked
             question = self.a.gate.ask(asked, call=True)
+        elif asked is None and new is None and intents.match_reply(text):  # a yes to "Want more?", or was it?
+            if still := self.reasked & set(self.a.gate.waiting()):
+                self.asked = min(still)
+                question = self.a.gate.ask(self.asked, call=True)
         answer = "\n".join(_CALL_LINES.get(line, line) for line in lines)
         ask = "" if new is None else self.a.gate.ask(new, call=True)
         # held if it is not heard through: without the question, which stays waiting anyway
@@ -570,6 +577,8 @@ class _Call:
             said, unheard = self.why
             self.why = None
             self._speak(said, keep=unheard)
+            # so that "what was that about?" can be answered
+            self.a._remember(self.a.epoch, "(You rang me at the time I set.)", said, True, self.mark)
         elif self.picked or not self.approvals:  # the owner called, or asked to be called
             self._say("hello")
         else:
