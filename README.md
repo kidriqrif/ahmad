@@ -28,7 +28,7 @@ action passes one policy gate and lands in an append-only audit log. See
 - **Reminders:** "remind me at 5 to leave", "remind me in 20 minutes to check the oven", or for a day or a date:
   "remind me on Friday to pay rent", "next Monday at 9", "on 3 January", "on the 5th", "the day after tomorrow",
   "in two weeks". With no time he takes 9 in the morning, and he reads back the day, date and time, so listen for a
-  wrong one. When the words can mean two times he asks and sets nothing. Repeating reminders are not supported.
+  wrong one. When the words can mean two times he says so and sets nothing: say it again with the date. Repeating reminders are not supported.
 - **This laptop:** ask "how much battery do I have", "how much RAM is free", "how much disk space is left",
   "how long has my laptop been on", "what are my laptop specs" or "how's my laptop doing". Windows answers at
   once, with no model and no internet. Deeper questions (installed programs, what is using memory) he looks up
@@ -249,7 +249,8 @@ as anything else you ask him. No recording or transcript is saved. What a reques
 approval) is stored and audited like any other request. A chat answer may use your name (never the facts he keeps), and a
 laptop task may read out what is on the screen. Separately, an answer you did not get to hear is kept on the laptop as
 a reminder, and the audit log records the call's timing and count. `deploy` installs the `calls` extra; run the
-`calls` step once, the same way as `deploy`, to copy the speech models from your own folders (nothing is downloaded),
+`calls` step once, the same way as `deploy`, to copy the speech models from your own folders (nothing is downloaded; on a
+new machine first run `%LOCALAPPDATA%\Ahmad\venv\Scripts\ahmad-voice.exe fetch --stt small.en`),
 then `svc restart` (elevated window, step 1). Run `calls` again when an update changes the speech model: until then
 there are no two-way calls. If the call program or its speech models fail before the phone rings, you get the plain ring and the
 text; if the ringer is not set up or signed in, only the text. If two calls in a
@@ -296,7 +297,8 @@ reads it (core was off) is not acted on. You can ask for what Ahmad does when yo
 or "stop everything" (that halts Ahmad at once). A "yes", "carry on" and rules that loosen something work only at
 the laptop, so a text from a stolen phone or Telegram account cannot approve anything.
 A voice note (up to 2 minutes) is turned into text on the laptop and treated as if you had typed it. It needs
-the speech model that two-way calls set up (`ahmad-setup.ps1 calls`, with calls switched on).
+the speech model that two-way calls set up (`ahmad-setup.ps1 calls`, with calls switched on). Type an urgent stop: one
+in a voice note counts only once the notes before it are done.
 Two-way calls are different: whoever answers the call can approve the item he reads out and work the laptop, even
 with laptop control by text off. If your request or the answer looks private (a
 list of words: passwords, bank, medical and the like), the answer is not sent to Telegram: the bot says it is waiting
@@ -336,7 +338,8 @@ The speaker model is [WeSpeaker ResNet34](https://huggingface.co/Wespeaker/wespe
 **8. Check:** run the `doctor` step from the repository, as in step 3. It says what is broken and how to fix it.
 
 ## Updating
-- **Core:** commit, run `deploy`, then `svc restart` from the elevated copy, in an elevated window (step 1).
+- **Core:** commit, run `deploy`, then `svc restart` from the elevated copy, in an elevated window (step 1). When the
+  speech model changes (last on 2026-12-26), run `calls` between the two, or calls and voice notes stop working.
 - **Voice:** run `powershell -NoProfile -ExecutionPolicy RemoteSigned -File ops\install-voice.ps1` again.
   It restarts a running frontend.
 - **The elevated copy**, when `ops/ahmad-setup.ps1` changes: copy it next to the old one, review what changed,

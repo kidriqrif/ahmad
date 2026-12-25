@@ -720,6 +720,47 @@ def test_his_accent_as_it_gets_heard_sets_the_time_he_meant(heard, meant):
     )
 
 
+@pytest.mark.parametrize(
+    "said",
+    [
+        "to pay a week on tuesday",
+        "tuesday after next to pay",
+        "on friday the fifth to pay",
+        "to pay at quarter past 5 on friday",
+        "on friday at quarter past 5 to pay",
+        "to pay around 5 on friday",
+        "to pay just before 5 on friday",
+        "to submit the form by friday",
+    ],
+)
+def test_a_day_with_words_it_cannot_place_sets_nothing(said):
+    assert m(f"remind me {said}").details["answer"] == skills.WHICH_TIME
+
+
+async def test_a_planned_call_is_cancelled_by_name_and_the_reminders_stay(settings, conn, monkeypatch):
+    sk = skills.Skills(settings, conn, None)
+    add = "INSERT INTO reminders(due, text, created, call) VALUES ('2099-01-01T00:00:00+00:00', ?, '2026', ?)"
+    conn.execute(add, ("Reminder: eat.", 0))
+    conn.execute(add, ("Call: to wake you up.", 1))
+    for said in ("cancel my call", "cancel the call", "cancel my wake up call", "cancel all my calls"):
+        assert m(said).target.removesuffix("s") == "call"
+    assert m("what calls do i have").kind == "read.reminders"
+    assert await sk.cancel_reminders(m("cancel my call")) == "Okay, cancelled 1."
+    assert [r["text"] for r in sk.pending()] == ["Reminder: eat."]
+
+
+@pytest.mark.parametrize("said", ["call me tonight", "call me this evening", "ring me in the morning"])
+def test_a_call_with_no_clock_time_is_refused_aloud(said):
+    assert m(said).details["answer"] == skills.NEEDS_CLOCK
+
+
+def test_a_day_with_no_task_is_said_and_half_past_wakes_him():
+    assert m("remind me at 6 on friday").details["answer"] == skills.NO_TASK
+    due = m("wake me up at half past 6").details["due"]
+    assert (due.hour, due.minute) == (6, 30)
+    assert m("remind me on friday to buy 5 apples").details["text"] == "Reminder: buy 5 apples."
+
+
 def test_a_misheard_day_name_is_that_day_and_never_today():
     for said in (
         "remind me to pay rent on fry day at 6 pm",

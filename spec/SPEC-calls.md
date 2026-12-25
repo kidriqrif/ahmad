@@ -171,7 +171,8 @@ one.
   laptop.
 - `callctl.place` gets no approvals and `why`: what Ahmad says first, then he listens. The approval ring caps, the
   calendar check and `ring.last` are not used.
-- If he is already on a call, calls are off, the call fails or nobody picks up, one text says he tried (without a
+- If a call is going on, it rings when that one is over, up to the same 15 minutes.
+- If calls are off, the call fails or nobody picks up, one text says he tried (without a
   private reason) and the line is kept for the laptop. A reason that was not heard through is kept too.
 
 ## 4. The child process and the protocol between core and child
@@ -542,7 +543,8 @@ Never:
 
 - Approve a level 3 action by voice, except the one approval Ahmad has just asked on a call (section 6.3).
 - Let two processes hold the ringer session, or start a second child while one runs.
-- Start the child from anything but `callctl.place` and `callctl.answer`, or let a model, a text or a spoken reply start a call.
+- Start the child from anything but `callctl.place` and `callctl.answer`, or let a model start a call. The owner's own
+  words may (sections 3.2 and 3.3).
 - Store the child's standard error, or put an exception message in an audit row (use the fixed code).
 - Download a model at run time. The child runs offline.
 - Override Do Not Disturb or the calendar check, or ring more than the caps allow, except when the owner asks for a call (sections 3.2 and 3.3).

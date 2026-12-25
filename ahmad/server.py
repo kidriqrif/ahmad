@@ -222,26 +222,30 @@ class Server:
         before anything is tried, so that a crash cannot ring again and again."""
         if is_halted(self.conn):
             return
+        busy = self.on_call or self.calling
         for r in self.conn.execute(
             "SELECT * FROM reminders WHERE delivered IS NULL AND cancelled IS NULL AND call=1 AND due <= ?"
             " ORDER BY due",
             (now(),),
         ).fetchall():
+            due = datetime.fromisoformat(r["due"]).astimezone()
+            late = datetime.now(UTC) - due > CALL_LATE
+            if busy and not late:
+                continue  # it rings when the call going on now is over
             self.conn.execute("UPDATE reminders SET delivered=? WHERE id=?", (now(), r["id"]))
             audit(self.conn, "core", "message.owner", "call due", 1, reminder=r["id"])
-            due = datetime.fromisoformat(r["due"]).astimezone()
             reason = r["text"].removeprefix("Call: ").rstrip(".")
             about = "" if reason == NO_REASON else f", {reason}"
             missed = f"I tried to call you {spoken_when(due)}{about}".rstrip(".") + "."
             # the text goes through Telegram, so a private reason stays out of it
             text = f"I tried to call you {spoken_when(due)}{'' if is_private(reason) else about}"
             text = text.rstrip(".") + ". It's on your laptop."
-            if datetime.now(UTC) - due > CALL_LATE:
+            if late:
                 self.hold(missed.replace("I tried to call you", "I missed calling you"))
-            elif self.on_call or self.calling or not callctl.can_answer(self.s):
+            elif not callctl.can_answer(self.s):
                 self._not_rung(missed, text)
             else:
-                self.calling = True
+                self.calling = busy = True
                 why = (f"Hey, it's Ahmad, calling {reason}.", missed)
                 task = asyncio.create_task(self._ring_at_time(why, text))
                 task.add_done_callback(self._called)

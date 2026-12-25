@@ -77,7 +77,7 @@ answers in plain English.
   "the day after tomorrow", "in 3 days", "in two weeks". A day with no clock time is 9 in the morning, and the
   answer says so; a day or date is read back with its weekday, date and time. A weekday is the next one to come
   (today's own name is a week from today unless a later time today is said). "Next Friday" that could be either of
-  two Fridays is asked about. A date past this year means next year; one that does not exist or is more than 366
+  two Fridays is refused, with both dates. A date past this year means next year; one that does not exist or is more than 366
   days off is refused. What says when is read from the two ends of the sentence, and if it can be read two ways
   nothing is set. A few mishearings of day names ("fry day", "wensday") are read as the day where a day says when.
   A repeat, a weekend or "next week" that says when gets a fixed refusal; so does a time over a year.

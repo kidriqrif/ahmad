@@ -1198,12 +1198,28 @@ async def test_a_call_nobody_picks_up_sends_one_text_without_a_private_reason(ti
     assert (text.removeprefix("Call: ").rstrip(".") in sent) is said
 
 
-@pytest.mark.parametrize("why_not", ["on a call", "calls off"])
-async def test_a_call_that_cannot_be_made_is_told_and_kept(timed, conn, monkeypatch, why_not):
-    if why_not == "on a call":
-        timed.srv.calling = True
-    else:
-        monkeypatch.setattr(callctl, "can_answer", lambda _s: False)
+@pytest.mark.parametrize("busy", ["on_call", "calling"])
+async def test_a_call_due_during_another_rings_when_that_is_over(timed, conn, busy):
+    setattr(timed.srv, busy, True)
+    call_set(conn)
+    timed.srv.ring_due()
+    assert timed.placed == timed.texts == held(conn) == []
+    setattr(timed.srv, busy, False)
+    await rung(timed)
+    assert len(timed.placed) == 1 and timed.texts == []
+
+
+async def test_two_calls_due_together_ring_one_after_the_other(timed, conn):
+    call_set(conn, text="Call: about the dentist.")
+    call_set(conn, text="Call: to wake you up.")
+    await rung(timed)
+    assert len(timed.placed) == 1
+    await rung(timed)
+    assert len({why for _, why in timed.placed}) == 2 and timed.texts == []
+
+
+async def test_a_call_that_cannot_be_made_is_told_and_kept(timed, conn, monkeypatch):
+    monkeypatch.setattr(callctl, "can_answer", lambda _s: False)
     call_set(conn)
     timed.srv.ring_due()
     await until(lambda: timed.texts)

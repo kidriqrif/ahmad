@@ -310,6 +310,7 @@ NO_DATE = "There's no such date, so I haven't set anything."
 TOO_FAR = "That's more than a year away, so I haven't set anything."
 GONE = "That date has already passed, so I haven't set anything."
 NO_REASON = "as you asked"  # a call asked for without saying what about
+NO_TASK = "You didn't say what to remind you about, so I haven't set anything."
 TOO_LONG = "That's too long, so I haven't set it."
 WHICH_TIME = "I'm not sure which time you mean, so I haven't set anything."
 PASSED = "That time has already passed today, so I haven't set anything."
@@ -322,10 +323,12 @@ _TODO_TICK = re.compile(
     rf"^(?:(?:tick|cross) off (.+?)|(?:tick|cross) (.+?) off|mark (.+?) as done)(?: (?:on|from) my {_TODO})?$"
 )
 _LIST = re.compile(
-    r"^(?:(?:what|which|any) (?:are )?(?:my )?(?:reminders|timers)|(?:do i have|have i got) any "
-    r"(?:reminders|timers)|list (?:my )?(?:reminders|timers))(?: do i have)?$"
+    r"^(?:(?:what|which|any) (?:are )?(?:my )?(?:reminders|timers|calls)|(?:do i have|have i got) any "
+    r"(?:reminders|timers|calls)|list (?:my )?(?:reminders|timers|calls))(?: do i have)?$"
 )
-_CANCEL = re.compile(r"^(?:cancel|delete|clear|remove) (all )?(?:of )?(?:my |the )?((?:reminder|timer)s?)$")
+_CANCEL = re.compile(
+    r"^(?:cancel|delete|clear|remove) (all )?(?:of )?(?:my |the )?(?:wake up )?((?:reminder|timer|call)s?)$"
+)
 # the stored texts; what Server.hold() keeps in the same table ("Your main drive is nearly full") is neither
 _TIMER_TEXT = re.compile(r"Your \d+ (?:second|minute|hour) timer is done\.")
 
@@ -391,6 +394,16 @@ def _you(task: str) -> str:
     return " ".join(swap.get(w, w) for w in task.split())
 
 
+# "at quarter past 5", "around 5", "just before 5": a time these rules don't read. Beside a day it must not be
+# taken for part of the task, or the reminder comes at 9
+_ROUGHLY = rf"(?:quarter|{_N}|half|past|to|around|about|before|after|by|until|from|at) {CLOCK}(?= |$)"
+_ROUGH_FIRST = re.compile(
+    rf"(?:(?:at|just|a) ){{0,2}}(?:(?:quarter|{_N}) (?:past|to)|around|about|before|after|by) {CLOCK}(?= |$)"
+)
+_ROUGH_LAST = re.compile(rf"\b{_ROUGHLY}$")
+_FIRSTS = "first second third fourth fifth sixth seventh eighth ninth tenth eleventh twelfth twenty".split()
+
+
 def _timed(ms: list[re.Match]) -> bool:
     return any(m["clock"] or m["name"] for m in ms)
 
@@ -411,7 +424,9 @@ def _clock_reminder(n: str, base: datetime, call: bool, wake: bool) -> Action | 
     if head and re.match(rf"(?:{'|'.join(_HEARD)})\b", rest):
         return _say(WHICH_TIME)
     # "on friday the 5th", "on friday or saturday": the day is not settled
-    if dated(head) and re.match(rf"(?:or|and|next) |week\b|{_MONTH}\b|the \d{{1,2}}{_ORD}\b", rest):
+    if dated(head) and re.match(
+        rf"(?:or|and|next|after next) |week\b|{_MONTH}\b|the (?:\d{{1,2}}{_ORD}|{'|'.join(_FIRSTS)})\b", rest
+    ):
         return _say(WHICH_TIME)
     # "3 people are coming at 6": without "at" or "to", the first number may be the task
     loose = _timed(head) and not rest.startswith("to ") and not any(m[0].startswith("at ") for m in head)
@@ -423,6 +438,8 @@ def _clock_reminder(n: str, base: datetime, call: bool, wake: bool) -> Action | 
                 return _say(WHICH_TIME)  # "come at 8 in the evening at 10"
             break
         if _ABOUT.search(rest[: m.start()].rstrip()):
+            if m["date"] and not head + tail and rest[: m.start()].endswith(" by "):
+                return _say(WHICH_TIME)  # "submit the form by friday": when to be reminded is not said
             # "ready for monday tonight at 8" has its day already; "for friday at 3" does not
             if _timed([*tail, m]) and not _timed(head) and not (m["date"] and dated(tail)):
                 return _say(WHICH_TIME)  # "book a table for tonight at 8" says when the table is
@@ -439,6 +456,13 @@ def _clock_reminder(n: str, base: datetime, call: bool, wake: bool) -> Action | 
     if _timed(head) and (_timed(tail) or (dated(head) and dated(tail)) or (parted(head) and not dated(tail))):
         tail, rest = [], whole
     said = head + tail
+    if any(m["date"] for m in said):
+        if re.search(rf"\b{_N} week$", rest):
+            return _say(WHICH_TIME)  # "to pay a week on tuesday"
+        if not _timed(said) and (_ROUGH_FIRST.match(rest) or _ROUGH_LAST.search(rest)):
+            return _say(WHICH_TIME)
+        if not (rest or call):
+            return _say(NO_TASK)
     a_day = any(m["date"] or "tomorrow" in (m["word"], m["day"]) for m in said)
     if not (_timed(said) or a_day) or not (rest or call):
         return None
@@ -722,14 +746,14 @@ def match(n: str, base: datetime | None = None, raw: str = "") -> Action | None:
 
 def _call(m: re.Match, base: datetime) -> Action | None:
     """ "call me at 7", "wake me up at 6 30": the words after "call me" are read as a reminder's are."""
-    rest = m["rest"].removesuffix(" please")
+    rest = re.sub(r"\bhalf past (\d{1,2})\b", r"\1:30", m["rest"].removesuffix(" please"))
     if not (_WHEN.match(rest) or re.match(rf"{_AFTER}|{_LATER}|(?:to|about) ", rest)):
         return None
     wake = bool(m["wake"])
     a = _remind(f"remind me {rest}", base, call=True, wake=wake)
     if wake and a and a.details.get("text") == f"Call: {NO_REASON}.":
         a = _remind(f"remind me {rest} to wake me up", base, call=True, wake=True)
-    return a
+    return a or (_say(NEEDS_CLOCK) if _WHEN.fullmatch(rest) else None)  # "call me tonight"
 
 
 def _remind(n: str, base: datetime, call: bool = False, wake: bool = False) -> Action | None:
@@ -1084,8 +1108,12 @@ class Skills:
             return (
                 f"Okay, I've brought back {n}." if n else "Their time has passed, so I can't bring them back."
             )
-        noun = "timer" if a.target.startswith("timer") else "reminder"
-        rows = [r for r in self.pending() if bool(_TIMER_TEXT.fullmatch(r["text"])) == (noun == "timer")]
+        noun = a.target.removesuffix("s")
+        rows = self.pending()
+        if noun == "call":
+            rows = [r for r in rows if r["call"]]
+        else:  # "cancel all my reminders" takes the calls too: they are listed as such
+            rows = [r for r in rows if bool(_TIMER_TEXT.fullmatch(r["text"])) == (noun == "timer")]
         if not rows:
             return "There was nothing to cancel."
         if a.target == noun and len(rows) > 1:
