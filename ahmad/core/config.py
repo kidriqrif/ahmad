@@ -78,6 +78,8 @@ class Settings(BaseSettings):
     google_calendar_client_id: str = ""
     google_calendar_client_secret: SecretStr | None = None
     google_calendar_refresh_token: SecretStr | None = None
+    # the calendar's secret iCal address, to read what is on it (agenda.py). Whoever has it can read it.
+    google_calendar_ics_url: SecretStr | None = None
     # the video factory's YouTube channel (see youtube.py); `python -m ahmad.core.youtube login` fills these.
     # Videos go up as youtube_privacy says: private (the safe default), unlisted or public.
     youtube_client_id: str = ""

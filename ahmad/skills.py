@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import functools
 import html
 import json
 import os
@@ -20,7 +21,8 @@ from urllib.parse import urlparse
 
 import httpx
 
-from ahmad import laptop, small
+from ahmad import agenda, laptop, small
+from ahmad.agenda import CONTROL as _CONTROL
 from ahmad.core.config import Settings
 from ahmad.core.store import get_state, is_halted, now, set_state
 from ahmad.intents import normalise
@@ -193,7 +195,6 @@ NEWS_WAIT = 8  # seconds for the whole fetch: httpx's own timeout is per phase, 
 _TITLE = re.compile(
     r"<item\b(?:(?!<item\b).){0,2000}?<title>((?:(?!<item\b|<title>).){0,500}?)</title>", re.S
 )
-_CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]")  # raw escapes, NUL, bidi overrides
 _NOTE_STAMP = re.compile(r"^- \d{4}-\d\d-\d\d \d\d:\d\d: ")
 CAN_DO = (
     "I can tell you the time, the date, the weather and the news, and how your laptop is doing. "
@@ -618,6 +619,8 @@ def _spoken_dur(sec: int, adjective: bool = False) -> str:
 def match(n: str, base: datetime | None = None, raw: str = "") -> Action | None:
     """Map a normalised transcript to a skill action. `raw` is the transcript as heard, for notes."""
     base = base or datetime.now().astimezone()
+    if action := agenda.match(n):
+        return action
     if _TIME.match(n):
         return Action("read.time", details={"what": "time"}, summary="tell you the time")
     if _DATE.match(n):
@@ -815,6 +818,9 @@ class Skills:
         gate.register("read.help", self.help)
         gate.register("read.email", self.read_mail)
         gate.register("draft", self.draft_replies)
+        secret = self.s.google_calendar_ics_url
+        address = secret.get_secret_value().strip() if secret else ""
+        gate.register("read.calendar", functools.partial(agenda.answer, address))
 
     async def time(self, a: Action) -> str:
         t = datetime.now().astimezone()
