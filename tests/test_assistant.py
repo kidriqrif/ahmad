@@ -1,6 +1,7 @@
 import asyncio
 import json
 import os
+import re
 import sys
 import time
 
@@ -9,7 +10,7 @@ import pytest
 from conftest import FIND_CLAUDE, FakeBrain
 from pydantic import SecretStr
 
-from ahmad import brains, laptop, skills
+from ahmad import brains, intents, laptop, quick, skills
 from ahmad.assistant import (
     FACT_FULL,
     FACT_IS_TASK,
@@ -29,7 +30,7 @@ from ahmad.assistant import (
     Assistant,
 )
 from ahmad.brains import Claude, Haiku, NimJudge, NimPlanner, footer, hide_keys, is_private, route
-from ahmad.computer import Result
+from ahmad.computer import Result, plain
 from ahmad.core.store import get_state, is_halted, is_paused, set_state
 from ahmad.intents import is_about_me, match_fact, match_name, normalise
 from ahmad.policy import Action
@@ -434,6 +435,51 @@ async def test_the_owners_name_outlasts_a_restart_until_forgotten(settings, conn
     await say(again, "tell me a joke")
     assert "Testa" not in brains["nim"].system
     assert "Testa" not in str([tuple(row) for row in conn.execute("SELECT * FROM audit")])
+
+
+async def test_chat_is_told_what_he_can_do_here_whatever_the_persona(settings, conn, brains):
+    """Else the model says he can't see the screen, check the weather or search (owner, 2026-12-24)."""
+    settings.ahmad_home.mkdir(parents=True, exist_ok=True)
+    (settings.ahmad_home / "persona.md").write_text("You are Ahmad.", encoding="utf-8")
+    a = Assistant(settings, conn, brains)
+    seen = []
+
+    async def ask(prompt, _messages):
+        seen.append(prompt)
+        return "ok"
+
+    brains["nim"].ask = ask
+    for how in ({"call": True}, {"texted": True}, {}):
+        assert [line async for line in a.hear("how are you", False, **how)]
+    set_state(conn, "computer.by_text", "1")
+    assert [line async for line in a.hear("how are you", False, texted=True)]
+    call, text, spoken, allowed = seen
+    assert all("weather" in p and "Search the web" in p and "See its screen" in p for p in seen)
+    assert "on a phone call" in call and "This works now, with no key" in call
+    assert "on a phone call" not in text + spoken + allowed and "by text now, with no key" in allowed
+    assert "let me control the laptop by text" in text and "let me control" not in call + spoken + allowed
+    assert "draft my replies" in spoken and "draft my replies" not in call + text + allowed  # refused there
+
+
+def test_the_words_chat_tells_the_owner_to_say_do_work(settings, conn, brains):
+    said = re.findall(r'"([^"]+)"', Assistant(settings, conn, brains).abilities())
+    assert len(said) == 15
+    for words in said:
+        whole = f"{words} cats" if words in ("search for", "note that") else words
+        n = intents.normalise(whole)
+        assert skills.match(n, raw=whole) or quick.match(plain(whole)) or intents.is_computer(whole), words
+        # a call drops four of his own words in a row as an echo; nobody repeats these two as they are
+        assert len(n.split()) < 4 or words.startswith(("remind me", "add milk")), words
+
+
+@pytest.mark.parametrize("allowed", [True, False])
+async def test_a_text_asking_what_he_can_do_hears_nothing_it_would_be_refused(
+    settings, conn, brains, allowed
+):
+    set_state(conn, "computer.by_text", "1" if allowed else "0")
+    a = Assistant(settings, conn, brains)
+    (line,) = [x async for x in a.hear("what are your capabilities", False, texted=True)]
+    assert "email" not in line and "your key" not in line and ("by text" in line) is not allowed
 
 
 async def test_the_laptop_answers_for_itself_and_is_no_secret(settings, conn, brains):

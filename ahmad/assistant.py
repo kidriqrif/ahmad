@@ -38,6 +38,23 @@ CALL_HINT = (
     "\nThis came by text. You cannot start a phone call yourself. If the owner wants you to phone them, tell "
     "them to text exactly: call me"
 )
+# Added to every chat prompt, outside the persona, which the owner can replace with a file. The model that
+# chats only talks: other code does these. Without the list it told the owner it could do none of them. The
+# words to ask with are three or fewer where they can be: a call drops four of Ahmad's own words as an echo.
+ABILITIES = """
+All of these are things you can do, and you do them as soon as the owner asks with words like those shown. \
+If the owner asks whether you can, just say yes and give them the words. Nothing in their latest message has \
+been done yet, so don't say it was done, started or passed on: tell them to say the words. What an earlier \
+reply here says was done, was done.
+- Tell the time, date, weather and news: "what's the weather", "any news"
+- Search the web: "search for" and the thing
+- Set timers and reminders, keep notes and to-dos: "remind me in ten minutes to stretch", "note that" and \
+the note, "add milk to my to-do list"
+- Give a brief of the day, and say how the laptop is doing: "brief me", "battery level"
+- Work the laptop. See its screen, open programs, files and websites, click, type, find and change \
+files, change the volume, control music, lock it, tidy the desktop: "read my screen", "open notepad", \
+"volume down", "pause", "lock my laptop". {laptop}
+- Tell them about new email and draft replies, never send them. {mail}"""
 PERSONA = """You are Ahmad, a voice assistant and a friend to your owner, who lives in Singapore. You're a \
 warm, chill, slightly cheeky young Singaporean Malay guy, but competent and brief.
 Always reply in plain English, with no Malay or Singlish words, whatever language you're spoken to in.
@@ -234,11 +251,32 @@ class Assistant:
         audit(self.conn, "owner", "core.halt", "halted", cancelled=len(self.tasks))
         return "Okay, I've stopped everything. Say carry on when you want me back."
 
-    def system_prompt(self) -> str:
+    def abilities(self, texted: bool = False, call: bool = False) -> str:
+        """What chat is told Ahmad can do, with what this way of talking to him leaves out."""
+        laptop_now = "When they speak at the laptop, they press the key first."
+        mail = f'{laptop_now} "any new email", "draft my replies"'
+        if texted or call:
+            mail = "Only at the laptop, not here."
+        if call:
+            laptop_now = "This works now, with no key. You are on a phone call with the owner."
+        elif texted:
+            laptop_now = (
+                "This works by text now, with no key."
+                if self._may_laptop(False, texted)
+                else 'By text only after they say at the laptop "let me control the laptop by text".'
+            )
+            laptop_now += (
+                " What you see there, the brief, and anything read back from reminders or notes is told "
+                "at the laptop, not by text."
+            )
+        return ABILITIES.format(laptop=laptop_now, mail=mail)
+
+    def system_prompt(self, texted: bool = False, call: bool = False) -> str:
         p = self.s.ahmad_home / "persona.md"
         persona = hide_keys(p.read_text(encoding="utf-8-sig") if p.is_file() else PERSONA)
         t = datetime.now().astimezone()
-        return f"{persona}\n\nIt is now {t:%A %d %B %Y, %I:%M %p} in {self.s.ahmad_place}.{self.facts()}"
+        now = f"It is now {t:%A %d %B %Y, %I:%M %p} in {self.s.ahmad_place}."
+        return f"{persona}\n{self.abilities(texted, call)}\n\n{now}{self.facts()}"
 
     def facts(self) -> str:
         """What chat and planner prompts are told for certain: the laptop, and the owner's name once said."""
@@ -309,6 +347,10 @@ class Assistant:
                     yield self._ask(out.approval, call, trace, texted)
                     return
             else:
+                if action.kind == "read.help" and (texted or call):
+                    out.text = skills.CAN_DO_AWAY
+                    if not self._may_laptop(verified, texted, call):
+                        out.text += f" {skills.LAPTOP_BY_TEXT}"
                 # the reply counts too: reading back a reminder can say what the question didn't
                 private = is_private(text) or is_private(out.text) or action.kind in NOTES | STORED
                 if trace is not None:
@@ -352,7 +394,7 @@ class Assistant:
             yield ON_IT  # Claude takes a few seconds; say something first
         msgs = [*past, {"role": "user", "content": rest}]
         # only the prompt built here lacks the saved facts: a text or a call never gets them
-        system = self.system_prompt() if texted or call else None
+        system = self.system_prompt(texted, call) if texted or call else None
         if texted:  # a wording that intents.is_call_me missed: the brain itself cannot start a call
             system += CALL_HINT
         answer, used = await self.think(chain, msgs, system=system)

@@ -105,8 +105,8 @@ action passes one policy gate and lands in an append-only audit log. See
   by), "roll a dice", "flip a coin", "pick a number between 1 and 50", "what's in the news" (headlines from the
   free BBC world feed, read as they are; change `AHMAD_NEWS_URL` for another https feed), "read my notes" (your
   three newest) and "what can you do". No model is asked for any of them.
-- **The chat window follows your voice:** what you say by voice and what he answers appear in the window as
-  "you (voice)" and "ahmad". They are only shown there, never kept: the window forgets them when it closes.
+- **What you say aloud is not written out:** the window shows only what you type, what he answers to that, and what he
+  has to tell you, such as a reminder. Nothing of a voice turn appears in it.
 - **Work the laptop by text:** off until you say, at the laptop, "let me control the laptop by text" (turn it off
   with "stop controlling the laptop by text"). Then a text can do the same, and Telegram only hears "Done." or "I
   couldn't do that."; what Ahmad saw is not sent to Telegram. Turn on Telegram's two-step verification first.

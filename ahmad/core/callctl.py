@@ -432,6 +432,7 @@ class _Call:
     # -- the call itself --
 
     def _say(self, key: str, listen: bool = True) -> None:
+        self.said = ""  # an echo is of the last thing said: words dropped as one get through when repeated
         self._send({"say": key, "listen": listen})
 
     def _speak(self, answer: str, keep: str | None = None, question: str = "") -> None:

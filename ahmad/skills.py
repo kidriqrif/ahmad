@@ -180,7 +180,10 @@ _NEWS = re.compile(
 )
 _NOTES_READ = re.compile(r"^(?:read (?:me )?my notes|whats in my notes|what notes do i have)$")
 _HELP = re.compile(
-    r"^(?:what can you do|what do you do|what are your (?:skills|features)|how can you help(?: me)?)$"
+    r"^(?:what (?:all |else )?can you (?:do|help me with)(?: for me| on this call| on my laptop)?"
+    r"|what do you do|what are you (?:capable of|able to do)"
+    r"|what are your (?:skills|features|abilities|capabilities)"
+    r"|how can you help(?: me)?)$"
 )
 NEWS_COUNT = 5
 NEWS_BYTES = 300_000
@@ -198,6 +201,12 @@ CAN_DO = (
     "lock the laptop and tidy your desktop. With your key I open programs and work the laptop for you. "
     "Just ask."
 )
+CAN_DO_AWAY = (  # on a call or by text: no key there, and email is refused
+    "I can tell you the time, the date, the weather and the news, and how your laptop is doing. "
+    "I set timers and reminders, keep notes and a to-do list, search the web and give you your brief. "
+    "I also work the laptop for you: programs, files, the volume, music and the lock. Just ask."
+)
+LAPTOP_BY_TEXT = 'For the laptop, first say "let me control the laptop by text" when you\'re at it.'
 NO_MAIL = "I haven't got your Gmail yet. Your address and an app password go in my settings file."
 MAIL_LISTED = 5  # senders read out in one go
 DRAFTS_MAX = 5  # mails answered in one go

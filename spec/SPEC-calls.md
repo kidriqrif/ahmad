@@ -320,7 +320,7 @@ phantom because Whisper also makes it out of noise, and a made-up "okay" would a
 | --- | --- | --- |
 | nothing, or only punctuation, or a phantom | nothing | `didnt_catch` |
 | a stop word (`intents.is_kill`) | nothing: never passed to `hear`, and nothing is halted | `no_stop`; the call goes on |
-| an echo: the transcript equals one of Ahmad's own lines or one of their sentences (the set built from `calltext.LINES`, one-word lines left out), or it is a run of consecutive words of the text Ahmad has just said (`self.said`) and has 4 or more words, or it is a yes phrase that the open approval question itself contains | nothing; not handed to `hear` | `didnt_catch` |
+| an echo: the transcript equals one of Ahmad's own lines or one of their sentences (the set built from `calltext.LINES`, one-word lines left out), or it is a run of consecutive words of the text Ahmad has just said (`self.said`) and has 4 or more words (`self.said` is emptied when a line is sent by key, so the same words said again after `didnt_catch` get through), or it is a yes phrase that the open approval question itself contains | nothing; not handed to `hear` | `didnt_catch` |
 | a whole utterance in the goodbye set `_BYE` (after `intents.normalise`): "bye", "bye bye", "goodbye", "good bye", "ok bye", "okay bye", "thats all", "that is all", "nothing else", "hang up", "talk to you later" | nothing | `goodbye`, then hang up; reason `said_bye` |
 | anything else | a turn task (section 6.5) calls `Assistant.hear(text, verified=False, trace=trace, call=True)` | the reply, spoken as `speak` text |
 
@@ -459,6 +459,10 @@ Two-way calls add a `call` flag (owner, 2026-12-21):
   c. ON_IT yields as it does for a text, in both places (`chain[0] == "claude"` and before the laptop plan);
   d. private turns are left out of the history, as they are for a text;
   e. `_reply` does not propose learning: `offer_due` is not asked and `offered` is not called.
+  f. the chat prompt says a call is going on, that the laptop can be worked now with no key, and that email waits
+     for the laptop (`Assistant.abilities`; owner, 2026-12-24: "the tele call sometimes forgets its own
+     capabilities"). Every chat prompt lists what Ahmad can do, whatever the persona file says. "What can you do" gets
+     an answer without the key and the email (`skills.CAN_DO_AWAY`), by text too.
 - `Gate.ask(approval, call=False)`: with `call=True` the text is "I want to {summary or 'do something new'}. I'm
   asking because {WHY}. If you leave it, nothing happens. What do you say?". Every approval question read out on a
   call (the skill's `needs_approval`, the "Next one." of `_reply`, `whats_waiting`, `undo`) uses `call=True`, and
