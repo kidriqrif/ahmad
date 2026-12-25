@@ -769,14 +769,17 @@ def test_a_day_on_the_other_side_of_summer_time_keeps_the_clock_time():
         "from datetime import datetime; from ahmad import skills;"
         "b = datetime(2026, 12, 26, 15).astimezone();"
         "d = skills.match('remind me on 15 july at 9 am to eat', b).details['due'];"
-        "gap = skills.match('remind me on 14 march at 2:30 am to eat', b);"
-        "print(b.utcoffset() != d.utcoffset(), d.hour, d.astimezone().hour, gap)"
+        "print(b.utcoffset() != d.utcoffset(), d.hour, d.astimezone().hour);"
+        "night = datetime(2027, 3, 14, 1).astimezone();"  # a Sunday, an hour before the clocks change
+        "said = ('on 14 march at 2:30 am', 'on sunday at 2:30 am');"
+        "print([skills.match(f'remind me {x} to eat', night).details.get('answer') == skills.SKIPPED"
+        " for x in said])"
     )
     env = {**os.environ, "TZ": "EST5EDT"}
     out = subprocess.run(  # noqa: S603
         [sys.executable, "-c", code], env=env, capture_output=True, text=True, check=True
     )
-    assert out.stdout.split() == ["True", "9", "9", "None"]  # 2:30 is skipped that night
+    assert out.stdout.splitlines() == ["True 9 9", "[True, True]"]
 
 
 def test_a_day_with_no_task_is_said_and_half_past_wakes_him():

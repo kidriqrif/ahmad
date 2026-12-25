@@ -309,6 +309,7 @@ ONCE_ONLY = "I can only set a reminder once, for a day or a date, so I haven't s
 NO_DATE = "There's no such date, so I haven't set anything."
 TOO_FAR = "That's more than a year away, so I haven't set anything."
 GONE = "That date has already passed, so I haven't set anything."
+SKIPPED = "The clocks skip that time on that day, so I haven't set anything."
 NO_REASON = "as you asked"  # a call asked for without saying what about
 NO_TASK = "You didn't say what to remind you about, so I haven't set anything."
 TOO_LONG = "That's too long, so I haven't set it."
@@ -597,6 +598,10 @@ def _on_date(
     return PASSED if due and due <= base else due
 
 
+class _Skipped(Exception):
+    """The clocks jump over that time on that day, as summer time starts."""
+
+
 def _at(hour: str, minute: str | None, ampm: str, day: date | None, base: datetime) -> datetime | None:
     """That clock time on `day`, or with no day the next time the clock shows it."""
     h, m = int(hour), int(minute or 0)
@@ -614,8 +619,9 @@ def _at(hour: str, minute: str | None, ampm: str, day: date | None, base: dateti
         # by the wall clock: `base` has today's offset, and that day may be across a change to summer time
         wall = t.replace(year=day.year, month=day.month, day=day.day, tzinfo=None)
         t = wall.astimezone()
-        # None: the clocks skip that time as summer time starts. Only the trip through UTC shows it
-        return t if t.astimezone(UTC).astimezone().replace(tzinfo=None) == wall else None
+        if t.astimezone(UTC).astimezone().replace(tzinfo=None) != wall:  # only the trip through UTC shows it
+            raise _Skipped
+        return t
     either = not ap and h < 12 and hour[0] != "0"  # "7" at 3 pm means 7 pm; "07:00" does not
     while t <= base:
         t += timedelta(hours=12 if either else 24)
@@ -788,7 +794,10 @@ def _remind(n: str, base: datetime, call: bool = False, wake: bool = False) -> A
                 task = task.removeprefix("to ")
             return _reminder(base + timedelta(seconds=sec), task, f"in {_spoken_dur(sec)}", base, call)
     if re.match(rf"remind me (?!{_QUESTION})", n):
-        return _clock_reminder(n, base, call, wake)
+        try:
+            return _clock_reminder(n, base, call, wake)
+        except _Skipped:
+            return _say(SKIPPED)
     return None
 
 
