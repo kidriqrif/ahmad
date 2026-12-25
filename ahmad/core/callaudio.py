@@ -28,7 +28,7 @@ from ahmad.core.callproto import MAX_HEARD_CHARS
 # Whisper can write these out of babble, so nothing here may approve, stop or end anything.
 LIKELY = (
     "Ahmad, what's the weather? Read my screen. Open Notepad. Volume down. Any new email? "
-    "Remind me in ten minutes to call home."
+    "Remind me to call home."
 )
 END_SILENCE_SECONDS = 0.8  # an utterance ends after this much silence (spec section 3, step 8)
 

@@ -318,6 +318,18 @@ def test_whisper_is_primed_with_the_names_nothing_or_the_words_given(hint, prime
     assert seen[0]["initial_prompt"] == primed and seen[0]["temperature"] == [0.0, 0.4]
 
 
+def test_one_word_over_and_over_is_noise_and_is_cut_short():
+    ears, seen = Ears.__new__(Ears), []
+    said = lambda text, ratio: SimpleNamespace(  # noqa: E731
+        text=text, avg_logprob=-0.3, no_speech_prob=0.1, compression_ratio=ratio
+    )
+    segments = [said(" Read my screen.", 0.9), said(" No, no, no, no, no, no, no, no.", 10.8)]
+    ears.model = SimpleNamespace(transcribe=lambda _audio, **how: (seen.append(how), (segments, None))[1])
+    ears.phantoms = set()
+    assert ears.transcribe(np.zeros(10, np.float32)) == "Read my screen."
+    assert seen[0]["max_new_tokens"] == 200
+
+
 @pytest.mark.skipif(not (VOICE_DIR / "voices-v1.0.bin").exists(), reason="Kokoro files not downloaded")
 def test_speech_round_trip(tmp_path):
     from ahmad.voice.speech import Mouth

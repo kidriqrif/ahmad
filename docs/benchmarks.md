@@ -36,7 +36,9 @@ The owner said calls mishear their accent. 48 requests, spoken by Kokoro (Hindi,
 voices) from phonemes changed towards Malay and Singapore English (th to t and d, short vowels, swallowed last
 consonants), cut to a phone's range, with noise at 15 dB. This is made-up speech, not the owner: it compares models,
 and says little about how often a real call goes wrong. "Primed" is a list of likely requests as Whisper's initial prompt; the
-first 24 clips were primed with a list that held three of them, the second 24 with the list now in `callaudio.LIKELY`.
+first 24 clips were primed with a list that held three of them, the second 24 with the list in
+`callaudio.LIKELY`, which then ended "Remind me in ten minutes to call home." Without the time, so that it can set
+nothing by itself, the 48 came out level (36 against 37 exactly right, 24 wrong words each, 2026-12-26).
 
 | Model | Exactly right | WER, first 24 | WER, second 24 |
 |---|---|---|---|

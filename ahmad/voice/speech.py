@@ -80,11 +80,14 @@ class Ears:
             without_timestamps=True,
             initial_prompt=HINT if hint is True else hint or None,
             temperature=[0.0, 0.4],  # by default it tries babble six times over, for 14 s
+            max_new_tokens=200,  # for each 30 s, more than anyone says: it can repeat one word up to 448
         )
         text = " ".join(
             s.text.strip()
             for s in segments
-            if s.avg_logprob > -1.0 and not (s.no_speech_prob > 0.6 and s.avg_logprob < -0.5)
+            if s.avg_logprob > -1.0
+            and not (s.no_speech_prob > 0.6 and s.avg_logprob < -0.5)
+            and s.compression_ratio <= 2.4  # "No, no, no, no ..." out of noise; Whisper's own limit
         ).strip()
         return "" if normalise(text) in self.phantoms else text
 
