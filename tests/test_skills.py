@@ -702,6 +702,24 @@ async def test_a_call_is_listed_as_one_and_refused_when_calls_are_not_set_up(set
     )
 
 
+@pytest.mark.parametrize(
+    ("heard", "meant"),
+    [
+        ("remind me in tutty minutes to eat", "remind me in thirty minutes to eat"),
+        ("remind me to pay rent in tree days at 5 pm", "remind me to pay rent in three days at 5 pm"),
+        ("remind me on choose day at 6 pm to eat", "remind me on tuesday at 6 pm to eat"),
+        ("remind me to eat on tursday at 6 pm", "remind me to eat on thursday at 6 pm"),
+    ],
+)
+def test_his_accent_as_it_gets_heard_sets_the_time_he_meant(heard, meant):
+    base = datetime(2026, 12, 26, 15).astimezone()
+    assert skills.match(heard, base).details == skills.match(meant, base).details
+    assert (
+        skills.match("remind me at 6 pm to water the tree", base).details["text"]
+        == "Reminder: water the tree."
+    )
+
+
 def test_a_misheard_day_name_is_that_day_and_never_today():
     for said in (
         "remind me to pay rent on fry day at 6 pm",

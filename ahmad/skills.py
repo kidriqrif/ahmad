@@ -52,6 +52,9 @@ _NUM = {
     "fifty": 50,
     "sixty": 60,
     "ninety": 90,
+    # three and thirty as his accent gets them heard
+    "tree": 3,
+    "tutty": 30,
 }
 _UNIT = {"second": 1, "sec": 1, "minute": 60, "min": 60, "hour": 3600, "hr": 3600}
 _N = r"(?:\d+|forty five|" + "|".join(k for k in _NUM if k != "forty five") + r")"
@@ -243,7 +246,9 @@ _HEARD = {
     "wenesday": "wednesday",
     "mon day": "monday",
     "tues day": "tuesday",
+    "choose day": "tuesday",
     "thurs day": "thursday",
+    "tursday": "thursday",
     "satur day": "saturday",
     "sun day": "sunday",
 }

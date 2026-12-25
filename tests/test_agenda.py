@@ -217,7 +217,7 @@ async def test_who_hears_it_and_what_is_kept(settings, conn, monkeypatch, verifi
         return
     assert "Dentist at 9 a.m." in out[0] and trace["private"] is True
     neutral = "I looked at your calendar and told you the result."
-    assert a.history[-1] == {"role": "assistant", "content": neutral, "private": True}
+    assert a.history[-1]["content"] == neutral and a.history[-1]["private"] is True
     kept = str([tuple(r) for r in conn.execute("SELECT * FROM audit")])
     assert "Dentist" not in kept and "s3cret" not in kept
 

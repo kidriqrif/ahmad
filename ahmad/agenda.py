@@ -129,7 +129,7 @@ def _span(target: str, now: datetime) -> tuple[datetime, datetime, str]:
 
 
 async def answer(address: str, a: Action) -> str:
-    from ahmad.skills import _dot, _spoken_clock, _spoken_when  # skills imports this module
+    from ahmad.skills import _dot, _spoken_clock, spoken_when  # skills imports this module
 
     if not address:
         raise Failed(NOT_SET)
@@ -147,7 +147,7 @@ async def answer(address: str, a: Action) -> str:
             d = date.fromisoformat(begin)
             when = "tomorrow" if (d - now.date()).days == 1 else f"on {d:%A}, {d.day} {d:%B}"
             return f"Your next {kind} is {title}, all day {when}."
-        return _dot(f"Your next {kind} is {title}, {_spoken_when(datetime.fromisoformat(begin))}")
+        return _dot(f"Your next {kind} is {title}, {spoken_when(datetime.fromisoformat(begin))}")
     if not total:
         return f"There's nothing on your calendar {said}."
     items = []

@@ -663,7 +663,9 @@ async def test_a_note_child_that_takes_too_long_is_killed(tmp_path, monkeypatch)
         return started[0]
 
     monkeypatch.setattr(asyncio, "create_subprocess_exec", spawn)
-    monkeypatch.setattr(texting, "_note_command", lambda _f: [sys.executable, "-c", "input(); input()"])
+    monkeypatch.setattr(
+        texting, "_note_command", lambda _f: [sys.executable, "-c", "import time; time.sleep(60)"]
+    )
     monkeypatch.setattr(texting, "NOTE_SECONDS", 0.2)
     with pytest.raises(TimeoutError):
         await texting.transcribe(tmp_path, b"")

@@ -109,6 +109,7 @@ class Texting:
         self.s, self.conn, self.a, self.hold, self.call = s, conn, assistant, hold, call
         self.owner = int(notify.chat_of(s))
         self.lock = asyncio.Lock()  # turns are answered in the order they arrived
+        self.hearing = asyncio.Lock()  # one voice note at a time: each loads the speech model
         self.turns: set[asyncio.Task] = set()
         self.ignored = 0
         self.ignored_at = float("-inf")
@@ -258,7 +259,8 @@ class Texting:
                 audio = await self._download(voice["file_id"])
             if audio is None:
                 return "", NOTE_TOO_LONG
-            out = await transcribe(folder, audio)
+            async with self.hearing:
+                out = await transcribe(folder, audio)
             if "error" in out:
                 return "", NOTE_TOO_LONG if out["error"] == "long" else NOTES_NOT_SET_UP
             text = out["text"].strip()
