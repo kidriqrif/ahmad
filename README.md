@@ -297,7 +297,7 @@ reads it (core was off) is not acted on. You can ask for what Ahmad does when yo
 or "stop everything" (that halts Ahmad at once). A "yes", "carry on" and rules that loosen something work only at
 the laptop, so a text from a stolen phone or Telegram account cannot approve anything.
 A voice note (up to 2 minutes) is turned into text on the laptop and treated as if you had typed it. It needs
-the speech model that two-way calls set up (`ahmad-setup.ps1 calls`, with calls switched on). Type an urgent stop: one
+the speech model that `ahmad-setup.ps1 calls` sets up (calls themselves may stay off). Type an urgent stop: one
 in a voice note counts only once the notes before it are done.
 Two-way calls are different: whoever answers the call can approve the item he reads out and work the laptop, even
 with laptop control by text off. If your request or the answer looks private (a
@@ -339,7 +339,9 @@ The speaker model is [WeSpeaker ResNet34](https://huggingface.co/Wespeaker/wespe
 
 ## Updating
 - **Core:** commit, run `deploy`, then `svc restart` from the elevated copy, in an elevated window (step 1). When the
-  speech model changes (last on 2026-12-26), run `calls` between the two, or calls and voice notes stop working.
+  speech model changes (last on 2026-12-26, to `small.en`), run `calls` between the two, or calls and voice notes
+  stop working. If `calls` says the model is not in the cache, first run
+  `%LOCALAPPDATA%\Ahmad\venv\Scripts\ahmad-voice.exe fetch --stt small.en`.
 - **Voice:** run `powershell -NoProfile -ExecutionPolicy RemoteSigned -File ops\install-voice.ps1` again.
   It restarts a running frontend.
 - **The elevated copy**, when `ops/ahmad-setup.ps1` changes: copy it next to the old one, review what changed,

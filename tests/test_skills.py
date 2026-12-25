@@ -1,5 +1,8 @@
 import asyncio
 import itertools
+import os
+import subprocess
+import sys
 import threading
 import time
 from datetime import UTC, datetime, timedelta
@@ -730,6 +733,9 @@ def test_his_accent_as_it_gets_heard_sets_the_time_he_meant(heard, meant):
         "on friday at quarter past 5 to pay",
         "to pay around 5 on friday",
         "to pay just before 5 on friday",
+        "on friday at six to pay",
+        "to pay at six on friday",
+        "on friday at half past six to pay",
         "to submit the form by friday",
     ],
 )
@@ -756,6 +762,20 @@ def test_call_me_again_plans_a_call():
 @pytest.mark.parametrize("said", ["call me tonight", "call me this evening", "ring me in the morning"])
 def test_a_call_with_no_clock_time_is_refused_aloud(said):
     assert m(said).details["answer"] == skills.NEEDS_CLOCK
+
+
+def test_a_day_on_the_other_side_of_summer_time_keeps_the_clock_time():
+    code = (
+        "from datetime import datetime; from ahmad import skills;"
+        "b = datetime(2026, 12, 26, 15).astimezone();"
+        "d = skills.match('remind me on 15 july at 9 am to eat', b).details['due'];"
+        "print(b.utcoffset() != d.utcoffset(), d.hour, d.astimezone().hour)"
+    )
+    env = {**os.environ, "TZ": "EST5EDT"}
+    out = subprocess.run(  # noqa: S603
+        [sys.executable, "-c", code], env=env, capture_output=True, text=True, check=True
+    )
+    assert out.stdout.split() == ["True", "9", "9"]
 
 
 def test_a_day_with_no_task_is_said_and_half_past_wakes_him():

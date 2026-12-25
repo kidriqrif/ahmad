@@ -169,6 +169,8 @@ one.
 - `Server.ring_due` runs beside the reminders and needs no window. The row is marked before anything is tried, so it
   is due once. While halted nothing happens; more than 15 minutes late there is no ring, only a missed line on the
   laptop.
+- While it rings the row has `call=2`. If core ends then, the next start keeps the line for the laptop and does not
+  ring again. An older release reads a planned call out at the laptop, as a reminder, and does not ring.
 - `callctl.place` gets no approvals and `why`: what Ahmad says first, then he listens. The approval ring caps, the
   calendar check and `ring.last` are not used.
 - If a call is going on, it rings when that one is over, up to the same 15 minutes.
@@ -446,7 +448,7 @@ went wrong (held for the laptop if the call is over), and the call goes on.
   `call unavailable` audit row (section 9) with the reason from `callctl.unavailable_reason`, then rings the plain
   way. When two-way calling is off it writes nothing extra.
 - `ring_owner` passes `urgent` (true when any due approval is urgent) and `self.hold`.
-- At start, when `callctl.enabled(s)`, `serve()` starts `callctl.prepare(s)` in a thread (section 11). A failure
+- At start, when `callctl.enabled(s)` or the bot is set up (voice notes need the model too), `serve()` starts `callctl.prepare(s)` in a thread (section 11). A failure
   is logged with a fixed reason and leaves `usable` false: the owner gets the plain ring.
 
 - `answer_loop` waits for the owner's calls (section 3.1). `ring_owner` cancels that wait, and waits until its child

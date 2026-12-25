@@ -394,11 +394,15 @@ def _you(task: str) -> str:
     return " ".join(swap.get(w, w) for w in task.split())
 
 
-# "at quarter past 5", "around 5", "just before 5": a time these rules don't read. Beside a day it must not be
-# taken for part of the task, or the reminder comes at 9
-_ROUGHLY = rf"(?:quarter|{_N}|half|past|to|around|about|before|after|by|until|from|at) {CLOCK}(?= |$)"
+# "at quarter past 5", "around 5", "just before 5", "at six": a time these rules don't read.
+# Beside a day it must not be taken for part of the task, or the reminder comes at 9
+_HOUR = (
+    rf"(?:{CLOCK}|(?:{'|'.join(list(_NUM)[2:14])})(?: ?o ?clock)?(?: (?:am|pm|a m|p m))?)"  # one to twelve
+)
+_ROUGHLY = rf"(?:quarter|{_N}|half|past|to|around|about|before|after|by|until|from|at) {_HOUR}(?= |$)"
 _ROUGH_FIRST = re.compile(
-    rf"(?:(?:at|just|a) ){{0,2}}(?:(?:quarter|{_N}) (?:past|to)|around|about|before|after|by) {CLOCK}(?= |$)"
+    rf"(?:(?:at|just|a) ){{0,2}}(?:(?:quarter|{_N}) (?:past|to)|half past|around|about|before|after|by|at) "
+    rf"{_HOUR}(?= |$)"
 )
 _ROUGH_LAST = re.compile(rf"\b{_ROUGHLY}$")
 _FIRSTS = "first second third fourth fifth sixth seventh eighth ninth tenth eleventh twelfth twenty".split()
@@ -607,7 +611,8 @@ def _at(hour: str, minute: str | None, ampm: str, day: date | None, base: dateti
     if day:
         if not ap and 1 <= h <= 5 and hour[0] != "0":
             t += timedelta(hours=12)  # "tomorrow at 3" is the afternoon; "03:00" is not
-        return t.replace(year=day.year, month=day.month, day=day.day)
+        # by the wall clock: `base` has today's offset, and that day may be across a change to summer time
+        return t.replace(year=day.year, month=day.month, day=day.day, tzinfo=None).astimezone()
     either = not ap and h < 12 and hour[0] != "0"  # "7" at 3 pm means 7 pm; "07:00" does not
     while t <= base:
         t += timedelta(hours=12 if either else 24)
@@ -1060,7 +1065,7 @@ class Skills:
     def pending(self) -> list[sqlite3.Row]:
         """Reminders and timers still to come, without the answers held in the same table."""
         rows = self.conn.execute(
-            "SELECT * FROM reminders WHERE delivered IS NULL AND cancelled IS NULL ORDER BY due"
+            "SELECT * FROM reminders WHERE delivered IS NULL AND cancelled IS NULL AND call<2 ORDER BY due"
         ).fetchall()
         kept = ("Reminder: ", "Call: ")
         return [r for r in rows if r["text"].startswith(kept) or _TIMER_TEXT.fullmatch(r["text"])]
@@ -1088,7 +1093,8 @@ class Skills:
     async def cancel_reminders(self, a: Action) -> str:
         if a.target == "one":  # from "undo that"
             n = self.conn.execute(
-                "UPDATE reminders SET cancelled=? WHERE id=? AND delivered IS NULL AND cancelled IS NULL",
+                "UPDATE reminders SET cancelled=? WHERE id=? AND delivered IS NULL AND cancelled IS NULL"
+                " AND call<2",
                 (now(), a.details["id"]),
             ).rowcount
             return (

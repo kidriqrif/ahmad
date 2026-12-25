@@ -219,7 +219,8 @@ class Server:
 
     def ring_due(self) -> None:
         """Ring the owner for each call he set for now, with no window or voice program needed. It is marked
-        before anything is tried, so that a crash cannot ring again and again."""
+        as ringing (call=2) before anything is tried, so that a crash cannot ring over and over; what a crash
+        left ringing is kept for the laptop by recover_calls."""
         if is_halted(self.conn):
             return
         busy = self.on_call or self.calling
@@ -232,24 +233,43 @@ class Server:
             late = datetime.now(UTC) - due > CALL_LATE
             if busy and not late:
                 continue  # it rings when the call going on now is over
-            self.conn.execute("UPDATE reminders SET delivered=? WHERE id=?", (now(), r["id"]))
+            self.conn.execute("UPDATE reminders SET call=2 WHERE id=?", (r["id"],))
             audit(self.conn, "core", "message.owner", "call due", 1, reminder=r["id"])
-            reason = r["text"].removeprefix("Call: ").rstrip(".")
-            about = "" if reason == NO_REASON else f", {reason}"
-            missed = f"I tried to call you {spoken_when(due)}{about}".rstrip(".") + "."
+            reason, missed = _missed(r)
             # the text goes through Telegram, so a private reason stays out of it
-            text = f"I tried to call you {spoken_when(due)}{'' if is_private(reason) else about}"
-            text = text.rstrip(".") + ". It's on your laptop."
+            about = "" if reason == NO_REASON or is_private(reason) else f", {reason}"
+            text = f"I tried to call you {spoken_when(due)}{about}".rstrip(".") + ". It's on your laptop."
             if late:
                 self.hold(missed.replace("I tried to call you", "I missed calling you"))
+                self._settled(r["id"])
             elif not callctl.can_answer(self.s):
                 self._not_rung(missed, text)
+                self._settled(r["id"])
             else:
                 self.calling = busy = True
+                begun: list[bool] = []
+
+                def over(_task, i=r["id"], missed=missed, begun=begun) -> None:
+                    self.calling = False
+                    if not begun:  # a halt came before the task took its first step
+                        self.hold(missed)
+                    self._settled(i)
+
                 why = (f"Hey, it's Ahmad, calling {reason}.", missed)
-                task = asyncio.create_task(self._ring_at_time(why, text))
-                task.add_done_callback(self._called)
+                task = asyncio.create_task(self._ring_at_time(why, text, begun))
+                task.add_done_callback(over)
                 self.a.track(task)  # a halt hangs up
+
+    def _settled(self, i: int) -> None:
+        self.conn.execute("UPDATE reminders SET delivered=? WHERE id=?", (now(), i))
+
+    def recover_calls(self) -> None:
+        """Core ended while these were ringing: nobody knows if they were heard, so the laptop says it."""
+        for r in self.conn.execute(
+            "SELECT * FROM reminders WHERE call=2 AND delivered IS NULL AND cancelled IS NULL"
+        ).fetchall():
+            self.hold(_missed(r)[1])
+            self._settled(r["id"])
 
     def _not_rung(self, missed: str, text: str) -> None:
         self.hold(missed)
@@ -257,15 +277,21 @@ class Server:
 
     def _tell(self, text: str) -> None:
         async def send() -> None:
-            try:
-                await notify.send(self.s, text)
-            except (notify.Unsent, notify.Refused) as e:
-                audit(self.conn, "core", "message.owner", "failed", 1, via="telegram", error=str(e))
+            for pause in (60, 600, None):  # no internet is a likely reason that the call failed too
+                try:
+                    await notify.send(self.s, text)
+                    return
+                except (notify.Unsent, notify.Refused) as e:
+                    audit(self.conn, "core", "message.owner", "failed", 1, via="telegram", error=str(e))
+                    if pause is None or isinstance(e, notify.Refused):
+                        return
+                await asyncio.sleep(pause)
 
         if notify.configured(self.s):
             self._start(send())  # not awaited: a slow text must not count as a call still going on
 
-    async def _ring_at_time(self, why: tuple[str, str], text: str) -> None:
+    async def _ring_at_time(self, why: tuple[str, str], text: str, begun: list[bool]) -> None:
+        begun.append(True)
         try:
             await self.stop_listening()
         except asyncio.CancelledError:  # halted before the phone was asked to ring
@@ -586,15 +612,32 @@ class Server:
                 audit(self.conn, "core", "video.error", "failed", error=type(e).__name__)
                 await asyncio.sleep(600)
 
+    async def call_loop(self) -> None:
+        self.recover_calls()
+        while True:  # its own loop: a window that stops reading can hold up the reminders
+            await asyncio.sleep(1)
+            try:
+                self.ring_due()
+            except Exception as e:
+                audit(self.conn, "core", "core.error", "failed", error=type(e).__name__, where="call due")
+                await asyncio.sleep(60)
+
     async def reminder_loop(self) -> None:
         while True:
             await asyncio.sleep(1)
             try:
-                self.ring_due()  # first: it needs no window, and a slow window must not delay it
                 await self.deliver_due()
             except Exception as e:  # like respond(): one bad reminder must not take the service down
                 audit(self.conn, "core", "core.error", "failed", error=type(e).__name__, where="reminder")
                 await asyncio.sleep(60)  # a fault that stays must not add a row to the audit log every second
+
+
+def _missed(r) -> tuple[str, str]:
+    """Why this call was set, and what the laptop says when it was not heard."""
+    reason = r["text"].removeprefix("Call: ").rstrip(".")
+    about = "" if reason == NO_REASON else f", {reason}"
+    due = datetime.fromisoformat(r["due"]).astimezone()
+    return reason, f"I tried to call you {spoken_when(due)}{about}".rstrip(".") + "."
 
 
 def _why(task: asyncio.Task) -> str | None:
@@ -610,12 +653,16 @@ async def serve(s: Settings) -> None:
     srv = await server.start()
     audit(conn, "core", "core.start", "started")
     async with srv:
-        jobs = [srv.serve_forever(), server.reminder_loop(), server.alert_loop(), server.nudge_loop()]
+        jobs = [srv.serve_forever(), server.reminder_loop(), server.call_loop()]
+        jobs += [server.alert_loop(), server.nudge_loop()]
         if youtube.configured(s):  # the video factory runs only once the channel is signed in
             jobs.append(server.video_loop())
         if notify.configured(s):  # the same bot that alerts also takes texts
             jobs.append(Texting(s, conn, server.a, server.hold, server.call_me).run())
-        # two-way calls copy their speech models first; prepare() never raises, a failure leaves a fixed code
+        # calls and voice notes need core's own copy of the speech models; prepare() never raises, a failure
+        # leaves a fixed code
+        if callctl.enabled(s) or notify.configured(s):
+            jobs.append(callctl.prepare(s))
         if callctl.enabled(s):
-            jobs += [callctl.prepare(s), server.answer_loop()]
+            jobs.append(server.answer_loop())
         await asyncio.gather(*jobs)

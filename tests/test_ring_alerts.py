@@ -1218,6 +1218,46 @@ async def test_two_calls_due_together_ring_one_after_the_other(timed, conn):
     assert len({why for _, why in timed.placed}) == 2 and timed.texts == []
 
 
+async def test_a_call_core_ended_during_is_kept_and_not_rung_again(timed, conn):
+    n = call_set(conn)
+    conn.execute("UPDATE reminders SET call=2 WHERE id=?", (n,))  # as a crash leaves it
+    timed.srv.recover_calls()
+    timed.srv.recover_calls()
+    await rung(timed)
+    (kept,) = held(conn)
+    assert kept.endswith(", about the dentist.") and timed.placed == timed.texts == []
+
+
+async def test_a_halt_before_the_call_takes_its_first_step_keeps_it(timed, conn):
+    call_set(conn)
+    timed.srv.ring_due()
+    timed.a.halt()
+    await until(lambda: not timed.srv.calling)
+    assert timed.placed == [] and len(held(conn)) == 1
+
+
+async def test_the_text_about_a_missed_call_is_tried_again(timed, conn, monkeypatch):
+    timed.outcome[0] = callctl.Outcome("no_answer", 0, 0, False)
+    tries, waits, sleep = [], [], asyncio.sleep
+
+    async def send(_s, text):
+        tries.append(text)
+        if len(tries) < 3:
+            raise notify.Unsent("ConnectError")
+
+    async def quick(seconds):
+        waits.append(seconds)
+        await sleep(0)
+
+    monkeypatch.setattr(notify, "send", send)
+    monkeypatch.setattr(server_module.asyncio, "sleep", quick)
+    call_set(conn)
+    timed.srv.ring_due()
+    for _ in range(200):
+        await sleep(0)
+    assert len(tries) == 3 and waits == [60, 600]
+
+
 async def test_a_cancelled_call_does_not_ring(timed, conn):
     n = call_set(conn)
     conn.execute("UPDATE reminders SET cancelled=? WHERE id=?", (store.now(), n))

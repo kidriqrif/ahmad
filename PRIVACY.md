@@ -31,7 +31,8 @@ on a call, it is spoken to the owner, and Telegram carries that audio.
 
 If the owner turns on two-way calls (`AHMAD_CALLS=1`), Ahmad speaks answers out loud on a Telegram call to the owner
 and listens to the owner's replies. Speech is turned into text, and text into speech, on the owner's computer. The
-text of what the owner says then goes to the same online models as any other request. Anyone near the owner's phone
+text of what the owner says then goes to the same online models as any other request. A private answer given on a
+call, except from the calendar, can go to them again with a later question of that call or one at the computer. Anyone near the owner's phone
 can hear what Ahmad says, and Telegram carries the call audio. That includes private
 things he is asked about, such as notes, reminders, the calendar and what is on the screen. No recording or transcript is
 written to disk, to the audit log or to `core.log`. The audit log records the call's start, its answer and its end,

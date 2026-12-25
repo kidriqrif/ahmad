@@ -177,7 +177,7 @@ async def prepare(s: Settings) -> None:
     except Exception:
         _failure = "prepare_failed"
     if _failure:
-        log.warning("two-way calls are off: %s", _failure)
+        log.warning("no two-way calls or voice notes: %s", _failure)
 
 
 # --- the child process --------------------------------------------------------------------------------------
