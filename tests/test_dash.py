@@ -220,7 +220,9 @@ async def test_the_owner_gets_a_snapshot_over_the_pipe(settings, conn, brains):
             "videos",
             "activity",
         }
-        assert got["data"]["core"]["uptime_s"] >= 0
+        assert got["data"]["core"]["uptime_s"] >= 0 and got["data"]["core"]["working"] is False
+        async with srv.a.computer.lock:  # he is working the laptop
+            assert (await _ask(r, w, {"type": "dash", "id": 8}))["data"]["core"]["working"] is True
         # any kind of id comes back as it came; the loop carries on and the poll leaves no audit row
         got = await _ask(r, w, {"type": "dash", "id": {"n": [1]}})
         assert got["id"] == {"n": [1]}

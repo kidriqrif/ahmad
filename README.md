@@ -277,7 +277,9 @@ connects clears the count, and a restart forgets it. Do not run the ringer's `lo
 See `spec/SPEC-calls.md`.
 
 **The window.** It starts full screen (F11, or Escape on Home, turns that off). Closing it hides Ahmad in the system
-tray: click the moon there to open him again, or right-click it to quit. Behind it is Van Gogh's "The Starry Night".
+tray: click the moon there to open him again, or right-click it to quit. While you are in another program, a small pill at
+the top of the screen shows a reminder that came, a running timer, or that he is working your laptop. Click it to open
+Ahmad, or the cross to put it away. It stays away from full-screen games and videos. Behind it is Van Gogh's "The Starry Night".
 Home has Ahmad's state, your next reminders and a few figures, with a menu on the left.
 Ask something aloud and the answer fills the screen, then the page before it comes back.
 Pages also open by themselves when there is something to tell (an approval waiting, a reminder, a video, Ahmad

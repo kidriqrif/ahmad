@@ -22,6 +22,7 @@ from tkinter import ttk
 from ahmad import hud, tray
 from ahmad.core.logfile import log_to
 from ahmad.hud import AMBER, GREEN, GREY, RED  # status colours (grey: not reachable, or not set up)
+from ahmad.pill import Pill
 from ahmad.voice.client import CoreClient
 
 RETRY = 5  # seconds between tries to reach core, which may start after the window does
@@ -530,6 +531,7 @@ class Chat:
         threading.Thread(target=self.loop.run_forever, daemon=True).start()
         self.watcher = asyncio.run_coroutine_threadsafe(self.watch(), self.loop)
         self.tabs.bind("<<NotebookTabChanged>>", self.on_tab)
+        self.pill = Pill(root, self.on_pill)
         self.topmost_id = None  # the timer that lets go of "on top" after a summon
         self.pump_id = root.after(100, self.pump)
         self.tick_id = root.after(round(DASH_EVERY * 1000), self.dash_tick)
@@ -799,6 +801,14 @@ class Chat:
             if self.seen >= SEEN_FOR:
                 self.close_tab(current)
 
+    def on_pill(self, name: str) -> None:
+        """The owner clicked the pill: open the window on what it showed."""
+        if name == "alert":
+            self.open_tab(self.message)
+            self.tabs.select(self.message)  # also when a draft in the chat kept it from coming forward
+        self.summon(bell=False)
+        self.root.focus_force()
+
     def fit_to_screen(self) -> None:
         """A default size that fits the screen, and a minimum that keeps every panel whole."""
         w, h = min(1180, self.root.winfo_screenwidth() - 40), min(760, self.root.winfo_screenheight() - 90)
@@ -843,7 +853,8 @@ class Chat:
         self.log.see("end")
 
     def pump(self) -> None:
-        """Move what the loop thread queued into the window. An alert also brings the window forward."""
+        """Move what the loop thread queued into the window. An alert also rings, on the pill
+        when the window is not in front."""
         while True:
             try:
                 kind, text = self.inbox.get_nowait()
@@ -869,8 +880,14 @@ class Chat:
             self.show("ahmad" if kind in ("say", "alert") else "note", text)
             if kind == "alert":
                 self.add_message(text)
-                self.summon()
+                if self.focused():
+                    self.summon()
+                else:  # in the owner's way as little as possible: the pill, and the bell
+                    self.pill.alerts.append(text)
+                    self.root.bell()
         self.age_tabs()
+        # nothing is counted down that cannot come: he is stopped, or not reachable
+        self.pill.update(None if self.stopped_by else self.last, self.focused())
         if not self.closed:
             self.pump_id = self.root.after(100, self.pump)
 
