@@ -1,8 +1,9 @@
 """Texting Ahmad from Telegram, for when the owner is away from the laptop.
 
 Core asks Telegram for new messages with one long request at a time. A message counts only if it is a plain
-text sent by the owner's own account in a private chat with the bot. Everything else is ignored without a
-reply, and only a count of it is logged, never the text.
+text or a voice note sent by the owner's own account in a private chat with the bot. Everything else is
+ignored without a reply, and only a count of it is logged, never the text. A voice note is turned into text on
+this laptop (core/noteproc.py) and then counts as that text.
 
 A counted text is a turn from the owner that is NOT verified (see server.py): the owner can ask for anything
 Ahmad does when asked, and can say "no" or "stop", but a "yes", "carry on" and every rule that loosens
@@ -14,8 +15,14 @@ the laptop, where it is spoken and shown like a reminder, and Telegram gets one 
 from __future__ import annotations
 
 import asyncio
+import importlib.util
+import json
+import re
+import subprocess
+import sys
 import time
 from collections.abc import Awaitable, Callable
+from pathlib import Path
 
 import httpx
 
@@ -32,7 +39,7 @@ from ahmad.assistant import (
     Assistant,
 )
 from ahmad.computer import BUSY, HALTED
-from ahmad.core import notify
+from ahmad.core import callmodels, noteproc, notify
 from ahmad.core.config import Settings
 from ahmad.core.store import audit, get_state, set_state
 
@@ -41,6 +48,11 @@ LONG_POLL = 50  # seconds Telegram holds a request open while it waits for a mes
 STALE = 600  # a text older than this when it is read (core was off) is not acted on
 MAX_IN = 2000  # characters; the same limit as the pipe
 IGNORED_EVERY = 600  # seconds between audit rows for ignored messages
+FETCH_SECONDS = 60
+# a 106 second note took 188 s on the owner's busy laptop (2026-12-26); a typed "stop" still cancels it
+NOTE_SECONDS = 600
+# a path as getFile gives it ("voice/file_1.oga"): nothing that could change the request address
+FILE_PATH = re.compile(r"(?:[\w-]+/)*[\w-]+(?:\.\w+)?", re.ASCII)
 
 WAITING = "The answer is waiting on the laptop."
 # added to a held question: a yes at the laptop only answers what the laptop itself asked
@@ -57,7 +69,13 @@ CALLING = "Calling you now."
 ON_A_CALL = "We're already on a call, or I'm just ringing you."
 CANT_CALL = "I can't make calls right now. Calls may be switched off, or still starting up."
 CALL_FAILED = "Sorry, the call didn't work. Try again in a minute."
-NON_TEXT = "I only read text for now."
+NON_TEXT = "I only read text and voice notes for now."
+NOTE_TOO_LONG = (
+    f"That voice note is too long for me (over {noteproc.MAX_SECONDS} seconds or "
+    f"{noteproc.MAX_BYTES // (1024 * 1024)} MB)."
+)
+NOTES_NOT_SET_UP = "Voice notes aren't set up on the laptop yet. Text me instead."
+NOT_UNDERSTOOD = "I couldn't make out any words. Please send it again."
 TOO_LONG = f"That is too long for me (over {MAX_IN} characters)."
 MISSED = "I was off when you sent that, so I did not act on it. Send it again if you still need it."
 FAILED = "Sorry, something went wrong on my side."
@@ -91,10 +109,12 @@ class Texting:
         self.s, self.conn, self.a, self.hold, self.call = s, conn, assistant, hold, call
         self.owner = int(notify.chat_of(s))
         self.lock = asyncio.Lock()  # turns are answered in the order they arrived
+        self.hearing = asyncio.Lock()  # one voice note at a time: each loads the speech model
         self.turns: set[asyncio.Task] = set()
         self.ignored = 0
         self.ignored_at = float("-inf")
         self.failing = False
+        self.transport: httpx.AsyncBaseTransport | None = None  # tests replace the file download
 
     # ---- listening -------------------------------------------------------------------------------------
 
@@ -185,34 +205,116 @@ class Texting:
 
     async def _take(self, m: dict) -> None:
         text = m.get("text")
-        if not isinstance(text, str):
+        if "voice" in m:
+            # not awaited: a typed "stop" must be read while the note is being worked on
+            self._start(self._turn(self._start(self._hear(m["voice"]))))
+        elif not isinstance(text, str):
             await self._say(NON_TEXT)
         elif len(text) > MAX_IN:
             await self._say(TOO_LONG)
         elif text.strip().lower().startswith("/start"):
             await self._say(HELLO)
-        elif intents.is_kill(text):  # at once, never queued behind a brain call
+        elif not await self._at_once(text):
+            audit(self.conn, "owner", "telegram.turn", "received", chars=len(text))
+            self._start(self._turn(text))
+
+    def _start(self, work) -> asyncio.Task:
+        t = asyncio.create_task(work)
+        self.a.track(t)  # a halt cancels it
+        self.turns.add(t)
+        t.add_done_callback(self.turns.discard)
+        return t
+
+    async def _at_once(self, text: str) -> bool:
+        """A stop or "call me": done now, never queued behind a brain call."""
+        if intents.is_kill(text):
             audit(self.conn, "owner", "telegram.turn", "stop", chars=len(text))
             self.a.halt()
             await self._say(STOPPED)
-        elif intents.is_call_me(text):  # at once too: it asks no brain
+        elif intents.is_call_me(text):  # it asks no brain
             audit(self.conn, "owner", "telegram.turn", "call me", chars=len(text))
             self.a.open_texted = None  # like any other text, it closes the question asked by text
-            # not awaited: a "stop" right behind it must not wait for Telegram
+            # not awaited: a "stop" right behind it must not wait for Telegram. Not tracked: a halt leaves it
             t = asyncio.create_task(self._say(self.call(self._say)))
             self.turns.add(t)
             t.add_done_callback(self.turns.discard)
         else:
+            return False
+        return True
+
+    # ---- a voice note ----------------------------------------------------------------------------------
+
+    async def _hear(self, voice) -> tuple[str, str]:
+        """(what was asked, "") or ("", the line to answer with); both empty when it is already dealt with."""
+        try:
+            over = (("duration", noteproc.MAX_SECONDS), ("file_size", noteproc.MAX_BYTES))
+            if any(isinstance(n := voice.get(k), int) and n > most for k, most in over):
+                return "", NOTE_TOO_LONG
+            folder = self.s.models_dir / callmodels.WHISPER_DIR
+            if importlib.util.find_spec("faster_whisper") is None or not callmodels.files_present(
+                folder, callmodels.WHISPER_FILES
+            ):
+                return "", NOTES_NOT_SET_UP
+            async with asyncio.timeout(FETCH_SECONDS):
+                audio = await self._download(voice["file_id"])
+            if audio is None:
+                return "", NOTE_TOO_LONG
+            async with self.hearing:
+                out = await transcribe(folder, audio)
+            if "error" in out:
+                return "", NOTE_TOO_LONG if out["error"] == "long" else NOTES_NOT_SET_UP
+            text = out["text"].strip()
+            if not text:
+                return "", NOT_UNDERSTOOD
+            if len(text) > MAX_IN:
+                return "", TOO_LONG
+            if await self._at_once(text):
+                return "", ""
             audit(self.conn, "owner", "telegram.turn", "received", chars=len(text))
-            t = asyncio.create_task(self._turn(text))
-            self.a.track(t)  # a halt cancels it
-            self.turns.add(t)
-            t.add_done_callback(self.turns.discard)
+            return text, ""
+        except Exception as e:  # only the type: the text of an error can hold the address or what was said
+            audit(self.conn, "core", "core.error", "failed", error=type(e).__name__, where="voice")
+            return "", FAILED
+
+    async def _download(self, file_id: str) -> bytes | None:
+        """The note's bytes, or None when more than the limit arrives. Both addresses hold the bot token, so
+        an error carries only its type (see core/notify.py)."""
+        url = notify.method_url(self.s, "getFile")
+        try:
+            async with httpx.AsyncClient(timeout=30, transport=self.transport) as c:
+                r = await c.post(url, json={"file_id": file_id})
+                notify.check(r)
+                result = r.json()["result"]
+                if isinstance(size := result.get("file_size"), int) and size > noteproc.MAX_BYTES:
+                    return None
+                path = result["file_path"]
+                if not isinstance(path, str) or len(path) > 200 or not FILE_PATH.fullmatch(path):
+                    raise notify.Unsent("unreadable answer")
+                base = self.s.ahmad_telegram_url.rstrip("/")
+                data = bytearray()
+                async with c.stream("GET", f"{base}/file/bot{notify.token_of(self.s)}/{path}") as r:
+                    notify.check(r)
+                    async for chunk in r.aiter_bytes():
+                        data += chunk
+                        if len(data) > noteproc.MAX_BYTES:
+                            return None
+                return bytes(data)
+        except (httpx.HTTPError, httpx.InvalidURL) as e:
+            raise notify.Unsent(type(e).__name__) from None
 
     # ---- one turn ----------------------------------------------------------------------------------------
 
-    async def _turn(self, text: str) -> None:
+    async def _turn(self, asked: str | asyncio.Task) -> None:
+        """One request, typed (its text) or spoken (the _hear task that is working it out)."""
         async with self.lock:
+            text = asked
+            if isinstance(asked, asyncio.Task):
+                # shield: a spoken "stop" halts from inside that task, and this cancel must not reach it
+                text, reply = await asyncio.shield(asked)
+                if reply:
+                    await self._say(reply)
+                if not text:
+                    return
             trace: dict = {}
             lines: list[str] = []
             try:
@@ -243,3 +345,33 @@ class Texting:
             await notify.send(self.s, text)
         except (notify.Unsent, notify.Refused) as e:
             audit(self.conn, "core", "message.owner", "failed", 1, via="telegram", error=str(e))
+
+
+def _note_command(folder: Path) -> list[str]:
+    # -P: without it Python looks for modules in the working folder, which the owner can write to
+    return [sys.executable, "-P", "-X", "utf8", "-m", "ahmad.core.noteproc", str(folder)]
+
+
+async def transcribe(folder: Path, audio: bytes) -> dict:
+    """noteproc.hear in a child of its own, so core never loads a speech library. The child gets the call
+    child's scrubbed environment; it is killed when it takes too long or a halt cancels this."""
+    from ahmad.core import callctl  # callctl imports this module
+
+    proc = await asyncio.create_subprocess_exec(
+        *_note_command(folder),
+        stdin=asyncio.subprocess.PIPE,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.DEVNULL,  # it could hold anything
+        env=callctl.child_env(),
+        cwd=folder,
+        creationflags=subprocess.CREATE_NO_WINDOW,  # core has no console; don't flash one up
+    )
+    try:
+        async with asyncio.timeout(NOTE_SECONDS):
+            out, _ = await proc.communicate(audio)
+    finally:
+        if proc.returncode is None:
+            proc.kill()
+    if proc.returncode:
+        raise RuntimeError("the voice note child failed")
+    return json.loads(out.splitlines()[-1])

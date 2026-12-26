@@ -316,7 +316,7 @@ def run_calls_step(tmp_path, *, whisper=WHISPER, kokoro=KOKORO, cache=True, link
     for folder in (work, voice):
         folder.mkdir(exist_ok=True)
     if cache:
-        snapshot = hub / "models--Systran--faster-whisper-base.en" / "snapshots" / "3d3d5dee"
+        snapshot = hub / "models--Systran--faster-whisper-small.en" / "snapshots" / "d1d751a5"
         snapshot.mkdir(parents=True, exist_ok=True)
         for name, data in whisper.items():
             if links:  # the Hugging Face cache stores each file as a symbolic link to a blob
@@ -364,7 +364,7 @@ def test_the_calls_step_copies_both_sets_and_can_run_again(tmp_path, links):
     for _ in range(2):
         r, work = run_calls_step(tmp_path, links=links)
         assert r.returncode == 0, said(r)
-        whisper = work / "speech-models" / "faster-whisper-base.en"
+        whisper = work / "speech-models" / "faster-whisper-small.en"
         for name, data in WHISPER.items():
             assert (whisper / name).read_bytes() == data
             assert not (whisper / name).is_symlink()  # the content, not a link into the owner's profile
@@ -378,7 +378,7 @@ def test_a_file_with_the_wrong_hash_is_refused_and_never_left_behind(tmp_path):
     r, work = run_calls_step(tmp_path, whisper={**WHISPER, "model.bin": MARKER.encode()})
     assert r.returncode != 0 and "pinned hash" in said(r)
     assert "model.bin" in said(r) and MARKER not in said(r)  # the name only, never what is inside
-    assert not (work / "speech-models" / "faster-whisper-base.en" / "model.bin").exists()
+    assert not (work / "speech-models" / "faster-whisper-small.en" / "model.bin").exists()
     assert not list(work.rglob("*.part"))
 
 

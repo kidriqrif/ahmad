@@ -50,7 +50,9 @@ reply here says was done, was done.
 - Search the web: "search for" and the thing
 - Set timers and reminders, keep notes and to-dos: "remind me in ten minutes to stretch", "note that" and \
 the note, "add milk to my to-do list"
+- Set a reminder for a day, or phone them at a set time: "remind me on friday to stretch", "call me friday"
 - Give a brief of the day, and say how the laptop is doing: "brief me", "battery level"
+- Say what is on their calendar: "what's on today", "my next meeting"
 - Work the laptop. See its screen, open programs, files and websites, click, type, find and change \
 files, change the volume, control music, lock it, tidy the desktop: "read my screen", "open notepad", \
 "volume down", "pause", "lock my laptop". {laptop}
@@ -144,12 +146,13 @@ KEY_SAID = "That has a key in it, so I haven't sent it anywhere."
 ON_IT = "Sure, give me a moment."
 # skills that read stored things back, and commands whose answer is not a fixed sentence: another channel
 # (see texting.py) must not get these, because a held answer or an old reminder can sit in what they say
-STORED = {"read.reminders", "organise.reminders", "read.brief", "read.email", "draft"}
+STORED = {"read.reminders", "organise.reminders", "read.brief", "read.email", "draft", "read.calendar"}
 # what the history keeps in place of what these read out: senders and subjects are the owner's alone, and a
 # headline is text from outside that no model should be handed as if it were part of the conversation
 TOLD = {
     "read.email": "I looked at your email and told you the result.",
     "read.news": "I read out the news headlines.",
+    "read.calendar": "I looked at your calendar and told you the result.",
 }
 MAIL_KINDS = {"read.email", "draft"}  # read aloud or sent to a model only when it is surely the owner
 PLAIN_COMMANDS = {
@@ -183,6 +186,7 @@ _SECRET_FACT = re.compile(
 _ASKING = ("what ", "whats ", "who ", "whos ", "when ", "where ", "which ", "how old ")
 _SMALL_WORDS = {"what", "whats", "when", "where", "which", "have", "with", "that", "this", "does", "mine"}
 MAIL_UNVERIFIED = "I only go into your email when I'm sure it's you. Press the key and ask again."
+CALENDAR_UNVERIFIED = "I only read your calendar when I'm sure it's you. Press the key and ask again."
 LAPTOP_UNVERIFIED = "I only work the laptop when I'm sure it's you. Press the key and ask again."
 LAPTOP_NOT_BY_TEXT = (
     "I don't work the laptop from texts yet. At the laptop, say: let me control the laptop by text."
@@ -258,7 +262,11 @@ class Assistant:
         if texted or call:
             mail = "Only at the laptop, not here."
         if call:
-            laptop_now = "This works now, with no key. You are on a phone call with the owner."
+            laptop_now = (
+                "This works now, with no key. You are on a phone call with the owner. Their words reach you "
+                "through speech recognition, which mishears their accent: go by what they most likely said, "
+                "and ask them if you can't tell."
+            )
         elif texted:
             laptop_now = (
                 "This works by text now, with no key."
@@ -266,8 +274,8 @@ class Assistant:
                 else 'By text only after they say at the laptop "let me control the laptop by text".'
             )
             laptop_now += (
-                " What you see there, the brief, and anything read back from reminders or notes is told "
-                "at the laptop, not by text."
+                " What you see there, the brief, the calendar, and anything read back from reminders or "
+                "notes is told at the laptop, not by text."
             )
         return ABILITIES.format(laptop=laptop_now, mail=mail)
 
@@ -300,7 +308,8 @@ class Assistant:
         when this turn was judged clear of private details, so a path that says nothing counts as private.
         `texted` marks a message from the owner's own Telegram account.
         `call` marks a turn of a phone call with the owner. It is not `verified`: it only lets the laptop be
-        worked, and lets a yes answer the approval that is open."""
+        worked, and lets a yes answer the approval that is open. `trace["call"]`, if the caller sets it, is a
+        mark of that one phone call: its turns see each other's private answers, which the phone was given."""
         if intents.is_kill(text):  # before anything else, and with no brain involved
             yield self.halt()
             return
@@ -330,6 +339,7 @@ class Assistant:
         if is_halted(self.conn):
             yield HALTED
             return
+        mark = trace.get("call") if call and trace is not None else None
         override, rest = intents.split_override(text)
         refusal = NO_LOCAL if override == "local" else KEY_SAID if hide_keys(rest) != rest else None
         action = skills.match(n, raw=text)
@@ -338,6 +348,11 @@ class Assistant:
             if action.kind in MAIL_KINDS and not verified:  # a wake word or follow-up turn is not the key
                 audit(self.conn, "owner", action.kind, "refused_unverified")
                 yield MAIL_UNVERIFIED
+                return
+            # by text the answer stays on the laptop (STORED); on a call it is said, at the owner's word
+            if action.kind == "read.calendar" and not (verified or texted or call):
+                audit(self.conn, "owner", action.kind, "refused_unverified")
+                yield CALENDAR_UNVERIFIED
                 return
             out = await self.gate.run(action)
             if out.status == "needs_approval":
@@ -356,7 +371,7 @@ class Assistant:
                 if trace is not None:
                     trace["private"] = private
                 # a later turn is sent to an online model with this history, so these are only said out loud
-                self._remember(epoch, text, TOLD.get(action.kind, out.text), private)
+                self._remember(epoch, text, TOLD.get(action.kind, out.text), private, mark)
             yield out.text
             return
         epoch = self.epoch  # before any model wait or yield: "start fresh" can arrive during either
@@ -365,8 +380,13 @@ class Assistant:
                 trace["private"] = False
             yield refusal
             return
-        # a text or a call gets only what the phone was given, so no private turn can be repeated back to it
-        past = [m for m in self.history if not ((texted or call) and m["private"])]
+        # a text or a call gets only what the phone was given, so no private turn can be repeated back to it.
+        # A call was given every answer of its own
+        past = [
+            m
+            for m in self.history
+            if not ((texted or call) and m["private"]) or (mark is not None and m.get("call") is mark)
+        ]
         # the question Ahmad ended on, if this turn follows one
         asked = past[-1] if past and "?" in past[-1]["content"] else None
         # asked only of someone who may use the laptop: anyone else is answered, not refused over a guess
@@ -407,7 +427,7 @@ class Assistant:
             or bool(system is None and self.told())  # the prompt held the saved facts: the answer may too
             or any(m["private"] for m in past)  # any earlier turn it saw may be repeated
         )
-        self._remember(epoch, rest, reply, private)
+        self._remember(epoch, rest, reply, private, mark)
         if trace is not None:
             trace["private"] = private
         yield reply
@@ -444,7 +464,11 @@ class Assistant:
             or is_private(result.say)
             or any(m["private"] for m in past)  # the planner saw them, so it may have repeated one
         )
-        self._remember(epoch, request, result.say, private)  # without the lesson: chat is not told those
+        mark = trace.get("call") if call and trace is not None else None
+        # without the lesson: chat is not told those
+        # on a call as it was said: a follow-up there must not bring back a number that was left out
+        kept = without_long_numbers(result.say) if call else result.say
+        self._remember(epoch, request, kept, private, mark)
         lesson = result.lesson.strip(" .")
         # said as it is kept, so the owner hears a wrong one; not after a "forget" that came during the job
         if not private and epoch == self.epoch and self._learn(lesson):
@@ -517,11 +541,11 @@ class Assistant:
         answer, used = await self.think(CHAINS["nim"], msgs, system=DRAFT_PROMPT)
         return answer if used else None
 
-    def _remember(self, epoch: int, said: str, reply: str, private: bool) -> None:
+    def _remember(self, epoch: int, said: str, reply: str, private: bool, call: object = None) -> None:
         if epoch != self.epoch:  # "start fresh" ran while this turn was in flight
             return
-        self.history.append({"role": "user", "content": said, "private": private})
-        self.history.append({"role": "assistant", "content": reply, "private": private})
+        self.history.append({"role": "user", "content": said, "private": private, "call": call})
+        self.history.append({"role": "assistant", "content": reply, "private": private, "call": call})
 
     async def _reply(self, said: str, verified: bool, call: bool, trace: dict | None, texted: bool) -> str:
         what, ref = self.open_texted if texted else self.open

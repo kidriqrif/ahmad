@@ -70,7 +70,7 @@ def snapshot(conn: sqlite3.Connection, s: Settings, started: datetime) -> dict:
             for r in conn.execute(
                 # a held answer is due the moment it is made (Server.hold); a real reminder is due later
                 "SELECT due, text FROM reminders WHERE delivered IS NULL AND cancelled IS NULL"
-                " AND due > created ORDER BY due LIMIT 5"
+                " AND due > created AND call<2 ORDER BY due LIMIT 5"
             )
         ],
         "videos": {

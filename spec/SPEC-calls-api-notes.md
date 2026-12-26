@@ -298,10 +298,10 @@ async def main():
    machine later (it did not on 2026-12-21).
 9. Whether the owner's phone applies echo cancellation. The design is half duplex (Ahmad does not listen
    while it speaks, nor for a short time after) either way.
-10. Peak memory of the child with Whisper `base.en` (int8), Kokoro (int8) and onnxruntime loaded together,
+10. Peak memory of the child with Whisper `small.en` (int8), Kokoro (int8) and onnxruntime loaded together,
     and how long the models take to load. Must be measured.
 11. Which data centre handling the call needs and whether the `BadRequestError` data centre switch path works.
-12. That the Whisper `base.en` model and the Silero voice detector `silero_vad_v6.onnx` shipped inside the
+12. That the Whisper `small.en` model and the Silero voice detector `silero_vad_v6.onnx` shipped inside the
     pinned faster-whisper wheel behave the same way inside the child as in the voice daemon (they are the
     same files, only the process differs).
 

@@ -1,5 +1,5 @@
 """Audio for the call child (spec/SPEC-calls.md, sections 5 and 12.1): Ahmad's mouth and Ahmad's ears. Only
-ahmad.core.callproc imports this.
+ahmad.core.callproc and ahmad.core.noteproc (LIKELY) import this.
 
 The mouth says the fixed lines of calltext (render, by key) and free text from core (speak). The audio lives
 in memory for the length of one call and is never written to disk. The ears turn one utterance into text and
@@ -24,6 +24,12 @@ from ahmad.core import calltext
 from ahmad.core.callmodels import WHISPER_DIR
 from ahmad.core.callproto import MAX_HEARD_CHARS
 
+# What the owner is likely to say, to prime Whisper with: it mishears an accent less (docs/benchmarks.md).
+# Whisper can write these out of babble, so nothing here may approve, stop or end anything.
+LIKELY = (
+    "Ahmad, what's the weather? Read my screen. Open Notepad. Volume down. Any new email? "
+    "Remind me to call home."
+)
 END_SILENCE_SECONDS = 0.8  # an utterance ends after this much silence (spec section 3, step 8)
 
 
@@ -48,7 +54,7 @@ async def _frames(pcm_in: asyncio.Queue[bytes], start_timeout: float, max_second
 
 
 class Voice:
-    """Ahmad's mouth (Kokoro) and ears (Silero voice detector and Whisper base.en), loaded from core's own
+    """Ahmad's mouth (Kokoro) and ears (Silero voice detector and Whisper small.en), loaded from core's own
     copy of the model files."""
 
     def __init__(self, models: Path, voice: str) -> None:
@@ -108,5 +114,5 @@ class Voice:
         )
         if audio is None:
             return None
-        text = await asyncio.to_thread(self._ears.transcribe, audio, False)  # hint=False, as for a voice turn
+        text = await asyncio.to_thread(self._ears.transcribe, audio, LIKELY)
         return text[:MAX_HEARD_CHARS]

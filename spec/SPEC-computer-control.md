@@ -219,10 +219,19 @@ Code: `ahmad/texting.py`, started by `ahmad/server.py` whenever the bot token an
   messages (an edited message is never a new command), waits and retries when it fails (5 seconds, doubling to
   a minute; 5 minutes if Telegram refuses the token), and keeps the id of the next message in its database
   (`telegram.offset`), written before the text is acted on, so a restart never replays a text.
-- A message counts only if it is plain text from the owner's id in a private chat with the bot, not a forward
+- A message counts only if it is plain text or a voice note from the owner's id in a private chat with the bot, not a forward
   and not sent through another bot. Anything else is ignored without a reply, and only a count is logged (one
   audit row at most every 10 minutes), never the text. A text longer than 2000 characters is refused, and a
-  photo, file or voice note gets "I only read text for now."
+  photo or file gets "I only read text and voice notes for now."
+- **Voice notes** (built 2026-12-26) are turned into text on the laptop and then handled exactly like that text.
+  Core downloads the note through the Bot API and hands the bytes on stdin to a short-lived child
+  (`ahmad/core/noteproc.py`: scrubbed environment, no window, 10 minute limit, killed by a halt), which runs
+  `small.en` from core's own checked copy and answers with one JSON line; nothing is written to disk, and core
+  loads no speech library. A note over 120 seconds or 5 MB is refused (the message's numbers and what really
+  arrives are both checked). Without the speech model or the `calls` extra the owner is told voice notes aren't
+  set up, and a note with no words in it is asked for again. A typed "stop" halts at once while a note is being
+  worked on; notes and texts are otherwise answered in the order they came. What was heard is not sent back to
+  Telegram, and the audit log holds counts only. Core copies the model only when two-way calling is switched on.
 - A text older than 10 minutes when core reads it (core was off) is not acted on, and the owner is told once to
   send it again. The first start after setup says nothing about old texts.
 - **A counted text is a turn that is not verified**, the flag the window already uses for a turn without a key

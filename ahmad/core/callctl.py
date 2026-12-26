@@ -177,7 +177,7 @@ async def prepare(s: Settings) -> None:
     except Exception:
         _failure = "prepare_failed"
     if _failure:
-        log.warning("two-way calls are off: %s", _failure)
+        log.warning("no two-way calls or voice notes: %s", _failure)
 
 
 # --- the child process --------------------------------------------------------------------------------------
@@ -321,8 +321,10 @@ class _Call:
         urgent: bool,
         hold: Callable[[str], None],
         picked: Callable[[], None] | None = None,
+        why: tuple[str, str] | None = None,
     ):
         self.s, self.conn, self.a = s, conn, a
+        self.why = why  # a call set for a time: (what to say first, what to hold if that is not heard)
         self.picked = picked  # set: this waits for the owner's call, and tells the server when one comes
         self.limit: asyncio.Timeout | None = None
         self.approvals, self.urgent, self.hold = approvals, urgent, hold
@@ -334,6 +336,7 @@ class _Call:
         self.connected_at: float | None = None
         self.ended_at: float | None = None
         self.exchanges = 0
+        self.mark = object()  # on this call's turns in the history, so that later ones can see them
         self.reason: str | None = None
         self.reading: asyncio.Future | None = None  # the one readline in flight: never dropped mid-call
         self.turn: asyncio.Task | None = None  # the turn whose answer has not been taken yet
@@ -341,6 +344,7 @@ class _Call:
         self.asked: int | None = None  # the approval a yes or no now answers: the one just read out
         self.reasked: set[int] = set()
         self.said = ""  # the last free text sent, normalised, to know its echo
+        self.asks_back = False  # that text ended with a question of his own, as "Want more?"
         # one entry for each "speak" not yet heard through: what to hold if it never is
         self.unsaid: collections.deque[str | None] = collections.deque()
 
@@ -449,6 +453,7 @@ class _Call:
             self._say("didnt_catch")
             return
         self.said = intents.normalise(" ".join(parts))
+        self.asks_back = parts[-1].rstrip().endswith("?")
         for i, (part, mark) in enumerate(zip(parts, marks, strict=True), 1):
             self.unsaid.append(mark)
             self._send({"speak": part, "listen": i == len(parts)})
@@ -482,6 +487,16 @@ class _Call:
             self._say("didnt_catch")
         elif n in _BYE:
             raise _End("said_bye", lines=("goodbye",))
+        elif (
+            self.asked is None
+            and intents.match_reply(text)
+            and (still := self.reasked & set(self.a.gate.waiting()))
+            and not (self.asks_back and intents.match_reply(text) == "yes")  # that yes is for "Want more?"
+        ):
+            # misheard twice, then a clear yes or no: put the question again, or "cancel that" would undo
+            # something else
+            self.asked = min(still)
+            self._speak(self.a.gate.ask(self.asked, call=True))
         else:
             self.turn = asyncio.ensure_future(self._turn(text))
             self.a.track(self.turn)  # a halt cancels it; the set also keeps it alive after the call
@@ -489,7 +504,7 @@ class _Call:
     async def _turn(self, text: str) -> tuple[str, str | None, str]:
         """Give one utterance to the assistant: (the answer, what to hold if it is not heard, a question to
         put again)."""
-        asked, trace, lines = self.asked, {}, []
+        asked, trace, lines = self.asked, {"call": self.mark}, []
         # no await between this and hear() reading it, so a yes can only land on the question just read out
         self.a.open = None if asked is None else ("approval", asked)
         try:
@@ -519,6 +534,10 @@ class _Call:
             self.reasked.add(asked)
             self.asked = asked
             question = self.a.gate.ask(asked, call=True)
+        elif asked is None and new is None and intents.match_reply(text):  # a yes to "Want more?", or was it?
+            if still := self.reasked & set(self.a.gate.waiting()):
+                self.asked = min(still)
+                question = self.a.gate.ask(self.asked, call=True)
         answer = "\n".join(_CALL_LINES.get(line, line) for line in lines)
         ask = "" if new is None else self.a.gate.ask(new, call=True)
         # held if it is not heard through: without the question, which stays waiting anyway
@@ -554,7 +573,13 @@ class _Call:
         self.connected_at = self.loop.time()
         self._audit("call answered")
         max_at = self.connected_at + soft_limit()
-        if self.picked or not self.approvals:  # the owner called, or asked to be called
+        if self.why:
+            said, unheard = self.why
+            self.why = None
+            self._speak(said, keep=unheard)
+            # so that "what was that about?" can be answered
+            self.a._remember(self.a.epoch, "(You rang me at the time I set.)", said, True, self.mark)
+        elif self.picked or not self.approvals:  # the owner called, or asked to be called
             self._say("hello")
         else:
             self._say(calltext.opening_key(self.urgent), listen=False)
@@ -633,6 +658,8 @@ class _Call:
 
     def _keep_rest(self) -> None:
         """Hold what the owner did not get to hear."""
+        if self.why:  # never picked up
+            self.hold(self.why[1])
         if self.turn:
             self.turn.add_done_callback(self._keep_turn)
         for keep in filter(None, self.unsaid):
@@ -689,6 +716,7 @@ async def place(
     urgent: bool,
     hold: Callable[[str], None],
     spawn: Spawn = spawn,
+    why: tuple[str, str] | None = None,
 ) -> Outcome:
     """Call the owner for these approvals, two-way, or with none because the owner asked for a call: that
     one never falls back to a plain ring, which would say nothing. Holds ringer.lock until the child has
@@ -700,7 +728,7 @@ async def place(
     if not ringer.configured(s):  # before the lock, as ring() does: a call that cannot work never waits
         raise ringer.RingFailed("the ringer is not set up")
     async with ringer.lock:
-        call = _Call(s, conn, a, approvals, urgent, hold)
+        call = _Call(s, conn, a, approvals, urgent, hold, why=why)
         out = await call.run(spawn)
         _record(out)  # before any branch below: a ring_failed call raises RingFailed from here on
         # the phone was asked to ring: that was this slot's ring, whatever came after. Only a request that

@@ -164,6 +164,19 @@ def _telegram() -> Check:
     return Check("telegram", True, "bot and chat set: urgent alerts go to your phone, and you can text Ahmad")
 
 
+def _calendar() -> Check:
+    # the address is a secret and no request is sent: only whether it is there and looks like Google's
+    secret = Settings().google_calendar_ics_url
+    address = secret.get_secret_value().strip() if secret else ""
+    if not address:
+        return Check("calendar", True, "not set up (optional): no calendar answers")
+    ok = address.startswith("https://calendar.google.com/")
+    detail = "address set" if ok else "GOOGLE_CALENDAR_ICS_URL is not an https://calendar.google.com/ address"
+    return Check(
+        "calendar", ok, detail, "" if ok else f"copy the secret iCal address again, then: {SETUP} import-env"
+    )
+
+
 CHECKS: list[Callable[[], Check]] = [
     _python,
     _env_file,
@@ -172,6 +185,7 @@ CHECKS: list[Callable[[], Check]] = [
     _claude,
     _nim,
     _telegram,
+    _calendar,
     _searxng,
     _owner,
     _notes,

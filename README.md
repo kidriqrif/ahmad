@@ -25,6 +25,10 @@ action passes one policy gate and lands in an append-only audit log. See
   replies like "yes" need the hotkey. If he stops recognising you (a cold, a new microphone), type in the chat
   window, or delete `%LOCALAPPDATA%\Ahmad\voice\owner.npy` to have him learn again. It is a filter, not a
   lock: a recording of you passes, and if the check itself breaks, the hotkey answers whoever presses it.
+- **Reminders:** "remind me at 5 to leave", "remind me in 20 minutes to check the oven", or for a day or a date:
+  "remind me on Friday to pay rent", "next Monday at 9", "on 3 January", "on the 5th", "the day after tomorrow",
+  "in two weeks". With no time he takes 9 in the morning, and he reads back the day, date and time, so listen for a
+  wrong one. When the words can mean two times he says so and sets nothing: say it again with the date. Repeating reminders are not supported.
 - **This laptop:** ask "how much battery do I have", "how much RAM is free", "how much disk space is left",
   "how long has my laptop been on", "what are my laptop specs" or "how's my laptop doing". Windows answers at
   once, with no model and no internet. Deeper questions (installed programs, what is using memory) he looks up
@@ -101,6 +105,16 @@ action passes one policy gate and lands in an append-only audit log. See
   drafted is not drafted again. If you ask for your brief ("brief me"), he adds how many new mails from people
   there are. To set it up, put `GMAIL_ADDRESS` and `GMAIL_APP_PASSWORD` (Google account > Security > App
   passwords) in the staging env file and run `ahmad-setup.ps1 import-env`. See `spec/SPEC-email-drafts.md`.
+- **Calendar (setup needed):** say "what's on my calendar today" (or "tomorrow", "this week", "on Friday"),
+  "what do I have tomorrow", "am I free tomorrow" or "when's my next meeting". He says times and titles, five at
+  most and then how many more. It is read only, and no model is asked. At the laptop it needs the key; on a call it
+  is said aloud; the answer to a text stays on the laptop. One-time setup:
+  1. In Google Calendar on the web: Settings, your calendar, "Integrate calendar", and copy the "Secret address
+     in iCal format". **Never paste it into a chat:** whoever has it can read that calendar. "Reset" beside it
+     kills a leaked one.
+  2. Put the line `GOOGLE_CALENDAR_ICS_URL=...` in `%USERPROFILE%\.ahmad-staging\ahmad.env`.
+  3. Run `ahmad-setup.ps1 import-env` and type `ahmad`'s password. It moves the line and wipes the file.
+  4. Restart core (`svc restart`, elevated window).
 - **Small things, instant (2026-12-19):** "what is 12 times 7" (also percent of, squared, plus, minus, divided
   by), "roll a dice", "flip a coin", "pick a number between 1 and 50", "what's in the news" (headlines from the
   free BBC world feed, read as they are; change `AHMAD_NEWS_URL` for another https feed), "read my notes" (your
@@ -211,6 +225,13 @@ whenever they like, work the laptop, and approve what they ask for with a spoken
 account, then talks as above. He rings even when your calendar says you are busy, because you asked. If you do not pick
 up, he does not try again.
 
+**Calls at a set time.** With `AHMAD_CALLS=1`, say, type or text "call me at 7", "wake me up at 6 30", "call me in
+20 minutes" or "ring me on Friday at 9 about the dentist". He rings at that time and starts by saying why. It works
+with no window open, and even when your calendar says you are busy. If he cannot ring, or you do not pick up, he sends
+one text (without the reason) and keeps it for the laptop. He rings once. More than 15 minutes late (the laptop
+was off, or he was stopped), he does not ring and only keeps it as missed. "Wake me up" with no "p.m." means the
+morning. The laptop has to be on and awake.
+
 **Two-way calls (optional).** With `AHMAD_CALLS=1` in `ahmad.env`, when you answer the ring Ahmad says the alert,
 reads the first approval still waiting, and then talks with you. He listens to each reply and answers out loud, and
 reads the question again if you did not answer it. A spoken "no" rejects the approval he has just read. A spoken "yes"
@@ -219,13 +240,19 @@ ask by text work on a call, and he can work the laptop on a call even when the b
 saved facts (keeping or listing them), the email skill, resuming him and anything that loosens a rule are still
 refused on a call and left for the laptop. A stop word on a call does not halt him: he says it is only taken at the
 laptop or by text. A goodbye ends the call, and a call lasts at most 7 minutes. He says every answer
-on the call, private ones too (your notes, what is on the screen), so anyone near your phone can hear them. What you say goes to the same online models
+on the call, private ones too (your notes, what is on the screen), so anyone near your phone can hear them. He
+remembers them for a follow-up in that call ("open the second one"), and the laptop keeps them in its chat history
+afterwards, so they can go to the online models with what you ask next there. A call
+never sees a private turn from before it, from an earlier call, or one typed or spoken at the laptop or texted meanwhile,
+and a text never sees a private turn. What you say goes to the same online models
 as anything else you ask him. No recording or transcript is saved. What a request does (a reminder, a note, a rule, an
 approval) is stored and audited like any other request. A chat answer may use your name (never the facts he keeps), and a
 laptop task may read out what is on the screen. Separately, an answer you did not get to hear is kept on the laptop as
 a reminder, and the audit log records the call's timing and count. `deploy` installs the `calls` extra; run the
-`calls` step once, the same way as `deploy`, to copy the speech models from your own folders (nothing is downloaded),
-then `svc restart` (elevated window, step 1). If the call program or its speech models fail before the phone rings, you get the plain ring and the
+`calls` step once, the same way as `deploy`, to copy the speech models from your own folders (nothing is downloaded; on a
+new machine do step 7 first, then run `& "$env:LOCALAPPDATA\Ahmad\venv\Scripts\ahmad-voice.exe" fetch --stt small.en`),
+then `svc restart` (elevated window, step 1). Run `calls` again when an update changes the speech model: until then
+there are no two-way calls. If the call program or its speech models fail before the phone rings, you get the plain ring and the
 text; if the ringer is not set up or signed in, only the text. If two calls in a
 row fail before you could talk (Telegram refuses the call, the audio never connects, or the call process dies), the
 next 6 hours of rings are plain rings, noted as `call unavailable` (`recent_failures`) in the audit log; a call that
@@ -264,11 +291,14 @@ Crossposting starts only once `YOUTUBE_PRIVACY=public`, so you check the first v
 videos made while it was private are never crossposted afterwards. Facebook and Instagram posts are public from the
 first one (only TikTok is held private until it is audited), so switch the platforms on one at a time.
 
-**Texting Ahmad.** With the bot set up, text it from your phone. Only plain text from your own Telegram account
+**Texting Ahmad.** With the bot set up, text it from your phone. Only plain text or a voice note from your own Telegram account
 in the private chat counts; anything else is ignored without a reply, and a text older than 10 minutes when core
 reads it (core was off) is not acted on. You can ask for what Ahmad does when you ask by voice. You can say "no"
 or "stop everything" (that halts Ahmad at once). A "yes", "carry on" and rules that loosen something work only at
 the laptop, so a text from a stolen phone or Telegram account cannot approve anything.
+A voice note (up to 2 minutes) is turned into text on the laptop and treated as if you had typed it. It needs
+the speech model that `ahmad-setup.ps1 calls` sets up (calls themselves may stay off). Type an urgent stop: one
+in a voice note counts only once the notes before it are done.
 Two-way calls are different: whoever answers the call can approve the item he reads out and work the laptop, even
 with laptop control by text off. If your request or the answer looks private (a
 list of words: passwords, bank, medical and the like), the answer is not sent to Telegram: the bot says it is waiting
@@ -308,7 +338,10 @@ The speaker model is [WeSpeaker ResNet34](https://huggingface.co/Wespeaker/wespe
 **8. Check:** run the `doctor` step from the repository, as in step 3. It says what is broken and how to fix it.
 
 ## Updating
-- **Core:** commit, run `deploy`, then `svc restart` from the elevated copy, in an elevated window (step 1).
+- **Core:** commit, run `deploy`, then `svc restart` from the elevated copy, in an elevated window (step 1). When the
+  speech model changes (last on 2026-12-26, to `small.en`), run `calls` between the two, or calls and voice notes
+  stop working. If `calls` says the model is not in the cache, first run
+  `& "$env:LOCALAPPDATA\Ahmad\venv\Scripts\ahmad-voice.exe" fetch --stt small.en`.
 - **Voice:** run `powershell -NoProfile -ExecutionPolicy RemoteSigned -File ops\install-voice.ps1` again.
   It restarts a running frontend.
 - **The elevated copy**, when `ops/ahmad-setup.ps1` changes: copy it next to the old one, review what changed,

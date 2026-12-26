@@ -4,6 +4,7 @@ form. The bot token sits in the request address, so it never goes into an error,
 
 from __future__ import annotations
 
+import logging
 import re
 
 import httpx
@@ -16,6 +17,8 @@ MAX_TEXT = 4000  # Telegram refuses a message over 4096 characters
 # what BotFather hands out, and nothing that could change the request address
 _TOKEN = re.compile(r"\d{1,20}:[A-Za-z0-9_-]{20,64}")
 _CHAT = re.compile(r"[1-9]\d{0,19}")  # a private chat: its id is the person's own positive number
+# httpx logs every request's address at INFO, and these addresses hold the token
+logging.getLogger("httpx").addFilter(lambda record: "/bot" not in record.getMessage())
 
 
 class Unsent(Exception):

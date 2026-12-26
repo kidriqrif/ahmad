@@ -456,6 +456,8 @@ async def test_chat_is_told_what_he_can_do_here_whatever_the_persona(settings, c
     call, text, spoken, allowed = seen
     assert all("weather" in p and "Search the web" in p and "See its screen" in p for p in seen)
     assert "on a phone call" in call and "This works now, with no key" in call
+    assert "mishears their accent" in call and "ask them if you can't tell" in call
+    assert "mishears" not in text + spoken + allowed
     assert "on a phone call" not in text + spoken + allowed and "by text now, with no key" in allowed
     assert "let me control the laptop by text" in text and "let me control" not in call + spoken + allowed
     assert "draft my replies" in spoken and "draft my replies" not in call + text + allowed  # refused there
@@ -463,7 +465,7 @@ async def test_chat_is_told_what_he_can_do_here_whatever_the_persona(settings, c
 
 def test_the_words_chat_tells_the_owner_to_say_do_work(settings, conn, brains):
     said = re.findall(r'"([^"]+)"', Assistant(settings, conn, brains).abilities())
-    assert len(said) == 15
+    assert len(said) == 19
     for words in said:
         whole = f"{words} cats" if words in ("search for", "note that") else words
         n = intents.normalise(whole)

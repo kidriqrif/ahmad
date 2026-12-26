@@ -67,9 +67,10 @@ class Ears:
         pad = MIC_RATE // 4
         return audio[max(0, segs[0]["start"] - pad) : segs[-1]["end"] + pad]
 
-    def transcribe(self, audio: np.ndarray, hint: bool = True) -> str:
-        """hint: prime Whisper with the names. Only for hotkey turns: on background babble it makes
-        Whisper write out sentences nobody said about twice as often."""
+    def transcribe(self, audio: np.ndarray, hint: bool | str = True) -> str:
+        """hint: prime Whisper with the names, or with the text given (a call). The names are only for
+        hotkey turns: on background babble they make Whisper write out sentences nobody said about twice as
+        often."""
         segments, _ = self.model.transcribe(
             audio,
             language="en",
@@ -77,12 +78,16 @@ class Ears:
             vad_filter=False,
             condition_on_previous_text=False,
             without_timestamps=True,
-            initial_prompt=HINT if hint else None,
+            initial_prompt=HINT if hint is True else hint or None,
+            temperature=[0.0, 0.4],  # by default it tries babble six times over, for 14 s
+            max_new_tokens=200,  # for each 30 s, more than anyone says: it can repeat one word up to 448
         )
         text = " ".join(
             s.text.strip()
             for s in segments
-            if s.avg_logprob > -1.0 and not (s.no_speech_prob > 0.6 and s.avg_logprob < -0.5)
+            if s.avg_logprob > -1.0
+            and not (s.no_speech_prob > 0.6 and s.avg_logprob < -0.5)
+            and s.compression_ratio <= 2.4  # "No, no, no, no ..." out of noise; Whisper's own limit
         ).strip()
         return "" if normalise(text) in self.phantoms else text
 

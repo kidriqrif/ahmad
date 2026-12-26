@@ -53,6 +53,7 @@ WORDS = {
     "policy.rule": "Rule change",
     "policy.learn": "Learning offer",
     "read.email": "Read email",
+    "read.calendar": "Read calendar",
     "read.web": "Read the web",
     "read.news": "Read the news",
     "read.weather": "Weather",

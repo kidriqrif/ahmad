@@ -325,11 +325,14 @@ def ensure_models(source: Path, target: Path, files: dict[str, str] | None = Non
         if not (source / name).exists() or _sha(source / name) != want:
             raise Failed("the voice files are missing or are not the expected ones")
         part = target / (name + ".part")  # check the copy itself: the source could change after it was hashed
-        shutil.copyfile(source / name, part)
-        if _sha(part) != want:
-            part.unlink(missing_ok=True)
-            raise Failed("the voice files are missing or are not the expected ones")
-        part.replace(target / name)
+        try:
+            shutil.copyfile(source / name, part)
+            if _sha(part) != want:
+                raise Failed("the voice files are missing or are not the expected ones")
+            part.replace(target / name)
+        except BaseException:
+            part.unlink(missing_ok=True)  # a full disk must not keep half a model as well
+            raise
     return target
 
 

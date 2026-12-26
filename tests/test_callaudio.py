@@ -12,7 +12,9 @@ import pytest
 
 np = pytest.importorskip("numpy")
 
-from ahmad.core import callaudio, callmodels, callproto, calltext  # noqa: E402
+from ahmad import intents  # noqa: E402
+from ahmad.core import callaudio, callctl, callmodels, callproto, calltext  # noqa: E402
+from ahmad.speakable import sentences  # noqa: E402
 
 
 class FakeMouth:
@@ -150,10 +152,17 @@ async def test_listen_returns_text(voice):
     queue = asyncio.Queue()
     asyncio.get_running_loop().call_later(0.01, queue.put_nowait, speech(1600, 3277))
     assert await listen(voice, queue, samples=1600) == "yes please do that"
-    assert voice._ears.hints == [False]  # the voice-turn hint list is only for hotkey turns
+    assert voice._ears.hints == [callaudio.LIKELY] and "weather" in callaudio.LIKELY
     assert voice._ears.args == {"start_timeout": 1.0, "end_silence": 0.8, "max_seconds": 1.0}
     assert voice._ears.heard_audio.dtype == np.float32
     assert np.allclose(voice._ears.heard_audio, np.full(1600, 3277 / 32768, np.float32))  # float32, 16 kHz
+
+
+def test_the_likely_words_can_approve_stop_or_end_nothing():
+    """Whisper can write them out of noise (docs/benchmarks.md)."""
+    for said in sentences(callaudio.LIKELY):
+        assert intents.match_reply(said) is None and intents.match_command(said) is None, said
+        assert not intents.is_kill(said) and intents.normalise(said) not in callctl._BYE, said
 
 
 async def test_listen_returns_an_empty_string_for_a_phantom(voice):

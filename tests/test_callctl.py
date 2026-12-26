@@ -16,6 +16,7 @@ import pytest
 from ahmad import assistant as assistant_module
 from ahmad import brains as brains_module
 from ahmad.assistant import Assistant
+from ahmad.computer import Result
 from ahmad.core import callctl, calltext, ringer, store, studio
 from ahmad.core import callproto as cp
 from ahmad.policy import Action
@@ -151,6 +152,7 @@ def env(settings, conn, brains, monkeypatch):
             urgent=urgent,
             hold=e.held.append,
             spawn=kw.pop("spawn", spawn),
+            why=kw.get("why"),
         )
 
     e.place = place
@@ -287,8 +289,50 @@ async def test_okay_in_conversation_approves_nothing(env, word):
     n = await pending(env.a)
     child = FakeChild(["tell me a joke", "what is a good joke", word, SILENCE])
     await env.place(child, approvals=[n])
-    assert child.words().count(question(env, n)) == 2  # read out, and put again only once
+    assert child.words().count(question(env, n)) == 3  # put again once, and once more for the bare "okay"
     assert decided(env.conn, n)["decided"] is None and env.handled == []
+
+
+@pytest.mark.parametrize(
+    ("reply", "decision"), [("yes", "approved"), ("yes go ahead", "approved"), ("cancel that", "rejected")]
+)
+async def test_a_clear_answer_after_misheard_ones_puts_the_question_again(env, reply, decision):
+    n = await pending(env.a)
+    said = ["remind me in 10 minutes to eat", "yes go a head", "ya", reply, reply, SILENCE]
+    await env.place(FakeChild(said), approvals=[n])
+    assert decided(env.conn, n)["decision"] == decision
+    assert env.conn.execute("SELECT cancelled FROM reminders").fetchone()["cancelled"] is None
+
+
+async def test_a_yes_to_his_own_question_is_answered_before_the_approval_is_read_again(env, monkeypatch):
+    n = await pending(env.a)
+    heard = []
+
+    async def think(_chain, messages, **_kw):
+        heard.append(messages[-1]["content"])
+        return "Cats purr. Want more?", None
+
+    monkeypatch.setattr(env.a, "think", think)
+    child = FakeChild(["tell me about cats", "and about dogs", "yes", SILENCE])
+    await env.place(child, approvals=[n])
+    assert heard == ["tell me about cats", "and about dogs", "yes"]
+    assert child.words()[-1] == question(env, n) and decided(env.conn, n)["decided"] is None
+
+
+async def test_a_late_yes_reads_out_no_question_that_is_gone_or_was_never_put(env):
+    n = await pending(env.a)
+
+    def yes():
+        env.conn.execute("UPDATE approvals SET expires=? WHERE id=?", ("2000-01-01", n))
+        return "yes"
+
+    child = FakeChild(["tell me a joke", "another one", yes, SILENCE])
+    await env.place(child, approvals=[n])
+    assert child.words().count(question(env, n)) == 2
+    other = await pending(env.a, "B")
+    child = FakeChild(["yes", SILENCE])
+    await env.place(child, approvals=[])
+    assert question(env, other) not in child.words() and env.handled == []
 
 
 async def test_a_yes_lands_on_the_question_read_out_whatever_the_laptop_has_open(env):
@@ -474,6 +518,46 @@ async def test_a_call_cannot_draw_out_an_earlier_private_turn(env, monkeypatch):
     child = FakeChild(["how was the day", SILENCE])
     await env.place(child)
     assert MARKER not in str(seen) and child.words() == ["Nothing much."] and env.held == []
+
+
+async def test_a_call_sees_its_own_private_turns_and_nothing_else_does(env, monkeypatch):
+    seen = []
+
+    async def think(chain, messages, **_kw):
+        seen.append(str(messages))
+        return "Nothing much.", None
+
+    monkeypatch.setattr(env.a, "think", think)
+
+    def at_the_laptop():  # while the call is on
+        env.a._remember(env.a.epoch, "read it", "LAPTOP-ONLY", True)
+        return "and the second one"
+
+    await env.place(FakeChild([f"my password is {MARKER}", at_the_laptop, SILENCE]))
+    assert MARKER in seen[1] and "LAPTOP-ONLY" not in seen[1]
+    assert env.a.history[-1]["private"]  # it saw a private turn, so it may repeat it
+
+    await env.place(FakeChild(["how was the day", SILENCE]))
+    for how in ({"texted": True}, {"call": True}):  # a text, and a call turn with no mark
+        [line async for line in env.a.hear("how was the day", False, **how)]
+    assert len(seen) == 5 and not any(MARKER in s or "LAPTOP-ONLY" in s for s in seen[2:])
+
+
+async def test_a_follow_up_on_a_call_reaches_the_planner_with_the_last_answer(env, monkeypatch):
+    pasts = []
+
+    async def direct(request):
+        return None
+
+    async def plan(request, override, past):
+        pasts.append(str(past))
+        return Result(f"{MARKER} 5551234567", True, True)
+
+    monkeypatch.setattr(env.a.computer, "direct", direct)
+    monkeypatch.setattr(env.a.computer, "plan", plan)
+    await env.place(FakeChild(["open notepad", "open the calculator", SILENCE]))
+    assert MARKER not in pasts[0] and MARKER in pasts[1]
+    assert "5551234567" not in pasts[1]  # left out when it was said, so a follow-up cannot bring it back
 
 
 # --- long answers, long tasks, and a call that ends first -----------------------------------------
@@ -1401,3 +1485,41 @@ async def test_a_turn_that_failed_is_held_for_the_laptop_when_the_owner_hangs_up
     child.on_send = lambda cmd: child.end("owner_hung_up") if "speak" in cmd else None
     await env.place(child)
     assert env.held == [f"Answer to your call: {callctl.WENT_WRONG}"]
+
+
+# --- a call set for a time --------------------------------------------------------------------------------
+
+WHY = ("Hey, it's Ahmad, calling about the dentist.", "I tried to call you, about the dentist.")
+
+
+async def test_a_call_set_for_a_time_opens_with_why(env):
+    child = FakeChild([SILENCE])
+    await env.place(child, approvals=[], why=WHY)
+    assert child.says()[0] == (WHY[0], True) and env.held == []
+    assert env.a.history[-1]["content"] == WHY[0] and env.a.history[-1]["private"]  # for a follow-up
+
+
+@pytest.mark.parametrize(
+    "child",
+    [
+        lambda: FakeChild(
+            prelude=[("ready", {"v": 1}), ("ringing", {}), ("ended", {"reason": "no_answer", "seconds": 0})]
+        ),
+        lambda: FakeChild(mute=lambda _text: True, on_send=None, prelude=[*START, ("silence", {})]),
+    ],
+    ids=["never picked up", "not heard through"],
+)
+async def test_why_is_held_once_when_it_is_not_heard(env, child):
+    await env.place(child(), approvals=[], why=WHY)
+    assert env.held == [WHY[1]]
+
+
+async def test_why_is_held_when_a_halt_cuts_the_ringing(env):
+    child = FakeChild(prelude=[("ready", {"v": 1}), ("ringing", {})])
+    task = asyncio.ensure_future(env.place(child, approvals=[], why=WHY))
+    env.a.track(task)
+    await until(child.q.empty)
+    env.a.halt()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert env.held == [WHY[1]]

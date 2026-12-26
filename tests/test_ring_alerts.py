@@ -580,7 +580,7 @@ def test_a_version_3_database_gets_the_rings_column(tmp_path):
     c.commit()
     c.close()
     c = open_store(path)
-    assert c.execute("PRAGMA user_version").fetchone()[0] == store.VERSION == 8
+    assert c.execute("PRAGMA user_version").fetchone()[0] == store.VERSION == 9
     r = c.execute("SELECT urgent, alerts, rings FROM approvals").fetchone()
     assert tuple(r) == (1, 2, 0)
 
@@ -1134,3 +1134,200 @@ async def test_a_call_that_is_up_is_never_cut_off_by_ahmad_calling(taking, conn,
     await srv.ring_owner([n])
     assert srv.placed == [] and row(conn, n)["rings"] == 0
     over.set()
+
+
+# --- a call the owner set for a time -----------------------------------------------------------------------
+
+
+def call_set(conn, ago=timedelta(0), text="Call: about the dentist."):
+    return conn.execute(
+        "INSERT INTO reminders(due, text, created, call) VALUES (?,?,?,1)",
+        (store.now(-ago), text, store.now(-ago - timedelta(hours=1))),
+    ).lastrowid
+
+
+def held(conn):
+    return [r["text"] for r in conn.execute("SELECT text FROM reminders WHERE call=0")]
+
+
+@pytest.fixture
+def timed(taking, monkeypatch):
+    srv, a, calls = taking
+    texts, placed, outcome = [], [], [callctl.Outcome("owner_hung_up", 5, 1, True)]
+
+    async def send(_s, text):
+        texts.append(text)
+
+    async def place(*_a, **kw):
+        placed.append((kw["approvals"], kw["why"]))
+        return outcome[0]
+
+    monkeypatch.setattr(notify, "send", send)
+    monkeypatch.setattr(callctl, "place", place)
+    return SimpleNamespace(srv=srv, a=a, calls=calls, texts=texts, placed=placed, outcome=outcome)
+
+
+async def rung(t):
+    t.srv.ring_due()
+    await until(lambda: not t.srv.calling and not t.srv.pending)
+
+
+async def test_a_call_due_rings_once_with_no_window_and_is_not_spoken_as_a_reminder(timed, conn):
+    call_set(conn)
+    await until(lambda: ringer.lock.locked())
+    assert not timed.srv.clients
+    await rung(timed)
+    await rung(timed)
+    ((approvals, why),) = timed.placed
+    assert approvals == [] and why[0] == "Hey, it's Ahmad, calling about the dentist."
+    assert timed.calls.stopped >= 1 and timed.texts == held(conn) == []
+    assert store.get_state(conn, "ring.last") == ""  # approvals keep their own count of rings
+    timed.srv.clients.add(object())
+    assert await timed.srv.deliver_due() == 0
+
+
+async def test_a_call_nobody_picks_up_sends_one_text_without_the_reason(timed, conn):
+    timed.outcome[0] = callctl.Outcome("no_answer", 0, 0, False)
+    call_set(conn, text="Call: about the dentist.")
+    await rung(timed)
+    (sent,) = timed.texts
+    assert sent.startswith("I tried to call you at ") and sent.endswith("It's on your laptop.")
+    assert "dentist" not in sent
+
+
+async def test_a_halt_before_the_text_about_a_missed_call_stops_it(timed, conn):
+    timed.srv._tell("I tried to call you.")
+    store.set_state(conn, "halt", "1")  # before the task takes its first step
+    await asyncio.gather(*timed.srv.pending)
+    assert timed.texts == []
+
+
+@pytest.mark.parametrize("busy", ["on_call", "calling"])
+async def test_a_call_due_during_another_rings_when_that_is_over(timed, conn, busy):
+    setattr(timed.srv, busy, True)
+    call_set(conn)
+    timed.srv.ring_due()
+    assert timed.placed == timed.texts == held(conn) == []
+    setattr(timed.srv, busy, False)
+    await rung(timed)
+    assert len(timed.placed) == 1 and timed.texts == []
+
+
+async def test_two_calls_due_together_ring_one_after_the_other(timed, conn):
+    call_set(conn, text="Call: about the dentist.")
+    call_set(conn, text="Call: to wake you up.")
+    await rung(timed)
+    assert len(timed.placed) == 1
+    await rung(timed)
+    assert len({why for _, why in timed.placed}) == 2 and timed.texts == []
+
+
+async def test_a_call_core_ended_during_is_kept_and_not_rung_again(timed, conn):
+    n = call_set(conn)
+    conn.execute("UPDATE reminders SET call=2 WHERE id=?", (n,))  # as a crash leaves it
+    timed.srv.recover_calls()
+    timed.srv.recover_calls()
+    await rung(timed)
+    (kept,) = held(conn)
+    assert kept.endswith(", about the dentist.") and timed.placed == timed.texts == []
+
+
+async def test_a_halt_before_the_call_takes_its_first_step_keeps_it(timed, conn):
+    call_set(conn)
+    timed.srv.ring_due()
+    timed.a.halt()
+    await until(lambda: not timed.srv.calling)
+    assert timed.placed == [] and len(held(conn)) == 1
+
+
+@pytest.mark.parametrize(("halted", "times"), [(False, 3), (True, 1)])
+async def test_the_text_about_a_missed_call_is_tried_again_but_not_after_a_halt(
+    timed, conn, monkeypatch, halted, times
+):
+    timed.outcome[0] = callctl.Outcome("no_answer", 0, 0, False)
+    tries = []
+
+    async def send(_s, text):
+        tries.append(text)
+        if halted:
+            store.set_state(conn, "halt", "1")
+        if len(tries) < 3:
+            raise notify.Unsent("ConnectError")
+
+    monkeypatch.setattr(notify, "send", send)
+    monkeypatch.setattr(server_module, "TELL_AGAIN", (0.01, 0.01))
+    call_set(conn)
+    await rung(timed)
+    assert len(tries) == times and len(held(conn)) == 1
+
+
+async def test_a_cancelled_call_does_not_ring(timed, conn):
+    n = call_set(conn)
+    conn.execute("UPDATE reminders SET cancelled=? WHERE id=?", (store.now(), n))
+    await rung(timed)
+    assert timed.placed == timed.texts == held(conn) == []
+
+
+async def test_a_halt_hangs_up_a_call_set_for_a_time(timed, conn, monkeypatch):
+    started, ended = [], []
+
+    async def place(*_a, **_kw):
+        started.append(True)
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            ended.append(True)
+            raise
+
+    monkeypatch.setattr(callctl, "place", place)
+    call_set(conn)
+    timed.srv.ring_due()
+    await until(lambda: started)
+    timed.a.halt()
+    await until(lambda: not timed.srv.calling)
+    assert ended == [True]
+
+
+async def test_no_ring_when_the_owner_calls_at_that_moment(timed, conn, monkeypatch):
+    async def stop_listening():
+        timed.srv.on_call = True
+
+    monkeypatch.setattr(timed.srv, "stop_listening", stop_listening)
+    call_set(conn)
+    await rung(timed)
+    assert timed.placed == [] and len(held(conn)) == len(timed.texts) == 1
+
+
+async def test_a_call_that_got_stuck_is_told(timed, conn):
+    timed.outcome[0] = callctl.Outcome("max_time", 420, 0, True)
+    call_set(conn)
+    await rung(timed)
+    assert len(timed.texts) == 1
+
+
+async def test_a_call_that_cannot_be_made_is_told_and_kept(timed, conn, monkeypatch):
+    monkeypatch.setattr(callctl, "can_answer", lambda _s: False)
+    call_set(conn)
+    timed.srv.ring_due()
+    await until(lambda: timed.texts)
+    (kept,) = held(conn)
+    assert timed.placed == [] and kept.startswith("I tried to call you at ")
+    assert kept.endswith(", about the dentist.")
+
+
+async def test_no_ring_while_halted_and_a_late_call_is_only_kept_as_missed(timed, conn):
+    store.set_state(conn, "halt", "1")
+    n = call_set(conn, ago=timedelta(minutes=16))
+    await rung(timed)
+    assert conn.execute("SELECT delivered FROM reminders WHERE id=?", (n,)).fetchone()[0] is None
+    store.set_state(conn, "halt", "0")
+    await rung(timed)
+    (kept,) = held(conn)
+    assert timed.placed == timed.texts == [] and kept.startswith("I missed calling you ")
+
+
+async def test_a_call_that_breaks_after_it_was_heard_is_told_and_kept_once(timed, conn):
+    timed.outcome[0] = callctl.Outcome("child_died", 5, 1, True)
+    call_set(conn)
+    await rung(timed)
+    assert len(timed.texts) == len(held(conn)) == 1

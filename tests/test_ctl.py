@@ -47,6 +47,7 @@ async def test_a_queued_request_prints_its_id_and_runs_only_once_approved(ahmad,
         ("self.reminder", "what time is it", ctl.EX_USAGE),  # the words must ask for the kind named
         ("organise.reminders", "cancel all my reminders", ctl.EX_NOPERM),
         ("self.reminder", "", ctl.EX_USAGE),
+        ("self.reminder", "call me at 7", ctl.EX_NOPERM),
         ("", "", ctl.EX_USAGE),
         ("read.web", "search for my bank password reset", ctl.EX_NOPERM),
         ("read.notes", "what's on my to-do list", ctl.EX_NOPERM),
@@ -56,6 +57,7 @@ async def test_a_queued_request_prints_its_id_and_runs_only_once_approved(ahmad,
         ("read.brief", "good evening", ctl.EX_NOPERM),
         ("read.email", "any new email", ctl.EX_NOPERM),
         ("draft", "draft my replies", ctl.EX_NOPERM),
+        ("read.calendar", "what's on my calendar today", ctl.EX_NOPERM),
     ],
 )
 async def test_what_is_refused_runs_and_queues_nothing(ahmad, conn, brains, kind, words, code):

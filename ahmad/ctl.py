@@ -39,6 +39,7 @@ WITHHELD = {
     "read.brief",
     "read.email",
     "draft",
+    "read.calendar",
 }
 
 app = typer.Typer(add_completion=False, no_args_is_help=True)
@@ -69,6 +70,9 @@ async def submit(a: Assistant, kind: str, text: str) -> tuple[int, str]:
         action = skills.match(said, raw=text)
         if action is None or action.kind != kind:
             return EX_USAGE, f"Those words don't ask for {kind}. Phrase it the way you'd say it to Ahmad."
+    if action.details.get("call"):  # the caller may be a remote brain: it does not get to ring the owner
+        audit(a.conn, "ahmadctl", kind, "refused_private")
+        return EX_NOPERM, "ahmadctl doesn't make the phone ring."
     action.provenance = "untrusted"
     out = await a.gate.run(action, actor="ahmadctl")
     if out.status == "needs_approval":

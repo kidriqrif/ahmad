@@ -79,6 +79,7 @@ REPLIES: dict[str, list[str]] = {
         "ok",
         "sure",
         "yes do it",
+        "yes go ahead",
         "yeah do it",
         "okay do it",
         "do it",

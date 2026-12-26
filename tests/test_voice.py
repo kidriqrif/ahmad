@@ -2,6 +2,7 @@
 needs the Kokoro files in %LOCALAPPDATA%\\Ahmad\\voice. Nothing here touches a real mic or speaker."""
 
 import asyncio
+from types import SimpleNamespace
 
 import pytest
 from typer.testing import CliRunner
@@ -12,7 +13,7 @@ pytest.importorskip("faster_whisper")
 from ahmad.voice import audio, daemon, speech, wake  # noqa: E402
 from ahmad.voice import cli as voice_cli  # noqa: E402
 from ahmad.voice.audio import MIC_RATE, WavSink, read_wav, resample, write_wav  # noqa: E402
-from ahmad.voice.speech import Ears  # noqa: E402
+from ahmad.voice.speech import HINT, Ears  # noqa: E402
 from ahmad.voice.voiceprint import PRINT, Voiceprint  # noqa: E402
 from tests.conftest import until  # noqa: E402
 
@@ -305,6 +306,28 @@ async def test_a_mic_that_goes_quiet_is_an_error(monkeypatch):
     monkeypatch.setattr(audio, "MIC_STALL", 0.05)
     with pytest.raises(OSError, match="microphone"):
         await anext(audio.mic_source())
+
+
+@pytest.mark.parametrize(
+    ("hint", "primed"), [(True, HINT), (False, None), ("Read my screen.", "Read my screen.")]
+)
+def test_whisper_is_primed_with_the_names_nothing_or_the_words_given(hint, primed):
+    ears, seen = Ears.__new__(Ears), []
+    ears.model = SimpleNamespace(transcribe=lambda _audio, **how: (seen.append(how), ([], None))[1])
+    assert ears.transcribe(np.zeros(10, np.float32), hint) == ""
+    assert seen[0]["initial_prompt"] == primed and seen[0]["temperature"] == [0.0, 0.4]
+
+
+def test_one_word_over_and_over_is_noise_and_is_cut_short():
+    ears, seen = Ears.__new__(Ears), []
+    said = lambda text, ratio: SimpleNamespace(  # noqa: E731
+        text=text, avg_logprob=-0.3, no_speech_prob=0.1, compression_ratio=ratio
+    )
+    segments = [said(" Read my screen.", 0.9), said(" No, no, no, no, no, no, no, no.", 10.8)]
+    ears.model = SimpleNamespace(transcribe=lambda _audio, **how: (seen.append(how), (segments, None))[1])
+    ears.phantoms = set()
+    assert ears.transcribe(np.zeros(10, np.float32)) == "Read my screen."
+    assert seen[0]["max_new_tokens"] == 200
 
 
 @pytest.mark.skipif(not (VOICE_DIR / "voices-v1.0.bin").exists(), reason="Kokoro files not downloaded")

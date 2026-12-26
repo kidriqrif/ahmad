@@ -80,6 +80,7 @@ ALIASES: dict[str, list[str]] = {
     "draft": ["drafts", "email drafts"],
     "read.email": ["reading my email", "my email", "my emails"],
     "read.news": ["the news", "headlines", "the headlines"],
+    "read.calendar": ["reading my calendar"],
     "reply.routine": ["routine replies", "replies"],
     "calendar.accept": ["calendar invites", "invites"],
     "message.contact": ["messages", "messaging people"],

@@ -160,6 +160,23 @@ call and `Texting` sends back its answer at once: calling, already on a call, ca
 - A wording it misses goes to the chat brain, which is told (`CALL_HINT`) to answer with what to type.
 - Only the owner's own account can text the bot, and only the owner's own number is ever called.
 
+### 3.3 A call at a set time (owner, 2026-12-26)
+"Call me at 7", "wake me up at 6 30" or "ring me on Friday at 9 about the dentist", said, typed, texted or on a call.
+It is a row in `reminders` with `call` set, read by the same parser as a reminder, so it is listed, cancelled and
+undone like one. It is refused when asked if calls are not set up (`callctl.can_answer`), and `ahmadctl` cannot set
+one.
+
+- `Server.ring_due` runs beside the reminders and needs no window. The row is marked before anything is tried, so it
+  is due once. While halted nothing happens; more than 15 minutes late there is no ring, only a missed line on the
+  laptop.
+- While it rings the row has `call=2`. If core ends then, the next start keeps the line for the laptop and does not
+  ring again. An older release reads a planned call out at the laptop, as a reminder, and does not ring.
+- `callctl.place` gets no approvals and `why`: what Ahmad says first, then he listens. The approval ring caps, the
+  calendar check and `ring.last` are not used.
+- If a call is going on, it rings when that one is over, up to the same 15 minutes.
+- If calls are off, the call fails or nobody picks up, one text says he tried (without the
+  reason) and the line is kept for the laptop. A reason that was not heard through is kept too.
+
 ## 4. The child process and the protocol between core and child
 
 ### 4.1 Process rules
@@ -262,7 +279,7 @@ Child to core:
   `filters.stream_frame(Direction.INCOMING)` only (not by device), and the handler only puts the bytes on a
   queue. `ahmad.voice.audio.from_pcm` turns them into float32 chunks for `Ears.capture`, which already does
   the voice-activity detection (Silero, shipped inside the faster-whisper wheel) and the end-of-speech cut, and
-  `Ears.transcribe(audio, hint=False)` does the speech to text with the existing phantom filter. No new
+  `Ears.transcribe(audio, LIKELY)`, primed with likely requests (none of which can approve, stop or end anything), does the speech to text with the existing phantom filter. No new
   recognition code is written.
 - **Half duplex.** While Ahmad speaks, and for `SETTLE_SECONDS` after, the queue is drained and thrown away.
   There is no barge-in. The owner's phone may or may not cancel echo (unverified): this design works either way.
@@ -333,7 +350,9 @@ The reply text is what `hear` returns for the turn, spoken as it is, model text 
 
 **A private answer is spoken too (owner, 2026-12-23).** From 2026-12-22 until then such an answer was held for the
 laptop, but the owner calls from away, and the word list caught nearly every answer about the screen. Texts still keep
-private answers off Telegram. Earlier private turns are left out of the history a call turn sees. An approval question
+private answers off Telegram. Earlier private turns are left out of the history a call turn sees, except those of the
+same call, which that phone has already been given (`trace["call"]` marks them). Private turns from before the call, from
+an earlier call, or from the laptop or a text during it stay out; a text sees no private turn. An approval question
 is always read out.
 
 A
@@ -355,7 +374,9 @@ went wrong (held for the laptop if the call is over), and the call goes on.
   check (section 15, item 3).
 - **A spoken no rejects the approval just asked**, with `Gate.reject`, which works for any waiting approval.
 - A reply counts as an answer only when `Assistant.open` is set to the question just asked. As at the laptop, a
-  turn that is not a yes or no closes the question; Ahmad reads it again once after answering (section 6.5).
+  turn that is not a yes or no closes the question; Ahmad reads it again once after answering (section 6.5). While
+  it still waits, a bare yes or no that comes later is not acted on: it has the question read again, as the
+  first answers may have been misheard.
 
 ### 6.4 A stop word on a call, and a halt from outside
 - A stop word spoken on a call halts nothing. Core speaks `no_stop` and the call goes on (section 6.2). Stop words
@@ -427,7 +448,7 @@ went wrong (held for the laptop if the call is over), and the call goes on.
   `call unavailable` audit row (section 9) with the reason from `callctl.unavailable_reason`, then rings the plain
   way. When two-way calling is off it writes nothing extra.
 - `ring_owner` passes `urgent` (true when any due approval is urgent) and `self.hold`.
-- At start, when `callctl.enabled(s)`, `serve()` starts `callctl.prepare(s)` in a thread (section 11). A failure
+- At start, when `callctl.enabled(s)` or the bot is set up (voice notes need the model too), `serve()` starts `callctl.prepare(s)` in a thread (section 11). A failure
   is logged with a fixed reason and leaves `usable` false: the owner gets the plain ring.
 
 - `answer_loop` waits for the owner's calls (section 3.1). `ring_owner` cancels that wait, and waits until its child
@@ -457,7 +478,8 @@ Two-way calls add a `call` flag (owner, 2026-12-21):
   b. `_reply` accepts a yes for `("approval", id)` (section 6.3). A yes for `("offer", kind)` stays
      `YES_UNVERIFIED`. Resume, relaxing a rule, text control, name, facts and mail stay refused, as before;
   c. ON_IT yields as it does for a text, in both places (`chain[0] == "claude"` and before the laptop plan);
-  d. private turns are left out of the history, as they are for a text;
+  d. private turns are left out of the history, as they are for a text, except those of the same call: callctl passes
+     a mark of the call as `trace["call"]`, and each history entry keeps it;
   e. `_reply` does not propose learning: `offer_due` is not asked and `offered` is not called.
   f. the chat prompt says a call is going on, that the laptop can be worked now with no key, and that email waits
      for the laptop (`Assistant.abilities`; owner, 2026-12-24: "the tele call sometimes forgets its own
@@ -523,10 +545,11 @@ Never:
 
 - Approve a level 3 action by voice, except the one approval Ahmad has just asked on a call (section 6.3).
 - Let two processes hold the ringer session, or start a second child while one runs.
-- Start the child from anything but `callctl.place` and `callctl.answer`, or let a model, a text or a spoken reply start a call.
+- Start the child from anything but `callctl.place` and `callctl.answer`, or let a model start a call. The owner's own
+  words may (sections 3.2 and 3.3).
 - Store the child's standard error, or put an exception message in an audit row (use the fixed code).
 - Download a model at run time. The child runs offline.
-- Override Do Not Disturb or the calendar check, or ring more than the caps allow, except when the owner texts "call me" (section 3.2).
+- Override Do Not Disturb or the calendar check, or ring more than the caps allow, except when the owner asks for a call (sections 3.2 and 3.3).
 
 ## 9. Audit rows
 Kind `message.owner`, written by core with the same actor as today's `rang` row. `detail` never holds a
@@ -641,18 +664,17 @@ or `ntgcalls`.
 | Set | Source (owner side) | Shared folder | Core's own copy (what the child loads) |
 | --- | --- | --- | --- |
 | Kokoro (2 files) | `%LOCALAPPDATA%\Ahmad\voice` | `work\speech-models` | `s.models_dir` (`~/.ahmad/models`) |
-| Whisper `base.en` (4 files) | the owner's Hugging Face cache | `work\speech-models\faster-whisper-base.en` | `s.models_dir\faster-whisper-base.en` |
+| Whisper `small.en` (4 files) | the owner's Hugging Face cache | `work\speech-models\faster-whisper-small.en` | `s.models_dir\faster-whisper-small.en` |
 | Silero voice detector | none: `silero_vad_v6.onnx` ships inside the faster-whisper 1.2.1 wheel | | |
 
-Pinned hashes. Kokoro's two are the existing `studio.MODEL_FILES`. Whisper's four were computed on 2026-12-21
-over the files in the owner's cache (snapshot `3d3d5dee26484f91867d81cb899cfcf72b96be6c` of
-`Systran/faster-whisper-base.en`; the cache stores them as links into `blobs`, so the content is what is
-hashed, and the name of the large blob equals its own hash, which supports it being the published file):
+Pinned hashes. Kokoro's two are the existing `studio.MODEL_FILES`. Whisper's four were computed on 2026-12-24
+over the files in the owner's cache (snapshot `d1d751a5f8271d482d14ca55d9e2deeebbae577f` of
+`Systran/faster-whisper-small.en`):
 
 | File | Bytes | SHA-256 |
 | --- | --- | --- |
-| `config.json` | 2227 | `f3bc3821e9fc76a27bae538e11ae5b677dcdd352b4600429ce7951d398569aeb` |
-| `model.bin` | 145216508 | `2a166925539a16005f14ff328359f9b9adb9dc4fb631bb3b227526862e93e2ef` |
+| `config.json` | 2657 | `666a9605530ac1f61fa8177f3702b4dacec9966749e42610839fcc32661d5fae` |
+| `model.bin` | 483545366 | `62b2a45b05ee59acb4a5341b33ee35e041395d378d418a18acfe4c9e768ee37a` |
 | `tokenizer.json` | 2128466 | `929c5252409436dce1b38a75d1abbcb5e132d170d8e324e4e04ed915fa2d22df` |
 | `vocabulary.txt` | 422309 | `ff77588746d3a2595d32ab5b69ffd7b95ce2441ac57533cb66fc3eb575a115cf` |
 
@@ -663,11 +685,11 @@ The table lives in `ahmad/core/callmodels.py`, which is plain Python so core can
 ### 11.3 The owner-run copy (a new step `calls` in `ops/ahmad-setup.ps1`)
 The owner runs `ahmad-setup.ps1 calls` once, as the owner, because only the owner can read their own
 `%LOCALAPPDATA%` and Hugging Face cache. The step:
-1. Finds the Whisper snapshot folder in `%USERPROFILE%\.cache\huggingface\hub\models--Systran--faster-whisper-base.en\snapshots\*`
+1. Finds the Whisper snapshot folder in `%USERPROFILE%\.cache\huggingface\hub\models--Systran--faster-whisper-small.en\snapshots\*`
    (the folder with `model.bin`). If it is missing it says so in plain words and stops: it never downloads a
    model.
 2. For each of the four files: copies the CONTENT (the cache files are links, so `Copy-Item` on the resolved
-   target) to `work\speech-models\faster-whisper-base.en\<name>.part`, hashes the copy with
+   target) to `work\speech-models\faster-whisper-small.en\<name>.part`, hashes the copy with
    `Get-FileHash -Algorithm SHA256`, compares it with the pinned table, and renames it into place only when it
    matches. A mismatch deletes the part file and fails the step. This is the pattern `Get-VoiceFile` in
    `ops/install-voice.ps1` uses ("a file is only left in place if it matches the pinned hash").
@@ -722,7 +744,7 @@ def opening_key(urgent: bool) -> str          # "alert_urgent" or "alert_calm"
 
 ```python
 # ahmad/core/callmodels.py  standard library plus ahmad.core.studio (which imports numpy lazily)
-WHISPER_DIR = "faster-whisper-base.en"
+WHISPER_DIR = "faster-whisper-small.en"
 WHISPER_FILES: dict[str, str]                 # name -> SHA-256 (section 11.2)
 def prepare(s: Settings) -> None              # blocking; copies and verifies both sets; raises studio.Failed
 def ready(s: Settings) -> bool                # all six files are in s.models_dir (no hashing; prepare did it)
@@ -784,7 +806,7 @@ async def spawn(s: Settings, *args: str) -> Child   # the real process
 async def spawn_waiting(s: Settings) -> Child  # the same with --answer (section 3.1)
 def pieces(text: str) -> list[str]             # an answer as "speak" texts: whole sentences up to MAX_SPEAK_CHARS each
 def soft_limit() -> float                      # MAX_CALL_SECONDS - SPEAK_WAIT_SECONDS: when core starts to close
-async def place(s: Settings, conn: sqlite3.Connection, a: Assistant, *, approvals: list[int], urgent: bool,
+async def place(s: Settings, conn: sqlite3.Connection, a: Assistant, *, approvals: list[int], urgent: bool,  # and why (3.3)
                 hold: Callable[[str], None], spawn: Spawn = spawn) -> Outcome
     # holds ringer.lock for the whole call; audits section 9; falls back per section 10;
     # raises ringer.RingFailed only when the owner's phone never rang (section 10)
