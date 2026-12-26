@@ -49,7 +49,8 @@ documents. No key and nothing the owner said is sent there.
 The question, or last week's plan, the parts of the documents that fit it, and the owner's own `about.md` go to the
 online model that answers. `about.md` is used for the weekly plan, which nobody has to ask for ("turn off the weekly
 plan" stops it), and otherwise only when Ahmad is sure who asks (the key, or a call) and that the question
-itself names Laree or a team of his ("my HR"), and never for a text. An answer
+itself names Laree or a team of his ("my HR"), and never for a text. The plan he wrote
+last goes along with such a question on the same terms, since it can repeat those notes. An answer
 that used it is not sent along with a later question unless he is sure again, and a written piece goes along whole for
 ten minutes only. If the owner sets a key for it, Ahmad also
 asks Laree's database for totals (people, sessions, errors), never for a name or a record; they are treated like

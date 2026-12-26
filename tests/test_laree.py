@@ -638,14 +638,18 @@ def test_only_the_bare_request_asks_for_an_angle(said, want):
     assert laree.angle_asked(normalise(said)) is want
 
 
-def test_an_angle_goes_after_a_wrapped_one_and_into_a_brief_in_an_old_encoding(settings):
+@pytest.mark.parametrize("stray", [b"", b"\nan old quote: \x92\n"])
+def test_an_angle_goes_after_a_wrapped_one_and_changes_no_other_byte(settings, stray):
     last = "* what a coach sees first"
     old = BRIEF.replace("A planner.", "A coach\u2019s planner.").replace(last, f"{last}\n  goes on here")
     path = settings.video_dir / "brief.md"
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(old, encoding="cp1252")
+    path.write_bytes(old.encode() + stray)
     videos.change_angle(settings, "a new one")
-    assert path.read_text("utf-8") == old.replace("goes on here", "goes on here\n- a new one")
+    new = old.replace("goes on here", "goes on here\n- a new one").encode() + stray
+    assert path.read_bytes().replace(b"\r\n", b"\n") == new
+    videos.change_angle(settings, "a new one", add=False)
+    assert path.read_bytes().replace(b"\r\n", b"\n") == old.encode() + stray
 
 
 async def test_a_texted_yes_does_not_add_an_angle_and_one_on_a_call_does(a, brains, video):
