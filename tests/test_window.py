@@ -791,9 +791,14 @@ async def test_the_menu_picks_pages_by_mouse_and_keyboard(root, monkeypatch):
     chat = await opened(root, monkeypatch)
     answer(chat, waiting(0))
     menu = chat.menu
-    assert [label for _, label in menu.items] == ["Home", "Chat", "Reminders", "Videos", "Details"]
+    assert [label for _, label in menu.items] == ["Home", "Chat", "Ahmad", "Reminders", "Videos", "Details"]
     spots = {label: top for top, _, label in menu.spots()}
-    for label, page in (("Chat", chat.chat_tab), ("Details", chat.dash.details), ("Home", chat.dash_tab)):
+    for label, page in (
+        ("Chat", chat.chat_tab),
+        ("Ahmad", chat.about),
+        ("Details", chat.dash.details),
+        ("Home", chat.dash_tab),
+    ):
         menu.click(types.SimpleNamespace(y=spots[label] + 5))
         root.update()
         assert chat.tabs.select() == str(page) == menu.chosen, label
@@ -1142,6 +1147,7 @@ async def test_asking_for_a_page_puts_it_in_front(root, monkeypatch):
     for what, page in (
         ("chat", chat.chat_tab),
         ("details", chat.dash.details),
+        ("ahmad", chat.about),
         ("reminders", chat.listing),
         ("dashboard", chat.dash_tab),
         ("videos", chat.listing),
@@ -1153,6 +1159,23 @@ async def test_asking_for_a_page_puts_it_in_front(root, monkeypatch):
     chat.last = None  # core has not answered yet
     chat.show_page("reminders")
     assert chat.listing.shown["lines"] == ["Nothing to show yet."] and not chat.listing.shown["rows"]
+    chat.close()
+
+
+async def test_the_ahmad_page_shows_what_he_does_unasked_and_closes(root, monkeypatch):
+    chat = await opened(root, monkeypatch)
+    assert chat.about.shown["title"] == window.WAITING
+    habits = {"brief": True, "checkin": True, "plan": False, "warnings": True}
+    answer(chat, {**waiting(0), "ahmad": {"habits": habits, "lessons": 3}})
+    chat.pick(str(chat.about))
+    assert chat.about.shown["title"] == "Ahmad is running"
+    assert [r[1] for r in chat.about.shown["rows"]] == ["On", "On", "Off", "On", "3"]
+    for data in (waiting(0), None):  # a core from before this page, and none at all: nothing is made up
+        answer(chat, data)
+        assert {r[1] for r in chat.about.shown["rows"]} == {"-"}
+    chat.tabs.select(chat.about)
+    chat.back()
+    assert not chat.is_open(chat.about)
     chat.close()
 
 

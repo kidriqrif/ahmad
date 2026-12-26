@@ -149,7 +149,8 @@ class Server:
         if verified:
             for w in list(self.clients):
                 self._start(self._show(w, {"type": "show", "what": page}))
-            text = f"Opening {'your' if page in ('reminders', 'videos') else 'the'} {page}."
+            named = "Ahmad page" if page == "ahmad" else page
+            text = f"Opening {'your' if page in ('reminders', 'videos') else 'the'} {named}."
         else:
             text = "I can only show that to you, and I could not confirm it is you."
         await self.send(writer, {"type": "say", "id": mid, "text": text})

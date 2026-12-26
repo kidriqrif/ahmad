@@ -97,6 +97,13 @@ LINKS = (
     ("nvidia", "Image maker"),
 )
 
+HABITS = (  # what he does unasked, as he calls it when he is told to turn it on or off
+    ("brief", "Morning brief"),
+    ("checkin", "Evening check-in"),
+    ("plan", "Weekly plan for Laree"),
+    ("warnings", "Battery and drive warnings"),
+)
+
 
 def clip(text, n: int = 80) -> str:
     """One line of at most n characters, for a label or a table cell."""
@@ -204,6 +211,26 @@ def home_of(data: dict | None, odd: bool = False) -> dict:
         ),
     ]
     return home
+
+
+def about_of(data: dict | None, odd: bool = False) -> dict:
+    """What the Ahmad page shows for the dashboard answer `data`: see hud.Stage.show."""
+    colour, words = (AMBER, NOT_UNDERSTOOD) if odd else status_of(data)
+    him = (data or {}).get("ahmad") or {}  # a core from before this page sends none
+    habits, lessons = him.get("habits", {}), him.get("lessons")
+
+    def state(on: bool | None) -> tuple[str, str]:
+        return ("-", GREY) if on is None else ("On", GREEN) if on else ("Off", GREY)
+
+    return {
+        "title": "Ahmad is running" if colour == GREEN else words,
+        "colour": colour,
+        "lines": ['To change one of these, say "turn off the morning brief", for example.'],
+        "rows": [
+            *((label, *state(habits.get(key))) for key, label in HABITS),
+            ("Learnt from laptop jobs", "-" if lessons is None else str(lessons), hud.ACCENT),
+        ],
+    }
 
 
 def list_for(what: str, data: dict | None) -> list[tuple[str, str, str]]:
@@ -579,7 +606,7 @@ class Chat:
     def build_pages(self) -> None:
         """The pages of the tabs that come and go. Each is made once, then added and forgotten."""
         self.listing, self.message, self.video = (hud.Stage(self.tabs) for _ in range(3))
-        self.okay, self.stopped = (hud.Stage(self.tabs, whole=False) for _ in range(2))
+        self.okay, self.stopped, self.about = (hud.Stage(self.tabs, whole=False) for _ in range(3))
         self.titles = {
             str(self.dash_tab): "Home",
             str(self.chat_tab): "Chat",
@@ -588,15 +615,17 @@ class Chat:
             str(self.message): "Message",
             str(self.video): "Video",
             str(self.stopped): "Stopped",
+            str(self.about): "Ahmad",
             str(self.dash.details): "Details",
         }
         self.whole = {str(p) for p in (self.listing, self.message, self.video)}  # these hide the menu
         self.close_buttons = {str(self.dash.details): self.dash.close_details}
-        for page in (self.listing, self.okay, self.message, self.video, self.stopped):
+        for page in (self.listing, self.okay, self.message, self.video, self.stopped, self.about):
             button = Dashboard.button(page, "Close", lambda p=page: self.close_tab(p))
             button.place(relx=1, x=-28, y=24, anchor="ne")
             self.close_buttons[str(page)] = button
         self.okay.show(lines=["Ask me what's waiting."])
+        self.about.show(**{**about_of(None), "title": WAITING})
         self.messages: list[str] = []  # newest first
         self.films: list[tuple[str, str, bool]] = []  # (title, link or "", failed), newest first
         self.film_box = tk.Frame(self.video, bg=hud.PANEL)  # a button for each one that can be opened
@@ -637,8 +666,11 @@ class Chat:
         self.close_tab(self.tabs.select())
 
     def open_details(self) -> None:
-        self.open_tab(self.dash.details)
-        self.tabs.select(self.dash.details)  # the owner asked, typing or not
+        self.open_asked(self.dash.details)
+
+    def open_asked(self, page) -> None:
+        self.open_tab(page)
+        self.tabs.select(page)  # the owner asked, typing or not
 
     def full_screen(self, on: bool) -> None:
         self.full = on
@@ -655,10 +687,11 @@ class Chat:
             edge = hud.EDGE
             self.menu.place(x=edge, y=edge, relheight=1, height=-2 * edge)
             tk.Misc.lift(self.menu)  # a page added later lies over it (Canvas.lift is about its items)
-        fixed = (str(self.dash_tab), str(self.chat_tab), str(self.dash.details))
+        fixed = (str(self.dash_tab), str(self.chat_tab), str(self.dash.details), str(self.about))
         items = [
             (fixed[0], self.tabs.tab(fixed[0], "text")),
             (fixed[1], self.tabs.tab(fixed[1], "text")),
+            (fixed[3], "Ahmad"),
             ("reminders", "Reminders"),
             ("videos", "Videos"),
             (fixed[2], "Details"),
@@ -672,6 +705,8 @@ class Chat:
             self.full_screen(not self.full)
         elif key == str(self.dash.details):
             self.open_details()
+        elif key == str(self.about):
+            self.open_asked(self.about)
         elif key in ("reminders", "videos"):
             self.show_page(key)
         else:
@@ -876,12 +911,13 @@ class Chat:
             self.tabs.select(self.chat_tab)
         elif what == "details":
             self.open_details()
+        elif what == "ahmad":
+            self.open_asked(self.about)
         elif what in ("reminders", "videos"):
             rows = list_for(what, self.last)
             self.listing.show(title=f"Your {what}", lines=[] if rows else ["Nothing to show yet."], rows=rows)
             self.listed_at = time.monotonic()
-            self.open_tab(self.listing)
-            self.tabs.select(self.listing)  # the owner asked, typing or not
+            self.open_asked(self.listing)
         else:
             return
         self.summon(bell=False)
@@ -902,6 +938,7 @@ class Chat:
         self.dash_asked = False
         try:
             self.dash.fill(data)
+            self.about.show(**about_of(data))
             self.notify(data)
             self.last = data
         except Exception:  # anything else would end the pump, and the chat with it
@@ -909,6 +946,7 @@ class Chat:
                 self.traced = True
                 traceback.print_exc()
             self.dash.fill(None, odd=True)
+            self.about.show(**about_of(None, odd=True))
             self.notify(None, odd=True)
         if self.dash_again and not self.closed:
             self.dash_again = False

@@ -283,7 +283,7 @@ Ask something aloud and the answer fills the screen, then the page before it com
 Pages also open by themselves when there is something to tell (an approval waiting, a reminder, a video, Ahmad
 stopped) and close by themselves. "Details" (or F2) has everything else (spec/SPEC-window.md). Say or type "show the
 dashboard" (also "open", "pull up" or "bring up the dashboard") and the window comes forward on Home. "Show my
-reminders", "show my videos", "show the chat" and "show details" do the same for that page.
+reminders", "show my videos", "show the chat", "open the Ahmad tab" and "show details" do the same for that page.
 
 **Video factory (optional).** Ahmad can make short faceless videos that promote your web app and post them to
 your YouTube channel (spec/SPEC-uploads.md, section 7). Sign in once on your own terminal with

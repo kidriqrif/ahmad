@@ -436,6 +436,7 @@ async def test_nothing_is_shown_while_the_computer_is_being_worked(settings, con
     [
         ("show me my reminders", "reminders", "Opening your reminders."),
         ("go to the chat", "chat", "Opening the chat."),
+        ("open the Ahmad tab", "ahmad", "Opening the Ahmad page."),
     ],
 )
 async def test_a_page_asked_for_is_only_shown(settings, conn, brains, said, what, answer):
