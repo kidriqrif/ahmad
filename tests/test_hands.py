@@ -731,3 +731,22 @@ def test_hands_starts_over_after_too_many_stuck_calls():
         assert not restarted
         h._abandon()
     assert restarted == [1]
+
+
+def test_a_file_moved_away_is_kept_when_another_program_makes_a_new_one(tmp_path, monkeypatch):
+    source, real = tmp_path / "source.txt", shutil.move
+    source.write_text("the only copy", encoding="utf-8")
+
+    def and_a_new_one(path, to):
+        real(path, to)
+        source.write_text("something else", encoding="utf-8")
+        (tmp_path / "new.txt").mkdir()  # so the last step fails
+
+    monkeypatch.setattr("shutil.move", and_a_new_one)
+    monkeypatch.setattr(FakeDesktop, "recycle", lambda self, path: None)
+    args = {"op": "move", "path": str(source), "to": str(tmp_path / "new.txt")}
+    with pytest.raises(Refused) as e:
+        see(Kinds(FakeDesktop()), "act.file", args)
+    [part] = tmp_path.glob("~ahmad-*")
+    assert e.value.code == "half_done" and str(part) in str(e.value)
+    assert part.read_text("utf-8") == "the only copy" and source.read_text("utf-8") == "something else"

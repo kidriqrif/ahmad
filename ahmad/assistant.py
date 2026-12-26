@@ -264,11 +264,11 @@ class Assistant:
         self.tasks.add(task)
         task.add_done_callback(self.tasks.discard)
 
-    def close_question(self) -> None:
+    def close_question(self, texted: bool = False) -> None:
         """For a turn the server answers itself, without `hear`: it still closes the question just asked.
         A queued approval stays queued, so "what's waiting" can ask about it again."""
-        self.turns[False] += 1
-        self.open = None
+        self.turns[texted] += 1
+        self._set_open(texted, None)
 
     def halt(self) -> str:
         set_state(self.conn, "halt", "1")

@@ -337,7 +337,7 @@ class Kinds:
         except BaseException as e:
             undo(part)
             if part.exists():  # a move that half happened: this may be the only whole copy, so say where
-                raise Refused("failed", f"I couldn't finish that. Look in {part} for the copy.") from e
+                raise Refused("half_done", f"I couldn't finish that. Look in {part} for the copy.") from e
             raise
 
     def act_file(self, args: dict) -> Target:
@@ -360,16 +360,20 @@ class Kinds:
         if not path.exists() or to.is_relative_to(path):
             raise Refused("unidentifiable", f"I can't {op} {path.name} there.")
 
+        moved = threading.Event()
+
         def make(new: Path) -> None:
             if op == "move":
                 shutil.move(path, new)
+                moved.set()
             elif path.is_dir():
                 shutil.copytree(path, new)
             else:
                 shutil.copy2(path, new)
 
         def undo(new: Path) -> None:
-            if op != "move" or path.is_file():  # a file that is still there is still whole
+            # a file that would not go is still whole. After a move, one there is another program's new one
+            if op != "move" or (path.is_file() and not moved.is_set()):
                 _discard(new)
             elif not path.exists():  # if any of the source is left, the new one may be the only whole copy
                 shutil.move(new, path)
@@ -408,8 +412,10 @@ class Kinds:
         seconds = min(max(seconds, 1), 60) if isinstance(seconds, (int, float)) else 30
 
         def run(stop: threading.Event) -> str:
-            code, output = self.desktop.run([program, *argv[1:]], cwd, seconds, stop)
+            code, output, left = self.desktop.run([program, *argv[1:]], cwd, seconds, stop)
             ended = "was stopped" if code is None else f"ended with code {code}"
+            if left:  # so the planner does not take what that is doing for done
+                ended += ", but something it started is still running"
             return cap(f"{rules.file_name(program)} {ended}.\n{output}")
 
         identity = {"program": program, "cwd": str(cwd)}

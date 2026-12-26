@@ -232,6 +232,8 @@ async def test_what_can_you_do(settings, conn):
     assert out.status == "ran" and "draft replies" in out.text and "Just ask." in out.text
 
 
-def test_a_tiny_answer_is_left_to_a_brain():
-    assert small.calc("what is 1/2000000") is None and small.calc("what is 1 over 100000") is None
+def test_a_tiny_answer_is_said_in_full():
+    assert small.calc("what is 1/2000000") == "That's 0.0000005."
+    assert small.calc("what is 1 over 100000") == "That's 0.00001."
+    assert small.calc("what is 1/20000000000") == "That's too small for me to say out loud."
     assert small.calc("what is 5 minus 5") == "That's 0."

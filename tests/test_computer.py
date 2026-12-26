@@ -3,7 +3,9 @@ over a test pipe, on a fake desktop."""
 
 import asyncio
 import json
+import shutil
 import sqlite3
+from pathlib import Path
 
 import pytest
 from conftest import FakeBrain
@@ -605,7 +607,7 @@ async def test_what_a_key_file_holds_is_never_sent_to_a_brain(settings, conn, br
 )
 async def test_keys_a_command_prints_are_never_sent_to_a_brain(settings, conn, brains, laptop, printed):
     d, _ = laptop
-    d.run = lambda *a, **kw: (0, printed)  # a key file read by a wildcard
+    d.run = lambda *a, **kw: (0, printed, False)  # a key file read by a wildcard
     brains["claude"] = Script(act("act.shell", argv=["git", "log"]), '{"say": "ok"}')
     trace: dict = {}
     out = await say(assistant(settings, conn, brains), "read the file on my desktop", trace=trace)
@@ -1154,7 +1156,7 @@ async def test_a_lesson_is_kept_once_however_the_closing_line_is_written(
 async def test_a_program_that_ends_badly_counts_as_a_failure(settings, conn, brains, laptop, monkeypatch):
     d, _ = laptop
     codes = [1, 0]
-    monkeypatch.setattr(d, "run", lambda *a, **k: (codes.pop(0), "ended with code 0."))
+    monkeypatch.setattr(d, "run", lambda *a, **k: (codes.pop(0), "ended with code 0.", False))
     run = act("act.shell", argv=["ipconfig"])
     brains["claude"] = Script(run, run, closing("The ipconfig program needs a second try"))
     a = assistant(settings, conn, brains)
@@ -1273,3 +1275,32 @@ async def test_a_file_that_is_open_does_not_stop_the_tidy(settings, conn, brains
         assert await say(a, "tidy my desktop") == ["I couldn't move 1 file. It may be open in a program."]
     assert (desktop / "a.txt").exists() and not (desktop / "b.txt").exists()
     assert not list(desktop.rglob("~ahmad-*"))
+
+
+async def test_a_tidy_says_where_a_half_moved_file_is(settings, conn, brains, laptop, desktop, monkeypatch):
+    (desktop / "a.txt").write_text("a", encoding="utf-8")
+    (desktop / "b.txt").write_text("b", encoding="utf-8")
+    real = shutil.move
+
+    def and_a_new_one(path, to):
+        real(path, to)
+        Path(path).write_text("something else", encoding="utf-8")
+
+    def no_rename(self, to):
+        raise OSError("cut off")
+
+    monkeypatch.setattr("shutil.move", and_a_new_one)
+    monkeypatch.setattr(Path, "rename", no_rename)
+    [out] = await say(assistant(settings, conn, brains), "tidy my desktop")
+    assert "Look in" in out and "~ahmad-" in out and (desktop / "b.txt").read_text("utf-8") == "b"
+
+
+async def test_work_that_still_runs_is_no_lesson(settings, conn, brains, laptop, monkeypatch):
+    d, _ = laptop
+    ends = [(1, "", False), (0, "", True)]
+    monkeypatch.setattr(d, "run", lambda *a, **k: ends.pop(0))
+    run = act("act.shell", argv=["ipconfig"])
+    brains["claude"] = Script(run, run, closing("The ipconfig program needs a second try"))
+    a = assistant(settings, conn, brains)
+    await say(a, "click my network on my screen")
+    assert a.lessons() == []

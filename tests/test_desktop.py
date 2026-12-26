@@ -11,8 +11,14 @@ from ahmad.core import win32
 from ahmad.hands import desktop
 
 
-def run(code: str, seconds: float = 20) -> tuple[int | None, str]:
+def run_all(code: str, seconds: float = 20) -> tuple[int | None, str, bool]:
     return desktop.Desktop().run([sys.executable, "-c", code], Path.home(), seconds, threading.Event())
+
+
+def run(code: str, seconds: float = 20) -> tuple[int | None, str]:
+    code, out, left = run_all(code, seconds)
+    assert not left
+    return code, out
 
 
 def test_only_the_end_of_a_long_output_is_kept():
@@ -146,10 +152,10 @@ def test_a_drive_without_a_recycle_bin_is_refused_before_the_shell_is_asked(tmp_
 def test_an_app_the_program_opened_is_not_ended_with_it(tmp_path):
     mark = tmp_path / "lived"
     app = f"import pathlib, time; time.sleep(5); pathlib.Path({str(mark)!r}).write_text('x')"
-    code, out = run(
+    code, out, left = run_all(
         f"import subprocess, sys; subprocess.Popen([sys.executable, '-c', {app!r}]); print('opened')", 3
     )
-    assert code == 0 and "opened" in out
+    assert code == 0 and "opened" in out and left  # and it is said to run on
     end = time.monotonic() + 20
     while not mark.exists() and time.monotonic() < end:
         time.sleep(0.2)

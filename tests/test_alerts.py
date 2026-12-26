@@ -328,7 +328,6 @@ async def paused_reminder(a, conn, *, due, provenance="owner", kind="self.remind
         (timedelta(hours=1), "owner", "self.reminder", 1),  # due before the approval expires
         (timedelta(hours=11, minutes=59), "owner", "self.reminder", 1),
         (timedelta(hours=13), "owner", "self.reminder", 0),  # would outlast the approval: waits at the laptop
-        (timedelta(minutes=-5), "owner", "self.reminder", 0),  # already past
         (
             timedelta(hours=1),
             "untrusted",

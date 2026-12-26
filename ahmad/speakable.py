@@ -64,15 +64,21 @@ def speakable(text: str) -> str:
     t = re.sub(r"<think>.*?</think>", " ", t, flags=re.S)
     t = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", t)  # markdown link -> its label
     t = re.sub(r"https?://\S+|www\.\S+", "a link", t)
-    t = re.sub(r"^\s*[-*•]\s+", "", t, flags=re.M)  # list markers
+    # list markers. Numbers first: "- 1945. It ended." is a bullet with a year in it
     if len(re.findall(r"^\s*\d+[.)]\s", t, re.M)) > 1:  # just one can be the answer: "1945. It ended in May."
         t = re.sub(r"^\s*\d+[.)]\s+", "", t, flags=re.M)
+    t = re.sub(r"^\s*[-*•]\s+", "", t, flags=re.M)
     t = re.sub(r"^\s*#+\s*", "", t, flags=re.M)
     t = re.sub(r"[*_`#|>~]+", "", t)
     # a line without end punctuation (a list item, a heading) becomes its own sentence
     t = re.sub(r"(?<![.!?:,;\s])\s*\n+", ". ", t.strip())
     t = " ".join(t.split())
-    parts = sentences(t)
+    parts: list[str] = []
+    for p in sentences(t):
+        if parts and re.fullmatch(r"\d+[.)]", parts[-1]):  # a number kept above is no sentence by itself
+            parts[-1] += f" {p}"
+        else:
+            parts.append(p)
     if len(parts) > MAX_SENTENCES:
         parts = parts[:MAX_SENTENCES] + ["Want more?"]
     return " ".join(parts)

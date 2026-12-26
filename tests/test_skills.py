@@ -462,6 +462,7 @@ def test_the_part_of_the_day_sets_the_time(said, due, task):
         "remind me to eat 1.5 hours from now",
         "remind me in 1 hour 30 to eat",
         "remind me to eat twenty five minutes from now",
+        "remind me to eat one point five hours from now",
         "call me 1.5 hours from now",
     ],
 )
@@ -786,6 +787,7 @@ def test_a_day_with_words_it_cannot_place_sets_nothing(said):
         "to pay 1 50 at 9 am",
         "to read chapter 3 in 5 minutes",
         "to send 3 files 10 minutes from now",
+        "to read chapter 3 ten minutes from now",
         "in 20 minutes to stretch",
     ],
 )

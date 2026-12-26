@@ -6,6 +6,7 @@ import ast
 import operator
 import re
 import secrets
+from decimal import Decimal
 
 _ASK = re.compile(r"^(?:what(?:'s|s| is)|calculate|work out|compute|how much is)\s+(.+?)[\s?.!]*$", re.I)
 _SUBS = [  # spoken forms to Python, in the order they must apply
@@ -72,8 +73,10 @@ def calc(said: str) -> str | None:
         return None
     if abs(value) >= TOO_BIG:
         return "That's too big for me to say out loud."
-    if value and abs(value) < 1e-4:
-        return None  # rounded it would be 0.0 or "1e-05": a brain can say it
+    if value and abs(value) < 1e-9:
+        return "That's too small for me to say out loud."
+    if value and abs(value) < 1e-4:  # rounded below it would be 0.0 or "1e-05"
+        return f"That's {Decimal(f'{value:.3g}'):f}."
     if isinstance(value, float):
         value = int(value) if value.is_integer() else round(value, 6)
     return f"That's {value:,}." if isinstance(value, int) else f"That's {value}."

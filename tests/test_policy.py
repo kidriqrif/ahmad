@@ -1,4 +1,5 @@
 import asyncio
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
@@ -207,3 +208,11 @@ async def test_an_action_cut_off_half_way_is_still_in_the_audit_log(gate, conn):
         ("text.anyone", "cut off"),
     ]
     assert conn.execute("SELECT decision FROM approvals").fetchone()[0] == "failed"
+
+
+async def test_a_reminder_that_is_already_past_is_not_asked_about(gate, conn):
+    set_state(conn, "autonomy_paused", "1")
+    late = datetime.now(UTC) - timedelta(minutes=4)
+    out = await gate.run(Action("self.reminder", details={"due": late}))
+    assert (out.status, out.text) == ("failed", "That time has already passed, so I haven't set it.")
+    assert gate.waiting() == [] and gate.ran == []

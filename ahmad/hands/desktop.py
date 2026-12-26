@@ -393,8 +393,9 @@ class Desktop:
 
     def run(
         self, argv: list[str], cwd: Path, seconds: float, stop: threading.Event
-    ) -> tuple[int | None, str]:
-        """(exit code, output). The code is None if it was stopped, with everything it had started."""
+    ) -> tuple[int | None, str, bool]:
+        """(exit code, output, whether something it started runs on and may still print). The code is None if
+        it was stopped, with everything it had started."""
         job = _create_job(None, None)
         if not job:
             raise OSError("no job to keep the program in")
@@ -434,8 +435,8 @@ class Desktop:
                     process.kill()
                     break
                 time.sleep(0.05)
-            code = None if give_up else process.returncode
-            return code, bytes(tail).decode("utf-8", errors="replace")[-MAX_OUTPUT:]
+            code, left = (None, False) if give_up else (process.returncode, reader.is_alive())
+            return code, bytes(tail).decode("utf-8", errors="replace")[-MAX_OUTPUT:], left
         finally:
             _close_handle(job)
 

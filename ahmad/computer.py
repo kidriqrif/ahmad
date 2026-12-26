@@ -46,7 +46,7 @@ MUDDLED = "I got muddled working that out, so I stopped."
 TOO_MANY = "That was taking too many steps, so I stopped."
 TOO_SLOW = "That was taking too long, so I stopped."
 # a refusal or a stop ends the task; anything else goes back to the planner to try another way
-ENDS = {"refused", "send", "spend", "halted", "brake"}
+ENDS = {"refused", "send", "spend", "halted", "brake", "half_done"}  # the last says where a copy is
 
 PLAN_PROMPT = """You work the owner's Windows laptop for them. Reply with JSON objects and nothing else: \
 {"do": KIND, "args": {...}} to act, or {"say": "..."} to finish, with one or two short spoken sentences in \

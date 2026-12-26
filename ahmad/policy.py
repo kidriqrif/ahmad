@@ -303,6 +303,9 @@ class Gate:
             expires, due = now(APPROVAL_TTL), action.details.get("due")
             if action.kind == "self.reminder" and isinstance(due, datetime):  # a yes after that sets nothing
                 expires = min(expires, due.astimezone(UTC).isoformat(timespec="seconds"))
+                if expires <= now():  # a text that waited too long
+                    audit(self.conn, actor, action.kind, "failed", lvl, target=action.target)
+                    return Outcome("failed", "That time has already passed, so I haven't set it.", lvl)
             cur = self.conn.execute(
                 "INSERT INTO approvals(kind, action, reason, created, expires, urgent) VALUES (?,?,?,?,?,?)",
                 (action.kind, _dump(action), reason, now(), expires, int(_urgent(action))),

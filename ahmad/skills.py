@@ -236,6 +236,9 @@ _TIMER = re.compile(rf"^(?:set |start )?(?:a |an )?(?:timer (?:for )?{DUR}|{DUR}
 _AFTER = rf"(?:(?:in|after) {DUR}(?: from now)?|{DUR} from now)"
 _IN = re.compile(rf"^remind me {_AFTER}(?: (.+))?$")
 _IN_END = re.compile(rf"^remind me (.+?) {_AFTER}$")
+_SPLIT = re.compile(  # task|duration, with one number cut in two between them
+    r"(?:\d\|\d|\bpoint\||\b(?:twenty|thirty|forty|fifty)\|(?:one|two|three|four|five|six|seven|eight|nine)\b)"
+)
 _MONTHS = "january february march april may june july august september october november december".split()
 _WEEKDAYS = "monday tuesday wednesday thursday friday saturday sunday".split()
 _MONTH = rf"(?:{'|'.join(_MONTHS)})"
@@ -823,8 +826,9 @@ def _remind(n: str, base: datetime, call: bool = False, wake: bool = False) -> A
                 last and last["date"] and not _ABOUT.search(task[: last.start()].rstrip())
             ):
                 return _say(WHICH_TIME)
-            if m[3] and re.search(rf"\b{_N}$", task):
-                return _say(WHICH_TIME)  # "1.5 hours from now" comes as "1 5 hours from now"
+            # "1.5 hours from now" comes as "1 5 hours from now"; "chapter 3 ten minutes from now" is clear
+            if m[3] and _SPLIT.search(f"{task}|{m[3]}"):
+                return _say(WHICH_TIME)
         if m.re is _IN and re.match(rf"{_N} to\b", task):
             return _say(WHICH_TIME)  # "in 1 hour 30 to call mum"
         if m.re is _IN and (first := _WHEN.match(task)) and first["date"]:
