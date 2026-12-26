@@ -645,6 +645,18 @@ async def test_a_task_that_outlives_the_call_finishes_once_and_is_held_once(env,
     assert not env.a.tasks
 
 
+async def test_an_unheard_answer_from_the_owners_notes_is_not_said_at_the_laptop(env, monkeypatch):
+    async def hear(text, verified, trace=None, texted=False, call=False):
+        trace |= {"private": True, "owner_only": True}
+        yield MARKER
+
+    monkeypatch.setattr(env.a, "hear", hear)
+    child = FakeChild(["what do i pay"], mute=lambda _text: True)
+    child.on_send = lambda cmd: child.end("owner_hung_up") if "speak" in cmd else None
+    await env.place(child)
+    assert child.words() == [MARKER] and env.held == [callctl.UNHEARD]
+
+
 async def test_an_answer_cut_off_by_a_hang_up_is_held(env):
     child = FakeChild(["tell me a joke"], mute=lambda _text: True)
     child.on_send = lambda cmd: child.end("owner_hung_up") if "speak" in cmd else None

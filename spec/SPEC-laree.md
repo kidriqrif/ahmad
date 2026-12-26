@@ -9,7 +9,7 @@ often needs more than one of them, and all three need the same facts.
 
 ## When it answers
 - The request names Laree. Speech recognition also writes it as "Larry", "Lari" or "Laurie"; the prompt answers
-  normally when it really was somebody else.
+  normally when it really was somebody else, also when the documents cannot be fetched.
 - It names a team: "my HR", "the marketing team". These are never handed to laptop control. A bare "marketing" or
   "operations" can be a folder, so there the laptop check goes first.
 - It comes within ten minutes of such an answer and is not for the laptop ("make it shorter").
@@ -24,6 +24,7 @@ often needs more than one of them, and all three need the same facts.
   titles. Never the text of an issue, which a stranger can write.
 - `about.md` in the drafts folder, if the owner writes one. It is private: an answer that saw it is marked so, and a
   text never gets it. When Ahmad is not sure who speaks, he also leaves out the earlier answers that saw it, on every route.
+  One not heard on a call is not said at the laptop: Ahmad asks the owner to press the key and ask again.
 - The allowed and forbidden claims of the video brief, if there is one. They count as public, since they shape what gets
   published: a text gets them too. Anything private belongs in `about.md`.
 

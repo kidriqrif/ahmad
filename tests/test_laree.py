@@ -2,6 +2,7 @@ import asyncio
 import io
 import zipfile
 from datetime import datetime
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -114,6 +115,13 @@ async def test_no_documents_at_all_is_said(a, brains):
     assert brains["claude"].calls == 0
 
 
+async def test_somebody_called_larry_is_answered_without_the_documents(a, brains):
+    a.skills.laree.transport = github(zip_status=500)
+    brains["claude"].reply = "A bird."
+    assert "A bird." in (await ask(a, "who is larry bird", texted=True))[0]
+    assert laree.NO_DOCUMENTS in brains["claude"].seen[-1][-1]["content"]
+
+
 async def test_what_is_broken_is_named_also_in_the_brief(a, monkeypatch):
     monkeypatch.setattr(laree.Laree, "look", LOOK)
     demo = laree.SITES["The demo"]
@@ -170,6 +178,9 @@ async def test_public_documents_are_not_private_but_the_owners_notes_are(a, brai
     assert "Mei" not in str(brains["claude"].seen)
     assert (await ask(a, "who works for laree", verified=True))[1] is True
     assert "Mei" in str(brains["claude"].seen[-1])
+    trace = {}  # what a call reads to keep an unheard answer off the laptop's speaker
+    assert [x async for x in a.hear("who works for laree", verified=False, call=True, trace=trace)]
+    assert trace["owner_only"] is True
     await ask(a, "and what else", texted=True)  # the answer that saw the notes is not shown to a text
     assert "who works for laree" not in str(brains["claude"].seen[-1][-2:])
 
@@ -230,6 +241,9 @@ async def test_another_products_brief_is_left_out(a, settings):
         ("Laree", "https://kidriqrif.github.io/other/", False),
         ("Lareena", ours, False),
         ("Laree app", ours, True),
+        ("Laree app", "https://LAREE-PI.vercel.app/", True),
+        ("Laree app", "https://kidriqrif.github.io/LAREE/", False),
+        ("Laree app", "https://[laree", False),
     ):
         (settings.video_dir / "brief.md").write_text(brief.format(name, url), encoding="utf-8")
         assert ("zebra" in await a.skills.laree.material("price", "")) is used
@@ -342,6 +356,16 @@ async def test_each_part_of_the_state_tells_its_own_result(a, monkeypatch):
     assert "open issues could not be checked" in words and "Latest changes, newest first:\n- 2026" in words
     assert failing == [] and unsure == ["The demo"]
     assert "For Laree, I couldn't check The demo." in await a.skills.read_brief(Action("read.brief"))
+
+
+async def test_mail_told_to_the_owner_is_not_told_to_a_voice_he_is_not_sure_of(a, brains, monkeypatch):
+    async def run(_):
+        return SimpleNamespace(status="ran", text="Mei wants a raise.")
+
+    monkeypatch.setattr(a.gate, "run", run)
+    assert "Mei" in (await ask(a, "draft replies to my emails", verified=True))[0]
+    await ask(a, "what did that say")
+    assert "Mei" not in str(brains["nim"].seen[-1])
 
 
 async def test_what_the_laptop_showed_the_owner_is_not_told_to_a_voice_he_is_not_sure_of(

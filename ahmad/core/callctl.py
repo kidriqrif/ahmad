@@ -105,6 +105,7 @@ ENDED_WELL = frozenset(
     }
 )
 WENT_WRONG = "Sorry, something went wrong on my side."
+UNHEARD = "You didn't hear my last answer on the call. Press the key and ask me again."
 FAILURE_LIMIT = 2  # counted failures with no connected call between them, after which two-way calling pauses
 COOL_DOWN_SECONDS = 6 * 60 * 60  # the pause: from the last counted failure, then the next call is a probe
 # Memory of this core process only: a restart forgets it, which is as good a moment as any to try again.
@@ -543,6 +544,8 @@ class _Call:
         # held if it is not heard through: without the question, which stays waiting anyway
         body = answer.removesuffix(ask).strip().removesuffix("Next one.").strip()
         keep = f"Answer to your call: {body}" if body else None
+        if keep and trace.get("owner_only"):  # the laptop says it to whoever is there
+            keep = UNHEARD
         return answer, keep, question
 
     async def _talk(self, spawn_child: Spawn) -> None:

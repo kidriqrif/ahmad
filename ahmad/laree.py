@@ -16,6 +16,7 @@ import time
 import zipfile
 from datetime import datetime
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import httpx
 
@@ -90,6 +91,12 @@ Videos for Laree's channel are made by another part of you, not here.
 - If the request has nothing to do with Laree (a person called Larry, say), just answer it normally."""
 
 
+NO_DOCUMENTS = (
+    "Laree's documents could not be fetched just now. If the request is about Laree, say only that, and that "
+    "the owner can ask again when the internet is back."
+)
+
+
 class Unavailable(Exception):
     pass
 
@@ -157,7 +164,7 @@ class Laree:
         self.docs: dict[str, str] = {}
         self.index: sqlite3.Connection | None = None
         self.next_fetch = 0.0
-        self.state: tuple[float, str, list[str]] | None = None  # (when, in words, what is failing)
+        self.state: tuple[float, str, list[str], list[str]] | None = None  # (when, *look())
         self.lock = asyncio.Lock()
         self.transport: httpx.AsyncBaseTransport | None = None  # tests replace the network
 
@@ -342,13 +349,13 @@ class Laree:
             brief = studio.parse_brief(
                 (self.s.video_dir / "brief.md").read_text("utf-8-sig", errors="replace")
             )
-        except OSError:
-            brief = None
+            address = urlsplit(brief.url if brief else "")
+        except (OSError, ValueError):  # no brief, or no real address in it
+            brief, address = None, urlsplit("")
         # the videos can be about another product
-        ours = brief and any(
-            f"{brief.url.rstrip('/')}/".startswith(f"{u.rstrip('/')}/") for u in SITES.values()
-        )
-        if ours and re.search(r"\blaree\b", brief.name, re.I):
+        url = address._replace(netloc=address.netloc.lower()).geturl().rstrip("/") + "/"
+        ours = url.startswith(tuple(f"{u.rstrip('/')}/" for u in SITES.values()))
+        if brief and ours and re.search(r"\blaree\b", brief.name, re.I):
             parts["From the owner's brief for promotion videos"] = (
                 f"May be claimed: {'; '.join(brief.allowed)}\nNever say: {'; '.join(brief.never)}"
             )

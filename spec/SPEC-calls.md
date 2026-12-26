@@ -404,7 +404,8 @@ went wrong (held for the laptop if the call is over), and the call goes on.
   still up, its answer is spoken; otherwise the answer is held on the laptop as a reminder, the same way a text answer
   is, as `Answer to your call: ` followed by the answer.
 - Held on the laptop: a turn's answer that was not heard through (its text was queued in `speak` and not spoken when the
-  call ended), and a turn that finishes after the call ended. A question that was only read out is not held.
+  call ended), and a turn that finishes after the call ended. For an answer that saw `about.md`, only a request to
+  press the key and ask again is held. A question that was only read out is not held.
 - At the soft limit, `soft_limit()` = `MAX_CALL_SECONDS - SPEAK_WAIT_SECONDS` = 400 seconds after `connected`, core
   closes the call (section 3, step 10): it says `result_later` if a turn is still running, then `goodbye`, and hangs up
   with reason `max_time`. The turn keeps running and is held as above. If a long text is still playing at that moment,

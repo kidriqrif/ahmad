@@ -384,7 +384,9 @@ class Assistant:
                 if trace is not None:
                     trace["private"] = private
                 # a later turn is sent to an online model with this history, so these are only said out loud
-                self._remember(epoch, text, TOLD.get(action.kind, out.text), private, mark)
+                told = TOLD.get(action.kind, out.text)
+                # mail is refused to a voice that may not be the owner's, so its later turns get none either
+                self._remember(epoch, text, told, private, mark, action.kind in MAIL_KINDS)
             yield out.text
             return
         epoch = self.epoch  # before any model wait or yield: "start fresh" can arrive during either
@@ -452,7 +454,7 @@ class Assistant:
         )
         self._remember(epoch, rest, reply, private, mark, _owner_only(past))
         if trace is not None:
-            trace["private"] = private
+            trace |= {"private": private, "owner_only": _owner_only(past)}
         yield reply
 
     async def _laree(
@@ -479,10 +481,12 @@ class Assistant:
         try:
             material = await product.material(f"{request} {before}", notes)
         except laree.Unavailable:
-            if trace is not None:
-                trace["private"] = False
-            yield NO_LAREE
-            return
+            if "laree" in request.lower():
+                if trace is not None:
+                    trace["private"] = False
+                yield NO_LAREE
+                return
+            material, notes = laree.NO_DOCUMENTS, ""  # it may be about somebody called Larry
         chain = CHAINS[override or "claude"]
         audit(self.conn, "core", "brain.route", "routed", chain=chain, reason="laree")
         system = laree.PROMPT.format(now=self.now(), owner=self.owner_line(), mark=laree.DRAFT_MARK)
@@ -518,9 +522,10 @@ class Assistant:
         # is not judged by its words: only the question, the owner's notes and earlier turns can be private
         private = is_private(request) or bool(notes) or any(m["private"] for m in past)
         mark = trace.get("call") if call and trace else None
-        self._remember(epoch, request, reply, private, mark, bool(notes) or _owner_only(past), answer)
+        owner_only = bool(notes) or _owner_only(past)
+        self._remember(epoch, request, reply, private, mark, owner_only, answer)
         if trace is not None:
-            trace["private"] = private
+            trace |= {"private": private, "owner_only": owner_only}
         if texted and draft:
             reply = f"{reply}\n\n{draft}"
             if len(reply) > notify.MAX_TEXT:
