@@ -410,7 +410,7 @@ async def test_a_texted_question_about_a_saved_fact_is_left_for_the_laptop(tx):
 
 
 async def test_a_held_question_says_how_to_answer_it_at_the_laptop(tx, conn):
-    async def undo():
+    async def undo(_may):
         return await tx.a.gate.run(Action("message.contact", target="Sam", summary="message Sam"))
 
     tx.a.gate.register("message.contact", lambda act: None)

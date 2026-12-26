@@ -1046,6 +1046,8 @@ class Skills:
         try:
             videos.change_angle(self.s, angle, add, a.details.get("brief"))
         except studio.Failed as e:
+            if not add:  # said, not raised: a failed undo would stay the next one, and hide those before it
+                return f"I've left your video brief as it is: {e}."
             raise Failed(f"I couldn't change your video brief: {e}.") from None
         except (OSError, UnicodeError):
             raise Failed("I couldn't write to your video brief, so nothing's changed.") from None

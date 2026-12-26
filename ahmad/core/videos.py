@@ -465,6 +465,8 @@ def change_angle(s: Settings, angle: str, add: bool = True, mark: str | None = N
     new = (studio.with_angle if add else studio.without_angle)(text, angle)
     tmp = path.with_name(path.name + ".tmp")
     tmp.write_bytes((bom + new).encode("utf-8", errors="surrogateescape"))
+    if path.read_bytes() != raw:
+        raise studio.Failed("you were changing it just now")
     os.replace(tmp, path)
 
 

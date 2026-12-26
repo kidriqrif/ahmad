@@ -590,7 +590,21 @@ async def test_a_yes_is_only_for_the_brief_it_was_asked_about(a, brains, video):
     assert video.read_text("utf-8") == other
 
 
-async def test_undo_leaves_a_line_the_owner_moved_to_what_is_never_said(a, brains, video):
+def test_an_edit_the_owner_saves_meanwhile_is_not_overwritten(settings, video, monkeypatch):
+    add = studio.with_angle
+
+    def slow(text, angle):
+        video.write_text(BRIEF.replace("- cures", "- easy"), encoding="utf-8")
+        return add(text, angle)
+
+    monkeypatch.setattr(studio, "with_angle", slow)
+    with pytest.raises(studio.Failed):
+        videos.change_angle(settings, "a new one")
+    assert video.read_text("utf-8") == BRIEF.replace("- cures", "- easy")
+
+
+async def test_undo_leaves_a_line_the_owner_moved_to_what_is_never_said(a, brains, video, conn):
+    await ask(a, "remind me in 2 hours to stretch", verified=True)
     await ask(a, "suggest a video angle", verified=True)
     await ask(a, "yes", verified=True)
     line = "- Why your easy run is too hard\n"
@@ -598,6 +612,8 @@ async def test_undo_leaves_a_line_the_owner_moved_to_what_is_never_said(a, brain
     video.write_text(moved, encoding="utf-8")
     assert "changed since" in (await ask(a, "undo that", verified=True))[0]
     assert video.read_text("utf-8") == moved
+    await ask(a, "undo that", verified=True)  # the one before it can still be taken back
+    assert conn.execute("SELECT cancelled FROM reminders").fetchone()[0]
 
 
 async def test_an_angle_turned_down_is_not_suggested_again(a, brains, video):

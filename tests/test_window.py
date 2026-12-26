@@ -1180,7 +1180,6 @@ async def test_the_ahmad_page_shows_what_he_does_unasked_and_closes(root, monkey
 
 
 async def test_a_list_closes_by_itself_and_the_page_before_it_is_back(root, monkeypatch):
-    monkeypatch.setattr(window, "SEEN_FOR", 0.3)
     monkeypatch.setattr(Chat, "summon", lambda self, bell=True: None)
     monkeypatch.setattr(Chat, "focused", lambda self: False)  # in the tray, or behind another program
     chat = await opened(root, monkeypatch)
@@ -1191,10 +1190,11 @@ async def test_a_list_closes_by_itself_and_the_page_before_it_is_back(root, monk
     root.update()
     assert chat.tabs.select() == str(chat.listing) and not chat.menu.winfo_manager()
     assert chat.listing.shown["rows"][0][0] == "call mum" and not chat.listing.shown["lines"]
-    chat.listed_at -= 9
+    chat.listed_at -= window.SEEN_FOR + 1
     chat.show_page("reminders")  # asked for again while it is in front: its time starts again
     chat.age_tabs()
     assert chat.is_open(chat.listing)
+    monkeypatch.setattr(window, "SEEN_FOR", 0.3)  # only now: a busy computer draws slowly
     await until(root, lambda: not chat.is_open(chat.listing), "closed, though nobody looked")
     assert chat.tabs.select() == str(chat.dash.details) and chat.menu.winfo_manager() == "place"
     chat.close()
