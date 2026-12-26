@@ -493,14 +493,19 @@ class Assistant:
         product = self.skills.laree
         # the owner's own notes about Laree are not public: only for a voice that is surely theirs, or a call,
         # and never for Telegram's chat
-        notes = await product.private_notes() if verified or call else ""
+        owner = verified or call
+        # a person called Larry is no reason to send them, nor a follow-up to an answer that had none
+        seen = past and "laree" in past[-1] and past[-1]["owner_only"]
+        sure = bool(seen) or laree.surely(intents.normalise(request))
+        notes = await product.private_notes() if sure and owner else ""
+        left_out = laree.NOTES_LEFT_OUT if owner and not sure else ""
         recent = time.monotonic() - laree.FOLLOW_UP  # before the documents, which can take a while
         # a follow-up says little by itself, so the request before it helps to find the right documents
         before = past[-2]["content"] if len(past) > 1 and "laree" in past[-1] else ""
         try:
-            material = await product.material(f"{request} {before}", notes)
+            material = await product.material(f"{request} {before}", notes or left_out)
         except laree.Unavailable:
-            if "laree" in request.lower():
+            if sure:
                 if trace is not None:
                     trace["private"] = False
                 yield NO_LAREE
@@ -674,8 +679,7 @@ class Assistant:
             stop = "" if result.say.endswith((".", "!", "?")) else "."
             result.say += f"{stop} Noted for next time: {lesson}."
         if trace is not None:
-            trace["private"] = private
-            trace["done"] = result.done
+            trace |= {"private": private, "owner_only": True, "done": result.done}
         yield without_long_numbers(result.say)  # what the laptop shows is not all for saying aloud
 
     async def _judge(self, prompt: str, messages: list[dict]) -> tuple[str, str] | None:

@@ -26,7 +26,8 @@ often needs more than one of them, and all three need the same facts.
   through the same gate and undo as a note). He keeps one only when told to ("remember for Laree that ..."): a bare "for
   Laree, the price is ten" is answered, since no pattern tells it from a request. It is private: an answer that saw it is marked so, and a
   text never gets it. When Ahmad is not sure who speaks, he also leaves out the earlier answers that saw it, on every route.
-  One not heard on a call is not said at the laptop: Ahmad asks the owner to press the key and ask again.
+  One not heard on a call is not said at the laptop: Ahmad asks the owner to press the key and ask what it was.
+  It goes along only when the request surely is about Laree: a person called Larry, or "operations" alone, is not enough.
 - Laree's totals, when `LAREE_TOTALS_KEY` is set: counts from its `owner_totals` function, which has a key of its own and
   can return nothing else. They are as private as `about.md`.
 - The allowed and forbidden claims of the video brief, if there is one. They count as public, since they shape what gets

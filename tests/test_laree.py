@@ -269,6 +269,11 @@ async def test_another_products_brief_is_left_out(a, settings):
         ("Laree app", "https://LAREE-PI.vercel.app/", True),
         ("Laree app", "https://kidriqrif.github.io/LAREE/", False),
         ("Laree app", "https://[laree", False),
+        ("Laree app", "https://laree-pi.vercel.app?utm_source=x", True),
+        ("Laree app", "https://kidriqrif.github.io/laree#start", True),
+        ("Laree app", "https://kidriqrif.github.io/laree/../other/", False),
+        ("Laree app", "https://kidriqrif.github.io/laree/%2e%2E/other/", False),
+        ("Laree app", "https://kidriqrif.github.io/laree-other/", False),
     ):
         (settings.video_dir / "brief.md").write_text(brief.format(name, url), encoding="utf-8")
         assert ("zebra" in await a.skills.laree.material("price", "")) is used
@@ -732,6 +737,36 @@ async def test_a_decision_kept_for_laree_is_not_told_to_a_voice_he_is_not_sure_o
     assert "Mei" in str(a.history)
     await ask(a, "what did that say")
     assert "Mei" not in str(brains["nim"].seen[-1])
+
+
+@pytest.mark.parametrize(
+    ("said", "sent"),
+    [
+        ("who is larry bird", 0),
+        ("what should operations do first", 0),
+        ("ask my hr who we pay", 1),
+        ("how is laree", 1),
+    ],
+)
+async def test_the_owners_notes_go_along_only_when_it_is_surely_about_laree(a, brains, settings, said, sent):
+    (settings.ahmad_work / "laree").mkdir()
+    (settings.ahmad_work / "laree" / "about.md").write_text("I pay Mei 10.", encoding="utf-8")
+    assert (await ask(a, said, verified=True))[1] is bool(sent)
+    assert ("Mei" in str(brains["claude"].seen[-1])) is bool(sent)
+    await ask(a, "make it shorter", verified=True)
+    assert ("Mei" in str(brains["claude"].seen[-1])) is bool(sent)
+
+
+async def test_what_the_laptop_said_on_a_call_is_marked_for_the_owner_only(a, monkeypatch):
+    async def direct(_):
+        return Result("Mei gets ten.", True, False)
+
+    monkeypatch.setattr(a.computer, "direct", direct)
+    trace = {}
+    said = [
+        x async for x in a.hear("open the about file on my laptop", verified=False, call=True, trace=trace)
+    ]
+    assert "Mei gets ten." in said and trace["owner_only"] is True
 
 
 async def test_mail_told_to_the_owner_is_not_told_to_a_voice_he_is_not_sure_of(a, brains, monkeypatch):
