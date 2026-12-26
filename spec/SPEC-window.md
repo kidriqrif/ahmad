@@ -101,7 +101,9 @@ is a separate channel for alerts and texts when the owner is away (`spec/SPEC-co
   button and approval buttons stay out of scope until the owner asks (this spec's "Ask first").
 
 ## The pill (added 2026-12-26, owner)
-A small pane of glass at the top middle of the screen (`ahmad/pill.py`), instead of the whole window coming forward.
+A small pane of glass at the top middle of the screen (`ahmad/pill.py`), instead of the whole window coming forward. In the tray, on the
+taskbar or behind another program, the window stays as it is when Ahmad answers (owner, 2026-12-26). Only the owner
+brings it up: the icon, a click on the pill, or asking for a page.
 - **What it shows,** one thing at a time, in this order: the newest alert (with "+2" when two more wait); "Working on
   your laptop"; the next timer with the time left, or a reminder in its last ten minutes. Never which job he works on.
 - **When.** Only while the window is not in front, and never over a full-screen game, video or presentation (Windows is

@@ -517,6 +517,20 @@ async def test_an_alert_waits_on_the_pill_until_it_is_clicked(root, monkeypatch)
     chat.close()
 
 
+@pytest.mark.parametrize("state", ["withdrawn", "iconic"])
+async def test_an_answer_leaves_the_window_in_the_tray_or_on_the_taskbar(root, monkeypatch, state):
+    chat = await opened(root, monkeypatch)
+    root.state(state)
+    root.update()
+    for kind in ("say", "alert"):
+        chat.inbox.put((kind, "your answer"))
+    answer(chat, waiting(2, 1))
+    await settle(root, 0.3)
+    assert root.state() == state and chat.pill.shown[1] == "your answer"
+    assert chat.is_open(chat.message)  # there when the owner opens it
+    chat.close()
+
+
 async def test_the_dashboard_is_asked_for_while_the_window_is_open(root, monkeypatch):
     monkeypatch.setattr(window, "RETRY", 60)
     monkeypatch.setattr(window, "DASH_EVERY", 0.05)

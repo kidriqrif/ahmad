@@ -34,20 +34,27 @@ def test_what_the_pill_could_show(alerts, given, want):
     assert [(text, extra) for _, text, extra in pill.candidates(alerts, given, NOW)] == want
 
 
-@pytest.fixture
-def shown(monkeypatch):
+@pytest.fixture(scope="module")
+def tk_root():
+    """One Tk for the whole module: making several in a row sometimes fails to find init.tcl."""
     try:
         root = tk.Tk()
     except tk.TclError as e:
         pytest.skip(f"no Tk on this machine: {e}")
     root.withdraw()
     hud.setup(root)
+    yield root
+    root.destroy()
+
+
+@pytest.fixture
+def shown(tk_root, monkeypatch):
     busy = [False]
     monkeypatch.setattr(pill, "covered", lambda: busy[0])
     opened = []
-    p = pill.Pill(root, opened.append)
+    p = pill.Pill(tk_root, opened.append)
     yield p, busy, opened
-    root.destroy()
+    p.top.destroy()
 
 
 def press(p, x):
