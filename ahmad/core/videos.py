@@ -466,7 +466,7 @@ def change_angle(s: Settings, angle: str, add: bool = True, mark: str | None = N
     tmp = path.with_name(path.name + ".tmp")
     tmp.write_bytes((bom + new).encode("utf-8", errors="surrogateescape"))
     if path.read_bytes() != raw:
-        raise studio.Failed("you were changing it just now")
+        return change_angle(s, angle, add, mark)  # the owner saved it just now: again, from what is there
     os.replace(tmp, path)
 
 

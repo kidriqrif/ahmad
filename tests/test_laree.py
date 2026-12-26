@@ -533,6 +533,7 @@ async def test_a_video_angle_is_added_only_after_a_yes_and_taken_back(a, brains,
     assert video.read_text("utf-8") == BRIEF.replace(
         "sees first\n", "sees first\n- Why your easy run is too hard\n"
     )
+    assert (await ask(a, "undo that"))[0] == LAREE_UNVERIFIED and video.read_text("utf-8") != BRIEF
     await ask(a, "undo that", verified=True)
     assert video.read_text("utf-8") == BRIEF
 
@@ -594,13 +595,13 @@ def test_an_edit_the_owner_saves_meanwhile_is_not_overwritten(settings, video, m
     add = studio.with_angle
 
     def slow(text, angle):
-        video.write_text(BRIEF.replace("- cures", "- easy"), encoding="utf-8")
+        video.write_text(edited, encoding="utf-8")
         return add(text, angle)
 
+    edited = BRIEF.replace("- cures", "- easy")
     monkeypatch.setattr(studio, "with_angle", slow)
-    with pytest.raises(studio.Failed):
-        videos.change_angle(settings, "a new one")
-    assert video.read_text("utf-8") == BRIEF.replace("- cures", "- easy")
+    videos.change_angle(settings, "a new one")
+    assert video.read_text("utf-8") == add(edited, "a new one")  # both are in it
 
 
 async def test_undo_leaves_a_line_the_owner_moved_to_what_is_never_said(a, brains, video, conn):
@@ -782,19 +783,25 @@ async def test_back_online_laree_is_looked_up_again_at_once(a, monkeypatch):
     assert (await a.skills.laree.look())[2] == []
 
 
-@pytest.mark.parametrize("said", ["pause autonomy", "turn off the weekly plan"])
+@pytest.mark.parametrize(
+    "said", ["pause autonomy", "turn off the weekly plan", "turn off the weekly plan, yes"]
+)
 async def test_a_plan_that_is_being_written_is_dropped_when_the_owner_says_so(
     a, brains, settings, conn, monkeypatch, said
 ):
     monkeypatch.setattr("ahmad.laptop.charge", lambda: None)
     monkeypatch.setattr("ahmad.laptop.free_space", lambda: 2**40)
     set_state(conn, "brief.off", "1")
+    if "yes" in said:  # the owner's own rules can ask first
+        rules = "rules:\n- {said: x, kind: organise.brief, level: 3}\n"
+        a.gate.rules_path.write_text(rules, encoding="utf-8")
     srv = Server(settings, conn, a, owner_sid=ME)
     srv.clients.add(Frontend(lambda: None))
     srv.owner_seen = monday()
 
     async def answer(*_, **__):
-        await asyncio.create_task(ask(a, said))
+        for words in said.split(", "):
+            await asyncio.create_task(ask(a, words, verified=True))
         raise BrainError("down")
 
     monkeypatch.setattr(brains["claude"], "ask", answer)

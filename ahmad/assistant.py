@@ -814,6 +814,8 @@ class Assistant:
         else:
             kind = self.gate.kind_of(ref)
             out = await self.gate.approve(ref)
+            if self.plan_unwanted():
+                self.drop_plan()
             text = out.text
             if out.status == "halted":  # it stays waiting for after "carry on"; don't ask it again now
                 return text

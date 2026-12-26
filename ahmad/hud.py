@@ -363,13 +363,19 @@ class Menu(tk.Canvas):
             self.at = keys.index(chosen) if chosen in keys else min(self.at, len(items))
             self.redraw()
 
+    def step(self) -> int:
+        """The height of an item: less in a low window, so that they stay apart."""
+        return max(min(self.STEP, (self.winfo_height() - self.TOP - 12) // (len(self.items) + 1)), 1)
+
     def spots(self) -> list[tuple[int, str, str]]:
         """(top, key, label) of each item."""
-        spots = [(self.TOP + i * self.STEP, *item) for i, item in enumerate(self.items)]
-        return [*spots, (max(self.winfo_height() - self.STEP - 12, 0), *self.last)]
+        step = self.step()
+        spots = [(self.TOP + i * step, *item) for i, item in enumerate(self.items)]
+        return [*spots, (max(self.winfo_height() - step - 12, 0), *self.last)]
 
     def under(self, y: int) -> str:
-        return next((key for top, key, _ in self.spots() if top <= y < top + self.STEP), "")
+        step = self.step()
+        return next((key for top, key, _ in self.spots() if top <= y < top + step), "")
 
     def click(self, event) -> None:
         if key := self.under(event.y):
@@ -388,11 +394,11 @@ class Menu(tk.Canvas):
         self.picture = piece(self, (self.master.winfo_width(), self.master.winfo_height()), box, panes=[box])
         self.create_image(0, 0, image=self.picture, anchor="nw")
         self.create_text(18, 16, text=self.name, anchor="nw", fill=BRIGHT, font=font(17, serif=True))
-        focused = self.focus_get() is self
+        focused, step = self.focus_get() is self, self.step()
         for i, (top, key, label) in enumerate(self.spots()):
             on, here = key == self.chosen, focused and i == self.at
             if on or here:
-                self.create_rectangle(8, top, w - 9, top + self.STEP - 4, fill=SELECT if on else "",
+                self.create_rectangle(8, top, w - 9, top + step - 4, fill=SELECT if on else "",
                                       outline=ACCENT if here else SELECT)  # fmt: skip
-            self.create_text(18, top + self.STEP // 2 - 2, text=label, anchor="w", font=font(11),
+            self.create_text(18, top + step // 2 - 2, text=label, anchor="w", font=font(11),
                              fill=ACCENT if on else TEXT)  # fmt: skip

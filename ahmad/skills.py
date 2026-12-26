@@ -666,11 +666,12 @@ def _spoken_dur(sec: int, adjective: bool = False) -> str:
 
 
 def owners_word(a: Action) -> bool:
-    """Whether this needs the owner's own word: a decision for Laree kept or taken back, or the weekly plan
-    turned on."""
+    """Whether this needs the owner's own word: a decision for Laree kept or taken back, a video idea taken
+    back, or the weekly plan turned on."""
     return (
         (a.kind, a.target) == ("self.note", "laree")
         or a.details.get("file") == "about.md"
+        or (a.kind, a.target) == ("organise.video", "remove")
         or (a.target == "plan" and a.details.get("on") is True)
     )
 

@@ -786,6 +786,19 @@ def test_a_missing_painting_leaves_a_plain_page(tk_root, monkeypatch, tmp_path):
     assert hud.piece(tk_root, (400, 300)).get(200, 100) != (7, 13, 28)  # and the real one is there
 
 
+def test_the_menu_items_stay_apart_in_a_low_window(tk_root):
+    top = tk.Toplevel(tk_root)
+    menu = hud.Menu(top, "Ahmad", lambda key: None)
+    menu.place(x=0, y=0, width=150, height=350)
+    top.geometry("400x390")
+    menu.show([(str(i), f"Page {i}") for i in range(8)], ("full", "Full screen"), "0")
+    top.update()
+    spots = menu.spots()
+    assert all(b - a >= menu.step() for (a, *_), (b, *_) in zip(spots, spots[1:], strict=False))
+    assert [menu.under(y + 3) for y, *_ in spots] == [key for _, key, _ in spots]
+    top.destroy()
+
+
 async def test_the_menu_picks_pages_by_mouse_and_keyboard(root, monkeypatch):
     monkeypatch.setattr(Chat, "summon", lambda self, bell=True: None)
     chat = await opened(root, monkeypatch)
