@@ -1,0 +1,443 @@
+import asyncio
+import io
+import zipfile
+from datetime import datetime
+from types import SimpleNamespace
+
+import httpx
+import pytest
+
+from ahmad import laree
+from ahmad.assistant import CUT_LOST, NO_LAREE, ON_IT, Assistant
+from ahmad.computer import Result
+from ahmad.core import notify
+from ahmad.intents import normalise
+from ahmad.policy import Action
+from ahmad.speakable import speakable
+
+LOOK = laree.Laree.look  # conftest replaces it for every test
+DOCS = {
+    "README.md": "# Laree\nA training planner.\n## Five-minute demo\nPress things.",
+    "PRODUCT.md": "# Product\nPricing is undecided. A private beta with health data.",
+    "docs/runbook.md": "# Runbook\n## Restore a backup\n```sh\n# not a heading\n```\n## Rotate it\nMake one.",
+    "THIRD_PARTY_NOTICES.md": "# Notices\nbackup backup backup",
+    "src/app.ts": "backup",
+}
+
+
+def zipped(docs=DOCS):
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w") as z:
+        for name, text in docs.items():
+            z.writestr(f"laree-main/{name}", text)
+    return out.getvalue()
+
+
+def github(runs=(), down=(), zip_status=200):
+    asked = []
+
+    def answer(r: httpx.Request):
+        url = str(r.url)
+        asked.append(url)
+        if url == laree.ZIP:
+            return httpx.Response(zip_status, content=zipped())
+        if "/actions/runs" in url:
+            row = [{"name": n, "conclusion": c, "created_at": "2026-12-25T23:10:06Z"} for n, c in runs]
+            return httpx.Response(200, json={"workflow_runs": row})
+        if "/commits" in url:
+            row = {"commit": {"author": {"date": "2026-11-17T01:00:00Z"}, "message": "Cap it\n\nlong"}}
+            return httpx.Response(200, json=[row])
+        if url == laree.API:
+            return httpx.Response(200, json={"open_issues_count": 2})
+        return httpx.Response(500 if url in down else 200)
+
+    transport = httpx.MockTransport(answer)
+    transport.asked = asked
+    return transport
+
+
+@pytest.fixture
+def a(settings, conn, brains):
+    brains |= {"claude_team": brains["claude"], "nim_planner": brains["nim"]}
+    a = Assistant(settings, conn, brains)
+    a.skills.laree.transport = github()
+    return a
+
+
+async def ask(a, text, **how):
+    trace = {}
+    lines = [x async for x in a.hear(text, how.pop("verified", False), trace, **how) if x != ON_IT]
+    return "\n".join(lines), trace.get("private")
+
+
+@pytest.mark.parametrize(
+    ("said", "want"),
+    [
+        ("How's Laree doing?", True),
+        ("write a post for Larry", True),
+        ("ask my HR for a job ad", True),
+        ("get the marketing team on it", True),
+        ("open the operations folder", False),
+        ("how are you", False),
+    ],
+)
+def test_what_is_about_laree(said, want):
+    assert laree.about(normalise(said)) is want
+
+
+async def test_the_right_part_of_the_documents_is_found(a):
+    product = a.skills.laree
+    await product.load()
+    found = product.find('How do I NOT restore Laree\'s "backup"?')
+    assert found.startswith("[docs/runbook.md > Runbook > Restore a backup]") and "# not a heading" in found
+    assert "Notices" not in found and "app.ts" not in found
+    assert product.find("is it") == ""
+
+
+async def test_the_documents_outlive_github(a, settings):
+    product = a.skills.laree
+    await product.load()
+    await product.load()
+    assert product.transport.asked == [laree.ZIP]  # once a day
+    again = laree.Laree(settings)
+    again.transport = github(zip_status=500)
+    again.cache.touch()
+    await again.load()
+    assert "README.md" in again.docs and again.transport.asked == []
+    again.next_fetch = 0
+    await again.load()  # a day later, and GitHub is down
+    assert "README.md" in again.docs and again.transport.asked == [laree.ZIP]
+
+
+async def test_no_documents_at_all_is_said(a, brains):
+    a.skills.laree.transport = github(zip_status=500)
+    assert await ask(a, "how's laree doing", texted=True) == (NO_LAREE, False)
+    assert brains["claude"].calls == 0
+
+
+async def test_somebody_called_larry_is_answered_without_the_documents(a, brains):
+    a.skills.laree.transport = github(zip_status=500)
+    brains["claude"].reply = "A bird."
+    assert "A bird." in (await ask(a, "who is larry bird", texted=True))[0]
+    assert laree.NO_DOCUMENTS in brains["claude"].seen[-1][-1]["content"]
+
+
+async def test_what_is_broken_is_named_also_in_the_brief(a, monkeypatch):
+    monkeypatch.setattr(laree.Laree, "look", LOOK)
+    demo = laree.SITES["The demo"]
+    runs = [("Backup", "failure"), ("CI", "success"), ("Backup", "failure"), ("Backup", "success")]
+    a.skills.laree.transport = github(runs, down=[demo])
+    words, failing, unsure = await a.skills.laree.look()
+    assert failing == ["Backup", "The demo"] and unsure == []
+    assert "not worked in its last 2 runs" in words and "- 2026-11-17 Cap it" in words
+    n = len(a.skills.laree.transport.asked)
+    assert "Laree needs a look: Backup and The demo aren't working." in await a.skills.read_brief(
+        Action("read.brief")
+    )
+    assert "Laree" not in await a.skills.read_brief(Action("read.brief", target="evening"))
+    assert len(a.skills.laree.transport.asked) == n  # looked up once in five minutes
+
+
+async def test_no_github_breaks_nothing(a, monkeypatch):
+    monkeypatch.setattr(laree.Laree, "look", LOOK)
+    a.skills.laree.transport = httpx.MockTransport(lambda r: httpx.Response(403))
+    words, _, unsure = await a.skills.laree.look()
+    assert unsure == [
+        laree.JOBS
+    ] and "For Laree, I couldn't check the automatic jobs." in await a.skills.read_brief(Action("read.brief"))
+    assert "jobs could not be checked" in words and "changes could not be checked" in words
+
+
+async def test_a_written_piece_is_saved_whole_and_a_follow_up_sees_it(a, brains, settings):
+    piece = "# Meet Laree!\n\n" + "One. Two. Three. Four. Five. Six.\n" * 20
+    brains["claude"].reply = f"I wrote a post. Two. Three. Four. Five.\n{laree.DRAFT_MARK}\n{piece}"
+    said, private = await ask(a, "write a post for laree", verified=True)
+    assert said == "I wrote a post. Two. Three. Four. It's saved in your Laree folder." and private is False
+    (file,) = (settings.ahmad_work / "laree").iterdir()
+    assert file.name.endswith("meet-laree.md") and file.read_text("utf-8").strip() == piece.strip()
+
+    brains["claude"].reply = f"Shorter now.\n{laree.DRAFT_MARK}\n# Meet Laree\nShort."
+    said, _ = await ask(a, "make it shorter", texted=True)
+    assert said.endswith("# Meet Laree\nShort.")  # by text the piece itself comes too
+    seen = str(brains["claude"].seen[-1])
+    assert "Four. Five. Six." in seen and "Pricing is undecided" in seen
+
+    a.history[-1]["laree"] -= laree.FOLLOW_UP + 1
+    await ask(a, "how are you")
+    assert brains["claude"].calls == 2 and "Short." not in str(brains["nim"].seen[-1])
+
+
+async def test_public_documents_are_not_private_but_the_owners_notes_are(a, brains, settings):
+    brains["claude"].reply = "It is a private beta with health data."
+    assert (await ask(a, "what is laree", texted=True))[1] is False
+    (settings.ahmad_work / "laree").mkdir()
+    (settings.ahmad_work / "laree" / "about.md").write_text("I pay Mei 10.", encoding="utf-8")
+    assert (await ask(a, "who works for laree", texted=True))[1] is False
+    assert "Mei" not in str(brains["claude"].seen)
+    assert (await ask(a, "who works for laree"))[1] is False  # no key: it may not be the owner
+    assert "Mei" not in str(brains["claude"].seen)
+    assert (await ask(a, "who works for laree", verified=True))[1] is True
+    assert "Mei" in str(brains["claude"].seen[-1])
+    trace = {}  # what a call reads to keep an unheard answer off the laptop's speaker
+    assert [x async for x in a.hear("who works for laree", verified=False, call=True, trace=trace)]
+    assert trace["owner_only"] is True
+    await ask(a, "and what else", texted=True)  # the answer that saw the notes is not shown to a text
+    assert "who works for laree" not in str(brains["claude"].seen[-1][-2:])
+
+
+def test_a_new_paragraph_is_no_sentence_of_its_own():
+    assert speakable("One thing.\n\nAnother \nthing.") == "One thing. Another. thing."
+
+
+async def test_a_slow_answer_does_not_hold_up_the_brief(a, monkeypatch):
+    async def never(r):
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(laree.Laree, "look", LOOK)
+    monkeypatch.setattr(laree, "LOOK_WAIT", 0.01)
+    a.skills.laree.transport = httpx.MockTransport(never)
+    async with asyncio.timeout(5):
+        words, failing, unsure = await a.skills.laree.look()
+        assert a.skills.laree.state is None  # the next question looks again
+        assert (
+            "For Laree, I couldn't check the automatic jobs and The live app and The demo."
+            in await a.skills.read_brief(Action("read.brief"))
+        )
+    assert "The demo (https://kidriqrif.github.io/laree/) gave no answer" in words
+    assert unsure == [laree.JOBS, *laree.SITES] and failing == []  # no internet is not a broken site
+
+
+def test_two_pieces_of_one_name_are_both_kept(a, monkeypatch):
+    class Still(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime(2026, 12, 26, 9)
+
+    monkeypatch.setattr(laree, "datetime", Still)
+    product = a.skills.laree
+    first, second = product.save("# Post\none"), product.save("# Post\ntwo")
+    assert first != second and "one" in product.folder.joinpath(first).read_text("utf-8")
+
+
+async def test_a_long_piece_says_that_it_is_cut_in_a_text(a, brains):
+    brains["claude"].reply = f"Done.\n{laree.DRAFT_MARK}\n# Long\n" + "word " * 2000
+    said, _ = await ask(a, "write a policy for laree", texted=True)
+    assert len(said) <= notify.MAX_TEXT and said.endswith("file on the laptop.)")
+
+
+async def test_a_name_with_an_accent_is_found(a):
+    a.skills.laree._use({"README.md": "# Team\nJosé draws."})
+    assert "José draws" in a.skills.laree.find("Who is José?")
+
+
+async def test_another_products_brief_is_left_out(a, settings):
+    brief = "# {}\n## URL\n{}\n## What it is\nA.\n## Allowed claims\n- zebra\n## Angles\n- b\n"
+    settings.video_dir.mkdir(parents=True)
+    ours, other = "https://laree-pi.vercel.app", "https://x.example"
+    for name, url, used in (
+        ("Other", other, False),
+        ("Laree", other, False),
+        ("Laree Cafe", "https://laree-cafe.com", False),
+        ("Laree", "https://kidriqrif.github.io/other/", False),
+        ("Lareena", ours, False),
+        ("Laree app", ours, True),
+        ("Laree app", "https://LAREE-PI.vercel.app/", True),
+        ("Laree app", "https://kidriqrif.github.io/LAREE/", False),
+        ("Laree app", "https://[laree", False),
+        ("Laree app", "https://laree-pi.vercel.app?utm_source=x", True),
+        ("Laree app", "https://kidriqrif.github.io/laree#start", True),
+        ("Laree app", "https://kidriqrif.github.io/laree/../other/", False),
+        ("Laree app", "https://kidriqrif.github.io/laree/%2e%2E/other/", False),
+        ("Laree app", "https://kidriqrif.github.io/laree-other/", False),
+    ):
+        (settings.video_dir / "brief.md").write_text(brief.format(name, url), encoding="utf-8")
+        assert ("zebra" in await a.skills.laree.material("price", "")) is used
+
+
+@pytest.mark.parametrize(
+    ("said", "laptop"),
+    [
+        ("show me the laree folder", 1),
+        ("take a screenshot of the laree app now", 1),
+        ("can you show me the laree folder please", 1),
+        ("play larry june on spotify", 1),
+        ("what does the laree folder say about pricing", 0),
+        ("ask the marketing team for a post", 0),
+    ],
+)
+async def test_asking_to_see_laree_may_go_to_the_laptop(a, brains, said, laptop):
+    brains["judge"] = type(brains["nim"])("no")
+    await ask(a, said, verified=True)
+    assert brains["judge"].calls == laptop
+
+
+async def test_a_broken_site_is_named_also_when_github_refuses(a, monkeypatch):
+    monkeypatch.setattr(laree.Laree, "look", LOOK)
+    asked = []
+
+    def answer(r):
+        asked.append(r.url.host)
+        if r.url.host == "laree-pi.vercel.app":
+            return httpx.Response(302, headers={"location": "http://192.168.0.1/"})
+        return httpx.Response(500 if r.url.host == "kidriqrif.github.io" else 403)
+
+    a.skills.laree.transport = httpx.MockTransport(answer)
+    said = await a.skills.read_brief(Action("read.brief"))
+    assert "I couldn't check the automatic jobs." in said and "Laree needs a look: The demo isn't" in said
+    assert "192.168.0.1" not in asked
+
+
+async def test_a_long_piece_that_could_not_be_saved_is_not_said_to_be_on_the_laptop(a, brains, monkeypatch):
+    def full(*_):
+        raise OSError(28, "no space")
+
+    monkeypatch.setattr(laree.Laree, "save", full)
+    brains["claude"].reply = f"Here.\n{laree.DRAFT_MARK}\n" + "word " * 2000
+    said, _ = await ask(a, "write a long post for laree", texted=True)
+    assert said.endswith(CUT_LOST) and "is in the file" not in said and len(said) <= notify.MAX_TEXT
+
+
+async def test_a_voice_he_is_not_sure_of_gets_nothing_from_an_earlier_private_answer(a, brains, settings):
+    folder = settings.ahmad_work / "laree"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "about.md").write_text("the first hire gets ten", encoding="utf-8")
+    brains["claude"].reply = f"Done.\n{laree.DRAFT_MARK}\nPay is ten."
+    await ask(a, "write a job ad for laree", verified=True)
+    await ask(a, "what did you write for laree")
+    assert "Pay is ten" not in str(brains["claude"].seen[-1]) and "gets ten" not in str(
+        brains["claude"].seen[-1]
+    )
+    await ask(a, "what did you write for laree", verified=True)
+    assert "Pay is ten" in str(brains["claude"].seen[-1])
+
+
+async def test_a_voice_he_is_not_sure_of_hears_no_private_answer_on_any_route(a, brains, settings):
+    (settings.ahmad_work / "laree").mkdir(parents=True)
+    (settings.ahmad_work / "laree" / "about.md").write_text("I pay Mei 10.", encoding="utf-8")
+    brains["claude"].reply = "Mei gets ten."
+    await ask(a, "who works for laree", verified=True)
+    a.history[-1]["laree"] -= laree.FOLLOW_UP + 1
+    await ask(a, "how are you")
+    assert "Mei gets ten" not in str(brains["nim"].seen[-1])
+    await ask(a, "how are you", verified=True)
+    assert "Mei gets ten" in str(brains["nim"].seen[-1])
+    brains["nim"].reply = "As I said, ten."
+    await ask(a, "and again", verified=True)
+    brains["nim"].reply = "ok"
+    await ask(a, "how are you")  # nor what a later answer repeated of it
+    assert "As I said" not in str(brains["nim"].seen[-1])
+
+
+async def test_a_draft_is_not_saved_for_a_voice_he_is_not_sure_of_and_not_sent_again_later(
+    a, brains, settings
+):
+    brains["claude"].reply = f"A post.\n{laree.DRAFT_MARK}\n# Post\nLong text."
+    said, _ = await ask(a, "write a post for laree")
+    assert "press the key" in said and not (settings.ahmad_work / "laree").exists()
+    a.history[-1]["laree"] -= laree.FOLLOW_UP + 1
+    await ask(a, "what is laree", verified=True)
+    assert "Long text" not in str(brains["claude"].seen[-1]) and "A post." in str(brains["claude"].seen[-1])
+
+
+async def test_the_notice_of_an_unsaved_piece_survives_a_long_reply(a, brains, monkeypatch):
+    def full(*_):
+        raise OSError(28, "no space")
+
+    monkeypatch.setattr(laree.Laree, "save", full)
+    brains["claude"].reply = f"{'word ' * 790}\n{laree.DRAFT_MARK}\n" + "text " * 300
+    said, _ = await ask(a, "write a long post for laree", texted=True)
+    assert said.endswith(CUT_LOST) and len(said) <= notify.MAX_TEXT
+
+
+async def test_each_part_of_the_state_tells_its_own_result(a, monkeypatch):
+    monkeypatch.setattr(laree.Laree, "look", LOOK)
+
+    def answer(r):
+        if str(r.url) == laree.API:
+            return httpx.Response(500)
+        if r.url.host == "kidriqrif.github.io":
+            raise httpx.ConnectError("no answer")
+        message = "Nothing about Laree could be checked just now."
+        commit = {"author": {"date": "2026-11-17T01:00:00Z"}, "message": message}
+        return httpx.Response(
+            200, json=[{"commit": commit}] if "/commits" in str(r.url) else {"workflow_runs": []}
+        )
+
+    a.skills.laree.transport = httpx.MockTransport(answer)
+    words, failing, unsure = await a.skills.laree.look()
+    assert "open issues could not be checked" in words and "Latest changes, newest first:\n- 2026" in words
+    assert failing == [] and unsure == ["The demo"]
+    assert "For Laree, I couldn't check The demo." in await a.skills.read_brief(Action("read.brief"))
+
+
+@pytest.mark.parametrize(
+    ("said", "sent"),
+    [
+        ("who is larry bird", 0),
+        ("what should operations do first", 0),
+        ("ask my hr who we pay", 1),
+        ("how is laree", 1),
+    ],
+)
+async def test_the_owners_notes_go_along_only_when_it_is_surely_about_laree(a, brains, settings, said, sent):
+    (settings.ahmad_work / "laree").mkdir()
+    (settings.ahmad_work / "laree" / "about.md").write_text("I pay Mei 10.", encoding="utf-8")
+    assert (await ask(a, said, verified=True))[1] is bool(sent)
+    assert ("Mei" in str(brains["claude"].seen[-1])) is bool(sent)
+    await ask(a, "make it shorter", verified=True)
+    assert "Mei" not in str(brains["claude"].seen[-1])
+
+
+async def test_what_the_laptop_said_on_a_call_is_marked_for_the_owner_only(a, monkeypatch):
+    async def direct(_):
+        return Result("Mei gets ten.", True, False)
+
+    monkeypatch.setattr(a.computer, "direct", direct)
+    trace = {}
+    said = [
+        x async for x in a.hear("open the about file on my laptop", verified=False, call=True, trace=trace)
+    ]
+    assert "Mei gets ten." in said and trace["owner_only"] is True
+
+
+async def test_a_damaged_copy_is_fetched_again(a):
+    good, out = "# Team\n" + "José draws. " * 200, io.BytesIO()
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("laree-main/README.md", good)
+    data = bytearray(out.getvalue())
+    data[60:70] = b"\xff" * 10
+    product = a.skills.laree
+    product.cache.parent.mkdir(parents=True, exist_ok=True)
+    product.cache.write_bytes(data)
+    with pytest.raises(laree.BAD_ZIP):
+        laree.read_zip(bytes(data))
+    await product.load()
+    assert laree.ZIP in product.transport.asked and "README.md" in product.docs
+    data = bytearray(zipped())
+    data[-3] = 0x7F  # in the record at the end
+    with pytest.raises(laree.BAD_ZIP):
+        laree.read_zip(bytes(data))
+
+
+async def test_mail_told_to_the_owner_is_not_told_to_a_voice_he_is_not_sure_of(a, brains, monkeypatch):
+    async def run(_):
+        return SimpleNamespace(status="ran", text="Mei wants a raise.")
+
+    monkeypatch.setattr(a.gate, "run", run)
+    assert "Mei" in (await ask(a, "draft replies to my emails", verified=True))[0]
+    await ask(a, "what did that say")
+    assert "Mei" not in str(brains["nim"].seen[-1])
+
+
+async def test_what_the_laptop_showed_the_owner_is_not_told_to_a_voice_he_is_not_sure_of(
+    a, brains, monkeypatch
+):
+    async def direct(_):
+        return Result("Mei gets ten.", True, False)
+
+    monkeypatch.setattr(a.computer, "direct", direct)
+    await ask(a, "open the about file on my laptop", verified=True)
+    assert "Mei gets ten" in str(a.history)
+    for said, brain in (("what did that say", "nim"), ("tell me about laree", "claude")):
+        await ask(a, said)
+        assert "Mei gets ten" not in str(brains[brain].seen[-1])

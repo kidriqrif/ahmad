@@ -367,7 +367,11 @@ async def test_a_text_cannot_work_the_laptop_until_the_owner_says_so_at_the_lapt
     ]
     trace: dict = {}
     assert await say(a, "open notepad", verified=False, texted=True, trace=trace) == ["Opened notepad."]
-    assert trace == {"private": True, "done": True}  # what a text gets is one fixed line, see texting.py
+    assert trace == {
+        "private": True,
+        "owner_only": True,
+        "done": True,
+    }  # what a text gets is one fixed line, see texting.py
     await say(
         a, "stop controlling the laptop by text", verified=False, texted=True
     )  # tightening works anywhere

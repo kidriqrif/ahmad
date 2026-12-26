@@ -5,6 +5,7 @@ import uuid
 import pytest
 
 from ahmad import brains as brains_module
+from ahmad import laree
 from ahmad.brains import BrainError
 from ahmad.core import callctl
 from ahmad.core.config import Settings
@@ -17,6 +18,16 @@ FIND_CLAUDE = brains_module.find_claude
 def no_real_claude(monkeypatch):
     """No test may start the real claude.exe. Tests that run a stand-in replace Claude.launcher."""
     monkeypatch.setattr(brains_module, "find_claude", lambda: None)
+
+
+@pytest.fixture(autouse=True)
+def no_real_github(monkeypatch):
+    """No test asks GitHub or Laree's sites anything. Tests of laree.py give it a transport of their own."""
+
+    async def quiet(self):
+        return "", [], []
+
+    monkeypatch.setattr(laree.Laree, "look", quiet)
 
 
 @pytest.fixture(autouse=True)

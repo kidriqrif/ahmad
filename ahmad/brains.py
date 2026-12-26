@@ -145,6 +145,7 @@ class Claude:
     name = "claude"
     timeout = 120.0
     model: str | None = None  # None: ahmad_claude_model
+    effort: str | None = None  # None: what the CLI does by itself
 
     def __init__(self, s: Settings):
         self.s = s
@@ -169,6 +170,7 @@ class Claude:
             self.model or self.s.ahmad_claude_model,
             "--system-prompt",
             system,
+            *(["--effort", self.effort] if self.effort else []),
         ]
 
     async def ask(self, system: str, messages: Messages) -> str:
@@ -204,6 +206,12 @@ class Claude:
             # usage limits land here too; the router falls back and the footer says so
             raise BrainError(str(res.get("result") or res.get("subtype"))[:200])
         return res["result"]
+
+
+class ClaudeTeam(Claude):
+    """Works on Laree. A plan took over 120 s by itself and 17 s with this, equally good (2026-12-26)."""
+
+    effort = "medium"
 
 
 class Haiku(Claude):

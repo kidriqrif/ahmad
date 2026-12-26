@@ -14,11 +14,12 @@ from collections import deque
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime
 
-from ahmad import intents, laptop, policy, quick, skills
+from ahmad import intents, laptop, laree, policy, quick, skills
 from ahmad.brains import (
     CHAINS,
     BrainError,
     Claude,
+    ClaudeTeam,
     Haiku,
     Nim,
     NimJudge,
@@ -29,6 +30,7 @@ from ahmad.brains import (
     route,
 )
 from ahmad.computer import BUSY, HALTED, Computer, plain
+from ahmad.core import notify
 from ahmad.core.config import Settings
 from ahmad.core.store import audit, get_state, is_halted, is_paused, set_state
 from ahmad.policy import Gate, load_rules, name_of, save_rule
@@ -53,6 +55,8 @@ the note, "add milk to my to-do list"
 - Set a reminder for a day, or phone them at a set time: "remind me on friday to stretch", "call me friday"
 - Give a brief of the day, and say how the laptop is doing: "brief me", "battery level"
 - Say what is on their calendar: "what's on today", "my next meeting"
+- Be the marketing, HR and operations team of Laree, their product: know its documents, check how it runs, \
+and write posts, plans and job ads: "how's Laree doing", or the job with the word Laree in it
 - Work the laptop. See its screen, open programs, files and websites, click, type, find and change \
 files, change the volume, control music, lock it, tidy the desktop: "read my screen", "open notepad", \
 "volume down", "pause", "lock my laptop". {laptop}
@@ -163,6 +167,9 @@ NOT_VERIFIED = "I can only do that when I'm sure it's you, so I've left things a
 YES_UNVERIFIED = "I can only take a yes when I'm sure it's you. Press the key and say yes."
 NAME_UNVERIFIED = "I can only keep your name when I'm sure it's you. Press the key and say it again."
 NAME_FORGOTTEN = "Okay, I've forgotten your name."
+CUT = "\n\n(The rest is in the file on the laptop.)"  # Telegram takes only so much in one message
+CUT_LOST = "\n\n(The rest did not fit in this text, and it isn't saved. Ask me again for a shorter one.)"
+NO_LAREE = "I couldn't get Laree's documents just now. Check the internet and ask me again."
 FACT_UNVERIFIED = "I only go into things about you when I'm sure it's you. Press the key and say it again."
 FACT_SAVED = "Okay, I'll remember that."
 FACT_SECRET = "I don't keep passwords, PINs or long numbers."  # noqa: S105  (what he says, not one)
@@ -193,12 +200,17 @@ LAPTOP_NOT_BY_TEXT = (
 )
 
 
+def _owner_only(past: list[dict]) -> bool:
+    return any(m.get("owner_only") for m in past)
+
+
 class Assistant:
     def __init__(self, s: Settings, conn: sqlite3.Connection, brains: dict | None = None):
         self.s, self.conn = s, conn
         nim = Nim(s)
         self.brains = brains or {
             "claude": Claude(s),
+            "claude_team": ClaudeTeam(s),
             "nim": nim,
             "nim_planner": NimPlanner(s, nim.bucket),  # NVIDIA's limit is per key, not per object
             "judge": NimJudge(s, nim.bucket),
@@ -282,9 +294,10 @@ class Assistant:
     def system_prompt(self, texted: bool = False, call: bool = False) -> str:
         p = self.s.ahmad_home / "persona.md"
         persona = hide_keys(p.read_text(encoding="utf-8-sig") if p.is_file() else PERSONA)
-        t = datetime.now().astimezone()
-        now = f"It is now {t:%A %d %B %Y, %I:%M %p} in {self.s.ahmad_place}."
-        return f"{persona}\n{self.abilities(texted, call)}\n\n{now}{self.facts()}"
+        return f"{persona}\n{self.abilities(texted, call)}\n\n{self.now()}{self.facts()}"
+
+    def now(self) -> str:
+        return f"It is now {datetime.now().astimezone():%A %d %B %Y, %I:%M %p} in {self.s.ahmad_place}."
 
     def facts(self) -> str:
         """What chat and planner prompts are told for certain: the laptop, and the owner's name once said."""
@@ -371,7 +384,9 @@ class Assistant:
                 if trace is not None:
                     trace["private"] = private
                 # a later turn is sent to an online model with this history, so these are only said out loud
-                self._remember(epoch, text, TOLD.get(action.kind, out.text), private, mark)
+                told = TOLD.get(action.kind, out.text)
+                # mail is refused to a voice that may not be the owner's, so its later turns get none either
+                self._remember(epoch, text, told, private, mark, action.kind in MAIL_KINDS)
             yield out.text
             return
         epoch = self.epoch  # before any model wait or yield: "start fresh" can arrive during either
@@ -381,12 +396,15 @@ class Assistant:
             yield refusal
             return
         # a text or a call gets only what the phone was given, so no private turn can be repeated back to it.
-        # A call was given every answer of its own
+        # A call was given every answer of its own. A voice at the laptop that may not be the owner's
+        # gets nothing that an earlier answer took from about.md or the laptop
         past = [
             m
             for m in self.history
             if not ((texted or call) and m["private"]) or (mark is not None and m.get("call") is mark)
         ]
+        if not (verified or call):
+            past = [m for m in past if not m.get("owner_only")]
         # the question Ahmad ended on, if this turn follows one
         asked = past[-1] if past and "?" in past[-1]["content"] else None
         # asked only of someone who may use the laptop: anyone else is answered, not refused over a guess
@@ -395,11 +413,18 @@ class Assistant:
             or quick.match(plain(rest))
             or (
                 self._may_laptop(verified, texted, call)
+                and (not laree.not_a_person(n) or laree.on_screen(n))
                 and not self._was_told(rest)
                 and await self._needs_laptop(rest, bool(asked))
             )
         ):
             async for line in self._laptop(rest, override, verified, texted, trace, epoch, past, call):
+                yield line
+            return
+        # "make it shorter" after an answer about Laree is about Laree too
+        lately = past and time.monotonic() - past[-1].get("laree", float("-inf")) < laree.FOLLOW_UP
+        if laree.about(n) or laree.team_work(n) or (lately and not self._was_told(rest)):
+            async for line in self._laree(rest, override, verified, texted, call, trace, epoch, past):
                 yield line
             return
         # the facts stay at the laptop, so say so rather than let a brain claim not to know
@@ -427,9 +452,91 @@ class Assistant:
             or bool(system is None and self.told())  # the prompt held the saved facts: the answer may too
             or any(m["private"] for m in past)  # any earlier turn it saw may be repeated
         )
-        self._remember(epoch, rest, reply, private, mark)
+        self._remember(epoch, rest, reply, private, mark, _owner_only(past))
         if trace is not None:
-            trace["private"] = private
+            trace |= {"private": private, "owner_only": _owner_only(past)}
+        yield reply
+
+    async def _laree(
+        self,
+        request: str,
+        override: str | None,
+        verified: bool,
+        texted: bool,
+        call: bool,
+        trace: dict | None,
+        epoch: int,
+        past: list[dict],
+    ) -> AsyncIterator[str]:
+        """Answer as Laree's marketing, HR and operations team. A written piece goes to a file, and also into
+        the reply to a text, where the owner may be away from the laptop."""
+        yield ON_IT  # at the laptop too: a written piece takes a while
+        product = self.skills.laree
+        # the owner's own notes about Laree are not public: only for a voice that is surely theirs, or a call,
+        # and never for Telegram's chat
+        owner = verified or call
+        # a person called Larry is no reason to send them. A follow-up has the earlier answer to go by
+        sure = laree.surely(intents.normalise(request))
+        notes = product.owner_notes() if sure and owner else ""
+        left_out = laree.NOTES_LEFT_OUT if owner and not sure else ""
+        recent = time.monotonic() - laree.FOLLOW_UP  # before the documents, which can take a while
+        # a follow-up says little by itself, so the request before it helps to find the right documents
+        before = past[-2]["content"] if len(past) > 1 and "laree" in past[-1] else ""
+        try:
+            material = await product.material(f"{request} {before}", notes or left_out)
+        except laree.Unavailable:
+            if sure:
+                if trace is not None:
+                    trace["private"] = False
+                yield NO_LAREE
+                return
+            material, notes = laree.NO_DOCUMENTS, ""  # it may be about somebody called Larry
+        chain = CHAINS[override or "claude"]
+        audit(self.conn, "core", "brain.route", "routed", chain=chain, reason="laree")
+        system = laree.PROMPT.format(now=self.now(), owner=self.owner_line(), mark=laree.DRAFT_MARK)
+        # a whole draft goes along only while it can be the one meant; after that, what was said of it
+        msgs = [
+            {
+                "role": m["role"],
+                "content": m["full"] if m.get("laree", 0) > recent and "full" in m else m["content"],
+            }
+            for m in past
+        ]
+        msgs.append({"role": "user", "content": f"<material>\n{material}\n</material>\n\n{request}"})
+        # NIM answers as the planner, with longer limits, or it would cut a written piece short
+        stand_ins = {"claude": "claude_team", "nim": "nim_planner"}
+        answer, used = await self.think(chain, msgs, system=system, stand_ins=stand_ins)
+        said, draft = laree.split_draft(answer)
+        cut = CUT
+        reply = speakable(said) or "I've written it down."
+        if draft:
+            reply = reply.removesuffix(" Want more?")  # the rest is in the file
+            if verified or texted or call:
+                try:
+                    product.save(draft)
+                    audit(
+                        self.conn, "core", "laree.draft", "saved"
+                    )  # not its name, which has the title in it
+                    reply += " It's saved in your Laree folder."
+                except OSError:
+                    reply += " I couldn't save it to your Laree folder."
+                    cut = CUT_LOST
+            else:  # it may not be the owner
+                reply += " To keep it as a file, press the key and ask me again."
+        if used:
+            reply = f"{reply} {footer(chain, used)}".strip()
+        # Laree's public documents are full of words such as "private beta" and "health data", so the reply
+        # is not judged by its words: only the question, the owner's notes and earlier turns can be private
+        private = is_private(request) or bool(notes) or any(m["private"] for m in past)
+        mark = trace.get("call") if call and trace else None
+        owner_only = bool(notes) or _owner_only(past)
+        self._remember(epoch, request, reply, private, mark, owner_only, answer)
+        if trace is not None:
+            trace |= {"private": private, "owner_only": owner_only}
+        if texted and draft:
+            reply = f"{reply}\n\n{draft}"
+            if len(reply) > notify.MAX_TEXT:
+                reply = reply[: notify.MAX_TEXT - len(cut)].rstrip() + cut
         yield reply
 
     def _may_laptop(self, verified: bool, texted: bool, call: bool = False) -> bool:
@@ -468,15 +575,15 @@ class Assistant:
         # without the lesson: chat is not told those
         # on a call as it was said: a follow-up there must not bring back a number that was left out
         kept = without_long_numbers(result.say) if call else result.say
-        self._remember(epoch, request, kept, private, mark)
+        # owner_only: anything here can come from the owner's files, about.md included
+        self._remember(epoch, request, kept, private, mark, True)
         lesson = result.lesson.strip(" .")
         # said as it is kept, so the owner hears a wrong one; not after a "forget" that came during the job
         if not private and epoch == self.epoch and self._learn(lesson):
             stop = "" if result.say.endswith((".", "!", "?")) else "."
             result.say += f"{stop} Noted for next time: {lesson}."
         if trace is not None:
-            trace["private"] = private
-            trace["done"] = result.done
+            trace |= {"private": private, "owner_only": True, "done": result.done}
         yield without_long_numbers(result.say)  # what the laptop shows is not all for saying aloud
 
     async def _judge(self, prompt: str, messages: list[dict]) -> tuple[str, str] | None:
@@ -510,7 +617,11 @@ class Assistant:
         return needed
 
     async def think(
-        self, chain: list[str], messages: list[dict], system: str | None = None, planning: bool = False
+        self,
+        chain: list[str],
+        messages: list[dict],
+        system: str | None = None,
+        stand_ins: dict[str, str] | None = None,
     ) -> tuple[str, str | None]:
         # what the owner told him about themselves: only for chat
         told = self.told() if system is None else []
@@ -518,11 +629,10 @@ class Assistant:
         if mine:
             mine = f'\nWhat your owner told you, in their words ("I" is the owner):{mine}'
         system = (system or self.system_prompt()) + mine
-        stand_ins = {"nim": "nim_planner"} if planning else {}
         msgs = [{"role": m["role"], "content": hide_keys(m["content"])} for m in messages]
         for name in chain:
             try:
-                brain = self.brains[stand_ins.get(name, name)]
+                brain = self.brains[(stand_ins or {}).get(name, name)]
                 answer = await brain.ask(system, msgs)
                 audit(self.conn, name, "brain.answer", "answered")
                 return answer, name
@@ -541,11 +651,24 @@ class Assistant:
         answer, used = await self.think(CHAINS["nim"], msgs, system=DRAFT_PROMPT)
         return answer if used else None
 
-    def _remember(self, epoch: int, said: str, reply: str, private: bool, call: object = None) -> None:
+    def _remember(
+        self,
+        epoch: int,
+        said: str,
+        reply: str,
+        private: bool,
+        call: object = None,
+        owner_only: bool = False,  # it saw about.md or the laptop, or an answer that did
+        about_laree: str | None = None,  # the whole answer, with what was written to a file
+    ) -> None:
         if epoch != self.epoch:  # "start fresh" ran while this turn was in flight
             return
-        self.history.append({"role": "user", "content": said, "private": private, "call": call})
-        self.history.append({"role": "assistant", "content": reply, "private": private, "call": call})
+        marks = {"private": private, "call": call, "owner_only": owner_only}
+        self.history.append({"role": "user", "content": said, **marks})
+        answer = {"role": "assistant", "content": reply, **marks}
+        if about_laree is not None:
+            answer |= {"laree": time.monotonic(), "full": about_laree}
+        self.history.append(answer)
 
     async def _reply(self, said: str, verified: bool, call: bool, trace: dict | None, texted: bool) -> str:
         what, ref = self.open_texted if texted else self.open
