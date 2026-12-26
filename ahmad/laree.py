@@ -16,6 +16,7 @@ import time
 import zipfile
 from datetime import datetime
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import httpx
 
@@ -134,6 +135,11 @@ The angles now, and how their videos do:
 Turned down before, so not these or close to them:
 {turned_down}"""
 
+NO_DOCUMENTS = (
+    "Laree's documents could not be fetched just now. If the request is about Laree, say only that, and that "
+    "the owner can ask again when the internet is back."
+)
+
 
 class Unavailable(Exception):
     pass
@@ -221,7 +227,7 @@ class Laree:
         self.docs: dict[str, str] = {}
         self.index: sqlite3.Connection | None = None
         self.next_fetch = 0.0
-        self.state: tuple[float, str, list[str]] | None = None  # (when, in words, what is failing)
+        self.state: tuple[float, str, list[str], list[str]] | None = None  # (when, *look())
         self.lock = asyncio.Lock()
         self.transport: httpx.AsyncBaseTransport | None = None  # tests replace the network
 
@@ -315,11 +321,13 @@ class Laree:
         """The owner's brief for videos, when it is complete and about Laree: another product can have one."""
         try:
             text = (self.s.video_dir / "brief.md").read_text("utf-8-sig", errors="replace")
-        except OSError:
+            brief = studio.parse_brief(text)
+            address = urlsplit(brief.url if brief else "")
+        except (OSError, ValueError):  # no brief, or no real address in it
             return None
-        brief = studio.parse_brief(text)
-        sites = tuple(f"{url.rstrip('/')}/" for url in SITES.values())
-        if brief and re.search(r"\blaree\b", brief.name, re.I) and f"{brief.url}/".startswith(sites):
+        url = address._replace(netloc=address.netloc.lower()).geturl().rstrip("/") + "/"
+        sites = tuple(f"{u.rstrip('/')}/" for u in SITES.values())
+        if brief and re.search(r"\blaree\b", brief.name, re.I) and url.startswith(sites):
             return brief
         return None
 

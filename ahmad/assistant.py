@@ -173,6 +173,7 @@ NO_BRIEF = (
     "It's the file I make your videos from."
 )
 NO_ANGLE = "I couldn't come up with a good one just now. Ask me again in a bit."
+PLAN_READY = "I've written your week for Laree. Press the key and ask me what's in it."
 CUT = "\n\n(The rest is in the file on the laptop.)"  # Telegram takes only so much in one message
 CUT_LOST = "\n\n(The rest did not fit in this text, and it isn't saved. Ask me again for a shorter one.)"
 NO_LAREE = "I couldn't get Laree's documents just now. Check the internet and ask me again."
@@ -390,10 +391,16 @@ class Assistant:
                         out.text += f" {skills.LAPTOP_BY_TEXT}"
                 # the reply counts too: reading back a reminder can say what the question didn't
                 private = is_private(text) or is_private(out.text) or action.kind in NOTES | STORED
+                # mail, and what goes into about.md, is for nobody but the owner
+                owner_only = action.kind in MAIL_KINDS or (action.kind, action.target) == (
+                    "self.note",
+                    "laree",
+                )
                 if trace is not None:
-                    trace["private"] = private
+                    trace |= {"private": private, "owner_only": owner_only}
                 # a later turn is sent to an online model with this history, so these are only said out loud
-                self._remember(epoch, text, TOLD.get(action.kind, out.text), private, mark)
+                told = TOLD.get(action.kind, out.text)
+                self._remember(epoch, text, told, private, mark, owner_only)
             yield out.text
             return
         epoch = self.epoch  # before any model wait or yield: "start fresh" can arrive during either
@@ -466,7 +473,7 @@ class Assistant:
         )
         self._remember(epoch, rest, reply, private, mark, _owner_only(past))
         if trace is not None:
-            trace["private"] = private
+            trace |= {"private": private, "owner_only": _owner_only(past)}
         yield reply
 
     async def _laree(
@@ -493,10 +500,12 @@ class Assistant:
         try:
             material = await product.material(f"{request} {before}", notes)
         except laree.Unavailable:
-            if trace is not None:
-                trace["private"] = False
-            yield NO_LAREE
-            return
+            if "laree" in request.lower():
+                if trace is not None:
+                    trace["private"] = False
+                yield NO_LAREE
+                return
+            material, notes = laree.NO_DOCUMENTS, ""  # it may be about somebody called Larry
         # a whole draft goes along only while it can be the one meant; after that, what was said of it
         before = [
             {
@@ -511,9 +520,10 @@ class Assistant:
         # is not judged by its words: only the question, the owner's notes and earlier turns can be private
         private = is_private(request) or bool(notes) or any(m["private"] for m in past)
         mark = trace.get("call") if call and trace else None
-        self._remember(epoch, request, reply, private, mark, bool(notes) or _owner_only(past), answer)
+        owner_only = bool(notes) or _owner_only(past)
+        self._remember(epoch, request, reply, private, mark, owner_only, answer)
         if trace is not None:
-            trace["private"] = private
+            trace |= {"private": private, "owner_only": owner_only}
         if texted and draft:
             reply = f"{reply}\n\n{draft}"
             if len(reply) > notify.MAX_TEXT:
@@ -589,7 +599,7 @@ class Assistant:
             set_state(self.conn, "plan.file", file)
         # private: the plan may repeat the owner's notes
         self._remember(epoch, "(You wrote this week's plan for Laree.)", reply, True, None, True, answer)
-        return f"Your week for Laree. {reply}"
+        return PLAN_READY  # said aloud unasked, to whoever is there
 
     async def _as_team(
         self, request: str, material: str, before: list[dict], override: str | None, save: bool = True

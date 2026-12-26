@@ -9,7 +9,7 @@ often needs more than one of them, and all three need the same facts.
 
 ## When it answers
 - The request names Laree. Speech recognition also writes it as "Larry", "Lari" or "Laurie"; the prompt answers
-  normally when it really was somebody else.
+  normally when it really was somebody else, also when the documents cannot be fetched.
 - It names a team: "my HR", "the marketing team". These are never handed to laptop control. A bare "marketing" or
   "operations" can be a folder, so there the laptop check goes first.
 - It comes within ten minutes of such an answer and is not for the laptop ("make it shorter").
@@ -26,6 +26,7 @@ often needs more than one of them, and all three need the same facts.
   through the same gate and undo as a note). He keeps one only when told to ("remember for Laree that ..."): a bare "for
   Laree, the price is ten" is answered, since no pattern tells it from a request. It is private: an answer that saw it is marked so, and a
   text never gets it. When Ahmad is not sure who speaks, he also leaves out the earlier answers that saw it, on every route.
+  One not heard on a call is not said at the laptop: Ahmad asks the owner to press the key and ask again.
 - Laree's totals, when `LAREE_TOTALS_KEY` is set: counts from its `owner_totals` function, which has a key of its own and
   can return nothing else. They are as private as `about.md`.
 - The allowed and forbidden claims of the video brief, if there is one. They count as public, since they shape what gets
@@ -41,8 +42,8 @@ apart from that what could not be checked. A voice at the laptop that may not be
 
 ## The week's plan
 Once a week, in the hours of the morning brief, on the first weekday the owner asks something
-(`nudges.plan_due`). It gets last week's plan as the file is then, so the owner's own changes to it count. It is told at
-the laptop only. When no model answers it is tried again after a quarter of an hour.
+(`nudges.plan_due`). It gets last week's plan as the file is then, so the owner's own changes to it count. At the laptop he
+only says that it is ready: it may repeat the owner's notes, and anybody can be there. The owner presses the key to ask. When no model answers it is tried again after a quarter of an hour.
 
 ## Angles for videos
 "Suggest a video angle" asks for one new angle, given the ones in the brief, how each does (`videos.results`) and the
