@@ -23,6 +23,7 @@ import httpx
 
 from ahmad import agenda, laptop, laree, small
 from ahmad.agenda import CONTROL as _CONTROL
+from ahmad.core import studio, videos
 from ahmad.core.config import Settings
 from ahmad.core.store import get_state, is_halted, now, set_state
 from ahmad.intents import normalise
@@ -866,6 +867,7 @@ class Skills:
         gate.register("organise.notes", self.change_notes)
         gate.register("read.brief", self.read_brief)
         gate.register("organise.brief", self.switch)
+        gate.register("organise.video", self.change_video)
         gate.register("read.calc", self.calc)
         gate.register("read.random", self.random)
         gate.register("read.news", self.news)
@@ -1026,6 +1028,23 @@ class Skills:
                 f"because Gmail stopped answering me. Ask me again for the rest. {then}"
             )
         return f"Done. I've saved {saved} draft{'s' if saved > 1 else ''} in your Gmail. {then}"
+
+    async def change_video(self, a: Action) -> str:
+        """Add an angle to the video brief (the owner said yes to it), or take it out for "undo that"."""
+        angle, add = a.details["angle"], a.target == "add"
+        try:
+            videos.change_angle(self.s, angle, add)
+        except studio.Failed as e:
+            raise Failed(f"I couldn't change your video brief: {e}.") from None
+        except (OSError, UnicodeError):
+            raise Failed("I couldn't write to your video brief, so nothing's changed.") from None
+        if not add:
+            return "Okay, taken out of your video ideas."
+        undo = Action(
+            "organise.video", target="remove", details={"angle": angle}, summary="take that idea out"
+        )
+        journal(self.conn, undo)
+        return "Okay, it's in your video ideas. A coming video will try it."
 
     async def switch(self, a: Action) -> str:
         on = a.details["on"]

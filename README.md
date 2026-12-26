@@ -115,7 +115,9 @@ action passes one policy gate and lands in an append-only audit log. See
   write it in `about.md` in that folder yourself; it goes to the model that answers, but only when he is
   sure it's you (the key, or a call), and never into a reply to a text.
   Once a week, on the first weekday morning you ask him something, he writes a plan by himself: what broke, what changed
-  and the three things to do. It follows up on last week's. "Turn off the weekly plan" stops it. See
+  and the three things to do. It follows up on last week's. "Turn off the weekly plan" stops it.
+  "Suggest a video angle" gives one idea for Laree's videos, from its documents and from how your videos do. It goes into
+  your `brief.md` only after your yes ("undo that" takes it out), and one you turn down does not come back. See
   [spec/SPEC-laree.md](spec/SPEC-laree.md).
 - **Calendar (setup needed):** say "what's on my calendar today" (or "tomorrow", "this week", "on Friday"),
   "what do I have tomorrow", "am I free tomorrow" or "when's my next meeting". He says times and titles, five at

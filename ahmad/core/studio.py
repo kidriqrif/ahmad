@@ -13,7 +13,7 @@ import shutil
 import subprocess
 import wave
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -103,6 +103,25 @@ def parse_brief(text: str) -> Brief | None:
     ):
         return None
     return brief
+
+
+def with_angle(text: str, angle: str) -> str:
+    """The brief file's text with one more angle at the end of its list, the rest as the owner wrote it."""
+    lines = text.splitlines()
+    here, last = False, None
+    for i, line in enumerate(lines):
+        if m := re.match(r"\s*#{1,2}\s+(.*?)\s*$", line):
+            here = m.group(1).casefold() == "angles"
+        elif here and re.match(r"\s*[-*]\s+\S", line):
+            last = i
+    before = parse_brief(text)
+    if before is None or last is None:
+        raise Failed("the brief is missing or incomplete")
+    lines.insert(last + 1, f"- {angle}")
+    new = "\n".join(lines) + "\n"
+    if parse_brief(new) != replace(before, angles=(*before.angles, angle)):
+        raise Failed("the brief could not be changed safely")
+    return new
 
 
 SYSTEM = """You write the script for a short vertical video that promotes the web app {name} ({url}). \

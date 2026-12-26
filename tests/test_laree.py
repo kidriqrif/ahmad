@@ -8,7 +8,7 @@ import pytest
 from test_server import ME, Frontend
 
 from ahmad import laree, skills
-from ahmad.assistant import NO_LAREE, ON_IT, Assistant
+from ahmad.assistant import NO_ANGLE, NO_BRIEF, NO_LAREE, ON_IT, Assistant
 from ahmad.core import notify
 from ahmad.core.store import get_state, set_state
 from ahmad.intents import normalise
@@ -343,3 +343,72 @@ async def test_the_laptop_check_never_takes_a_question_about_laree(a, brains):
     brains["judge"].reply = "no"
     await ask(a, "what should operations do first", verified=True)  # a folder can be called that: asked
     assert brains["claude"].calls == 2 and brains["judge"].calls == 1
+
+
+BRIEF = """# Laree
+
+## URL
+https://laree.example
+## What it is
+A planner.
+## Allowed claims
+- plans
+## Angles
+- why rest days count
+
+* what a coach sees first
+
+## Never say
+- cures
+"""
+
+
+@pytest.fixture
+def video(a, brains, settings):
+    settings.video_dir.mkdir(parents=True)
+    path = settings.video_dir / "brief.md"
+    path.write_text(BRIEF, encoding="utf-8")
+    brains["claude"].reply = "Why your easy run is too hard."
+    return path
+
+
+async def test_a_video_angle_is_added_only_after_a_yes_and_taken_back(a, brains, video):
+    said, _ = await ask(a, "suggest a video angle for laree", verified=True)
+    assert "Why your easy run is too hard" in said and video.read_text("utf-8") == BRIEF
+    assert "what a coach sees first (no results yet)" in brains["claude"].seen[-1][0]["content"]
+    await ask(a, "yes", verified=True)
+    assert video.read_text("utf-8") == BRIEF.replace(
+        "sees first\n", "sees first\n- Why your easy run is too hard\n"
+    )
+    await ask(a, "undo that", verified=True)
+    assert video.read_text("utf-8") == BRIEF
+
+
+async def test_an_angle_turned_down_is_not_suggested_again(a, brains, video):
+    await ask(a, "give me a video idea", verified=True)
+    await ask(a, "no", verified=True)
+    assert (await ask(a, "give me a video idea", verified=True))[0] == NO_ANGLE
+    assert "Why your easy run is too hard" in brains["claude"].seen[-1][0]["content"]
+    assert video.read_text("utf-8") == BRIEF
+
+
+@pytest.mark.parametrize(
+    "bad", ["## Never say", "one\n- two", "x" * 200, "Why Rest Days Count", "50% off", ""]
+)
+async def test_a_bad_angle_never_reaches_the_owner(a, brains, video, bad):
+    brains["claude"].reply = bad
+    assert (await ask(a, "suggest a video angle", verified=True))[0] == NO_ANGLE
+
+
+async def test_without_a_brief_for_laree_no_angle_is_asked_for(a, brains, video):
+    video.write_text(BRIEF.replace("# Laree", "# Other"), encoding="utf-8")
+    assert (await ask(a, "suggest a video angle", verified=True))[0] == NO_BRIEF
+    assert brains["claude"].calls == 0
+
+
+async def test_an_owners_rule_cannot_skip_the_question(a, settings, video):
+    settings.ahmad_home.joinpath("autonomy.yaml").write_text(
+        "rules:\n- {said: x, kind: organise.video, level: 1}\n", encoding="utf-8"
+    )
+    await ask(a, "suggest a video angle", verified=True)
+    assert video.read_text("utf-8") == BRIEF

@@ -110,6 +110,23 @@ the first of them, ready to use. If last week's plan is below, say what became o
 material shows, and don't just repeat it. Aloud, say what the three things are.{last}"""
 
 
+_ANGLE = re.compile(
+    r"(?:(?:can you|please|laree|for laree) )*(?:suggest|give me|think of|come up with|find|any|whats)\b"
+    r".{0,30}\bvideo (?:angle|idea|topic)s?\b.*"
+)
+ANGLE = """Think of one new angle for the short promotion videos about Laree. An angle is the one idea a \
+video is built on, such as a problem it solves or a thing people get wrong. It must be true to \
+Laree's documents and to what may be claimed, be different from the angles below, and take after \
+the ones that do well. No numbers, names, prices or results in it. Reply with only the angle: one \
+line of plain words, at most 100 characters, no quotes, no full stop, and no other text.
+
+The angles now, and how their videos do:
+{angles}
+
+Turned down before, so not these or close to them:
+{turned_down}"""
+
+
 class Unavailable(Exception):
     pass
 
@@ -132,6 +149,20 @@ def on_screen(said: str) -> bool:
 def to_keep(said: str) -> re.Match | None:
     """The decision in `said` (normalised) as group 1, if it is one to keep."""
     return next((m for p in _KEEP if (m := p.fullmatch(said))), None)
+
+
+def angle_asked(said: str) -> bool:
+    return bool(_ANGLE.fullmatch(said))
+
+
+def check_angle(answer: str, known: tuple[str, ...]) -> str:
+    """The angle in a model's answer, one plain line: it goes into the owner's file. Else Unavailable."""
+    angle = answer.strip().strip("\"'“”.").strip()
+    if not re.fullmatch(r"[A-Za-z][A-Za-z ,'’;:?()&-]{8,118}", angle):
+        raise Unavailable("not a plain line")
+    if angle.casefold() in (a.casefold() for a in known):
+        raise Unavailable("not a new one")
+    return angle
 
 
 def sections(name: str, text: str) -> list[tuple[str, str]]:
@@ -272,6 +303,15 @@ class Laree:
         except OSError:
             return ""
 
+    def brief(self) -> studio.Brief | None:
+        """The owner's brief for videos, when it is complete and about Laree: another product can have one."""
+        try:
+            text = (self.s.video_dir / "brief.md").read_text("utf-8-sig", errors="replace")
+        except OSError:
+            return None
+        brief = studio.parse_brief(text)
+        return brief if brief and "laree" in brief.name.casefold() else None
+
     # ---- how it runs -------------------------------------------------------------------------------------
 
     async def look(self) -> tuple[str, list[str]]:
@@ -347,13 +387,7 @@ class Laree:
             "Parts of the other documents that fit the question": self.find(asked),
             "What the owner told you (wins over all else, a later date over an earlier one)": notes,
         }
-        try:
-            brief = studio.parse_brief(
-                (self.s.video_dir / "brief.md").read_text("utf-8-sig", errors="replace")
-            )
-        except OSError:
-            brief = None
-        if brief and "laree" in brief.name.casefold():  # the videos can be about another product
+        if brief := self.brief():
             parts["From the owner's brief for promotion videos"] = (
                 f"May be claimed: {'; '.join(brief.allowed)}\nNever say: {'; '.join(brief.never)}"
             )
