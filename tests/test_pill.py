@@ -1,5 +1,7 @@
 """The pill at the top of the screen (ahmad/pill.py)."""
 
+import ctypes
+import time
 import tkinter as tk
 from datetime import UTC, datetime, timedelta
 
@@ -66,12 +68,32 @@ def test_the_cross_puts_one_thing_away_and_a_new_one_shows(shown):
     p.alerts += ["one", "two"]
     p.update(data(), False)
     press(p, pill.WIDE - 10)
+    p.alerts.append("three")  # comes right after the cross
     p.update(data(), False)
-    p.alerts.append("three")  # comes after the cross
-    p.update(data(), False)
-    assert p.shown == ("alert", "three", "")
+    assert p.shown == ("alert", "three", "+1") and p.alerts == ["one", "three"]
     press(p, 50)
     assert opened == ["alert"] and not p.alerts
+
+
+def test_what_was_put_away_stays_away_when_core_misses_one_answer(shown):
+    p, *_ = shown
+    timer = data(("Your 5 minute timer is done.", 200), at=datetime.now(UTC))
+    p.update(timer, False)
+    press(p, pill.WIDE - 10)
+    p.update(None, False)
+    p.update(timer, False)
+    assert p.shown is None
+
+
+def test_a_click_does_not_take_the_focus(shown):
+    p, *_ = shown
+    p.alerts.append("x" * 20_000)  # and a very long text does not hold the window up
+    began = time.monotonic()
+    p.update(None, False)
+    assert time.monotonic() - began < 5
+    p.top.update()
+    user = ctypes.windll.user32
+    assert user.GetWindowLongW(user.GetAncestor(p.top.winfo_id(), 2), -20) & 0x08000000  # WS_EX_NOACTIVATE
 
 
 def test_an_alert_waits_while_a_game_has_the_screen(shown):

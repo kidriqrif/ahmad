@@ -106,8 +106,8 @@ A small pane of glass at the top middle of the screen (`ahmad/pill.py`), instead
   your laptop"; the next timer with the time left, or a reminder in its last ten minutes. Never which job he works on.
 - **When.** Only while the window is not in front, and never over a full-screen game, video or presentation (Windows is
   asked): an alert waits until the screen is free. Nothing is counted down while Ahmad is halted or not reachable.
-- **Clicks.** A click opens the window, for an alert on its Message page. The cross puts that one thing away. An alert
-  stays until one of the two, because the owner may be away.
+- **Clicks.** A click opens the window, for an alert on its Message page. The cross puts that one thing away, and
+  the next shows. An alert stays until one of the two, because the owner may be away.
 - **It keeps out of the way.** It does not take the keyboard focus and has no taskbar button. It has no title, so
   Ahmad's hands do not list it. It is asked with the dashboard, every 5 seconds, so a shorter job may not show.
 - **Data.** `core.working` in the dashboard answer: whether Ahmad is working the laptop, and nothing about how.

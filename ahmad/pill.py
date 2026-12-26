@@ -78,15 +78,25 @@ class Pill:
         self.top.title("")
         self.top.overrideredirect(True)  # no frame and no taskbar button; Tk shows it without activating it
         self.top.attributes("-topmost", True, "-transparentcolor", KEY)
+        self.top.update_idletasks()
+        window = ctypes.windll.user32.GetAncestor(self.top.winfo_id(), 2)
+        style = ctypes.windll.user32.GetWindowLongW(window, -20)
+        ctypes.windll.user32.SetWindowLongW(
+            window, -20, style | 0x08000000
+        )  # a click does not take the focus
         self.c = tk.Canvas(self.top, width=WIDE, height=LINE, bg=KEY, highlightthickness=0, cursor="hand2")
         self.c.pack()
         self.c.bind("<Button-1>", self._click)
 
     def _click(self, event) -> None:
+        if self.shown is None:  # it went away under the pointer
+            return
         name = self.shown[0]
-        self.alerts.clear()
         if event.x < WIDE - LINE:
+            self.alerts.clear()  # the window has them all
             self.on_open(name)
+        elif name == "alert":
+            self.alerts.remove(self.shown[1])  # the one before it is next
         else:
             self.away.add(name)
 
@@ -95,7 +105,8 @@ class Pill:
         if in_front:
             self.alerts.clear()  # the window has them all
         found = candidates(self.alerts, data, datetime.now(UTC))
-        self.away &= {name for name, *_ in found}  # it is over: the next one of that name may show
+        if data:  # without an answer from core nothing is known to be over
+            self.away &= {name for name, *_ in found}  # it is over: the next one of that name may show
         new = next((x for x in found if x[0] not in self.away), None)
         if new and (in_front or covered()):
             new = None  # what came meanwhile is kept, and shows when the screen is free again
@@ -116,7 +127,7 @@ class Pill:
         c, body, bold = self.c, hud.font(11), hud.font(11, bold=True)
         right = WIDE - LINE
         beside = tkfont.Font(root=c, font=bold).measure(extra) + 14 if extra else 0
-        lines = _wrap(" ".join(text.split()), right - 48 - beside, tkfont.Font(root=c, font=body))
+        lines = _wrap(" ".join(text[:300].split()), right - 48 - beside, tkfont.Font(root=c, font=body))
         h = LINE + (len(lines) - 1) * 22
         self.art = tk.PhotoImage(master=c, data=_art(h), format="PPM")
         c.delete("all")
