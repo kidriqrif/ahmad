@@ -185,3 +185,27 @@ def test_what_a_finished_program_left_is_ended_while_it_is_still_waited_for(tmp_
     assert late and ended is None and not left
     time.sleep(5)
     assert not lived.exists()
+
+
+@pytest.mark.parametrize("by", ["stop", "deadline"])
+def test_a_stop_in_the_last_wait_ends_what_was_left(tmp_path, monkeypatch, by):
+    lived, stop = tmp_path / "lived", threading.Event()
+    app = f"import pathlib, time; time.sleep(4); pathlib.Path({str(lived)!r}).write_text('x')"
+    code = (
+        "import subprocess, sys; from subprocess import DEVNULL;"  # it does not hold the output
+        f"subprocess.Popen([sys.executable, '-c', {app!r}], stdout=DEVNULL, stderr=DEVNULL)"
+    )
+    sleep, now = time.sleep, time.monotonic
+
+    def the_last_wait(_):
+        sleep(3)  # it has ended by now, and its output with it
+        if by == "stop":
+            stop.set()
+        else:
+            monkeypatch.setattr(desktop.time, "monotonic", lambda: now() + 60)
+
+    monkeypatch.setattr(desktop.time, "sleep", the_last_wait)
+    ended, _, left = desktop.Desktop().run([sys.executable, "-c", code], Path.home(), 30, stop)
+    assert ended is None and not left
+    sleep(5)
+    assert not lived.exists()

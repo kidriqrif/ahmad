@@ -995,13 +995,13 @@ async def test_a_first_page_with_nothing_to_move_is_not_called_tidy(
 async def test_two_tidies_in_the_same_second_use_two_folders(
     settings, conn, brains, laptop, desktop, monkeypatch
 ):
-    monkeypatch.setattr(computer.time, "strftime", lambda fmt, *a: "2026-01-01 000000")
+    monkeypatch.setattr(computer.time, "strftime", lambda fmt, *a: "2026-01-01 00.00.00")
     a = assistant(settings, conn, brains)
     (desktop / "a.txt").write_text("first", encoding="utf-8")
     await say(a, "tidy my desktop")
     (desktop / "a.txt").write_text("second", encoding="utf-8")  # the same name again
     await say(a, "tidy my desktop")
-    folders = [p for p in desktop.iterdir() if p.name.startswith("Tidied 2026-01-01 000000 ")]
+    folders = [p for p in desktop.iterdir() if p.name.startswith("Tidied 2026-01-01 00.00.00 ")]
     assert len(folders) == 2
     assert sorted(f.joinpath("Documents", "a.txt").read_text("utf-8") for f in folders) == ["first", "second"]
 
@@ -1303,4 +1303,17 @@ async def test_work_that_still_runs_is_no_lesson(settings, conn, brains, laptop,
     brains["claude"] = Script(run, run, closing("The ipconfig program needs a second try"))
     a = assistant(settings, conn, brains)
     await say(a, "click my network on my screen")
+    assert a.lessons() == []
+
+
+async def test_a_program_that_worked_and_left_an_app_open_is_no_failure(
+    settings, conn, brains, laptop, monkeypatch
+):
+    d, _ = laptop
+    monkeypatch.setattr(d, "run", lambda *a, **k: (0, "", True))
+    brains["claude"] = Script(
+        act("act.shell", argv=["ipconfig"]), act("see.window"), act("act.click", element="e2"), closing()
+    )
+    a = assistant(settings, conn, brains)
+    await say(a, "click save on my screen")
     assert a.lessons() == []

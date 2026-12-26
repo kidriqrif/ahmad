@@ -55,6 +55,15 @@ async def tell(s: Settings, text: str) -> bool:
     return False
 
 
+async def _tell_to_look(s: Settings, conn, text: str = "") -> None:
+    """Only the owner can check, so what did not go out is kept and sent with the next look at the factory."""
+    text = "\n".join(filter(None, (get_state(conn, "video.unsaid"), text)))
+    if text:
+        set_state(conn, "video.unsaid", text)  # first, in case this is where the service is stopped
+        if await tell(s, text):
+            set_state(conn, "video.unsaid", "")
+
+
 def _flag(conn, key: str, on: bool) -> bool:
     """Set a flag; True only when it just went from off to on (so a problem is texted once, not every try)."""
     was = get_state(conn, key) == "1"
@@ -71,8 +80,12 @@ async def _fail(s: Settings, conn, job: int, reason: str, step: str, look: bool 
     audit(conn, "core", f"video.{step}", "failed", 1, job=job, reason=reason)
     shutil.rmtree(s.video_dir / "jobs" / str(job), ignore_errors=True)
     # texted once until an upload works again, but an owner who was told "I'll keep it" hears how it ended
-    if _flag(conn, "video.failing", True) or look or tries > UPLOAD_TRIES:
-        await tell(s, f"A video did not get made: {reason}.")
+    said = f"A video did not get made: {reason}."
+    first = _flag(conn, "video.failing", True)
+    if look:
+        await _tell_to_look(s, conn, said)
+    elif first or tries > UPLOAD_TRIES:
+        await tell(s, said)
 
 
 def _tidy(s: Settings, conn, video: int) -> None:
@@ -89,8 +102,12 @@ async def _post_fail(s: Settings, conn, video: int, platform: str, reason: str, 
     )
     audit(conn, "core", "video.post", "failed", 1, job=video, platform=platform, reason=reason)
     # reset by the next post to that platform that works
-    if _flag(conn, f"post.failing.{platform}", True) or look:
-        await tell(s, f"The video did not reach {crosspost.NAMES[platform]}: {reason}.")
+    said = f"The video did not reach {crosspost.NAMES[platform]}: {reason}."
+    first = _flag(conn, f"post.failing.{platform}", True)
+    if look:
+        await _tell_to_look(s, conn, said)
+    elif first:
+        await tell(s, said)
     _tidy(s, conn, video)
 
 
@@ -374,6 +391,7 @@ async def tick(
     """One look at the factory. Returns a short word for what it did (tests read it)."""
     if not youtube.configured(s) or is_halted(conn):
         return "off"
+    await _tell_to_look(s, conn)
     # one loop runs this, so an "uploading" row seen here belongs to a run that died
     for (job,) in conn.execute("SELECT id FROM videos WHERE state='uploading'").fetchall():
         reason = "an upload was cut off, so check the channel before anything else"

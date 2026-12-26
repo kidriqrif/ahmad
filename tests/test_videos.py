@@ -953,3 +953,27 @@ async def test_the_owner_is_told_to_check_even_after_an_earlier_failure(
     )
     await videos.tick(on(s, "facebook"), conn)
     assert fakes["texts"][-1] == f"A video did not get made: {youtube.MAYBE}."
+
+
+@pytest.mark.parametrize("what", ["video", "post"])
+async def test_a_warning_to_look_that_did_not_go_out_is_sent_later(
+    s, conn, fakes, platforms, monkeypatch, what
+):
+    s, state = on(s, "facebook"), "uploading" if what == "video" else "uploaded"
+    conn.execute(
+        "INSERT INTO videos(created, angle, state, title, sha) VALUES (?,0,?,'T','x')", (now(), state)
+    )
+    if what == "post":
+        conn.execute("INSERT INTO posts(video, platform, state, tries) VALUES (1,'facebook','posting',1)")
+    (s.video_dir / "brief.md").unlink()
+    works = notify.send
+
+    async def down(*a, **k):
+        raise notify.Unsent("down")
+
+    monkeypatch.setattr(notify, "send", down)
+    await videos.tick(s, conn)
+    monkeypatch.setattr(notify, "send", works)
+    await videos.tick(s, conn)
+    await videos.tick(s, conn)
+    assert sum("before anything else" in t for t in fakes["texts"]) == 1

@@ -4,6 +4,7 @@ import _winapi
 import asyncio
 import json
 import shutil
+import stat
 import threading
 import time
 from pathlib import Path
@@ -16,6 +17,7 @@ from ahmad.hands import kinds, rules, service
 from ahmad.hands.kinds import Kinds, full_path
 from ahmad.hands.rules import Refused
 from ahmad.hands.service import BRAKE, Hands
+from ahmad.speakable import without_long_numbers
 
 ME = win32.current_sid()
 SOMEONE_ELSE = "S-1-5-21-1111111111-2222222222-3333333333-1001"
@@ -750,3 +752,56 @@ def test_a_file_moved_away_is_kept_when_another_program_makes_a_new_one(tmp_path
     [part] = tmp_path.glob("~ahmad-*")
     assert e.value.code == "half_done" and str(part) in str(e.value)
     assert part.read_text("utf-8") == "the only copy" and source.read_text("utf-8") == "something else"
+
+
+def test_a_copy_is_kept_when_another_program_replaced_the_file_that_would_not_go(tmp_path, monkeypatch):
+    source = tmp_path / "source.txt"
+    source.write_text("the only copy", encoding="utf-8")
+
+    def copied_then_replaced(path, to):  # another drive: copied first, and then not removed
+        shutil.copy2(path, to)
+        (tmp_path / "theirs").write_text("something else", encoding="utf-8")
+        (tmp_path / "theirs").replace(path)
+        raise PermissionError("in use")
+
+    monkeypatch.setattr("shutil.move", copied_then_replaced)
+    args = {"op": "move", "path": str(source), "to": str(tmp_path / "new.txt")}
+    with pytest.raises(Refused) as e:
+        see(Kinds(FakeDesktop()), "act.file", args)
+    [part] = tmp_path.glob("~ahmad-*")
+    assert e.value.code == "half_done" and str(part) in str(e.value)
+    assert part.read_text("utf-8") == "the only copy" and source.read_text("utf-8") == "something else"
+
+
+def test_a_move_that_cannot_be_undone_says_where_the_copy_is(tmp_path, monkeypatch):
+    source, real = tmp_path / "source.txt", shutil.move
+    source.write_text("the only copy", encoding="utf-8")
+    (tmp_path / "new.txt").write_text("old", encoding="utf-8")
+
+    def there_but_not_back(path, to):
+        if to == source:
+            raise PermissionError("in use")
+        real(path, to)
+
+    def no_bin(self, path):
+        raise OSError("no")
+
+    monkeypatch.setattr("shutil.move", there_but_not_back)
+    monkeypatch.setattr(FakeDesktop, "recycle", no_bin)
+    args = {"op": "move", "path": str(source), "to": str(tmp_path / "new.txt")}
+    with pytest.raises(Refused) as e:
+        see(Kinds(FakeDesktop()), "act.file", args)
+    [part] = tmp_path.glob("~ahmad-*")
+    assert e.value.code == "half_done" and part.read_text("utf-8") == "the only copy"
+    assert part.name in without_long_numbers(str(e.value))
+
+
+@pytest.mark.parametrize("folder", [False, True])
+def test_a_copy_of_a_read_only_file_is_not_left_behind(tmp_path, folder):
+    part = tmp_path / "part"
+    file = part / "a.txt" if folder else part
+    file.parent.mkdir(exist_ok=True)
+    file.write_text("x", encoding="utf-8")
+    file.chmod(stat.S_IREAD)
+    kinds._discard(part)
+    assert not part.exists()

@@ -7,6 +7,7 @@ import operator
 import re
 import secrets
 from decimal import Decimal
+from fractions import Fraction
 
 _ASK = re.compile(r"^(?:what(?:'s|s| is)|calculate|work out|compute|how much is)\s+(.+?)[\s?.!]*$", re.I)
 _SUBS = [  # spoken forms to Python, in the order they must apply
@@ -36,11 +37,11 @@ MAX_DICE = 10
 MAX_LEN = 80
 
 
-def _eval(node: ast.AST) -> float:
+def _eval(node: ast.AST) -> Fraction | float:
     if isinstance(node, ast.Expression):
         return _eval(node.body)
     if isinstance(node, ast.Constant) and type(node.value) in (int, float):
-        return node.value
+        return Fraction(str(node.value))  # exact: 0.1 + 0.2 - 0.3 is 0. A float only after a root
     if isinstance(node, ast.UnaryOp) and type(node.op) in (ast.UAdd, ast.USub):
         value = _eval(node.operand)
         return -value if isinstance(node.op, ast.USub) else value
@@ -76,9 +77,8 @@ def calc(said: str) -> str | None:
     if value and abs(value) < 1e-9:
         return "That's too small for me to say out loud."
     if value and abs(value) < 1e-4:  # rounded below it would be 0.0 or "1e-05"
-        return f"That's {Decimal(f'{value:.3g}'):f}."
-    if isinstance(value, float):
-        value = int(value) if value.is_integer() else round(value, 6)
+        return f"That's {Decimal(f'{float(value):.3g}'):f}."
+    value = int(value) if value.is_integer() else round(float(value), 6)
     return f"That's {value:,}." if isinstance(value, int) else f"That's {value}."
 
 

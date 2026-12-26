@@ -34,10 +34,10 @@ def m(said):
         ("what is -8 to the power of 0.5", "That's -2.828427."),
         ("what is (-8) to the power of 0.5", None),  # a complex number is no answer
         ("what is (-8) to the power of 0.5 mod 3", None),  # and must not raise TypeError
-        (  # float overflow gives inf, and inf minus inf is nan
+        (  # far past what a float can hold
             "what is 1000000.0 to the power of 33 times 1000000.0 to the power of 33"
             " minus 1000000.0 to the power of 33 times 1000000.0 to the power of 33",
-            None,
+            "That's 0.",
         ),
     ],
 )
@@ -237,3 +237,18 @@ def test_a_tiny_answer_is_said_in_full():
     assert small.calc("what is 1 over 100000") == "That's 0.00001."
     assert small.calc("what is 1/20000000000") == "That's too small for me to say out loud."
     assert small.calc("what is 5 minus 5") == "That's 0."
+
+
+@pytest.mark.parametrize(
+    ("said", "answer"),
+    [
+        ("0.1 plus 0.2 minus 0.3", "0"),
+        ("20.10 minus 19.99 minus 0.11", "0"),
+        ("1.1 * 100 - 110", "0"),
+        ("1 / 3", "0.333333"),
+        ("10 / 4", "2.5"),
+        ("2 ** 0.5", "1.414214"),
+    ],
+)
+def test_sums_are_worked_out_exactly(said, answer):
+    assert small.calc(f"what is {said}") == f"That's {answer}."

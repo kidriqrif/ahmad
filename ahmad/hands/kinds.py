@@ -3,10 +3,13 @@
 
 from __future__ import annotations
 
+import contextlib
 import math
 import os
 import secrets
 import shutil
+import stat
+import string
 import threading
 from collections import Counter
 from collections.abc import Callable
@@ -76,10 +79,17 @@ def _removable(said: object) -> Path:
 
 def _discard(part: Path) -> None:
     """Remove a half-made copy of our own."""
+
+    def writable(again: Callable[[str], object], name: str, _: object) -> None:
+        with contextlib.suppress(Exception):
+            os.chmod(name, stat.S_IWRITE)  # a copy of a read-only file is read-only too
+            again(name)
+
     if part.is_dir():
-        shutil.rmtree(part, ignore_errors=True)
-    else:
-        part.unlink(missing_ok=True)
+        shutil.rmtree(part, onexc=writable)
+    elif part.exists():
+        part.chmod(stat.S_IWRITE)
+        part.unlink()
 
 
 def _shown(text: str, limit: int) -> str:
@@ -324,7 +334,8 @@ class Kinds:
             raise Refused("unidentifiable", f"{to.name} is a folder.")
         to.parent.mkdir(parents=True, exist_ok=True)
         # short whatever the destination is called: a long name of its own would not fit
-        part = to.with_name(f"~ahmad-{secrets.token_hex(4)}.tmp")
+        # and letters only: where a copy is left is said aloud, and long numbers are left out of that
+        part = to.with_name(f"~ahmad-{''.join(secrets.choice(string.ascii_lowercase) for _ in range(8))}.tmp")
         if part.exists():
             raise Refused("unidentifiable", f"{part.name} is in the way.")
         try:
@@ -335,7 +346,8 @@ class Kinds:
                 self.desktop.recycle(to)
             part.rename(to)  # never over anything: Windows refuses
         except BaseException as e:
-            undo(part)
+            with contextlib.suppress(Exception):  # what could not be undone is still there, and is said
+                undo(part)
             if part.exists():  # a move that half happened: this may be the only whole copy, so say where
                 raise Refused("half_done", f"I couldn't finish that. Look in {part} for the copy.") from e
             raise
@@ -360,20 +372,24 @@ class Kinds:
         if not path.exists() or to.is_relative_to(path):
             raise Refused("unidentifiable", f"I can't {op} {path.name} there.")
 
-        moved = threading.Event()
+        def mark() -> tuple[int, ...]:
+            s = path.stat()
+            return s.st_dev, s.st_ino, s.st_size, s.st_mtime_ns
+
+        before: list[tuple[int, ...]] = []
 
         def make(new: Path) -> None:
             if op == "move":
+                before.append(mark())
                 shutil.move(path, new)
-                moved.set()
             elif path.is_dir():
                 shutil.copytree(path, new)
             else:
                 shutil.copy2(path, new)
 
         def undo(new: Path) -> None:
-            # a file that would not go is still whole. After a move, one there is another program's new one
-            if op != "move" or (path.is_file() and not moved.is_set()):
+            # a file that would not go is still whole. One that is not the same is another program's new one
+            if op != "move" or (path.is_file() and mark() in before):
                 _discard(new)
             elif not path.exists():  # if any of the source is left, the new one may be the only whole copy
                 shutil.move(new, path)

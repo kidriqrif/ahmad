@@ -135,16 +135,20 @@ _WEATHER_LATER = re.compile(
     r"\b(?:tomorrow|week|weekend|month|yesterday|(?:mon|tues|wednes|thurs|fri|satur|sun)day)\b"
 )
 _HARDWARE = re.compile(r"\b(cpu|processor|gpu|laptop|computer|pc|battery)\b")  # their heat is no weather
-_MY_PLACES = (
-    r"(?:folders?|downloads|desktop|laptop|computer|pc|drive|photos|pictures|calendar|contacts)(?: folder)?"
+_DEVICE = r"(?:desktop|laptop|computer|pc)"
+_MY_PLACES = rf"(?:folders?|downloads|{_DEVICE}|drive|photos|pictures|calendar|contacts)(?: folder)?"
+_MY_THINGS = (  # "tips for saving battery on my laptop" is for the web, "the tax letter on my laptop" is not
+    r"(?:my|files?|folders?|documents?|docs?|pdfs?|photos?|pictures?|videos?|scans?|letters?|notes?|receipts?"
+    r"|invoices?|contracts?|statements?|payslips?|certificates?|passwords?|spreadsheets?|cv|resume)"
 )
 _SEARCH_MINE = re.compile(  # the owner's own things: the words must not go to a search engine
     r"^(?:search|look up|google) (?:(?:in |through )?my |.* in my )"
     r"(?:e ?mails?|mail|inbox|gmail|notes|messages|documents|files)\b"
     # "google my laptop wont turn on" and "search how to print on my laptop" are for the web
     rf"|^(?:search|look up|google) (?:in |through )?my {_MY_PLACES}(?: for .+)?$"
-    r"|^(?:search|look up) (?!(?:for )?(?:how|why|what|whats|when|where|which|can|is)\b)"
-    rf".+ (?:in|on) my {_MY_PLACES}$"
+    r"|^(?:search|look up) (?!(?:the web|online|google)\b)"
+    r"(?!(?:for )?(?:how|why|what|whats|when|where|which|can|is)\b)"
+    rf"(?:.*\b{_MY_THINGS} (?:.+ )?(?:in|on) my {_DEVICE}|.+ (?:in|on) my (?!{_DEVICE}$){_MY_PLACES})$"
 )
 CANT_SEARCH = "I can't search your email, notes or files, so I haven't looked."
 _SEARCH = re.compile(r"^(?:search (?:the web |online )?for|search|look up|google) (.+)$")
@@ -237,9 +241,11 @@ _AFTER = rf"(?:(?:in|after) {DUR}(?: from now)?|{DUR} from now)"
 _IN = re.compile(rf"^remind me {_AFTER}(?: (.+))?$")
 _IN_END = re.compile(rf"^remind me (.+?) {_AFTER}$")
 _SPLIT = re.compile(  # task|duration, with one number cut in two between them
-    r"(?:\d\|\d|\bpoint\||\b(?:twenty|thirty|tutty|forty|fifty|sixty|seventy|eighty|ninety)"
+    rf"(?:\d\|\d|\b(?:point|hundred(?: and)?|{_N} (?:day|week)s?(?: and)?)\|"
+    r"|\b(?:twenty|thirty|tutty|forty|fifty|sixty|seventy|eighty|ninety)"
     r"\|(?:one|two|three|tree|four|five|six|seven|eight|nine)\b)"
 )
+_MINUTES = re.compile(r"(?:and )?(?:\d\d|fifteen|twenty|thirty|tutty|forty|fifty)\b")
 _MONTHS = "january february march april may june july august september october november december".split()
 _WEEKDAYS = "monday tuesday wednesday thursday friday saturday sunday".split()
 _MONTH = rf"(?:{'|'.join(_MONTHS)})"
@@ -279,7 +285,10 @@ _DAY3 = r"(?:mon|tues?|wed|thurs?|thu|fri|sat|sun)"
 _MONTH3 = r"(?:jan|feb|mar|apr|jun|jul|aug|sept?|oct|nov|dec)"
 _SHORT = (
     rf"(?:(?:every|on|next|this) {_DAY3}|on (?:20\d\d )?\d{{1,2}} \d{{1,2}}(?: (?:20)?\d\d)?"
-    rf"|(?:on )?(?:the )?\d{{1,2}}{_ORD}? {_MONTH3}|(?:on )?{_MONTH3} \d{{1,2}}{_ORD}?|tmrw?)"
+    rf"|(?:on )?(?:the )?\d{{1,2}}{_ORD}? {_MONTH3}(?: 20\d\d)?"
+    rf"|(?:on )?{_MONTH3} \d{{1,2}}{_ORD}?(?: 20\d\d)?"
+    r"|(?:mon|tues?|wed|thurs?|thu|fri)|tmrw?)"  # "sat" and "sun" are words of their own
+    rf"(?: {_PARTS})?"
 )
 _SHORT_DATE = re.compile(rf"^{_SHORT}\b|\b{_SHORT}$")
 _WHEN = re.compile(  # a few words that say when: a date, a day, a part of the day, or a clock time
@@ -830,8 +839,11 @@ def _remind(n: str, base: datetime, call: bool = False, wake: bool = False) -> A
             # "1.5 hours from now" comes as "1 5 hours from now"; "chapter 3 ten minutes from now" is clear
             if m[3] and _SPLIT.search(f"{task}|{m[3]}"):
                 return _say(WHICH_TIME)
-        if m.re is _IN and re.match(rf"{_N} to\b", task):
-            return _say(WHICH_TIME)  # "in 1 hour 30 to call mum"
+        if m.re is _IN and (
+            re.match(rf"(?:and )?{_N} to\b", task)
+            or (re.search(r"h(?:ou)?rs?$", m[1] or m[2]) and _MINUTES.match(task))
+        ):
+            return _say(WHICH_TIME)  # "in 1 hour 30 to call mum", "in 1 hour and 30 call mum"
         if m.re is _IN and (first := _WHEN.match(task)) and first["date"]:
             return _say(WHICH_TIME)  # "in 20 minutes on friday to eat"
         if sec > _LONGEST:
