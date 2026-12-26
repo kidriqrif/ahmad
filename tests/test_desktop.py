@@ -11,14 +11,8 @@ from ahmad.core import win32
 from ahmad.hands import desktop
 
 
-def run_all(code: str, seconds: float = 20) -> tuple[int | None, str, bool]:
-    return desktop.Desktop().run([sys.executable, "-c", code], Path.home(), seconds, threading.Event())
-
-
 def run(code: str, seconds: float = 20) -> tuple[int | None, str]:
-    code, out, left = run_all(code, seconds)
-    assert not left
-    return code, out
+    return desktop.Desktop().run([sys.executable, "-c", code], Path.home(), seconds, threading.Event())
 
 
 def test_only_the_end_of_a_long_output_is_kept():
@@ -149,63 +143,21 @@ def test_a_drive_without_a_recycle_bin_is_refused_before_the_shell_is_asked(tmp_
     assert not asked
 
 
-def test_an_app_the_program_opened_is_not_ended_with_it(tmp_path):
-    mark = tmp_path / "lived"
-    app = f"import pathlib, time; time.sleep(5); pathlib.Path({str(mark)!r}).write_text('x')"
-    code, out, left = run_all(
-        f"import subprocess, sys; subprocess.Popen([sys.executable, '-c', {app!r}]); print('opened')"
-    )
-    assert code == 0 and "opened" in out and left  # and it is said to run on
-    end = time.monotonic() + 20
-    while not mark.exists() and time.monotonic() < end:
-        time.sleep(0.2)
-    assert mark.exists()
-
-
-@pytest.mark.parametrize("by", ["stop", "deadline"])
-def test_what_a_finished_program_left_is_ended_while_it_is_still_waited_for(tmp_path, monkeypatch, by):
-    lived, stop = tmp_path / "lived", threading.Event()
-    app = f"import pathlib, time; time.sleep(4); pathlib.Path({str(lived)!r}).write_text('x')"
-    code = f"import subprocess, sys; subprocess.Popen([sys.executable, '-c', {app!r}])"
-    real, late = desktop.subprocess.Popen, []
-
-    class Popen(real):
-        def poll(self):
-            if (code := super().poll()) is not None and not late:  # it has ended; the app holds the output
-                late.append(1)
-                if by == "stop":
-                    stop.set()
-                else:
-                    now = time.monotonic
-                    monkeypatch.setattr(desktop.time, "monotonic", lambda: now() + 60)
-            return code
-
-    monkeypatch.setattr(desktop.subprocess, "Popen", Popen)
-    ended, _, left = desktop.Desktop().run([sys.executable, "-c", code], Path.home(), 30, stop)
-    assert late and ended is None and not left
-    time.sleep(5)
-    assert not lived.exists()
-
-
-@pytest.mark.parametrize("by", ["stop", "deadline"])
-def test_a_stop_in_the_last_wait_ends_what_was_left(tmp_path, monkeypatch, by):
+def test_a_stop_in_the_last_wait_ends_what_was_left(tmp_path, monkeypatch):
     lived, stop = tmp_path / "lived", threading.Event()
     app = f"import pathlib, time; time.sleep(4); pathlib.Path({str(lived)!r}).write_text('x')"
     code = (
         "import subprocess, sys; from subprocess import DEVNULL;"  # it does not hold the output
         f"subprocess.Popen([sys.executable, '-c', {app!r}], stdout=DEVNULL, stderr=DEVNULL)"
     )
-    sleep, now = time.sleep, time.monotonic
+    sleep = time.sleep
 
     def the_last_wait(_):
         sleep(3)  # it has ended by now, and its output with it
-        if by == "stop":
-            stop.set()
-        else:
-            monkeypatch.setattr(desktop.time, "monotonic", lambda: now() + 60)
+        stop.set()
 
     monkeypatch.setattr(desktop.time, "sleep", the_last_wait)
-    ended, _, left = desktop.Desktop().run([sys.executable, "-c", code], Path.home(), 30, stop)
-    assert ended == (None if by == "stop" else 0) and not left  # it ended by itself, before the deadline
+    ended, _ = desktop.Desktop().run([sys.executable, "-c", code], Path.home(), 30, stop)
+    assert ended is None
     sleep(5)
     assert not lived.exists()

@@ -568,13 +568,11 @@ class Computer:
                                 seen = f"Failed: {why}"
                             private = private or hidden
                             # a program that ran and failed is no HandsError: its first line has the code
-                            first = seen.split("\n")[0]
-                            still = first.endswith(" is still running.")  # neither a failure nor work done
                             if failed or (
-                                kind == "act.shell" and not re.search(r"ended with code 0[.,]", first)
+                                kind == "act.shell" and not seen.split("\n")[0].endswith("ended with code 0.")
                             ):
                                 fixed = False
-                            elif fixed is False and kind.startswith("act.") and not still:
+                            elif fixed is False and kind.startswith("act."):
                                 fixed = True
                             results.append(f"Result of step {step}:\n{_quoted(seen)}")
                             if failed:

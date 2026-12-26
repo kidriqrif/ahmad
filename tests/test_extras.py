@@ -246,6 +246,7 @@ def test_a_tiny_answer_is_said_in_full():
         ("20.10 minus 19.99 minus 0.11", "0"),
         ("1.1 * 100 - 110", "0"),
         ("1 / 3", "0.333333"),
+        ("(1.0041667**60)**10", "12.119625"),
         ("1/1000000000", "0.000000001"),
         ("10 / 4", "2.5"),
         ("2 ** 0.5", "1.414214"),
@@ -253,6 +254,13 @@ def test_a_tiny_answer_is_said_in_full():
 )
 def test_sums_are_worked_out_exactly(said, answer):
     assert small.calc(f"what is {said}") == f"That's {answer}."
+
+
+@pytest.mark.parametrize(
+    "said", ["((0.1**100)**5)**0.5", "(0.1**100)**100", "((0.1**100)**100)/((0.1**100)**100)"]
+)
+def test_what_is_too_small_to_work_out_is_never_said_to_be_zero(said):
+    assert small.calc(f"what is {said}") in (None, "That's too small for me to say out loud.")
 
 
 @pytest.mark.parametrize("base", ["0.1", "1.000001"])

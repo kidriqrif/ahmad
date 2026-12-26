@@ -92,6 +92,15 @@ def _discard(part: Path) -> None:
         part.unlink()
 
 
+def _holds(path: Path, part: Path) -> bool:
+    """Whether `path` still starts with all that was copied from it. A program may have added to it since."""
+    with path.open("rb") as source, part.open("rb") as copy:
+        while chunk := copy.read(1 << 20):
+            if source.read(len(chunk)) != chunk:
+                return False
+    return True
+
+
 def _shown(text: str, limit: int) -> str:
     """Text off the screen as one line. Lines are checked before joining: after it, only one can match."""
     if any(map(rules.SECRET_LINE.match, text.splitlines())):
@@ -372,15 +381,8 @@ class Kinds:
         if not path.exists() or to.is_relative_to(path):
             raise Refused("unidentifiable", f"I can't {op} {path.name} there.")
 
-        def mark() -> tuple[int, int]:
-            s = path.stat()
-            return s.st_dev, s.st_ino  # not its size or time: a program may be adding to it
-
-        before: list[tuple[int, int]] = []
-
         def make(new: Path) -> None:
             if op == "move":
-                before.append(mark())
                 shutil.move(path, new)
             elif path.is_dir():
                 shutil.copytree(path, new)
@@ -388,12 +390,12 @@ class Kinds:
                 shutil.copy2(path, new)
 
         def undo(new: Path) -> None:
-            # a file that would not go is still whole. One that is not the same is another program's new one
+            # a file that would not go is still whole, unless another program has changed or replaced it
             if op != "move":
                 _discard(new)
             elif path.is_file():
                 with path.open("rb"):  # while it is open here, Windows lets nobody replace it
-                    if mark() in before:
+                    if _holds(path, new):
                         _discard(new)
             elif not path.exists():  # if any of the source is left, the new one may be the only whole copy
                 shutil.move(new, path)
@@ -432,10 +434,8 @@ class Kinds:
         seconds = min(max(seconds, 1), 60) if isinstance(seconds, (int, float)) else 30
 
         def run(stop: threading.Event) -> str:
-            code, output, left = self.desktop.run([program, *argv[1:]], cwd, seconds, stop)
+            code, output = self.desktop.run([program, *argv[1:]], cwd, seconds, stop)
             ended = "was stopped" if code is None else f"ended with code {code}"
-            if left:  # so the planner does not take what that is doing for done
-                ended += ", but something it started is still running"
             return cap(f"{rules.file_name(program)} {ended}.\n{output}")
 
         identity = {"program": program, "cwd": str(cwd)}

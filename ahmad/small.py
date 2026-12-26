@@ -49,12 +49,22 @@ def _eval(node: ast.AST) -> Fraction | float:
         a, b = _eval(node.left), _eval(node.right)
         if isinstance(node.op, ast.Pow) and (abs(b) > 100 or abs(a) > 1e6):
             raise ValueError("too big")
-        if isinstance(node.op, ast.Pow) and isinstance(a, Fraction) and a:
+        if isinstance(node.op, ast.Pow) and isinstance(a, Fraction):
             if abs(b) * max(a.numerator.bit_length(), a.denominator.bit_length()) > 10_000:
                 a = float(a)  # exactly, a power of a power could take minutes and fill the memory
+                if not a:
+                    raise ValueError("too small for a float")
         r = _OPS[type(node.op)](a, b)
         if isinstance(r, complex) or r != r:  # a root of a negative, or inf minus inf: there is no answer
             raise ValueError("no answer")
+        if (
+            a
+            and b
+            and not r
+            and isinstance(r, float)
+            and not isinstance(node.op, (ast.Add, ast.Sub, ast.Mod))
+        ):
+            raise ValueError("too small for a float")  # it is not 0
         return r
     raise ValueError("not a sum")
 

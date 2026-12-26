@@ -845,3 +845,22 @@ def test_a_file_that_is_still_written_to_leaves_no_copy(tmp_path, monkeypatch):
     with pytest.raises(PermissionError):
         see(Kinds(FakeDesktop()), "act.file", args)
     assert [p.name for p in tmp_path.iterdir()] == ["rec.log"] and source.read_text("utf-8") == "one two"
+
+
+@pytest.mark.parametrize("now", ["", "the o", "something else entirely"])
+def test_a_copy_is_kept_when_the_file_that_would_not_go_was_rewritten(tmp_path, monkeypatch, now):
+    source = tmp_path / "source.txt"
+    source.write_text("the only copy", encoding="utf-8")
+
+    def copied_then_rewritten(path, to):
+        shutil.copy2(path, to)
+        path.write_text(now, encoding="utf-8")  # in place: it is the same file to Windows
+        raise PermissionError("in use")
+
+    monkeypatch.setattr("shutil.move", copied_then_rewritten)
+    args = {"op": "move", "path": str(source), "to": str(tmp_path / "new.txt")}
+    with pytest.raises(Refused) as e:
+        see(Kinds(FakeDesktop()), "act.file", args)
+    [part] = tmp_path.glob("~ahmad-*")
+    assert e.value.code == "half_done" and part.name in str(e.value)
+    assert part.read_text("utf-8") == "the only copy"

@@ -393,9 +393,8 @@ class Desktop:
 
     def run(
         self, argv: list[str], cwd: Path, seconds: float, stop: threading.Event
-    ) -> tuple[int | None, str, bool]:
-        """(exit code, output, whether something it started runs on and may still print). The code is None if
-        it was stopped, with everything it had started."""
+    ) -> tuple[int | None, str]:
+        """(exit code, output). The code is None if it was stopped, with everything it had started."""
         job = _create_job(None, None)
         if not job:
             raise OSError("no job to keep the program in")
@@ -422,24 +421,20 @@ class Desktop:
 
             reader = threading.Thread(target=drain, daemon=True)
             reader.start()
-            end, give_up, exited = time.monotonic() + seconds, None, None
+            end, give_up = time.monotonic() + seconds, None
             while reader.is_alive() or process.poll() is None:
                 if give_up is None and (stop.is_set() or time.monotonic() > end):
                     _end_job(job, 1)
                     give_up = time.monotonic() + 5
-                elif give_up is None and process.poll() is not None:
-                    exited = exited or time.monotonic()
-                    if time.monotonic() - exited > 1:  # an app it opened holds the output, and may live on
-                        break
                 elif give_up is not None and time.monotonic() > give_up:  # the job would not end
                     process.kill()
                     break
                 time.sleep(0.05)
-            code, left = (None, False) if give_up else (process.returncode, reader.is_alive())
-            if give_up is None and (stop.is_set() or time.monotonic() > end):  # since the last look
+            if give_up is None and stop.is_set():  # since the last look
                 _end_job(job, 1)
-                code, left = None if stop.is_set() or left else code, False  # it may have ended in time
-            return code, bytes(tail).decode("utf-8", errors="replace")[-MAX_OUTPUT:], left
+                give_up = end
+            code = None if give_up else process.returncode
+            return code, bytes(tail).decode("utf-8", errors="replace")[-MAX_OUTPUT:]
         finally:
             _close_handle(job)
 

@@ -143,14 +143,15 @@ _MY_PLACES = (
 _SEARCH_MINE = re.compile(  # the owner's own things: the words must not go to a search engine
     rf"^(?:search|look up|google) (?:(?:in |through )?{_MY}|.* in {_MY})"
     r"(?:e ?mails?|mail|inbox|gmail|notes|messages|documents|files)\b"
-    # "google my laptop wont turn on" and "search how to print on my laptop" are for the web
+    # what is on the laptop, or says it is. Only "google" or "search the web for" sends those words out: how a
+    # request starts does not tell a question from the name of a file
     rf"|^(?:search|look up|google) (?:in |through )?{_MY}{_MY_PLACES}(?: for .+)?(?: please)?$"
-    # so are these. Anything else on the laptop may be the name of a private file
-    r"|^(?:search|look up) (?!(?:for )?(?:how|why|what|whats|when|where|which|can|is|do|does|should"
-    r"|tips (?:for|on|to)|ways to|(?:the )?best way to)\b|(?:the web|online|google) for\b)"
-    rf".+ (?:in|on) {_MY}{_MY_PLACES}(?: please)?$"
+    rf"|^(?:search|look up) (?!(?:the web|online|google) for\b).+ (?:in|on) {_MY}{_MY_PLACES}(?: please)?$"
 )
-CANT_SEARCH = "I can't search your email, notes or files, so I haven't looked."
+CANT_SEARCH = (
+    "I can't search your email, notes or files, so I haven't looked. "
+    "If you meant the web, say search the web for it."
+)
 _SEARCH = re.compile(r"^(?:search (?:the web |online )?for|search|look up|google) (.+)$")
 _BRIEF = re.compile(
     r"^(?:(?:give me |read me |tell me )?(?:my |the )?(?:morning )?(?:brief|briefing)|brief me|catch me up"
@@ -241,7 +242,7 @@ _AFTER = rf"(?:(?:in|after) {DUR}(?: from now)?|{DUR} from now)"
 _IN = re.compile(rf"^remind me {_AFTER}(?: (.+))?$")
 _IN_END = re.compile(rf"^remind me (.+?) {_AFTER}$")
 _SPLIT = re.compile(  # task|duration, with one number cut in two between them
-    rf"(?:\d\|\d|\b(?:point|hundred(?: and)?|{_N} (?:day|week)s?(?: and)?)\|"
+    rf"(?:\b(?:{_N} point|hundred(?: and)?|{_N} (?:day|week)s? and)\|"
     r"|\b(?:twenty|thirty|tutty|forty|fifty|sixty|seventy|eighty|ninety)"
     r"\|(?:one|two|three|tree|four|five|six|seven|eight|nine)\b)"
 )
@@ -250,11 +251,18 @@ _MINUTES = re.compile(
 )
 # "1.5 hours from now to eat" and "one point five hours from now to eat", as they come
 _SPLIT_FIRST = re.compile(rf"^remind me (?:{_N} |{_N} point ){DUR} (?:from now|later)\b")
-_SIGNS = re.compile(  # what normalise takes away: "5/1 at 6 pm", "in 1½ hours", "in 1/2 hour"
-    r"(?:\bme|\bon) \d{1,2}/\d{1,2}\b|\b\d{1,2}/\d{1,2}(?:/\d+)?(?= at\b|\W*$)"
-    r"|(?:[¼½¾]|\d/\d) ?(?:h(?:ou)?rs?|min(?:ute)?s?)\b",
+# what normalise takes away: "in 1½ hours", "in 1/2 hour", and then "5/1 at 6 pm"
+_FRACTION = r"(?:\d{1,2} ?)?(?:[¼½¾]|\d/\d) ?(?:h(?:ou)?rs?|min(?:ute)?s?)\b"
+_SIGN_FIRST = re.compile(rf"\bme (?:up )?(?:(?:in|after) )?{_FRACTION}", re.I)
+_SLASHED = (
+    r"\b(?:(?:0?[1-9]|[12]\d|3[01])/(?:0?[1-9]|1[0-2])|(?:0?[1-9]|1[0-2])/(?:1[3-9]|2\d|3[01]))(?:/\d+)?"
+)
+_SIGN = re.compile(
+    rf"\b(?:in|after) {_FRACTION}\W*$|(?:{_FRACTION}|\d[.,]\d+ ?(?:h(?:ou)?rs?|min(?:ute)?s?)) from now\b"
+    rf"|(?:\bme|\bon) {_SLASHED}(?=\W*$| (?:at|to)\b)|{_SLASHED} at\b",
     re.I,
 )
+_DELAY_FIRST = re.compile(rf"^\w+ me (?:up )?{_AFTER}\b")
 _MONTHS = "january february march april may june july august september october november december".split()
 _WEEKDAYS = "monday tuesday wednesday thursday friday saturday sunday".split()
 _MONTH = rf"(?:{'|'.join(_MONTHS)})"
@@ -747,7 +755,7 @@ def match(n: str, base: datetime | None = None, raw: str = "") -> Action | None:
         )
     asked = _PLEASE.sub("", n)
     if asked.startswith(("remind me ", "call me ", "ring me ", "phone me ", "wake me ")):
-        if _SIGNS.search(raw):
+        if _SIGN_FIRST.search(raw) or (_SIGN.search(raw) and not _DELAY_FIRST.match(asked)):
             return _say(WHICH_TIME)
         asked = _MISHEARD.sub(lambda m: _HEARD[m[0]], asked)
     if asked.startswith("remind me "):

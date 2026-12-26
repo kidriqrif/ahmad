@@ -102,5 +102,5 @@ class FakeDesktop:
         if self.run_blocks:
             self.saw_stop = stop.wait(5)
             self.ended.set()
-            return None, "", False
-        return *self.output, False
+            return None, ""
+        return self.output

@@ -159,9 +159,8 @@ opened with `act.open`, and the page's controls are clicked and typed like any o
   outcome unknown", and Ahmad tells the owner which one it was. To keep that window small, each request is one
   pattern call or a few input events with a deadline, and no request starts once the flag is set.
 - A request stops at its `expires` time. A program started by `act.shell` runs inside a Windows job object, so a
-  halt while it runs ends it and everything it started. So does a halt, or its time limit, in the second hands
-  waits after it finished for output that something it started still holds. What runs on after that (an app a
-  script opened) is not ended by a later halt.
+  halt while it runs ends it and everything it started. What it left running after it finished (an app a script
+  opened) is not ended by a later halt.
 - If the pipe breaks or core goes silent, hands fails stopped: it lets go of everything, drops the request and
   refuses until core connects again. It starts idle and acts only on a valid request.
 - On start it releases every modifier key, in case it died between a key down and its key up.
@@ -269,9 +268,10 @@ Nothing the owner said goes into the program. It goes through the same gate, dig
 Desktop, then one `act.file` move per loose file into `Tidied <date and time>/<kind>/`. Every step goes
 through identify, the gate and the audit log as usual. The folder is new, so nothing is overwritten; nothing is
 deleted. Shortcuts, folders, password databases (`.kdbx`) and key files (`.env`, `.pem`, `.key`, `.pfx`,
-`.p12`) are left where they are, and so are names starting with `~` or `.`. A file that will not move (open in a program, say)
-stays and is counted in the answer. One that got half way ends it, and Ahmad says where the copy is. A stop or a refused step ends it and Ahmad says how many files had moved. At most the first 200 names are listed, so a long Desktop says how
-many are left.
+`.p12`) are left where they are, and so are names starting with `~` or `.`. A file that will not move
+(open in a program, say) stays and is counted in the answer. One that got half way ends it, and Ahmad says where
+the copy is; one that never answered ends it too. A stop or a refused step ends it and Ahmad says how many files
+had moved. At most the first 200 names are listed, so a long Desktop says how many are left.
 
 ## V0 as built (2026-12-12): what the first version does and leaves out
 The first version is a strict subset of the design above. Each limit below only removes something.
