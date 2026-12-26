@@ -199,7 +199,8 @@ The script may use only the allowed claims.
   meanwhile, and after the sixth failure the job fails.
   If YouTube may already have the whole file (the reply was lost, or named no video), the job fails at once
   and is never sent again; the reason tells the owner to check the channel.
-- A failure is texted once, with a fixed reason only: never a prompt, a script, a key or server text.
+- A failure is texted once until an upload works again, or every time when the owner has to check whether it is
+  public after all. With a fixed reason only: never a prompt, a script, a key or server text.
 - Pictures never ask for text, logos or real people, and clips ask for scenery with no humans
   (the fast LCM sampler ignores a negative prompt, so faces, letters or logos can still appear in a clip).
 - Privacy comes from `YOUTUBE_PRIVACY`, which defaults to `private`. Only `private`, `unlisted` and `public`

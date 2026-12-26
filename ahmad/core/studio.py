@@ -450,7 +450,9 @@ def _ffmpeg(args: list[str], cwd: Path) -> None:
         done = subprocess.run(  # noqa: S603  (our own fixed argument list, run in the job's folder)
             [imageio_ffmpeg.get_ffmpeg_exe(), "-hide_banner", "-loglevel", "error", "-y", *args],
             cwd=cwd,
-            capture_output=True,
+            # not captured: with pipes to read, sleeping through the limit fails a render that worked
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
             timeout=RENDER_TIMEOUT,
             creationflags=BELOW_NORMAL,
             check=False,

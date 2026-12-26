@@ -103,7 +103,7 @@ async def _clip(client: httpx.AsyncClient, prompt: str, seed: int, stop: Callabl
     r = await client.post("/prompt", json={"prompt": graph(prompt, seed)})
     r.raise_for_status()
     job = r.json()["prompt_id"]
-    end = time.monotonic() + CLIP_SECONDS
+    spent, last = 0.0, time.monotonic()
     try:
         while True:
             # a laptop busy with the clip may answer late: that costs one look, not every clip made so far
@@ -112,7 +112,8 @@ async def _clip(client: httpx.AsyncClient, prompt: str, seed: int, stop: Callabl
                     break
             if stop():
                 raise Paused("I was stopped")
-            if time.monotonic() > end:
+            spent, last = spent + min(time.monotonic() - last, 120), time.monotonic()  # asleep hardly counts
+            if spent > CLIP_SECONDS:
                 raise Failed("a clip took too long")
             await asyncio.sleep(POLL_SECONDS)
     except BaseException:  # give the laptop back: take the clip out of the queue, or stop it if it is running

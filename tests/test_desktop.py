@@ -141,3 +141,16 @@ def test_a_drive_without_a_recycle_bin_is_refused_before_the_shell_is_asked(tmp_
     with pytest.raises(OSError, match="Recycle Bin"):
         desktop.Desktop().recycle(tmp_path / "a.txt")
     assert not asked
+
+
+def test_an_app_the_program_opened_is_not_ended_with_it(tmp_path):
+    mark = tmp_path / "lived"
+    app = f"import pathlib, time; time.sleep(5); pathlib.Path({str(mark)!r}).write_text('x')"
+    code, out = run(
+        f"import subprocess, sys; subprocess.Popen([sys.executable, '-c', {app!r}]); print('opened')", 3
+    )
+    assert code == 0 and "opened" in out
+    end = time.monotonic() + 20
+    while not mark.exists() and time.monotonic() < end:
+        time.sleep(0.2)
+    assert mark.exists()

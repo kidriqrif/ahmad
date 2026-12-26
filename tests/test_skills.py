@@ -459,6 +459,10 @@ def test_the_part_of_the_day_sets_the_time(said, due, task):
         "remind me in 3 days and 2 hours to eat",
         "remind me on sunday at 7 to eat",  # today's name: tonight, or next week?
         "remind me tomorrow night at 12 to lock up",
+        "remind me to eat 1.5 hours from now",
+        "remind me in 1 hour 30 to eat",
+        "remind me to eat twenty five minutes from now",
+        "call me 1.5 hours from now",
     ],
 )
 def test_a_time_that_can_be_read_two_ways_is_not_guessed(said):
@@ -532,10 +536,31 @@ def test_a_weather_question_about_here_and_today_names_no_other_place():
 
 
 @pytest.mark.parametrize(
-    "said", ["search my email for the bank statement", "search for the wifi password in my notes"]
+    "said",
+    [
+        "search my email for the bank statement",
+        "search for the wifi password in my notes",
+        "search my downloads for the payslip",
+        "search my laptop for the tax letter",
+        "search for my passport scan on my laptop",
+        "google my calendar for friday",
+        "search my photos",
+    ],
 )
 def test_the_owners_own_things_are_not_searched_on_the_web(said):
     assert m(said).details["answer"] == skills.CANT_SEARCH
+
+
+@pytest.mark.parametrize(
+    "said",
+    [
+        "google my laptop won't turn on",
+        "search how to print on my laptop",
+        "search for why is it hot in my pc",
+    ],
+)
+def test_a_question_about_the_laptop_is_still_searched_on_the_web(said):
+    assert m(said).kind == "read.web"
 
 
 def test_a_question_about_email_does_not_open_the_inbox():
@@ -737,10 +762,35 @@ def test_his_accent_as_it_gets_heard_sets_the_time_he_meant(heard, meant):
         "to pay at six on friday",
         "on friday at half past six to pay",
         "to submit the form by friday",
+        "to pay rent on Jan 5 at 9 am",
+        "to pay rent on 5th Jan at 9 am",
+        "to pay rent on 5/1 at 9 am",
+        "to pay rent on 2027-01-05 at 9 am",
+        "to pay rent on fri at 9 am",
+        "to pay rent every fri at 9 am",
+        "to pay rent tmr at 9 am",
+        "at 9 am on fri to pay rent",
+        "at 9 am to pay rent on fri",
     ],
 )
 def test_a_day_with_words_it_cannot_place_sets_nothing(said):
     assert m(f"remind me {said}").details["answer"] == skills.WHICH_TIME
+
+
+@pytest.mark.parametrize(
+    "said",
+    [
+        "at 9 am to book a flight for jan 5",
+        "to sit in the sun at 9 am",
+        "to buy the fri paper at 9 am",
+        "to pay 1 50 at 9 am",
+        "to read chapter 3 in 5 minutes",
+        "to send 3 files 10 minutes from now",
+        "in 20 minutes to stretch",
+    ],
+)
+def test_words_that_only_look_like_a_short_date_or_a_time_stay_in_the_task(said):
+    assert m(f"remind me {said}").kind == "self.reminder"
 
 
 async def test_a_planned_call_is_cancelled_by_name_and_the_reminders_stay(settings, conn, monkeypatch):

@@ -62,7 +62,8 @@ def _flag(conn, key: str, on: bool) -> bool:
     return on and not was
 
 
-async def _fail(s: Settings, conn, job: int, reason: str, step: str) -> None:
+async def _fail(s: Settings, conn, job: int, reason: str, step: str, look: bool = False) -> None:
+    """`look`: it may be public all the same and only the owner can check, so he is always told."""
     conn.execute("UPDATE videos SET state='failed' WHERE id=?", (job,))
     set_state(conn, "video.failed_at", now())
     set_state(conn, "video.cut", "0")
@@ -70,7 +71,7 @@ async def _fail(s: Settings, conn, job: int, reason: str, step: str) -> None:
     audit(conn, "core", f"video.{step}", "failed", 1, job=job, reason=reason)
     shutil.rmtree(s.video_dir / "jobs" / str(job), ignore_errors=True)
     # texted once until an upload works again, but an owner who was told "I'll keep it" hears how it ended
-    if _flag(conn, "video.failing", True) or tries > UPLOAD_TRIES:
+    if _flag(conn, "video.failing", True) or look or tries > UPLOAD_TRIES:
         await tell(s, f"A video did not get made: {reason}.")
 
 
@@ -82,12 +83,13 @@ def _tidy(s: Settings, conn, video: int) -> None:
         shutil.rmtree(crosspost.folder_of(s, video), ignore_errors=True)
 
 
-async def _post_fail(s: Settings, conn, video: int, platform: str, reason: str) -> None:
+async def _post_fail(s: Settings, conn, video: int, platform: str, reason: str, look: bool = False) -> None:
     conn.execute(
         "UPDATE posts SET state='failed', at=? WHERE video=? AND platform=?", (now(), video, platform)
     )
     audit(conn, "core", "video.post", "failed", 1, job=video, platform=platform, reason=reason)
-    if _flag(conn, f"post.failing.{platform}", True):  # reset by the next post to that platform that works
+    # reset by the next post to that platform that works
+    if _flag(conn, f"post.failing.{platform}", True) or look:
         await tell(s, f"The video did not reach {crosspost.NAMES[platform]}: {reason}.")
     _tidy(s, conn, video)
 
@@ -122,7 +124,7 @@ async def _crosspost(s: Settings, conn, transport, video: int | None = None) -> 
         try:
             post_id = await known[1](s, conn, path, title, text, transport=transport)
         except crosspost.MaybePosted as e:  # it may be up already, so a retry could post it twice
-            await _post_fail(s, conn, vid, platform, str(e))
+            await _post_fail(s, conn, vid, platform, str(e), look=True)
             continue
         except (oauth.Unreadable, OSError) as e:
             if is_halted(conn):  # nothing went out, so it waits with no try spent
@@ -150,7 +152,7 @@ async def _crosspost(s: Settings, conn, transport, video: int | None = None) -> 
             continue
         except Exception as e:  # type only: never the text
             await _post_fail(
-                s, conn, vid, platform, f"an unexpected error ({type(e).__name__}), so check there"
+                s, conn, vid, platform, f"an unexpected error ({type(e).__name__}), so check there", look=True
             )
             continue
         conn.execute(
@@ -320,7 +322,7 @@ async def _upload(s: Settings, conn, row, name: str, folder: Path, transport) ->
             s, folder / "video.mp4", title, text, [name, "AI", "Shorts"], transport=transport
         )
     except crosspost.MaybePosted as e:  # it may be on the channel already, so a retry could upload it twice
-        return await _fail(s, conn, job, str(e), "upload")
+        return await _fail(s, conn, job, str(e), "upload", look=True)
     except (oauth.Unreadable, OSError) as e:
         reason = str(e) if isinstance(e, oauth.Unreadable) else "the video file could not be read"
         audit(conn, "core", "video.upload", "failed", 1, job=job, reason=reason, tries=tries + 1)
@@ -334,7 +336,7 @@ async def _upload(s: Settings, conn, row, name: str, folder: Path, transport) ->
         return
     except Exception as e:  # type only: never the text (it can hold an upload address)
         reason = f"an unexpected error ({type(e).__name__}), so check the channel"
-        return await _fail(s, conn, job, reason, "upload")
+        return await _fail(s, conn, job, reason, "upload", look=True)
     privacy = youtube.privacy(s)
     # crossposts start only once YouTube is public, so the first video is checked privately first
     ready = crosspost.enabled(s) if privacy == "public" else []
@@ -374,15 +376,15 @@ async def tick(
         return "off"
     # one loop runs this, so an "uploading" row seen here belongs to a run that died
     for (job,) in conn.execute("SELECT id FROM videos WHERE state='uploading'").fetchall():
-        await _fail(
-            s, conn, job, "an upload was cut off, so check the channel before anything else", "upload"
-        )
+        reason = "an upload was cut off, so check the channel before anything else"
+        await _fail(s, conn, job, reason, "upload", look=True)
     for (job,) in conn.execute("SELECT id FROM videos WHERE state='making'").fetchall():
         if int(get_state(conn, "video.cut", "0")) >= CUT_LAST:  # else it is carried on with below
             await _fail(s, conn, job, "the service stopped in the middle of it again and again", "make")
     for vid, platform in conn.execute("SELECT video, platform FROM posts WHERE state='posting'").fetchall():
         name = crosspost.NAMES.get(platform, platform)
-        await _post_fail(s, conn, vid, platform, f"a post was cut off, so check {name} before anything else")
+        reason = f"a post was cut off, so check {name} before anything else"
+        await _post_fail(s, conn, vid, platform, reason, look=True)
     if not _again:  # the pass after a new render must not try the same waiting posts a second time
         await _learn(s, conn, transport)
         await _crosspost(s, conn, transport)

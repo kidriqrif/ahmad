@@ -421,9 +421,13 @@ class Desktop:
 
             reader = threading.Thread(target=drain, daemon=True)
             reader.start()
-            end, give_up = time.monotonic() + seconds, None
+            end, give_up, exited = time.monotonic() + seconds, None, None
             while reader.is_alive() or process.poll() is None:
-                if give_up is None and (stop.is_set() or time.monotonic() > end):
+                if give_up is None and process.poll() is not None:
+                    exited = exited or time.monotonic()
+                    if time.monotonic() - exited > 1:  # an app it opened holds the output, and may live on
+                        break
+                elif give_up is None and (stop.is_set() or time.monotonic() > end):
                     _end_job(job, 1)
                     give_up = time.monotonic() + 5
                 elif give_up is not None and time.monotonic() > give_up:  # the job would not end

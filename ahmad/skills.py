@@ -135,9 +135,16 @@ _WEATHER_LATER = re.compile(
     r"\b(?:tomorrow|week|weekend|month|yesterday|(?:mon|tues|wednes|thurs|fri|satur|sun)day)\b"
 )
 _HARDWARE = re.compile(r"\b(cpu|processor|gpu|laptop|computer|pc|battery)\b")  # their heat is no weather
+_MY_PLACES = (
+    r"(?:folders?|downloads|desktop|laptop|computer|pc|drive|photos|pictures|calendar|contacts)(?: folder)?"
+)
 _SEARCH_MINE = re.compile(  # the owner's own things: the words must not go to a search engine
     r"^(?:search|look up|google) (?:(?:in |through )?my |.* in my )"
     r"(?:e ?mails?|mail|inbox|gmail|notes|messages|documents|files)\b"
+    # "google my laptop wont turn on" and "search how to print on my laptop" are for the web
+    rf"|^(?:search|look up|google) (?:in |through )?my {_MY_PLACES}(?: for .+)?$"
+    r"|^(?:search|look up) (?!(?:for )?(?:how|why|what|whats|when|where|which|can|is)\b)"
+    rf".+ (?:in|on) my {_MY_PLACES}$"
 )
 CANT_SEARCH = "I can't search your email, notes or files, so I haven't looked."
 _SEARCH = re.compile(r"^(?:search (?:the web |online )?for|search|look up|google) (.+)$")
@@ -263,6 +270,14 @@ _MISHEARD = re.compile(
     rf"(?:(?<=\bon )|(?<=\bnext )|(?<=\bthis )|(?<= me ))(?:{'|'.join(_HEARD)})\b"
     rf"|\b(?:{'|'.join(_HEARD)})(?= at \d|$)"
 )
+# "jan 5", "on fri", "5/1", "tmr": days these rules don't read
+_DAY3 = r"(?:mon|tues?|wed|thurs?|thu|fri|sat|sun)"
+_MONTH3 = r"(?:jan|feb|mar|apr|jun|jul|aug|sept?|oct|nov|dec)"
+_SHORT = (
+    rf"(?:(?:every|on|next|this) {_DAY3}|on (?:20\d\d )?\d{{1,2}} \d{{1,2}}(?: (?:20)?\d\d)?"
+    rf"|(?:on )?(?:the )?\d{{1,2}}{_ORD}? {_MONTH3}|(?:on )?{_MONTH3} \d{{1,2}}{_ORD}?|tmrw?)"
+)
+_SHORT_DATE = re.compile(rf"^{_SHORT}\b|\b{_SHORT}$")
 _WHEN = re.compile(  # a few words that say when: a date, a day, a part of the day, or a clock time
     rf"(?:(?P<date>{_ON})"
     r"|(?P<day>tomorrow|this|in the|at) (?P<part>morning|afternoon|evening|night)"
@@ -460,6 +475,9 @@ def _clock_reminder(n: str, base: datetime, call: bool, wake: bool) -> Action | 
         rest = rest[: m.start()].rstrip()
     if tail and re.search(rf"\b(?:{'|'.join(_HEARD)})$", rest):
         return _say(WHICH_TIME)  # "to pay rent fry day 6 pm"
+    short = _timed(head + tail) and _SHORT_DATE.search(rest)
+    if short and not _ABOUT.search(rest[: short.start()].rstrip()):  # "book a flight for jan 5" is a task
+        return _say(WHICH_TIME)
     if _timed(tail) and (loose or not head and re.search(rf"\bat {CLOCK} and ", rest)):
         return _say(WHICH_TIME)  # "call mum at 5 and dad at 6"
     if any(m["date"] for m in head + tail) and dated(head) and dated(tail):
@@ -805,6 +823,10 @@ def _remind(n: str, base: datetime, call: bool = False, wake: bool = False) -> A
                 last and last["date"] and not _ABOUT.search(task[: last.start()].rstrip())
             ):
                 return _say(WHICH_TIME)
+            if m[3] and re.search(rf"\b{_N}$", task):
+                return _say(WHICH_TIME)  # "1.5 hours from now" comes as "1 5 hours from now"
+        if m.re is _IN and re.match(rf"{_N} to\b", task):
+            return _say(WHICH_TIME)  # "in 1 hour 30 to call mum"
         if m.re is _IN and (first := _WHEN.match(task)) and first["date"]:
             return _say(WHICH_TIME)  # "in 20 minutes on friday to eat"
         if sec > _LONGEST:

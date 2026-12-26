@@ -931,3 +931,25 @@ async def test_a_half_made_video_keeps_its_angle_when_the_brief_is_reordered(s, 
     conn.execute("UPDATE videos SET state='making'")
     await videos.tick(s, conn)  # its angle is gone from the brief
     assert conn.execute("SELECT about FROM videos").fetchone()[0] == "three"
+
+
+async def test_the_owner_is_told_to_check_even_after_an_earlier_failure(
+    s, conn, fakes, platforms, monkeypatch
+):
+    async def maybe(*a, **k):
+        raise crosspost.MaybePosted(youtube.MAYBE)
+
+    async def maybe_there(*a, **k):
+        raise crosspost.MaybePosted("Facebook may already have it, so check the page")
+
+    set_state(conn, "post.failing.facebook", "1")
+    monkeypatch.setattr(crosspost, "platforms", lambda: {"facebook": (lambda _s: True, maybe_there)})
+    await videos.tick(on(s, "facebook"), conn)
+    assert any("check the page" in x for x in fakes["texts"])
+    set_state(conn, "video.failing", "1")
+    monkeypatch.setattr(youtube, "upload", maybe)
+    conn.execute(
+        "UPDATE videos SET created='2020-01-01T00:00:00+00:00', uploaded='2020-01-01T00:00:00+00:00'"
+    )
+    await videos.tick(on(s, "facebook"), conn)
+    assert fakes["texts"][-1] == f"A video did not get made: {youtube.MAYBE}."

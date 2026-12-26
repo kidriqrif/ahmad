@@ -72,6 +72,8 @@ def calc(said: str) -> str | None:
         return None
     if abs(value) >= TOO_BIG:
         return "That's too big for me to say out loud."
+    if value and abs(value) < 1e-4:
+        return None  # rounded it would be 0.0 or "1e-05": a brain can say it
     if isinstance(value, float):
         value = int(value) if value.is_integer() else round(value, 6)
     return f"That's {value:,}." if isinstance(value, int) else f"That's {value}."

@@ -64,7 +64,9 @@ def speakable(text: str) -> str:
     t = re.sub(r"<think>.*?</think>", " ", t, flags=re.S)
     t = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", t)  # markdown link -> its label
     t = re.sub(r"https?://\S+|www\.\S+", "a link", t)
-    t = re.sub(r"^\s*(?:[-*•]|\d+[.)])\s+", "", t, flags=re.M)  # list markers
+    t = re.sub(r"^\s*[-*•]\s+", "", t, flags=re.M)  # list markers
+    if len(re.findall(r"^\s*\d+[.)]\s", t, re.M)) > 1:  # just one can be the answer: "1945. It ended in May."
+        t = re.sub(r"^\s*\d+[.)]\s+", "", t, flags=re.M)
     t = re.sub(r"^\s*#+\s*", "", t, flags=re.M)
     t = re.sub(r"[*_`#|>~]+", "", t)
     # a line without end punctuation (a list item, a heading) becomes its own sentence

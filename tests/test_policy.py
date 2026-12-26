@@ -1,3 +1,5 @@
+import asyncio
+
 import pytest
 
 from ahmad.core.store import set_state
@@ -172,3 +174,36 @@ def test_always_ask_for_a_group_drops_earlier_lower_rules_under_it(tmp_path):
     save_rule(p, "organise.newsletter", 1, "newsletters")
     save_rule(p, "act.*", 3, "always ask about the laptop")
     assert load_rules(p) == {"act.open": 3, "organise.newsletter": 1, "act.*": 3}
+
+
+async def test_an_action_cut_off_half_way_is_still_in_the_audit_log(gate, conn):
+    started = asyncio.Event()
+
+    async def hangs(a):
+        started.set()
+        await asyncio.Event().wait()
+
+    async def breaks(a):
+        raise RuntimeError("hands went away")
+
+    gate.register("act.shell", hangs)
+    gate.register("act.file", breaks)
+    gate.register("text.anyone", breaks)
+    task = asyncio.create_task(gate.run(Action("act.shell")))
+    await started.wait()
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    with pytest.raises(RuntimeError):
+        await gate.run(Action("act.file"))
+    n = (await gate.run(Action("text.anyone"))).approval
+    with pytest.raises(RuntimeError):
+        await gate.approve(n)
+    rows = conn.execute("SELECT kind, decision FROM audit ORDER BY id").fetchall()
+    assert [tuple(r) for r in rows] == [
+        ("act.shell", "cut off"),
+        ("act.file", "cut off"),
+        ("text.anyone", "needs_approval"),
+        ("text.anyone", "cut off"),
+    ]
+    assert conn.execute("SELECT decision FROM approvals").fetchone()[0] == "failed"

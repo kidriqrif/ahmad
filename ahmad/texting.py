@@ -22,6 +22,7 @@ import subprocess
 import sys
 import time
 from collections.abc import Awaitable, Callable
+from datetime import datetime
 from pathlib import Path
 
 import httpx
@@ -204,10 +205,10 @@ class Texting:
             self.ignored, self.ignored_at = 0, time.monotonic()
 
     async def _take(self, m: dict) -> None:
-        text = m.get("text")
+        text, at = m.get("text"), datetime.fromtimestamp(m["date"]).astimezone()
         if "voice" in m:
             # not awaited: a typed "stop" must be read while the note is being worked on
-            self._start(self._turn(self._start(self._hear(m["voice"]))))
+            self._start(self._turn(self._start(self._hear(m["voice"])), at))
         elif not isinstance(text, str):
             await self._say(NON_TEXT)
         elif len(text) > MAX_IN:
@@ -216,7 +217,7 @@ class Texting:
             await self._say(HELLO)
         elif not await self._at_once(text):
             audit(self.conn, "owner", "telegram.turn", "received", chars=len(text))
-            self._start(self._turn(text))
+            self._start(self._turn(text, at))
 
     def _start(self, work) -> asyncio.Task:
         t = asyncio.create_task(work)
@@ -304,8 +305,8 @@ class Texting:
 
     # ---- one turn ----------------------------------------------------------------------------------------
 
-    async def _turn(self, asked: str | asyncio.Task) -> None:
-        """One request, typed (its text) or spoken (the _hear task that is working it out)."""
+    async def _turn(self, asked: str | asyncio.Task, at: datetime) -> None:
+        """One request, typed (its text) or spoken (the _hear task that is working it out), sent at `at`."""
         async with self.lock:
             text = asked
             if isinstance(asked, asyncio.Task):
@@ -318,7 +319,7 @@ class Texting:
             trace: dict = {}
             lines: list[str] = []
             try:
-                async for line in self.a.hear(text, verified=False, trace=trace, texted=True):
+                async for line in self.a.hear(text, verified=False, trace=trace, texted=True, at=at):
                     if line == ON_IT:
                         await self._say(ON_IT)
                     elif line:

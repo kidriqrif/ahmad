@@ -1002,3 +1002,22 @@ async def test_what_the_laptop_showed_the_owner_is_not_told_to_a_voice_he_is_not
     for said, brain in (("what did that say", "nim"), ("tell me about laree", "claude")):
         await ask(a, said)
         assert "Mei gets ten" not in str(brains[brain].seen[-1])
+
+
+async def test_an_idea_that_comes_after_another_turn_is_not_what_a_yes_answers(a, brains, video):
+    go, started, first = asyncio.Event(), asyncio.Event(), brains["claude"].ask
+
+    async def slow(*args, **kw):
+        started.set()
+        await go.wait()
+        return await first(*args, **kw)
+
+    brains["claude"].ask = slow
+    idea = asyncio.create_task(ask(a, "suggest a video angle", verified=True))
+    await started.wait()
+    await ask(a, "how are you", verified=True)  # they spoke over him: the idea will not be heard
+    go.set()
+    assert "Ask me what's waiting" in (await idea)[0] and a.open is None
+    [n] = a.gate.waiting()
+    await ask(a, "yes", verified=True)
+    assert video.read_text("utf-8") == BRIEF and a.gate.waiting() == [n]

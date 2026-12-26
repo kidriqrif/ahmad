@@ -600,3 +600,46 @@ async def test_no_sentence_of_a_call_question_reads_as_a_reply(gate, conn, reaso
     heads = "Next one. One thing's waiting. 2 things are waiting. First one."
     for part in (text, *re.split(r"(?<=[.?])\s+", f"{text} {heads}")):
         assert match_reply(part) is None, part
+
+
+@pytest.mark.parametrize("kind", ["read.email", "draft"])
+async def test_a_call_yes_never_opens_the_email(ahmad, conn, kind):
+    store.set_state(conn, "autonomy_paused", "1")
+    n = (await ahmad.gate.run(Action(kind, target="inbox", summary="look at your new email"))).approval
+    assert n
+    ahmad.open = ("approval", n)
+    assert await on_call(ahmad, "yes") == YES_UNVERIFIED
+    assert ahmad.gate.waiting() == [n]  # for the key, at the laptop
+    assert await say(ahmad, "yes", verified=True) != YES_UNVERIFIED and ahmad.gate.waiting() == []
+
+
+async def test_a_slow_yes_does_not_open_the_next_question_after_another_turn(ahmad):
+    go, started = asyncio.Event(), asyncio.Event()
+
+    async def slow(act):
+        started.set()
+        await go.wait()
+        return "Done."
+
+    ahmad.gate.register("text.anyone", slow)
+    first = (await ahmad.gate.run(Action("text.anyone"))).approval
+    second = (await ahmad.gate.run(queue("Mia"))).approval
+    ahmad.open = ("approval", first)
+    answer = asyncio.create_task(say(ahmad, "yes", verified=True))
+    await started.wait()
+    await say(ahmad, "how are you", verified=True)  # they spoke over him, so his next line is not heard
+    go.set()
+    assert await answer == "Done." and ahmad.open is None
+    await say(ahmad, "yes", verified=True)
+    assert ahmad.ran == [] and ahmad.gate.waiting() == [second]
+
+
+async def test_the_recap_counts_reminders_and_not_what_else_was_said(ahmad, conn):
+    add = "INSERT INTO reminders(due, text, created, delivered) VALUES (?,?,?,?)"
+    t = store.now()
+    conn.execute(add, (t, "Good morning.", t, t))  # a brief: held, so due the moment it was made
+    store.audit(conn, "core", "message.owner", "delivered", 1, brief=True)
+    store.audit(conn, "core", "message.owner", "delivered", 1, reminder=1)
+    assert await say(ahmad, "what did you do today") == "Nothing much today so far."
+    conn.execute(add, (t, "Reminder: eat.", store.now(-timedelta(minutes=5)), t))
+    assert await say(ahmad, "what did you do today") == "Today I've handled one reminder said."

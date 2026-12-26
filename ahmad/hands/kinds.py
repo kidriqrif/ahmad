@@ -257,7 +257,7 @@ class Kinds:
 
     def act_open(self, args: dict) -> Target:
         said = _string(args, "target").strip()
-        found = self.desktop.resolve(said)  # (what to open, how to say it), or None
+        found = self.desktop.resolve(said) if said else None  # (what to open, how to say it)
         if found is None:
             raise Refused("unidentifiable", f"I can't find anything called {said}.")
         target, spoken = found
@@ -369,7 +369,7 @@ class Kinds:
                 shutil.copy2(path, new)
 
         def undo(new: Path) -> None:
-            if op != "move":
+            if op != "move" or path.is_file():  # a file that is still there is still whole
                 _discard(new)
             elif not path.exists():  # if any of the source is left, the new one may be the only whole copy
                 shutil.move(new, path)

@@ -52,8 +52,8 @@ These are decided. Do not re-open them.
    (7 minutes) in all, 15 seconds of silence with no turn running, and no cap on the number of turns.
 4. **The owner's spoken reply is a turn that is not verified** (`verified=False`, `call=True`). It can do what
    a text can do, and it can control the laptop without the `computer.by_text` switch (owner, 2026-12-21). A
-   spoken "yes" approves only the approval Ahmad has just asked, while it is still waiting (section 6.3). Any
-   other "yes" approves nothing, and a spoken "no" rejects that approval. The caps from the ring stay: 3 rings
+   spoken "yes" approves only the approval Ahmad has just asked, while it is still waiting (section 6.3),
+   and never one about email, which waits for the key. Any other "yes" approves nothing, and a spoken "no" rejects that approval. The caps from the ring stay: 3 rings
    for each approval, one call in any 10 minutes, and a busy calendar means no call.
 5. **Fallback is today's behaviour**: ring only, the text alert always goes out (it is sent before any ring),
    and the failure is audited with a fixed reason code, never server text. Fallback never means a second ring.

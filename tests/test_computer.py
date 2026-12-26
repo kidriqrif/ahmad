@@ -1261,3 +1261,15 @@ async def test_a_lesson_from_a_job_running_when_he_was_told_to_forget_is_dropped
 
     brains["claude"] = Late(*rescued().replies)
     assert await say(a, "click save on my screen") == ["Saved it."] and a.lessons() == []
+
+
+async def test_a_file_that_is_open_does_not_stop_the_tidy(settings, conn, brains, laptop, desktop):
+    for name in ("a.txt", "b.txt"):
+        (desktop / name).write_text(name, encoding="utf-8")
+    a = assistant(settings, conn, brains)
+    with (desktop / "a.txt").open(encoding="utf-8"):
+        [out] = await say(a, "tidy my desktop")
+        assert out.startswith("Done. I put 1 loose file") and "I couldn't move 1 file. It may be open" in out
+        assert await say(a, "tidy my desktop") == ["I couldn't move 1 file. It may be open in a program."]
+    assert (desktop / "a.txt").exists() and not (desktop / "b.txt").exists()
+    assert not list(desktop.rglob("~ahmad-*"))

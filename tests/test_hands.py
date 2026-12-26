@@ -613,19 +613,37 @@ def test_a_folder_copy_that_fails_leaves_nothing_behind(tmp_path, monkeypatch):
 
 
 def test_a_move_that_half_happens_says_where_the_copy_is(tmp_path, monkeypatch):
-    source = tmp_path / "source.txt"
-    source.write_text("x", encoding="utf-8")
+    source = tmp_path / "source"
+    source.mkdir()
+    (source / "a.txt").write_text("x", encoding="utf-8")
 
     def keeps_the_source(path, to):
-        shutil.copy2(path, to)
+        shutil.copytree(path, to)
         raise PermissionError("in use")
 
     monkeypatch.setattr("shutil.move", keeps_the_source)
-    args = {"op": "move", "path": str(source), "to": str(tmp_path / "new.txt")}
+    args = {"op": "move", "path": str(source), "to": str(tmp_path / "new")}
     with pytest.raises(Refused) as e:
         see(Kinds(FakeDesktop()), "act.file", args)
     [part] = tmp_path.glob("~ahmad-*")
     assert str(part) in str(e.value) and source.exists()
+
+
+def test_a_file_that_is_open_stays_and_leaves_no_copy(tmp_path):
+    source = tmp_path / "source.txt"
+    source.write_text("x", encoding="utf-8")
+    args = {"op": "move", "path": str(source), "to": str(tmp_path / "new.txt")}
+    with source.open(encoding="utf-8"), pytest.raises(OSError):
+        see(Kinds(FakeDesktop()), "act.file", args)
+    assert [p.name for p in tmp_path.iterdir()] == ["source.txt"]
+
+
+def test_opening_nothing_is_refused():
+    d = FakeDesktop()
+    d.known[""] = (r"C:\x\Run.lnk", "")
+    with pytest.raises(Refused) as e:
+        Kinds(d).identify("act.open", {"target": " "})
+    assert e.value.code == "unidentifiable"
 
 
 @pytest.mark.parametrize("there", [True, False])

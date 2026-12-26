@@ -445,16 +445,25 @@ class Computer:
         # shortcut: a random suffix, not a check that the folder is absent; a clash needs the same second
         # and 1 chance in 16 million
         folder = f"~/Desktop/Tidied {time.strftime('%Y-%m-%d %H%M%S')} {secrets.token_hex(3)}"
-        moved = 0
+        moved = stuck = 0
         try:
             for kind, name in plan:
-                await self._step(
-                    "act.file", {"op": "move", "path": f"~/Desktop/{name}", "to": f"{folder}/{kind}/{name}"}
-                )
-                moved += 1
-        except (Stop, HandsError) as e:
+                to = f"{folder}/{kind}/{name}"
+                try:
+                    await self._step("act.file", {"op": "move", "path": f"~/Desktop/{name}", "to": to})
+                    moved += 1
+                except HandsError:  # most likely open in a program: the rest can still go
+                    stuck += 1
+        except Stop as e:
             by_then = f" I'd moved {moved} of {len(plan)} files by then." if moved else ""
             return Result(f"{e}{by_then}", False, True)
+        if stuck:
+            kept += (
+                f" I couldn't move {stuck} {'file' if stuck == 1 else 'files'}. "
+                f"{'It' if stuck == 1 else 'They'} may be open in a program."
+            )
+            if not moved:
+                return Result(kept.lstrip(), False, True)
         more = (
             " There are more on your desktop that I didn't get to, so ask me again in a minute."
             if cut

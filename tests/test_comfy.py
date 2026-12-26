@@ -3,6 +3,7 @@ laptop and these tests must never reach it."""
 
 import asyncio
 import json
+import time
 
 import httpx
 import pytest
@@ -245,3 +246,23 @@ async def test_one_late_answer_does_not_throw_the_clips_away(settings, tmp_path)
         return fake(request)
 
     assert await run(settings, tmp_path, handler) is True and late
+
+
+async def test_a_laptop_that_slept_during_a_clip_keeps_waiting_for_it(settings, tmp_path, monkeypatch):
+    asleep, looks = [0.0], []
+
+    class Slow(Comfy):
+        def __call__(self, request):
+            if request.url.path == "/history/job1" and len(looks) < 3:
+                looks.append(1)
+                asleep[0] = 8 * 3600.0  # the lid was closed after the first look
+                return httpx.Response(200, json={})
+            return super().__call__(request)
+
+    real = time.monotonic
+    monkeypatch.setattr(comfy.time, "monotonic", lambda: real() + asleep[0])
+    monkeypatch.setattr(comfy, "POLL_SECONDS", 0)
+    fake = Slow(tmp_path)
+    assert await run(settings, tmp_path, fake) is True
+    assert len(looks) == 3 and not fake.sent("/interrupt")
+    assert (tmp_path / "scene1.mp4").read_bytes() == mp4(1)

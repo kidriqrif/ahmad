@@ -53,7 +53,7 @@ is also the only thing that runs actions.
   paused, floored, untrusted request, the owner's rule, or the default) and a 12-hour expiry. Ahmad asks right
   away: what he wants to do, why he's asking, that nothing happens if it's left, and how to answer. Expiry is safe:
   nothing happens, and it is audited. An approval runs the kind's handler exactly once, and never while halted.
-  Rejected and expired items never run. A reminder approved after its time has passed is not set, and Ahmad
+  Rejected and expired items never run. One for a reminder expires when the reminder is due. A reminder approved after its time has passed is not set, and Ahmad
   says so. A halt while an approved action is running closes it as cancelled, audited, so it never counts as done.
 - **Learning.** After 3 approvals of one kind that was only Level 3 by default, Ahmad offers, in that same reply, to
   stop asking. Nothing changes unless the owner says yes, and counting starts again after any answer. Floored kinds,

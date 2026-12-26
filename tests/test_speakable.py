@@ -75,3 +75,8 @@ def test_short_numbers_and_decimals_stay():
 
 def test_a_piece_with_nothing_to_say_is_not_given_to_the_voice():
     assert chunks("Done.\n\n---") == ["Done."] and chunks("...") == []
+
+
+def test_an_answer_that_is_a_number_is_not_taken_for_a_list():
+    assert speakable("1945. It ended in September.") == "1945. It ended in September."
+    assert speakable("1. Rice\n2. Eggs") == "Rice. Eggs"
