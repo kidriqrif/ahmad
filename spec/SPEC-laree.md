@@ -23,7 +23,7 @@ often needs more than one of them, and all three need the same facts.
 - The live state: the last run of each automatic job, the two sites, the count of open issues and the latest commit
   titles. Never the text of an issue, which a stranger can write.
 - `about.md` in the drafts folder, if the owner writes one. It is private: an answer that saw it is marked so, and a
-  text never gets it. When Ahmad is not sure who speaks, he also leaves out the earlier answers that saw it.
+  text never gets it. When Ahmad is not sure who speaks, he also leaves out the earlier answers that saw it, on every route.
 - The allowed and forbidden claims of the video brief, if there is one. They count as public, since they shape what gets
   published: a text gets them too. Anything private belongs in `about.md`.
 
@@ -32,6 +32,7 @@ Windows limits it to about 32,000 characters.
 
 ## What he does with it
 He says up to three sentences. Anything written goes below a marker line and into a file in `ahmad_work\laree`, and into
-the reply when the request was a text. The morning brief names what is failing.
+the reply when the request was a text. The morning brief names what is failing, and
+apart from that what could not be checked. A voice at the laptop that may not be the owner's gets no file.
 
 He drafts only. Posting, sending, hiring and changing Laree itself are not part of this.
