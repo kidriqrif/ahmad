@@ -111,7 +111,7 @@ action passes one policy gate and lands in an append-only audit log. See
   jobs and its two sites. Then "make it shorter" and the like work for ten minutes. What he writes is saved in
   `C:\ProgramData\Ahmad\work\laree`, and a text also gets it as the reply. He only drafts: he posts, sends and hires
   nothing. When a job or a site is failing, your morning brief says so. For what the repository doesn't say (pay, plans,
-  people), say "remember for Laree that the price is ten ringgit" ("undo that" takes it back), or
+  people), say "remember for Laree that the price is ten dollars" ("undo that" takes it back), or
   write it in `about.md` in that folder yourself; it goes to the model that answers, but only when he is
   sure it's you (the key, or a call), and never into a reply to a text.
   Once a week, on the first weekday morning you ask him something, he writes a plan by himself: what broke, what changed

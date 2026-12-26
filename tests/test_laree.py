@@ -299,16 +299,16 @@ async def test_a_voice_he_is_not_sure_of_gets_nothing_from_an_earlier_private_an
             "we have three coaches, who are all in Penang",
         ),
         (
-            "Make a note that for Laree, the price is ten ringgit, when the beta ends.",
-            "the price is ten ringgit, when the beta ends",
+            "Make a note that for Laree, the price is ten dollars, when the beta ends.",
+            "the price is ten dollars, when the beta ends",
         ),
-        ("Keep in mind that for Laree the price is ten ringgit.", "the price is ten ringgit"),
+        ("Keep in mind that for Laree the price is ten dollars.", "the price is ten dollars"),
         ("For Laree, remember that the trial lasts two weeks.", "the trial lasts two weeks"),
         ("for laree we decided to launch in March", "to launch in March"),
         ("note that Laree's budget is 50 a month", "Laree's budget is 50 a month"),
-        ("For Laree the price is ten ringgit, should we raise it?", None),
+        ("For Laree the price is ten dollars, should we raise it?", None),
         ("For Laree, our landing page is weak, rewrite it.", None),
-        ("For Laree, the price is 10 ringgit.", None),
+        ("For Laree, the price is 10 dollars.", None),
         ("for laree write a post", None),
         ("note that larry has my keys", None),
         ("remember about laree", None),
@@ -320,12 +320,12 @@ def test_a_decision_about_laree_is_told_from_a_request(said, kept):
 
 
 async def test_a_decision_is_kept_used_and_taken_back(a, brains, settings):
-    said, _ = await ask(a, "Remember for Laree that the price is 10 ringgit.")
-    assert said == "Okay, I'll keep that for Laree: the price is 10 ringgit."
+    said, _ = await ask(a, "Remember for Laree that the price is 10 dollars.")
+    assert said == "Okay, I'll keep that for Laree: the price is 10 dollars."
     about = settings.ahmad_work / "laree" / "about.md"
-    assert about.read_text("utf-8").endswith(": the price is 10 ringgit\n")
+    assert about.read_text("utf-8").endswith(": the price is 10 dollars\n")
     await ask(a, "what does laree cost", verified=True)
-    assert "the price is 10 ringgit" in brains["claude"].seen[-1][-1]["content"]
+    assert "the price is 10 dollars" in brains["claude"].seen[-1][-1]["content"]
     await ask(a, "undo that", verified=True)
     assert about.read_text("utf-8") == ""
 
@@ -615,3 +615,16 @@ async def test_without_the_documents_no_idea_is_made_up(a, brains, video):
     a.skills.laree.transport = github(zip_status=500)
     assert (await ask(a, "suggest a video angle", verified=True))[0] == NO_LAREE
     assert brains["claude"].calls == 0
+
+
+async def test_prices_are_in_singapore_dollars_in_chat_and_for_laree(a, brains, monkeypatch):
+    systems = []
+    ask_it = brains["claude"].ask
+
+    async def seen(system, msgs):
+        systems.append(system)
+        return await ask_it(system, msgs)
+
+    monkeypatch.setattr(brains["claude"], "ask", seen)
+    await ask(a, "what should laree cost", verified=True)
+    assert "Singapore dollars" in systems[0] and "Singapore dollars" in a.system_prompt()

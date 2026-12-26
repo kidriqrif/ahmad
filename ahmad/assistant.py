@@ -296,7 +296,10 @@ class Assistant:
         return f"{persona}\n{self.abilities(texted, call)}\n\n{self.now()}{self.facts()}"
 
     def now(self) -> str:
-        return f"It is now {datetime.now().astimezone():%A %d %B %Y, %I:%M %p} in {self.s.ahmad_place}."
+        return (
+            f"It is now {datetime.now().astimezone():%A %d %B %Y, %I:%M %p} in {self.s.ahmad_place}. "
+            "Give every price and cost in Singapore dollars, roughly converted if you know it in another one."
+        )
 
     def facts(self) -> str:
         """What chat and planner prompts are told for certain: the laptop, and the owner's name once said."""
