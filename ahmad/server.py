@@ -556,8 +556,8 @@ class Server:
                     text = await self.a.skills.read_brief(Action("read.brief", target=target))
                     if is_halted(self.conn):
                         break
-                set_state(self.conn, f"{part}.last", t.date().isoformat())  # with the text, no await between
-                self.hold(text)
+                self.hold(text)  # first: a crash in between says it twice, not never
+                set_state(self.conn, f"{part}.last", t.date().isoformat())
                 said.append(text)
                 audit(self.conn, "core", "message.owner", "delivered", 1, brief=True)
         return len(said)

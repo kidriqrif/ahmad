@@ -460,6 +460,8 @@ def change_angle(s: Settings, angle: str, add: bool = True, mark: str | None = N
     text = raw.decode("utf-8", errors="surrogateescape")
     bom = "\ufeff" if text.startswith("\ufeff") else ""
     text = text.removeprefix(bom)
+    if add and brief and angle in brief.angles:
+        raise studio.Failed("that idea is already in it")
     if mark and brief and brief_mark(brief) != mark:
         raise studio.Failed("it has changed since I suggested that idea")
     new = (studio.with_angle if add else studio.without_angle)(text, angle)

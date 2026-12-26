@@ -604,6 +604,9 @@ def test_an_edit_the_owner_saves_meanwhile_is_not_overwritten(settings, video, m
     monkeypatch.setattr(studio, "with_angle", slow)
     videos.change_angle(settings, "a new one")
     assert video.read_text("utf-8") == add(edited, "a new one")  # both are in it
+    with pytest.raises(studio.Failed):  # the owner had put that very idea in
+        videos.change_angle(settings, "a new one")
+    assert video.read_text("utf-8").count("a new one") == 1
 
 
 async def test_undo_leaves_a_line_the_owner_moved_to_what_is_never_said(a, brains, video, conn):
