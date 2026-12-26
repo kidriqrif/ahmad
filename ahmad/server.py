@@ -550,6 +550,8 @@ class Server:
                         if asyncio.current_task().cancelling():
                             raise  # core is shutting down
                         return len(said)
+                    if text is None:  # paused, or the plan turned off, while it was being written
+                        continue
                 else:
                     text = await self.a.skills.read_brief(Action("read.brief", target=target))
                     if is_halted(self.conn):

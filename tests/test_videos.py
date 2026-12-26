@@ -1,6 +1,8 @@
 """The factory loop: when it makes a video, and the limits it keeps. The studio and YouTube are replaced by
 fakes, so no network, voice or ffmpeg is used; what is checked is the loop's own rules."""
 
+import hashlib
+import json
 import sqlite3
 from datetime import timedelta
 from types import SimpleNamespace
@@ -899,6 +901,16 @@ async def test_the_owner_hears_of_each_loss_of_the_numbers_even_when_a_text_fail
         await videos._learn(s, conn, None)
         told.append(len(fakes["texts"]))
     assert told == [0, 1, 1, 1, 2]
+
+
+async def test_a_video_begun_by_the_version_before_goes_on(s, conn, fakes, monkeypatch):
+    await cut_off(s, conn, monkeypatch)
+    (saved,) = s.video_dir.rglob("script.json")
+    brief = studio.parse_brief((s.video_dir / "brief.md").read_text("utf-8"))
+    kept = json.loads(saved.read_text("utf-8")) | {"brief": hashlib.sha256(repr(brief).encode()).hexdigest()}
+    saved.write_text(json.dumps(kept), "utf-8")
+    await videos.tick(s, conn)
+    assert len([x for x in fakes["log"] if x[0] == "script"]) == 1  # its script and clips are kept
 
 
 async def test_a_half_made_video_keeps_its_angle_when_the_brief_is_reordered(s, conn, fakes, monkeypatch):

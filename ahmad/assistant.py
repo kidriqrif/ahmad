@@ -32,7 +32,7 @@ from ahmad.brains import (
 from ahmad.computer import BUSY, HALTED, Computer, plain
 from ahmad.core import notify, videos
 from ahmad.core.config import Settings
-from ahmad.core.store import audit, get_state, is_halted, is_paused, set_state
+from ahmad.core.store import audit, get_state, is_halted, is_paused, now, set_state
 from ahmad.policy import Action, Gate, load_rules, name_of, save_rule
 from ahmad.speakable import speakable, without_long_numbers
 
@@ -200,6 +200,7 @@ _SECRET_FACT = re.compile(
 _ASKING = ("what ", "whats ", "who ", "whos ", "when ", "where ", "which ", "how old ")
 _SMALL_WORDS = {"what", "whats", "when", "where", "which", "have", "with", "that", "this", "does", "mine"}
 MAIL_UNVERIFIED = "I only go into your email when I'm sure it's you. Press the key and ask again."
+LAREE_UNVERIFIED = "I only change that for Laree when I'm sure it's you. Press the key and say it again."
 CALENDAR_UNVERIFIED = "I only read your calendar when I'm sure it's you. Press the key and ask again."
 LAPTOP_UNVERIFIED = "I only work the laptop when I'm sure it's you. Press the key and ask again."
 LAPTOP_NOT_BY_TEXT = (
@@ -377,6 +378,12 @@ class Assistant:
                 audit(self.conn, "owner", action.kind, "refused_unverified")
                 yield CALENDAR_UNVERIFIED
                 return
+            # what is kept for Laree steers later answers and plans, and a plan sends the owner's notes about
+            # it to an online model: not on the word of just anybody near the laptop
+            if skills.owners_word(action) and not (verified or texted or call):
+                audit(self.conn, "owner", action.kind, "refused_unverified", target=action.target)
+                yield LAREE_UNVERIFIED
+                return
             out = await self.gate.run(action)
             if out.status == "needs_approval":
                 # kept out of history, so a stray "yes" later can't lead a brain to say it was done
@@ -421,6 +428,7 @@ class Assistant:
             past = [m for m in past if not m.get("owner_only")]
         # the question Ahmad ended on, if this turn follows one
         asked = past[-1] if past and "?" in past[-1]["content"] else None
+        angle_asked = laree.angle_asked(intents.normalise(rest))  # also after "use nim, ..."
         # asked only of someone who may use the laptop: anyone else is answered, not refused over a guess
         if (
             intents.is_computer(rest)
@@ -428,7 +436,7 @@ class Assistant:
             or (
                 self._may_laptop(verified, texted, call)
                 and (not laree.not_a_person(n) or laree.on_screen(n))
-                and not laree.angle_asked(n)
+                and not angle_asked
                 and not self._was_told(rest)
                 and await self._needs_laptop(rest, bool(asked))
             )
@@ -438,7 +446,7 @@ class Assistant:
             return
         # "make it shorter" after an answer about Laree is about Laree too
         lately = past and time.monotonic() - past[-1].get("laree", float("-inf")) < laree.FOLLOW_UP
-        if laree.angle_asked(n):
+        if angle_asked:
             async for line in self._angle(override, texted, call, trace):
                 yield line
             return
@@ -547,14 +555,7 @@ class Assistant:
         if brief is None:
             yield NO_BRIEF
             return
-        turned_down = [  # or still waiting for an answer
-            json.loads(r["action"])["details"]["angle"]
-            for r in self.conn.execute(
-                "SELECT action FROM approvals WHERE kind='organise.video'"
-                " AND (decision='rejected' OR decided IS NULL)"
-                " ORDER BY id DESC LIMIT 20"
-            )
-        ]
+        turned_down = self._angles_told()
         request = laree.ANGLE.format(
             angles=videos.results(self.conn, brief), turned_down="\n".join(turned_down) or "none"
         )
@@ -571,14 +572,15 @@ class Assistant:
             answer, used = await self.think(chain, msgs, system=system, stand_ins=stand_ins)
             if not used:
                 raise laree.Unavailable("no answer")
-            angle = laree.check_angle(answer, (*brief.angles, *turned_down))
+            # looked up again: the same request by text can have been answered meanwhile
+            angle = laree.check_angle(answer, (*brief.angles, *self._angles_told()))
         except laree.Unavailable:
             yield NO_ANGLE
             return
         action = Action(
             "organise.video",
             target="add",
-            details={"angle": angle},
+            details={"angle": angle, "brief": videos.brief_mark(brief)},
             summary=f'add "{angle}" to your ideas for videos',
         )
         out = await self.gate.run(action, suggested=3)  # always asks: videos made from it go public
@@ -588,20 +590,40 @@ class Assistant:
         else:
             yield out.text
 
-    async def laree_plan(self) -> str:
+    def _angles_told(self) -> list[str]:
+        """All the angles that wait for an answer, and the last 20 that were turned down or ran out."""
+        rows = self.conn.execute(
+            "SELECT action, decided IS NULL AND expires > ? AS waiting FROM approvals"
+            " WHERE kind='organise.video' AND (decision='rejected' OR decided IS NULL)"
+            " ORDER BY waiting DESC, id DESC",
+            (now(),),
+        ).fetchall()
+        keep = 20 + sum(r["waiting"] for r in rows)
+        return [json.loads(r["action"])["details"]["angle"] for r in rows[:keep]]
+
+    async def laree_plan(self) -> str | None:
         """The week's plan for Laree, unasked (nudges.py). Raises when it could not be written, so that it is
-        tried again."""
+        tried again. None when the owner paused him or turned the plan off meanwhile: nothing is kept then."""
+
+        def unwanted() -> bool:
+            return is_paused(self.conn) or get_state(self.conn, "plan.off") == "1"
+
         product = self.skills.laree
         last = product.read_draft(get_state(self.conn, "plan.file"))
         request = laree.WEEK.format(last=f"\n\nLast week's plan:\n{last}" if last else "")
         material = await product.material(
             "plan priorities risks next steps roadmap", await product.private_notes()
         )
-        *_, file = await self._as_team(request, material, [], None)
-        if not file:
-            raise laree.Unavailable("no plan came back, or it could not be saved")
+        if unwanted():  # before anything is sent
+            return None
+        _, draft, *_ = await self._as_team(request, material, [], None, save=False)
+        if unwanted():
+            return None
+        if not draft:
+            raise laree.Unavailable("no plan came back")
         # not in the history: "make it shorter" is about what the owner asked for last, not about this
-        set_state(self.conn, "plan.file", file)
+        set_state(self.conn, "plan.file", product.save(draft))
+        audit(self.conn, "core", "laree.draft", "saved")
         return PLAN_READY  # said aloud unasked, to whoever is there
 
     async def _as_team(

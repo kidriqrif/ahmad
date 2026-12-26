@@ -665,6 +665,13 @@ def _spoken_dur(sec: int, adjective: bool = False) -> str:
     return f"{n} {u}{'' if n == 1 or adjective else 's'}"  # "5 minutes", but "a 5 minute timer"
 
 
+def owners_word(a: Action) -> bool:
+    """Whether this needs the owner's own word: a decision kept for Laree, or her weekly plan turned on."""
+    return (a.kind, a.target) == ("self.note", "laree") or (
+        a.target == "plan" and a.details.get("on") is True
+    )
+
+
 def match(n: str, base: datetime | None = None, raw: str = "") -> Action | None:
     """Map a normalised transcript to a skill action. `raw` is the transcript as heard, for notes."""
     base = base or datetime.now().astimezone()
@@ -1034,7 +1041,7 @@ class Skills:
         """Add an angle to the video brief (the owner said yes to it), or take it out for "undo that"."""
         angle, add = a.details["angle"], a.target == "add"
         try:
-            videos.change_angle(self.s, angle, add)
+            videos.change_angle(self.s, angle, add, a.details.get("brief"))
         except studio.Failed as e:
             raise Failed(f"I couldn't change your video brief: {e}.") from None
         except (OSError, UnicodeError):
@@ -1201,7 +1208,7 @@ class Skills:
             ) from None
 
     async def add_note(self, a: Action) -> str:
-        text = a.details["text"]
+        text = " ".join(a.details["text"].splitlines())  # an entry is one line of the file, or undo misses it
         if a.target == "todo":
             path, line, said = self._file("todo.md"), f"- [ ] {text}", "Okay, it's on your to-do list."
         elif a.target == "laree":

@@ -47,12 +47,15 @@ Once a week, in the hours of the morning brief, on the first weekday the owner a
 (`nudges.plan_due`). It gets last week's plan as the file is then, so the owner's own changes to it count. At the laptop he
 only says that it is ready: it may repeat the owner's notes, and anybody can be there. The owner presses the
 key to ask, and the file goes along like `about.md`; it is not in the history. When no model answers or it cannot be
-saved, it is tried again after a quarter of an hour. None is written after a stop or while autonomy is paused.
+saved, it is tried again after a quarter of an hour. None is written after a stop or while autonomy is paused, and one
+that is being written then, or when the plan is turned off, is dropped. Anybody at the laptop may turn the plan off; only
+the owner (the key, a call or their own chat) turns it on, because it sends their notes to an online model.
 
 ## Angles for videos
 "Suggest a video angle" asks for one new angle, given the ones in the brief, how each does (`videos.results`) and the
 last 20 turned down. The answer must be one plain line without digits or markup. It always asks first, whatever rule the
-owner has set: videos made from it go public. After the yes it is added to the `## Angles` list of `brief.md`, and nothing
-else in the file changes.
+owner has set: videos made from it go public. After the yes it is added to the `## Angles` list of `brief.md`, and no other
+byte of the file changes. The yes counts only for the brief as it was: changed claims, or another product, and it is
+refused. "Undo that" looks only in the list of angles.
 
 He drafts only. Posting, sending, hiring and changing Laree itself are not part of this.

@@ -13,6 +13,7 @@ from test_server import ME, Frontend
 from ahmad import laree, skills
 from ahmad.assistant import (
     CUT_LOST,
+    LAREE_UNVERIFIED,
     NO_ANGLE,
     NO_BRIEF,
     NO_LAREE,
@@ -22,7 +23,7 @@ from ahmad.assistant import (
     Assistant,
 )
 from ahmad.computer import Result
-from ahmad.core import notify, videos
+from ahmad.core import notify, studio, videos
 from ahmad.core.store import get_state, set_state
 from ahmad.intents import normalise
 from ahmad.nudges import plan_due
@@ -372,9 +373,11 @@ def test_a_decision_about_laree_is_told_from_a_request(said, kept):
 
 
 async def test_a_decision_is_kept_used_and_taken_back(a, brains, settings):
-    said, _ = await ask(a, "Remember for Laree that the price is 10 dollars.")
-    assert said == "Okay, I'll keep that for Laree: the price is 10 dollars."
     about = settings.ahmad_work / "laree" / "about.md"
+    said, _ = await ask(a, "Remember for Laree that the price is 10 dollars.")
+    assert said == LAREE_UNVERIFIED and not about.exists()  # anybody near the laptop can say that
+    said, _ = await ask(a, "Remember for Laree that the price is\n10 dollars.", texted=True)
+    assert said == "Okay, I'll keep that for Laree: the price is 10 dollars."
     assert about.read_text("utf-8").endswith(": the price is 10 dollars\n")
     await ask(a, "what does laree cost", verified=True)
     assert "the price is 10 dollars" in brains["claude"].seen[-1][-1]["content"]
@@ -532,6 +535,57 @@ async def test_a_video_angle_is_added_only_after_a_yes_and_taken_back(a, brains,
     assert video.read_text("utf-8") == BRIEF
 
 
+async def test_an_angle_can_be_asked_of_a_chosen_model(a, brains, video):
+    brains["nim_planner"].reply = "Why slow runs work"
+    assert "Why slow runs work" in (await ask(a, "use nim, suggest a video angle", verified=True))[0]
+
+
+async def test_an_angle_that_waits_is_never_suggested_twice(a, brains, video, conn):
+    await ask(a, "suggest a video angle", verified=True)
+    old = conn.execute("SELECT * FROM approvals").fetchone()
+    for n in range(25):  # newer ones that were turned down
+        action = old["action"].replace("Why your easy run is too hard", f"Turned down {n}")
+        conn.execute(
+            "INSERT INTO approvals(kind, action, reason, created, expires, decided, decision)"
+            " VALUES (?,?,?,?,?,?,'rejected')",
+            (old["kind"], action, old["reason"], old["created"], old["expires"], old["created"]),
+        )
+    told = a._angles_told()
+    assert told[0] == "Why your easy run is too hard" and len(told) == 21 and told[1] == "Turned down 24"
+
+    # the same request, by text, is answered while this one still waits for its model
+    brains["claude"].reply = "Why slow runs work"
+    first = brains["claude"].ask
+
+    async def slow(*args, **kw):
+        answer = await first(*args, **kw)
+        monkey.undo()
+        await ask(a, "suggest a video angle", texted=True)
+        return answer
+
+    with pytest.MonkeyPatch.context() as monkey:
+        monkey.setattr(brains["claude"], "ask", slow)
+        assert (await ask(a, "suggest a video angle", verified=True))[0] == NO_ANGLE
+
+
+async def test_a_yes_is_only_for_the_brief_it_was_asked_about(a, brains, video):
+    await ask(a, "suggest a video angle", verified=True)
+    other = BRIEF.replace("- cures", "- cures\n- easy")
+    video.write_text(other, encoding="utf-8")
+    assert "has changed since" in (await ask(a, "yes", verified=True))[0]
+    assert video.read_text("utf-8") == other
+
+
+async def test_undo_leaves_a_line_the_owner_moved_to_what_is_never_said(a, brains, video):
+    await ask(a, "suggest a video angle", verified=True)
+    await ask(a, "yes", verified=True)
+    line = "- Why your easy run is too hard\n"
+    moved = video.read_text("utf-8").replace(line, "").replace("- cures\n", f"- cures\n{line}")
+    video.write_text(moved, encoding="utf-8")
+    assert "changed since" in (await ask(a, "undo that", verified=True))[0]
+    assert video.read_text("utf-8") == moved
+
+
 async def test_an_angle_turned_down_is_not_suggested_again(a, brains, video):
     await ask(a, "give me a video idea", verified=True)
     await ask(a, "no", verified=True)
@@ -638,18 +692,31 @@ def test_only_the_bare_request_asks_for_an_angle(said, want):
     assert laree.angle_asked(normalise(said)) is want
 
 
+@pytest.mark.parametrize("end", ["\n", "\r\n"])
 @pytest.mark.parametrize("stray", [b"", b"\nan old quote: \x92\n"])
-def test_an_angle_goes_after_a_wrapped_one_and_changes_no_other_byte(settings, stray):
+def test_an_angle_goes_after_a_wrapped_one_and_changes_no_other_byte(settings, stray, end):
     last = "* what a coach sees first"
     old = BRIEF.replace("A planner.", "A coach\u2019s planner.").replace(last, f"{last}\n  goes on here")
     path = settings.video_dir / "brief.md"
     path.parent.mkdir(parents=True, exist_ok=True)
+    old = "\ufeff" + old.replace("\n", end)
     path.write_bytes(old.encode() + stray)
     videos.change_angle(settings, "a new one")
-    new = old.replace("goes on here", "goes on here\n- a new one").encode() + stray
-    assert path.read_bytes().replace(b"\r\n", b"\n") == new
+    new = old.replace("goes on here", f"goes on here{end}- a new one").encode() + stray
+    assert path.read_bytes() == new
     videos.change_angle(settings, "a new one", add=False)
-    assert path.read_bytes().replace(b"\r\n", b"\n") == old.encode() + stray
+    assert path.read_bytes() == old.encode() + stray
+
+
+def test_an_angle_at_the_very_end_of_a_brief_goes_in_and_out():
+    text = (
+        "# Laree\n## URL\nhttps://x.y\n## What it is\nA\n"
+        "## Allowed claims\n- b\n## Never say\n## Angles\n- one"
+    )
+    new = studio.with_angle(text, "two")
+    assert new == text + "\n- two" and studio.without_angle(new, "two") == text
+    with pytest.raises(studio.Failed):
+        studio.without_angle(text, "one")  # a brief needs one
 
 
 async def test_a_texted_yes_does_not_add_an_angle_and_one_on_a_call_does(a, brains, video):
@@ -683,6 +750,35 @@ async def test_back_online_laree_is_looked_up_again_at_once(a, monkeypatch):
     assert laree.JOBS in (await a.skills.laree.look())[2]
     a.skills.laree.transport = github([("CI", "success")])
     assert (await a.skills.laree.look())[2] == []
+
+
+@pytest.mark.parametrize("said", ["pause autonomy", "turn off the weekly plan"])
+async def test_a_plan_that_is_being_written_is_dropped_when_the_owner_says_so(
+    a, brains, settings, conn, monkeypatch, said
+):
+    monkeypatch.setattr("ahmad.laptop.charge", lambda: None)
+    monkeypatch.setattr("ahmad.laptop.free_space", lambda: 2**40)
+    set_state(conn, "brief.off", "1")
+    srv = Server(settings, conn, a, owner_sid=ME)
+    srv.clients.add(Frontend(lambda: None))
+    srv.owner_seen = monday()
+
+    async def answer(*_, **__):
+        await ask(a, said)
+        return f"Three things.\n{laree.DRAFT_MARK}\n# Week one\nFix the backup."
+
+    monkeypatch.setattr(brains["claude"], "ask", answer)
+    assert await srv.nudge(monday()) == 0
+    assert get_state(conn, "plan.last") == "" and get_state(conn, "plan.file") == ""
+    assert not list((settings.ahmad_work / "laree").glob("*.md"))
+
+
+async def test_only_the_owner_turns_the_plan_on(a, conn):
+    await ask(a, "turn off the weekly plan")  # anybody may
+    assert (await ask(a, "turn on the weekly plan"))[0] == LAREE_UNVERIFIED
+    assert get_state(conn, "plan.off") == "1"
+    await ask(a, "turn on the weekly plan", verified=True)
+    assert get_state(conn, "plan.off") == "0"
 
 
 async def test_stop_drops_a_plan_that_is_being_written(a, brains, settings, conn, monkeypatch):

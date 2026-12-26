@@ -255,9 +255,13 @@ async def _make(
         folder / "script.json"
     )  # there when a stop or a restart cut this video off: its clips are kept too
     # not the other angles: one more in the list must not throw away the clips of a video being made
-    mark = hashlib.sha256(repr((replace(brief, angles=()), angle)).encode()).hexdigest()
+    mark = hashlib.sha256(f"{brief_mark(brief)} {angle}".encode()).hexdigest()
     try:
         text = saved.read_text("utf-8", errors="replace")
+        # a video begun before 2026-12-27 has the mark of the whole brief: it goes on, under the new one
+        if (old := hashlib.sha256(repr(brief).encode()).hexdigest()) in text:
+            text = text.replace(old, mark)
+            saved.write_text(text, "utf-8")
         if mark not in text:
             raise studio.Failed("the brief changed")
         script = studio.check_script(text, brief, angle)
@@ -442,22 +446,26 @@ def results(conn, brief: studio.Brief) -> str:
     return "\n".join(f"- {a} ({word.get(a, 'no results yet')})" for a in brief.angles)
 
 
-def change_angle(s: Settings, angle: str, add: bool = True) -> None:
-    """Add an angle to the owner's brief, or take that one out again. Raises studio.Failed or OSError."""
+def brief_mark(brief: studio.Brief) -> str:
+    """What names this brief whatever its list of angles is."""
+    return hashlib.sha256(repr(replace(brief, angles=())).encode()).hexdigest()
+
+
+def change_angle(s: Settings, angle: str, add: bool = True, mark: str | None = None) -> None:
+    """Add an angle to the owner's brief, or take that one out again. `mark` names the brief that the owner
+    said yes to an angle for. Every other byte stays. Raises studio.Failed or OSError."""
     path = s.video_dir / BRIEF
-    # letters saved by an older Windows program go back as they were
-    text = path.read_text("utf-8-sig", errors="surrogateescape")
-    if add:
-        new = studio.with_angle(text, angle)
-    else:
-        lines = text.splitlines()
-        if lines.count(f"- {angle}") != 1:
-            raise studio.Failed("that angle has been changed since")
-        new = "\n".join(x for x in lines if x != f"- {angle}") + "\n"
-        if studio.parse_brief(new) is None:
-            raise studio.Failed("it is the last angle")
+    # as bytes, and letters saved by an older Windows program go back as they were
+    raw = path.read_bytes()
+    brief = studio.parse_brief(raw.decode("utf-8-sig", errors="replace"))  # as it was read for the idea
+    text = raw.decode("utf-8", errors="surrogateescape")
+    bom = "\ufeff" if text.startswith("\ufeff") else ""
+    text = text.removeprefix(bom)
+    if mark and brief and brief_mark(brief) != mark:
+        raise studio.Failed("it has changed since I suggested that idea")
+    new = (studio.with_angle if add else studio.without_angle)(text, angle)
     tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(new, encoding="utf-8", errors="surrogateescape")
+    tmp.write_bytes((bom + new).encode("utf-8", errors="surrogateescape"))
     os.replace(tmp, path)
 
 

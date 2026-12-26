@@ -105,24 +105,52 @@ def parse_brief(text: str) -> Brief | None:
     return brief
 
 
-def with_angle(text: str, angle: str) -> str:
-    """The brief file's text with one more angle at the end of its list, the rest as the owner wrote it."""
-    lines = text.splitlines()
-    here, last = False, None
+def _angle_lines(lines: list[str]) -> list[int]:
+    """Where the bullets of the `## Angles` list stand."""
+    here, found = False, []
     for i, line in enumerate(lines):
         if m := re.match(r"\s*#{1,2}\s+(.*?)\s*$", line):
             here = m.group(1).casefold() == "angles"
         elif here and re.match(r"\s*[-*]\s+\S", line):
-            last = i
-    before = parse_brief(text)
-    if before is None or last is None:
+            found.append(i)
+    return found
+
+
+def with_angle(text: str, angle: str) -> str:
+    """The brief file's text with one more angle at the end of its list, the rest as the owner wrote it."""
+    lines, before = text.splitlines(keepends=True), parse_brief(text)
+    at = _angle_lines(lines)
+    if before is None or not at:
         raise Failed("the brief is missing or incomplete")
+    last = at[-1]
     while last + 1 < len(lines) and lines[last + 1].strip() and not lines[last + 1].lstrip().startswith("#"):
         last += 1  # the owner's last angle goes on over the next line
-    lines.insert(last + 1, f"- {angle}")
-    new = "\n".join(lines) + "\n"
+    end = lines[0][len(lines[0].rstrip("\r\n")) :]  # the file's own line ending
+    if lines[last].endswith(("\r", "\n")):
+        lines.insert(last + 1, f"- {angle}{end}")
+    else:  # the file ends right here, with no line ending
+        lines.append(f"{end}- {angle}")
+    new = "".join(lines)
     if parse_brief(new) != replace(before, angles=(*before.angles, angle)):
         raise Failed("the brief could not be changed safely")
+    return new
+
+
+def without_angle(text: str, angle: str) -> str:
+    """The brief file's text without an angle that `with_angle` put there. Only its list of angles is looked
+    at: the owner can have moved the line to what must never be said."""
+    lines, before = text.splitlines(keepends=True), parse_brief(text)
+    at = [i for i in _angle_lines(lines) if lines[i].rstrip("\r\n") == f"- {angle}"]
+    if before is None or len(at) != 1:
+        raise Failed("that idea has been changed since")
+    if len(before.angles) == 1:
+        raise Failed("it is the only idea left")
+    if not lines[at[0]].endswith(("\r", "\n")):
+        lines[at[0] - 1] = lines[at[0] - 1].rstrip("\r\n")
+    del lines[at[0]]
+    new = "".join(lines)
+    if parse_brief(new) != replace(before, angles=tuple(x for x in before.angles if x != angle)):
+        raise Failed("that idea has been changed since")
     return new
 
 

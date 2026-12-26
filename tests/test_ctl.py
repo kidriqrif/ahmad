@@ -40,6 +40,12 @@ async def test_a_queued_request_prints_its_id_and_runs_only_once_approved(ahmad,
     assert [r["text"] for r in rows(conn, "reminders")] == ["Reminder: stretch."]
 
 
+async def test_it_cannot_turn_on_what_sends_the_owners_notes_away(ahmad, conn):
+    assert (await ctl.submit(ahmad, "organise.brief", "turn off the weekly plan"))[0] == 0
+    assert (await ctl.submit(ahmad, "organise.brief", "turn on the weekly plan"))[0] == ctl.EX_NOPERM
+    assert (await ctl.submit(ahmad, "organise.brief", "turn on the morning brief"))[0] == 0
+
+
 @pytest.mark.parametrize(
     ("kind", "words", "code"),
     [
