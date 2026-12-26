@@ -7,7 +7,7 @@ import httpx
 import pytest
 
 from ahmad import laree
-from ahmad.assistant import NO_LAREE, ON_IT, Assistant
+from ahmad.assistant import CUT_LOST, NO_LAREE, ON_IT, Assistant
 from ahmad.core import notify
 from ahmad.intents import normalise
 from ahmad.policy import Action
@@ -184,6 +184,8 @@ async def test_a_slow_answer_does_not_hold_up_the_brief(a, monkeypatch):
     a.skills.laree.transport = httpx.MockTransport(never)
     async with asyncio.timeout(5):
         words, failing = await a.skills.laree.look()
+        assert "couldn't check on Laree at all" in await a.skills.read_brief(Action("read.brief"))
+    assert "The demo (https://kidriqrif.github.io/laree/) could not be checked" in words
     assert laree.UNCHECKED in words and failing == []  # no internet is not a broken site
 
 
@@ -226,3 +228,43 @@ async def test_asking_to_see_laree_may_go_to_the_laptop(a, brains, said, laptop)
     brains["judge"] = type(brains["nim"])("no")
     await ask(a, said, verified=True)
     assert brains["judge"].calls == laptop
+
+
+async def test_a_broken_site_is_named_also_when_github_refuses(a, monkeypatch):
+    monkeypatch.setattr(laree.Laree, "look", LOOK)
+    asked = []
+
+    def answer(r):
+        asked.append(r.url.host)
+        if r.url.host == "laree-pi.vercel.app":
+            return httpx.Response(302, headers={"location": "http://192.168.0.1/"})
+        return httpx.Response(500 if r.url.host == "kidriqrif.github.io" else 403)
+
+    a.skills.laree.transport = httpx.MockTransport(answer)
+    said = await a.skills.read_brief(Action("read.brief"))
+    assert "couldn't check on Laree's automatic jobs" in said and "Laree needs a look: The demo isn't" in said
+    assert "192.168.0.1" not in asked
+
+
+async def test_a_long_piece_that_could_not_be_saved_is_not_said_to_be_on_the_laptop(a, brains, monkeypatch):
+    def full(*_):
+        raise OSError(28, "no space")
+
+    monkeypatch.setattr(laree.Laree, "save", full)
+    brains["claude"].reply = f"Here.\n{laree.DRAFT_MARK}\n" + "word " * 2000
+    said, _ = await ask(a, "write a long post for laree", texted=True)
+    assert said.endswith(CUT_LOST) and "is in the file" not in said and len(said) <= notify.MAX_TEXT
+
+
+async def test_a_voice_he_is_not_sure_of_gets_nothing_from_an_earlier_private_answer(a, brains, settings):
+    folder = settings.ahmad_work / "laree"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "about.md").write_text("the first hire gets ten", encoding="utf-8")
+    brains["claude"].reply = f"Done.\n{laree.DRAFT_MARK}\nPay is ten."
+    await ask(a, "write a job ad for laree", verified=True)
+    await ask(a, "what did you write for laree")
+    assert "Pay is ten" not in str(brains["claude"].seen[-1]) and "gets ten" not in str(
+        brains["claude"].seen[-1]
+    )
+    await ask(a, "what did you write for laree", verified=True)
+    assert "Pay is ten" in str(brains["claude"].seen[-1])

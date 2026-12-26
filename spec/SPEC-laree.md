@@ -23,8 +23,9 @@ often needs more than one of them, and all three need the same facts.
 - The live state: the last run of each automatic job, the two sites, the count of open issues and the latest commit
   titles. Never the text of an issue, which a stranger can write.
 - `about.md` in the drafts folder, if the owner writes one. It is private: an answer that saw it is marked so, and a
-  text never gets it.
-- The allowed and forbidden claims of the video brief, if there is one.
+  text never gets it. When Ahmad is not sure who speaks, he also leaves out the earlier answers that saw it.
+- The allowed and forbidden claims of the video brief, if there is one. They count as public, since they shape what gets
+  published: a text gets them too. Anything private belongs in `about.md`.
 
 The material goes in the message, not in the system prompt: that one is a command-line argument to `claude.exe`, and
 Windows limits it to about 32,000 characters.

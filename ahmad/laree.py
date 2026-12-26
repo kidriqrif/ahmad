@@ -34,6 +34,7 @@ SECTION, FOUND = 3000, 30_000  # characters: of one piece of a document, and of 
 FOLLOW_UP = 600  # seconds after an answer about Laree in which the next request can be about it too
 DRAFT_MARK = "=== DRAFT ==="
 LOOK_WAIT = 10  # seconds for each question to GitHub or a site: httpx's own timeout is per read
+OFFLINE = "Nothing about Laree could be checked just now."
 UNCHECKED = "The automatic jobs could not be checked."
 NOT_DOCS = ("THIRD_PARTY_NOTICES.md",)
 
@@ -254,7 +255,7 @@ class Laree:
         Only counts, names and the owner's own commit titles: a stranger can write an issue."""
         if self.state and time.monotonic() - self.state[0] < STATE_FRESH:
             return self.state[1:]
-        async with httpx.AsyncClient(transport=self.transport, timeout=6, follow_redirects=True) as c:
+        async with httpx.AsyncClient(transport=self.transport, timeout=6, follow_redirects=False) as c:
             runs, repo, commits, *sites = await asyncio.gather(
                 self._json(c, "/actions/runs?branch=main&status=completed&per_page=60"),
                 self._json(c, ""),
@@ -276,9 +277,16 @@ class Laree:
                 lines.append(line)
         except (KeyError, TypeError):
             lines.append(UNCHECKED)
+        # nothing answered at all: it is this laptop's internet, not the sites
+        online = runs or repo or commits or any(ok is not None for ok in sites)
+        if not online:
+            lines.append(OFFLINE)
         for (name, url), ok in zip(SITES.items(), sites, strict=True):
-            lines.append(f"{name} ({url}) {'answers' if ok else 'did not answer'}.")
-            if not ok and (runs or repo or commits):  # nothing answered at all: it is this laptop's internet
+            if not online:
+                lines.append(f"{name} ({url}) could not be checked.")
+                continue
+            lines.append(f"{name} ({url}) {'answers' if ok else 'does not work'}.")
+            if not ok:
                 failing.append(name)
         try:
             lines.append(f"Open issues and pull requests on GitHub: {repo['open_issues_count']}.")
@@ -301,12 +309,14 @@ class Laree:
         except (httpx.HTTPError, TimeoutError, ValueError):
             return None
 
-    async def _answers(self, c: httpx.AsyncClient, url: str) -> bool:
+    async def _answers(self, c: httpx.AsyncClient, url: str) -> bool | None:
+        """Whether a site works; None when nothing came back. A redirect counts as working, and is not
+        followed: this only goes to the addresses in SITES."""
         try:
             async with asyncio.timeout(LOOK_WAIT):
-                return (await c.get(url)).is_success
+                return (await c.get(url)).status_code < 400
         except (httpx.HTTPError, TimeoutError):
-            return False
+            return None
 
     # ---- for the model -----------------------------------------------------------------------------------
 

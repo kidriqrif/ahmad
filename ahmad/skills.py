@@ -921,7 +921,9 @@ class Skills:
         if a.details.get("asked") and not evening and (people := await self.mail_count()):
             parts.append(f"You've got {people} new email{'s' if people > 1 else ''} from people.")
         checked, failing = ("", []) if evening else await self.laree.look()
-        if laree.UNCHECKED in checked:
+        if laree.OFFLINE in checked:
+            parts.append("I couldn't check on Laree at all.")
+        elif laree.UNCHECKED in checked:
             parts.append("I couldn't check on Laree's automatic jobs.")
         if failing:
             parts.append(f"Laree needs a look: {' and '.join(failing)} {FAILING[len(failing) > 1]} working.")

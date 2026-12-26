@@ -168,6 +168,7 @@ YES_UNVERIFIED = "I can only take a yes when I'm sure it's you. Press the key an
 NAME_UNVERIFIED = "I can only keep your name when I'm sure it's you. Press the key and say it again."
 NAME_FORGOTTEN = "Okay, I've forgotten your name."
 CUT = "\n\n(The rest is in the file on the laptop.)"  # Telegram takes only so much in one message
+CUT_LOST = "\n\n(The rest did not fit in this text, and it isn't saved. Ask me again for a shorter one.)"
 NO_LAREE = "I couldn't get Laree's documents just now. Check the internet and ask me again."
 FACT_UNVERIFIED = "I only go into things about you when I'm sure it's you. Press the key and say it again."
 FACT_SAVED = "Okay, I'll remember that."
@@ -465,6 +466,8 @@ class Assistant:
         # the owner's own notes about Laree are not public: only for a voice that is surely theirs, or a call,
         # and never for Telegram's chat
         notes = product.owner_notes() if verified or call else ""
+        if not (verified or call):  # nor what an earlier answer took from them
+            past = [m for m in past if not m["private"]]
         # a follow-up says little by itself, so the request before it helps to find the right documents
         before = past[-2]["content"] if len(past) > 1 and "laree" in past[-1] else ""
         try:
@@ -483,6 +486,7 @@ class Assistant:
         stand_ins = {"claude": "claude_team", "nim": "nim_planner"}
         answer, used = await self.think(chain, msgs, system=system, stand_ins=stand_ins)
         said, draft = laree.split_draft(answer)
+        cut = CUT
         reply = speakable(said) or "I've written it down."
         if draft:
             reply = reply.removesuffix(" Want more?")  # the rest is in the file
@@ -491,6 +495,7 @@ class Assistant:
                 reply += " It's saved in your Laree folder."
             except OSError:
                 reply += " I couldn't save it to your Laree folder."
+                cut = CUT_LOST
         if used:
             reply = f"{reply} {footer(chain, used)}".strip()
         # Laree's public documents are full of words such as "private beta" and "health data", so the reply
@@ -500,8 +505,8 @@ class Assistant:
         if trace is not None:
             trace["private"] = private
         if texted and draft:
-            room = notify.MAX_TEXT - len(reply) - len(CUT) - 10
-            draft = draft if len(draft) <= room else draft[:room].rstrip() + CUT
+            room = notify.MAX_TEXT - len(reply) - len(cut) - 10
+            draft = draft if len(draft) <= room else draft[:room].rstrip() + cut
             reply = f"{reply}\n\n{draft}"
         yield reply
 
