@@ -10,7 +10,7 @@ import pytest
 from conftest import FIND_CLAUDE, FakeBrain
 from pydantic import SecretStr
 
-from ahmad import brains, intents, laptop, quick, skills
+from ahmad import brains, intents, laptop, laree, quick, skills
 from ahmad.assistant import (
     FACT_FULL,
     FACT_IS_TASK,
@@ -238,7 +238,7 @@ async def test_the_planner_asks_nim_for_a_long_exact_reply(settings, monkeypatch
 def test_the_real_assistant_has_only_online_brains_and_a_short_exact_judge(settings, conn, monkeypatch):
     real = Assistant(settings, conn).brains
     judge = real["judge"]
-    assert set(real) == {"claude", "nim", "nim_planner", "judge", "haiku"}
+    assert set(real) == {"claude", "claude_team", "nim", "nim_planner", "judge", "haiku"}
     assert isinstance(judge, NimJudge) and judge.max_tokens < 10 and judge.temperature == 0
     assert judge.bucket is real["nim"].bucket
     monkeypatch.setattr("ahmad.brains.find_claude", lambda: "claude.exe")
@@ -465,11 +465,12 @@ async def test_chat_is_told_what_he_can_do_here_whatever_the_persona(settings, c
 
 def test_the_words_chat_tells_the_owner_to_say_do_work(settings, conn, brains):
     said = re.findall(r'"([^"]+)"', Assistant(settings, conn, brains).abilities())
-    assert len(said) == 19
+    assert len(said) == 20
     for words in said:
         whole = f"{words} cats" if words in ("search for", "note that") else words
         n = intents.normalise(whole)
-        assert skills.match(n, raw=whole) or quick.match(plain(whole)) or intents.is_computer(whole), words
+        works = skills.match(n, raw=whole) or quick.match(plain(whole)) or intents.is_computer(whole)
+        assert works or laree.about(n), words
         # a call drops four of his own words in a row as an echo; nobody repeats these two as they are
         assert len(n.split()) < 4 or words.startswith(("remind me", "add milk")), words
 

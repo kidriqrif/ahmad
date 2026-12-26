@@ -68,7 +68,7 @@ def speakable(text: str) -> str:
     t = re.sub(r"^\s*#+\s*", "", t, flags=re.M)
     t = re.sub(r"[*_`#|>~]+", "", t)
     # a line without end punctuation (a list item, a heading) becomes its own sentence
-    t = re.sub(r"(?<![.!?:,;])\n+", ". ", t.strip())
+    t = re.sub(r"(?<![.!?:,;\s])\s*\n+", ". ", t.strip())
     t = " ".join(t.split())
     parts = sentences(t)
     if len(parts) > MAX_SENTENCES:

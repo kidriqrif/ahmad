@@ -40,6 +40,14 @@ with the length and the number of turns. What a request does (a reminder, a note
 audited like any other request. An answer that cannot be spoken before the call ends is kept on the laptop as a
 reminder, as a text answer is.
 
+## Laree, the owner's product
+
+When the owner asks about Laree, and for the morning brief, Ahmad asks GitHub for the public state of Laree's repository
+and opens its two public sites. About once a day, when asked, it also downloads the public documents. No key and nothing
+the owner said is sent there. The question, the parts of the documents that fit it, and the owner's own `about.md` go to
+the online model that answers. An answer to a text is given without `about.md`. What Ahmad writes is kept as a file on
+the owner's computer.
+
 ## Stopping it
 
 The owner can remove access at any time at https://myaccount.google.com/permissions, or by deleting the

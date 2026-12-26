@@ -510,7 +510,7 @@ class Computer:
                     if is_halted(self.a.conn):
                         raise Stop(HALTED)
                     answer, used = await self.a.think(
-                        chain, msgs, system=PLAN_PROMPT + self.a.facts(), planning=True
+                        chain, msgs, system=PLAN_PROMPT + self.a.facts(), stand_ins={"nim": "nim_planner"}
                     )
                     if used is None:
                         return Result(speakable(answer), False, private)

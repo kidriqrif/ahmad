@@ -16,7 +16,7 @@ from ahmad.voice.audio import MIC_RATE
 PHANTOMS = {"", "you", "thank you", "thanks for watching", "thank you for watching", "bye", "okay"}
 VAD = VadOptions(threshold=0.5, min_speech_duration_ms=200, min_silence_duration_ms=300, speech_pad_ms=0)
 # names Whisper otherwise mishears ("use cloth", "Amad"); in docs/benchmarks.md it cut WER from 6.1% to 2.6%
-HINT = "Ahmad, Claude, NIM, Singapore."
+HINT = "Ahmad, Claude, NIM, Laree, Singapore."
 
 
 class Ears:

@@ -105,6 +105,14 @@ action passes one policy gate and lands in an append-only audit log. See
   drafted is not drafted again. If you ask for your brief ("brief me"), he adds how many new mails from people
   there are. To set it up, put `GMAIL_ADDRESS` and `GMAIL_APP_PASSWORD` (Google account > Security > App
   passwords) in the staging env file and run `ahmad-setup.ps1 import-env`. See `spec/SPEC-email-drafts.md`.
+- **Laree's marketing, HR and operations:** say "how's Laree doing", or give him a job with the word Laree or a team in
+  it: "write an Instagram post for Laree", "my HR should write a job ad for a beta coach", "what should operations do
+  first". He reads every document in Laree's public GitHub repository (a fresh copy once a day), and checks its automatic
+  jobs and its two sites. Then "make it shorter" and the like work for ten minutes. What he writes is saved in
+  `C:\ProgramData\Ahmad\work\laree`, and a text also gets it as the reply. He only drafts: he posts, sends and hires
+  nothing. When a job or a site is failing, your morning brief says so. For what the repository doesn't say (pay, plans,
+  people), write it in `about.md` in that folder; it goes to the model that answers, but never into a reply to a text. See
+  [spec/SPEC-laree.md](spec/SPEC-laree.md).
 - **Calendar (setup needed):** say "what's on my calendar today" (or "tomorrow", "this week", "on Friday"),
   "what do I have tomorrow", "am I free tomorrow" or "when's my next meeting". He says times and titles, five at
   most and then how many more. It is read only, and no model is asked. At the laptop it needs the key; on a call it

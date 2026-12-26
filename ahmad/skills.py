@@ -26,6 +26,7 @@ from ahmad.agenda import CONTROL as _CONTROL
 from ahmad.core.config import Settings
 from ahmad.core.store import get_state, is_halted, now, set_state
 from ahmad.intents import normalise
+from ahmad.laree import Laree
 from ahmad.mail import Letter, Mail, MailError
 from ahmad.policy import Action, Failed, Gate, journal
 
@@ -203,15 +204,18 @@ CAN_DO = (
     "I can tell you the time, the date, the weather and the news, and how your laptop is doing. "
     "I set timers and reminders, keep notes and a to-do list, search the web, give you your brief, "
     "and look at your new email and draft replies. I turn the volume up or down, play or pause the music, "
-    "lock the laptop and tidy your desktop. With your key I open programs and work the laptop for you. "
+    "lock the laptop and tidy your desktop. I also do marketing, HR and operations for Laree. "
+    "With your key I open programs and work the laptop for you. "
     "Just ask."
 )
 CAN_DO_AWAY = (  # on a call or by text: no key there, and email is refused
     "I can tell you the time, the date, the weather and the news, and how your laptop is doing. "
     "I set timers and reminders, keep notes and a to-do list, search the web and give you your brief. "
+    "I do marketing, HR and operations for Laree. "
     "I also work the laptop for you: programs, files, the volume, music and the lock. Just ask."
 )
 LAPTOP_BY_TEXT = 'For the laptop, first say "let me control the laptop by text" when you\'re at it.'
+FAILING = ("isn't", "aren't")
 NO_MAIL = "I haven't got your Gmail yet. Your address and an app password go in my settings file."
 MAIL_LISTED = 5  # senders read out in one go
 DRAFTS_MAX = 5  # mails answered in one go
@@ -843,6 +847,7 @@ class Skills:
     def __init__(self, s: Settings, conn: sqlite3.Connection, summarise: Think, write: Think | None = None):
         self.s, self.conn, self.summarise, self.write = s, conn, summarise, write
         self._drafting = asyncio.Lock()
+        self.laree = Laree(s)
 
     def register(self, gate: Gate) -> None:
         gate.register("read.time", self.time)
@@ -916,6 +921,8 @@ class Skills:
         # only when asked for: the brief that arrives on its own never looks at mail
         if a.details.get("asked") and not evening and (people := await self.mail_count()):
             parts.append(f"You've got {people} new email{'s' if people > 1 else ''} from people.")
+        if not evening and (failing := (await self.laree.look())[1]):
+            parts.append(f"Laree needs a look: {' and '.join(failing)} {FAILING[len(failing) > 1]} working.")
         if rows := self.pending():
             due = datetime.fromisoformat(rows[0]["due"]).astimezone()
             many = f"{len(rows)} reminders" if len(rows) > 1 else "one reminder"
