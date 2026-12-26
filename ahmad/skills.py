@@ -237,7 +237,8 @@ _AFTER = rf"(?:(?:in|after) {DUR}(?: from now)?|{DUR} from now)"
 _IN = re.compile(rf"^remind me {_AFTER}(?: (.+))?$")
 _IN_END = re.compile(rf"^remind me (.+?) {_AFTER}$")
 _SPLIT = re.compile(  # task|duration, with one number cut in two between them
-    r"(?:\d\|\d|\bpoint\||\b(?:twenty|thirty|forty|fifty)\|(?:one|two|three|four|five|six|seven|eight|nine)\b)"
+    r"(?:\d\|\d|\bpoint\||\b(?:twenty|thirty|tutty|forty|fifty|sixty|seventy|eighty|ninety)"
+    r"\|(?:one|two|three|tree|four|five|six|seven|eight|nine)\b)"
 )
 _MONTHS = "january february march april may june july august september october november december".split()
 _WEEKDAYS = "monday tuesday wednesday thursday friday saturday sunday".split()

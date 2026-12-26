@@ -153,10 +153,35 @@ def test_an_app_the_program_opened_is_not_ended_with_it(tmp_path):
     mark = tmp_path / "lived"
     app = f"import pathlib, time; time.sleep(5); pathlib.Path({str(mark)!r}).write_text('x')"
     code, out, left = run_all(
-        f"import subprocess, sys; subprocess.Popen([sys.executable, '-c', {app!r}]); print('opened')", 3
+        f"import subprocess, sys; subprocess.Popen([sys.executable, '-c', {app!r}]); print('opened')"
     )
     assert code == 0 and "opened" in out and left  # and it is said to run on
     end = time.monotonic() + 20
     while not mark.exists() and time.monotonic() < end:
         time.sleep(0.2)
     assert mark.exists()
+
+
+@pytest.mark.parametrize("by", ["stop", "deadline"])
+def test_what_a_finished_program_left_is_ended_while_it_is_still_waited_for(tmp_path, monkeypatch, by):
+    lived, stop = tmp_path / "lived", threading.Event()
+    app = f"import pathlib, time; time.sleep(4); pathlib.Path({str(lived)!r}).write_text('x')"
+    code = f"import subprocess, sys; subprocess.Popen([sys.executable, '-c', {app!r}])"
+    real, late = desktop.subprocess.Popen, []
+
+    class Popen(real):
+        def poll(self):
+            if (code := super().poll()) is not None and not late:  # it has ended; the app holds the output
+                late.append(1)
+                if by == "stop":
+                    stop.set()
+                else:
+                    now = time.monotonic
+                    monkeypatch.setattr(desktop.time, "monotonic", lambda: now() + 60)
+            return code
+
+    monkeypatch.setattr(desktop.subprocess, "Popen", Popen)
+    ended, _, left = desktop.Desktop().run([sys.executable, "-c", code], Path.home(), 30, stop)
+    assert late and ended is None and not left
+    time.sleep(5)
+    assert not lived.exists()
