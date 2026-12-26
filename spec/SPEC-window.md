@@ -25,14 +25,14 @@ is a separate channel for alerts and texts when the owner is away (`spec/SPEC-co
 - **Verified speaker.** A typed message counts as verified, like a hotkey press (owner decision, 2026-12-07). It
   is typed at the owner's own keyboard in the owner's own session. As with the hotkey, a program already running
   as the owner could pose as the window and send the same lines.
-- **Reminders.** The window subscribes to alerts when it connects. A due reminder appears in the transcript, and
-  the window comes to the front: raised above other windows for 2 seconds, with the system sound. The voice
+- **Reminders.** The window subscribes to alerts when it connects. A due reminder appears in the transcript, with
+  the system sound, on the pill (below) or, when the window is in front already, on its Message page. The voice
   daemon, if running, also speaks it. Core marks it delivered when any subscriber took it.
 - **Reconnecting.** If core is not up, or restarts, the window says so once and tries again every 5 seconds. A line
   typed while there is no connection is not sent; the window says it could not reach Ahmad's background service
   ("core" in this spec: the owner-facing text never says core).
 - **Closing it** hides it in the system tray (owner, 2026-12-24). A click on the icon there opens it again, and a right
-  click offers Open and Quit. It also comes back by itself when there is something to tell, or on "show the dashboard".
+  click offers Open and Quit. It also comes back on "show the dashboard" or a click on the pill.
   A second start opens the one that is running. If Windows does not take the icon, closing puts it on the taskbar.
 - **The icon** is the moon of the painting (`ahmad/ahmad.ico`): tray, title bar, taskbar and startup shortcuts.
 
@@ -52,7 +52,7 @@ is a separate channel for alerts and texts when the owner is away (`spec/SPEC-co
 - **Your okay** is open while approvals wait: how many, whether any is urgent, and "Ask me what's waiting."
   Never what an approval would do.
 - **Message** opens for an alert (a reminder, a nudge, a held answer) and shows it large, with no menu; a later one joins it,
-  newest first, at most five. The text also goes to the Chat transcript, and the window is summoned with the bell.
+  newest first, at most five. The text also goes to the Chat transcript. While the window is not in front, the pill shows it.
 - **Video** opens when a video becomes uploaded or failed after the window first got data (never for old ones),
   with a button to open an uploaded one (https only).
 - **Stopped** is open while Ahmad is halted ("Halted. Say 'carry on' to resume."; no cause is named), not
@@ -69,7 +69,7 @@ is a separate channel for alerts and texts when the owner is away (`spec/SPEC-co
   alert or video, a different outage).
 - **Switching.** A new tab is selected, unless the owner is in the chat entry (with a draft, or with the window
   focused, where an okay is often answered): then it is only marked with a dot. Closing the selected tab returns to the one before it, otherwise Home.
-  Only an alert raises the window.
+  None of them raises the window.
 - **How it gets the data.** One new pipe message: the window sends `{"type": "dash", "id": n}` and core answers
   once with `{"type": "dash", "id": n, "data": {...}}`. The window asks every 5 seconds while it is open (the tabs
   need the answer), one request at a time, first once its first try to connect has ended. Core builds the answer in `ahmad/core/dash.py` from its own database, so the owner's account never
@@ -99,6 +99,20 @@ is a separate channel for alerts and texts when the owner is away (`spec/SPEC-co
   and "what's waiting" asks about it again.
 - **Later.** A stop
   button and approval buttons stay out of scope until the owner asks (this spec's "Ask first").
+
+## The pill (added 2026-12-26, owner)
+A small pane of glass at the top middle of the screen (`ahmad/pill.py`), instead of the whole window coming forward. In the tray, on the
+taskbar or behind another program, the window stays as it is when Ahmad answers (owner, 2026-12-26). Only the owner
+brings it up: the icon, a click on the pill, or asking for a page.
+- **What it shows,** one thing at a time, in this order: the newest alert (with "+2" when two more wait); "Working on
+  your laptop"; the next timer with the time left, or a reminder in its last ten minutes. Never which job he works on.
+- **When.** Only while the window is not in front, and never over a full-screen game, video or presentation (Windows is
+  asked): an alert waits until the screen is free. Nothing is counted down while Ahmad is halted or not reachable.
+- **Clicks.** A click opens the window, for an alert on its Message page. The cross puts that one thing away, and
+  the next shows. An alert stays until one of the two, because the owner may be away.
+- **It keeps out of the way.** It does not take the keyboard focus and has no taskbar button. It has no title, so
+  Ahmad's hands do not list it. It is asked with the dashboard, every 5 seconds, so a shorter job may not show.
+- **Data.** `core.working` in the dashboard answer: whether Ahmad is working the laptop, and nothing about how.
 
 ## Look (changed 2026-12-24, owner: away from the Jarvis style; a painting and smoked glass, and some data is fine)
 - **The painting** is Van Gogh's "The Starry Night" (owner's choice), one JPEG in the package (`ahmad/starry-night.jpg`,
@@ -133,13 +147,13 @@ is a separate channel for alerts and texts when the owner is away (`spec/SPEC-co
   data shown is never older than the instruction), and comes to the front: restored if minimized, raised above other windows
   for 2 seconds, without the system sound and without switching to another tab. Any other `what` is ignored,
   with no note in the transcript.
-- **Not the same as a reminder.** A reminder is something to tell, so it goes to the transcript and the Message tab, and rings.
+- **Not the same as a reminder.** A reminder is something to tell, so it goes to the transcript, the Message tab and the pill, and rings.
   This answers something the owner just said, so a sound would only be noise.
 
 ## Success criteria (all tested)
 1. A typed line reaches a real core server, and the answer appears in the transcript after the line, with the
    entry emptied.
-2. A due reminder appears in the transcript and summons the window. An ordinary answer does not.
+2. A due reminder appears in the transcript and on the pill. An ordinary answer does not.
 3. With no core serving the pipe, a typed line gets a "couldn't reach" note and nothing crashes.
 4. The window connects by itself when core starts after it.
 

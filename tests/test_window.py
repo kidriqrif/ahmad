@@ -49,6 +49,12 @@ def root(tk_root):
     w.destroy()
 
 
+@pytest.fixture(autouse=True)
+def free_screen(monkeypatch):
+    """Whatever this computer has open in full screen does not matter to a test."""
+    monkeypatch.setattr("ahmad.pill.covered", lambda: False)
+
+
 def transcript(chat):
     return chat.log.get("1.0", "end")
 
@@ -62,11 +68,12 @@ async def until(root, check, what):
         await asyncio.sleep(0.03)
 
 
-async def test_a_typed_message_is_answered_and_a_reminder_summons_the_window(
+async def test_a_typed_message_is_answered_and_a_reminder_reaches_the_pill(
     root, settings, conn, brains, monkeypatch
 ):
     summoned = []
     monkeypatch.setattr(Chat, "summon", lambda self: summoned.append(1))
+    monkeypatch.setattr(Chat, "focused", lambda self: False)
     srv = Server(settings, conn, Assistant(settings, conn, brains), owner_sid=ME)
     async with await srv.start():
         chat = Chat(root, CoreClient(settings.ahmad_pipe))
@@ -80,7 +87,7 @@ async def test_a_typed_message_is_answered_and_a_reminder_summons_the_window(
         conn.execute("INSERT INTO reminders(due, text, created) VALUES (?,?,?)", (now(), "call mum", now()))
         assert await srv.deliver_due() == 1
         await until(root, lambda: "ahmad: call mum" in transcript(chat), "the reminder")
-        assert summoned == [1]
+        assert not summoned and "call mum" in chat.pill.shown[1]  # the owner is in another program
         assert chat.is_open(chat.message) and "call mum" in chat.message.shown["title"]
         chat.close()
 
@@ -475,18 +482,55 @@ async def test_missing_optional_parts_still_draw(root, monkeypatch):
     chat.close()
 
 
-async def test_an_alert_opens_the_message_tab_reaches_the_chat_and_summons(root, monkeypatch):
+async def test_an_alert_with_the_window_in_front_opens_the_message_tab(root, monkeypatch):
     monkeypatch.setattr(window, "RETRY", 60)
     seen = []
-    monkeypatch.setattr(Chat, "summon", lambda self: seen.append(self.tabs.select()))
+    monkeypatch.setattr(root, "bell", lambda: seen.append(chat.tabs.select()))
+    monkeypatch.setattr(Chat, "focused", lambda self: True)
     chat = Chat(root, FakeCore())
     for n in range(7):
         chat.inbox.put(("alert", f"call mum {n}"))
     chat.pump()
-    assert seen[0] == str(chat.message) and len(seen) == 7  # in front when the window is raised
+    assert seen[0] == str(chat.message) and len(seen) == 7  # in front when it rings
     assert "ahmad: call mum 0" in transcript(chat)  # nothing is lost when the tab closes
     shown = chat.message.shown["title"].split()
     assert shown[2] == "6" and len(chat.messages) == window.KEPT  # newest first, at most five
+    assert chat.pill.shown is None  # the window itself is in front
+    chat.close()
+
+
+async def test_an_alert_waits_on_the_pill_until_it_is_clicked(root, monkeypatch):
+    summoned, looking = [], [False]
+    monkeypatch.setattr(Chat, "summon", lambda self, bell=True: summoned.append(bell))
+    monkeypatch.setattr(Chat, "focused", lambda self: looking[0])
+    chat = await opened(root, monkeypatch)
+    chat.tabs.select(chat.chat_tab)
+    chat.entry.insert(0, "a draft")
+    chat.inbox.put(("alert", "call mum"))
+    await settle(root, 0.3)
+    assert chat.pill.shown == ("alert", "call mum", "") and chat.pill.top.winfo_viewable() and not summoned
+    chat.pill.c.event_generate("<Button-1>", x=100, y=20)
+    assert summoned == [False] and chat.tabs.select() == str(chat.message)
+    looking[0] = True
+    await settle(root, 0.3)
+    assert chat.pill.shown is None and not chat.pill.top.winfo_viewable()
+    chat.close()
+
+
+@pytest.mark.parametrize("state", ["withdrawn", "iconic"])
+async def test_an_answer_leaves_the_window_in_the_tray_or_on_the_taskbar(root, monkeypatch, state):
+    chat = await opened(root, monkeypatch)
+    root.focus_force()
+    chat.entry.focus_force()  # the owner was typing to him just before
+    root.update()
+    root.state(state)
+    root.update()
+    for kind in ("say", "alert"):
+        chat.inbox.put((kind, "your answer"))
+    answer(chat, waiting(2, 1))
+    await settle(root, 0.3)
+    assert root.state() == state and chat.pill.shown[1] == "your answer"
+    assert chat.is_open(chat.message)  # there when the owner opens it
     chat.close()
 
 

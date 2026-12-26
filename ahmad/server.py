@@ -97,6 +97,7 @@ class Server:
                     if msg.get("type") == "dash":  # read-only and polled often, so it is never audited
                         try:
                             data = dash.snapshot(self.conn, self.s, self.started)
+                            data["core"]["working"] = self.a.computer.busy
                         except Exception:  # the window shows "not available"; the connection carries on
                             data = None
                         await self.send(writer, {"type": "dash", "id": msg.get("id"), "data": data})
