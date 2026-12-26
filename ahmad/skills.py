@@ -23,6 +23,7 @@ import httpx
 
 from ahmad import agenda, laptop, laree, small
 from ahmad.agenda import CONTROL as _CONTROL
+from ahmad.core import studio, videos
 from ahmad.core.config import Settings
 from ahmad.core.store import get_state, is_halted, now, set_state
 from ahmad.intents import normalise
@@ -147,11 +148,14 @@ _BRIEF = re.compile(
 _EVENING = re.compile(r"^(?:good evening|(?:give me |do )?(?:my |the )?evening check ?-?in)$")
 _SWITCH = re.compile(
     r"^(?:turn|switch) (on|off) (?:my |the )?"
-    r"(?:(morning brief(?:ing)?)|(evening check ?-?ins?)|(?:battery |laptop )?(?:warnings|nudges))$"
+    r"(?:(morning brief(?:ing)?)|(evening check ?-?ins?)"
+    r"|((?:(?:laree )?weekly|laree|monday) plan(?: for laree)?)"
+    r"|(?:battery |laptop )?(?:warnings|nudges))$"
 )
 _SWITCHES = {  # what the owner can turn off: its note in the state table, and what it is called aloud
     "brief": "morning brief",
     "checkin": "evening check-in",
+    "plan": "weekly plan for Laree",
     "warnings": "battery and drive warnings",
 }
 NO_WEATHER = "I couldn't get the weather just now."
@@ -661,6 +665,17 @@ def _spoken_dur(sec: int, adjective: bool = False) -> str:
     return f"{n} {u}{'' if n == 1 or adjective else 's'}"  # "5 minutes", but "a 5 minute timer"
 
 
+def owners_word(a: Action) -> bool:
+    """Whether this needs the owner's own word: a decision for Laree kept or taken back, a video idea taken
+    back, or the weekly plan turned on."""
+    return (
+        (a.kind, a.target) == ("self.note", "laree")
+        or a.details.get("file") == "about.md"
+        or (a.kind, a.target) == ("organise.video", "remove")
+        or (a.target == "plan" and a.details.get("on") is True)
+    )
+
+
 def match(n: str, base: datetime | None = None, raw: str = "") -> Action | None:
     """Map a normalised transcript to a skill action. `raw` is the transcript as heard, for notes."""
     base = base or datetime.now().astimezone()
@@ -712,6 +727,9 @@ def match(n: str, base: datetime | None = None, raw: str = "") -> Action | None:
     if m := _TODO_TICK.match(n):
         what = m[1] or m[2] or m[3]
         return Action("organise.notes", target="tick", details={"what": what}, summary=f"tick off {what}")
+    if m := laree.to_keep(n):
+        what = _original(raw, m[1], n[m.end(1) :])
+        return Action("self.note", target="laree", details={"text": what}, summary="keep that for Laree")
     if m := _NOTE.match(n):
         what = _original(raw, m[1], n[m.end(1) :])
         return Action("self.note", target="note", details={"text": what}, summary="make a note")
@@ -750,7 +768,7 @@ def match(n: str, base: datetime | None = None, raw: str = "") -> Action | None:
     if _EVENING.match(n):
         return Action("read.brief", target="evening", summary="check in with you")
     if m := _SWITCH.match(n):
-        what = "brief" if m[2] else "checkin" if m[3] else "warnings"
+        what = "brief" if m[2] else "checkin" if m[3] else "plan" if m[4] else "warnings"
         return Action(
             "organise.brief",
             target=what,
@@ -861,6 +879,7 @@ class Skills:
         gate.register("organise.notes", self.change_notes)
         gate.register("read.brief", self.read_brief)
         gate.register("organise.brief", self.switch)
+        gate.register("organise.video", self.change_video)
         gate.register("read.calc", self.calc)
         gate.register("read.random", self.random)
         gate.register("read.news", self.news)
@@ -1022,6 +1041,28 @@ class Skills:
             )
         return f"Done. I've saved {saved} draft{'s' if saved > 1 else ''} in your Gmail. {then}"
 
+    async def change_video(self, a: Action) -> str:
+        """Add an angle to the video brief (the owner said yes to it), or take it out for "undo that"."""
+        angle, add = a.details["angle"], a.target == "add"
+        try:
+            videos.change_angle(self.s, angle, add, a.details.get("brief"))
+        except studio.Failed as e:
+            if not add:  # said, not raised: a failed undo would stay the next one, and hide those before it
+                return f"I've left your video brief as it is: {e}."
+            raise Failed(f"I couldn't change your video brief: {e}.") from None
+        except (OSError, UnicodeError):
+            raise Failed("I couldn't write to your video brief, so nothing's changed.") from None
+        if not add:
+            return "Okay, taken out of your video ideas."
+        undo = Action(
+            "organise.video",
+            target="remove",
+            details={"angle": angle, "brief": a.details.get("brief")},
+            summary="take that idea out",
+        )
+        journal(self.conn, undo)
+        return "Okay, it's in your video ideas. A coming video will try it."
+
     async def switch(self, a: Action) -> str:
         on = a.details["on"]
         set_state(self.conn, f"{a.target}.off", "0" if on else "1")
@@ -1157,7 +1198,7 @@ class Skills:
     # Notes and to-dos: Markdown in the work folder, where the owner can open and edit them too.
 
     def _file(self, name: str) -> Path:
-        return self.s.ahmad_work / "notes" / name
+        return (self.laree.folder if name == "about.md" else self.s.ahmad_work / "notes") / name
 
     def _write(self, path: Path, lines: list[str]) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -1176,9 +1217,12 @@ class Skills:
             ) from None
 
     async def add_note(self, a: Action) -> str:
-        text = a.details["text"]
+        text = " ".join(a.details["text"].splitlines())  # an entry is one line of the file, or undo misses it
         if a.target == "todo":
             path, line, said = self._file("todo.md"), f"- [ ] {text}", "Okay, it's on your to-do list."
+        elif a.target == "laree":
+            path, line = self._file("about.md"), f"- {datetime.now():%Y-%m-%d}: {text}"
+            said = _dot(f"Okay, I'll keep that for Laree: {text.rstrip('.')}")
         else:
             stamp = datetime.now().astimezone().strftime("%Y-%m-%d %H:%M")
             path, line, said = self._file("notes.md"), f"- {stamp}: {text}", "Okay, noted."

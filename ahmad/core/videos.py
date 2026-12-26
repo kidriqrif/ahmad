@@ -15,9 +15,11 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import os
 import random
 import shutil
 import time
+from dataclasses import replace
 from datetime import datetime, timedelta
 from pathlib import Path
 from statistics import mean, median
@@ -252,10 +254,14 @@ async def _make(
     saved = (
         folder / "script.json"
     )  # there when a stop or a restart cut this video off: its clips are kept too
-    mark = hashlib.sha256(repr(brief).encode()).hexdigest()
+    # not the other angles: one more in the list must not throw away the clips of a video being made
+    mark = hashlib.sha256(f"{brief_mark(brief)} {angle}".encode()).hexdigest()
     try:
         text = saved.read_text("utf-8", errors="replace")
-        if mark not in text:
+        # a video begun before 2026-12-27 has the mark of the whole brief, perhaps before Ahmad added an angle
+        n = len(brief.angles)
+        olds = (repr(replace(brief, angles=brief.angles[:i])) for i in range(1, n + 1))
+        if not any(m in text for m in (mark, *(hashlib.sha256(x.encode()).hexdigest() for x in olds))):
             raise studio.Failed("the brief changed")
         script = studio.check_script(text, brief, angle)
     except (OSError, studio.Failed):  # a new video, or the brief it was written from has changed
@@ -427,6 +433,43 @@ async def tick(
         await _fail(s, conn, job, f"an unexpected error ({type(e).__name__})", "make")
         return "failed"
     return await tick(s, conn, transport=transport, _again=True)
+
+
+def results(conn, brief: studio.Brief) -> str:
+    """Each angle of the brief with how it does, for whoever thinks up the next one."""
+    scores = _scores(conn, brief.angles)
+    usual = mean(scores.values()) if scores else 0
+    word = {
+        a: "does well" if x > usual else "does poorly" if x < usual else "average" for a, x in scores.items()
+    }
+    return "\n".join(f"- {a} ({word.get(a, 'no results yet')})" for a in brief.angles)
+
+
+def brief_mark(brief: studio.Brief) -> str:
+    """What names this brief whatever its list of angles is."""
+    return hashlib.sha256(repr(replace(brief, angles=())).encode()).hexdigest()
+
+
+def change_angle(s: Settings, angle: str, add: bool = True, mark: str | None = None) -> None:
+    """Add an angle to the owner's brief, or take that one out again. `mark` names the brief that the owner
+    said yes to an angle for. Every other byte stays. Raises studio.Failed or OSError."""
+    path = s.video_dir / BRIEF
+    # as bytes, and letters saved by an older Windows program go back as they were
+    raw = path.read_bytes()
+    brief = studio.parse_brief(raw.decode("utf-8-sig", errors="replace"))  # as it was read for the idea
+    text = raw.decode("utf-8", errors="surrogateescape")
+    bom = "\ufeff" if text.startswith("\ufeff") else ""
+    text = text.removeprefix(bom)
+    if add and brief and angle in brief.angles:
+        raise studio.Failed("that idea is already in it")
+    if mark and brief and brief_mark(brief) != mark:
+        raise studio.Failed("it has changed since I suggested that idea")
+    new = (studio.with_angle if add else studio.without_angle)(text, angle)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_bytes((bom + new).encode("utf-8", errors="surrogateescape"))
+    if path.read_bytes() != raw:
+        return change_angle(s, angle, add, mark)  # the owner saved it just now: again, from what is there
+    os.replace(tmp, path)
 
 
 def settled(conn) -> bool:

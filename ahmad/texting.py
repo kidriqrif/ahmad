@@ -333,6 +333,8 @@ class Texting:
                 self.hold("Answer to your text: " + "\n".join(lines))
                 await self._say(DONE if trace["done"] else NOT_DONE)
             elif trace.get("private") is False or all(line in FIXED for line in lines):
+                if self.a.open_texted and not any(line in FIXED for line in lines):
+                    lines.append(ASK_THERE)
                 await self._say("\n".join(FIXED.get(line, line) for line in lines))
             else:  # private, or a path that never said it was clear: it stays on the laptop
                 if self.a.open_texted:

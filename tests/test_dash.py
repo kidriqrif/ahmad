@@ -6,6 +6,7 @@ from datetime import UTC, datetime, timedelta
 
 from pydantic import SecretStr
 
+from ahmad import skills
 from ahmad.assistant import Assistant
 from ahmad.core import dash, pipes, store, win32
 from ahmad.core.store import audit, now, set_state
@@ -37,8 +38,9 @@ def video(conn, state, *, created=None, uploaded=None, title="", youtube_id="", 
 
 def test_empty_database_has_every_key_with_zeros_and_empties(settings, conn):
     d = snap(conn, settings)
-    assert d.keys() == {"at", "core", "links", "approvals", "reminders", "videos", "activity"}
+    assert d.keys() == {"at", "core", "ahmad", "links", "approvals", "reminders", "videos", "activity"}
     assert d["core"] == {"halted": False, "uptime_s": 0}
+    assert d["ahmad"] == {"habits": dict.fromkeys(skills._SWITCHES, True), "lessons": 0}
     assert d["links"] == {
         "telegram": False,
         "calendar": False,
@@ -135,6 +137,15 @@ def test_activity_counts_the_last_day_and_lists_the_last_twelve(settings, conn):
     assert "MARKER-123" not in json.dumps(snap(conn, settings))
 
 
+async def test_what_he_does_unasked_follows_the_switches(settings, conn, brains):
+    a = Assistant(settings, conn, brains)
+    _ = [x async for x in a.hear("turn off the weekly plan", True)]
+    set_state(conn, "computer.lessons", json.dumps(["LESSON-MARKER one", "two"]))
+    d = snap(conn, settings)["ahmad"]
+    assert d["lessons"] == 2 and [k for k, on in d["habits"].items() if not on] == ["plan"]
+    assert "MARKER" not in json.dumps(d)  # how many, never what
+
+
 def test_nothing_private_leaves_the_snapshot(settings, conn):
     s = settings.model_copy(
         update={
@@ -199,7 +210,16 @@ async def test_the_owner_gets_a_snapshot_over_the_pipe(settings, conn, brains):
         got = await _ask(r, w, {"type": "dash", "id": 7})
         assert got.keys() == {"type", "id", "data"}
         assert (got["type"], got["id"]) == ("dash", 7)
-        assert got["data"].keys() == {"at", "core", "links", "approvals", "reminders", "videos", "activity"}
+        assert got["data"].keys() == {
+            "at",
+            "core",
+            "ahmad",
+            "links",
+            "approvals",
+            "reminders",
+            "videos",
+            "activity",
+        }
         assert got["data"]["core"]["uptime_s"] >= 0
         # any kind of id comes back as it came; the loop carries on and the poll leaves no audit row
         got = await _ask(r, w, {"type": "dash", "id": {"n": [1]}})

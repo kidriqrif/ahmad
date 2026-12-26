@@ -94,6 +94,16 @@ async def test_an_approval_that_can_wait_reaches_the_phone_after_three_minutes_a
     assert await srv.send_alerts() == 0  # then like any alert: once in ten minutes
 
 
+async def test_a_suggested_video_idea_never_reaches_the_phone(box, conn, monkeypatch):
+    srv, fake, a = box
+    monkeypatch.setattr(notify, "push", fake)
+    out = await a.gate.run(Action("organise.video", target="add", details={"angle": "x"}), suggested=3)
+    conn.execute(
+        "UPDATE approvals SET created=? WHERE id=?", (store.now(-timedelta(minutes=9)), out.approval)
+    )
+    assert await srv.send_alerts() == 0 and srv.pushed == []
+
+
 async def test_one_alert_covers_every_waiting_urgent_approval(box, conn, monkeypatch):
     srv, fake, a = box
     monkeypatch.setattr(notify, "push", fake)

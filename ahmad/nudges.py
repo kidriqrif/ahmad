@@ -1,9 +1,10 @@
-"""What Ahmad says without being asked: a low battery, a nearly full drive, the morning brief and the
-evening check-in.
+"""What Ahmad says without being asked: a low battery, a nearly full drive, the morning brief, the
+evening check-in and the week's plan for Laree.
 
 Decisions only: server.py calls these once a minute and holds what they return for the laptop, where it is
 spoken and shown like a reminder. Each one keeps a note in the state table so a restart repeats nothing.
-Nothing here ever leaves the laptop.
+What they say never leaves the laptop. To write the plan, the owner's notes about Laree go to the online
+model (PRIVACY.md).
 """
 
 from __future__ import annotations
@@ -70,6 +71,14 @@ def _due(
 
 def brief_due(conn: sqlite3.Connection, t: datetime, owner_seen: datetime | None) -> bool:
     return _due(conn, t, owner_seen, "brief", BRIEF_FROM, BRIEF_UNTIL)
+
+
+def plan_due(conn: sqlite3.Connection, t: datetime, owner_seen: datetime | None) -> bool:
+    """Laree's plan: the first weekday morning of a week that the owner is there."""
+    last = get_state(conn, "plan.last")
+    if t.weekday() > 4 or (last and datetime.fromisoformat(last).isocalendar()[:2] == t.isocalendar()[:2]):
+        return False
+    return _due(conn, t, owner_seen, "plan", BRIEF_FROM, BRIEF_UNTIL)
 
 
 def checkin_due(conn: sqlite3.Connection, t: datetime, owner_seen: datetime | None) -> bool:

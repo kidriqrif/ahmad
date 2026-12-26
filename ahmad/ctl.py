@@ -70,6 +70,9 @@ async def submit(a: Assistant, kind: str, text: str) -> tuple[int, str]:
         action = skills.match(said, raw=text)
         if action is None or action.kind != kind:
             return EX_USAGE, f"Those words don't ask for {kind}. Phrase it the way you'd say it to Ahmad."
+    if skills.owners_word(action):
+        audit(a.conn, "ahmadctl", kind, "refused_private")
+        return EX_NOPERM, "ahmadctl doesn't turn on what sends the owner's notes to a model."
     if action.details.get("call"):  # the caller may be a remote brain: it does not get to ring the owner
         audit(a.conn, "ahmadctl", kind, "refused_private")
         return EX_NOPERM, "ahmadctl doesn't make the phone ring."

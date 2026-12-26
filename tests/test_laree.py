@@ -1,21 +1,48 @@
 import asyncio
 import io
+import json
 import zipfile
-from datetime import datetime
+from datetime import datetime, timedelta
 from types import SimpleNamespace
 
 import httpx
 import pytest
+from pydantic import SecretStr
+from test_server import ME, Frontend
 
-from ahmad import laree
-from ahmad.assistant import CUT_LOST, NO_LAREE, ON_IT, Assistant
+from ahmad import laree, skills
+from ahmad.assistant import (
+    CUT_LOST,
+    LAREE_UNVERIFIED,
+    NO_ANGLE,
+    NO_BRIEF,
+    NO_LAREE,
+    ON_IT,
+    PLAN_READY,
+    YES_UNVERIFIED,
+    Assistant,
+)
+from ahmad.brains import BrainError
 from ahmad.computer import Result
-from ahmad.core import notify
+from ahmad.core import notify, studio, videos
+from ahmad.core.store import get_state, set_state
 from ahmad.intents import normalise
+from ahmad.nudges import plan_due
 from ahmad.policy import Action
+from ahmad.server import Server
 from ahmad.speakable import speakable
 
 LOOK = laree.Laree.look  # conftest replaces it for every test
+
+
+@pytest.fixture(autouse=True)
+def no_real_weather(monkeypatch):
+    async def none(*_):
+        return skills.NO_WEATHER
+
+    monkeypatch.setattr(skills.Skills, "weather", none)
+
+
 DOCS = {
     "README.md": "# Laree\nA training planner.\n## Five-minute demo\nPress things.",
     "PRODUCT.md": "# Product\nPricing is undecided. A private beta with health data.",
@@ -311,6 +338,533 @@ async def test_a_voice_he_is_not_sure_of_gets_nothing_from_an_earlier_private_an
     assert "Pay is ten" in str(brains["claude"].seen[-1])
 
 
+@pytest.mark.parametrize(
+    ("said", "kept"),
+    [
+        ("Remember for Laree that Mei designs the logo", "Mei designs the logo"),
+        (
+            "Remember that for Laree, the beta is free. Do not charge athletes.",
+            "the beta is free. Do not charge athletes",
+        ),
+        (
+            "Remember for Laree that we have three coaches, who are all in Penang.",
+            "we have three coaches, who are all in Penang",
+        ),
+        (
+            "Make a note that for Laree, the price is ten dollars, when the beta ends.",
+            "the price is ten dollars, when the beta ends",
+        ),
+        ("Keep in mind that for Laree the price is ten dollars.", "the price is ten dollars"),
+        ("For Laree, remember that the trial lasts two weeks.", "the trial lasts two weeks"),
+        ("for laree we decided to launch in March", "to launch in March"),
+        ("note that Laree's budget is 50 a month", "Laree's budget is 50 a month"),
+        ("For Laree the price is ten dollars, should we raise it?", None),
+        ("For Laree, our landing page is weak, rewrite it.", None),
+        ("For Laree, the price is 10 dollars.", None),
+        ("for laree write a post", None),
+        ("note that larry has my keys", None),
+        ("note for laurie that her surgery is friday", None),
+        ("make a note about larry that he owes me fifty", None),
+        ("remember about laree", None),
+    ],
+)
+def test_a_decision_about_laree_is_told_from_a_request(said, kept):
+    a = skills.match(normalise(said), raw=said)
+    assert (a.details["text"] if a and a.target == "laree" else None) == kept
+
+
+async def test_a_decision_is_kept_used_and_taken_back(a, brains, settings):
+    about = settings.ahmad_work / "laree" / "about.md"
+    said, _ = await ask(a, "Remember for Laree that the price is 10 dollars.")
+    assert said == LAREE_UNVERIFIED and not about.exists()  # anybody near the laptop can say that
+    said, _ = await ask(a, "Remember for Laree that the price is\n10 dollars.", texted=True)
+    assert said == "Okay, I'll keep that for Laree: the price is 10 dollars."
+    assert about.read_text("utf-8").endswith(": the price is 10 dollars\n")
+    await ask(a, "what does laree cost", verified=True)
+    assert "the price is 10 dollars" in brains["claude"].seen[-1][-1]["content"]
+    assert (await ask(a, "undo that"))[0] == LAREE_UNVERIFIED and about.read_text("utf-8")
+    await ask(a, "undo that", verified=True)
+    assert about.read_text("utf-8") == ""
+
+
+def monday(hour=9, days=0):
+    return datetime(2026, 12, 28, hour).astimezone() + timedelta(days=days)
+
+
+def test_the_plan_is_due_once_a_week(conn):
+    def due(t):
+        return plan_due(conn, t, t)
+
+    assert due(monday()) and due(monday(days=2)) and not due(monday(days=5)) and not due(monday(15))
+    assert not plan_due(conn, monday(), None)
+    set_state(conn, "plan.last", monday(days=1).date().isoformat())
+    assert not due(monday(days=2)) and due(monday(days=7))
+    set_state(conn, "plan.off", "1")
+    assert not due(monday(days=7))
+    for said in ("turn off the weekly plan", "turn off the weekly plan for laree", "turn off the laree plan"):
+        assert skills.match(said).target == "plan"
+
+
+async def test_the_plan_comes_by_itself_and_follows_up_on_the_last(a, brains, settings, conn, monkeypatch):
+    monkeypatch.setattr("ahmad.laptop.charge", lambda: None)
+    monkeypatch.setattr("ahmad.laptop.free_space", lambda: 2**40)
+    set_state(conn, "brief.off", "1")
+    srv = Server(settings, conn, a, owner_sid=ME)
+    srv.clients.add(Frontend(lambda: None))
+
+    def held():
+        return [r["text"] for r in conn.execute("SELECT text FROM reminders")]
+
+    srv.owner_seen = monday()
+    brains["claude"].fail = brains["nim"].fail = True
+    with pytest.raises(laree.Unavailable):
+        await srv.nudge(monday())
+    assert held() == [] and get_state(conn, "plan.last") == ""  # tried again later
+    brains["claude"].fail = False
+    brains["claude"].reply = f"Three things.\n{laree.DRAFT_MARK}\n# Week one\nFix the backup."
+    srv.owner_seen = later = monday() + timedelta(minutes=16)
+    assert await srv.nudge(later) == 1
+    assert held() == [PLAN_READY] and not a.history  # a follow-up is about what the owner asked for last
+    assert "Last week's plan" not in brains["claude"].seen[-1][-1]["content"]
+    assert await srv.nudge(later) == 0
+
+    srv.owner_seen = monday(days=7)
+    assert await srv.nudge(monday(days=7)) == 1
+    assert "Last week's plan:\n# Week one\nFix the backup." in brains["claude"].seen[-1][-1]["content"]
+    # asked for later, it comes from the file, and only for the owner
+    said, private = await ask(a, "what's in the laree plan", verified=True)
+    assert (
+        "# Week one" in brains["claude"].seen[-1][-1]["content"] and private and a.history[-1]["owner_only"]
+    )
+    await ask(a, "what's in the laree plan")
+    assert "# Week one" not in brains["claude"].seen[-1][-1]["content"]
+
+
+@pytest.mark.parametrize("why", ["stop during the brief", "pause autonomy"])
+async def test_no_plan_is_written_after_a_stop_or_while_paused(a, brains, settings, conn, monkeypatch, why):
+    monkeypatch.setattr("ahmad.laptop.charge", lambda: None)
+    monkeypatch.setattr("ahmad.laptop.free_space", lambda: 2**40)
+    srv = Server(settings, conn, a, owner_sid=ME)
+    srv.clients.add(Frontend(lambda: None))
+    srv.owner_seen = monday()
+
+    async def brief(_):
+        if why == "stop during the brief":
+            a.halt()
+        return "Good morning."
+
+    monkeypatch.setattr(a.skills, "read_brief", brief)
+    if why == "pause autonomy":
+        await ask(a, "pause autonomy", verified=True)
+    await srv.nudge(monday())
+    held = [r["text"] for r in conn.execute("SELECT text FROM reminders")]
+    assert held == ([] if why == "stop during the brief" else ["Good morning."])
+    assert brains["claude"].calls == 0 and get_state(conn, "plan.last") == ""
+
+
+async def test_what_is_sent_and_fetched_is_limited(a, monkeypatch, settings):
+    product = a.skills.laree
+    await product.load()
+    monkeypatch.setattr(laree, "FOUND", 5)
+    assert product.find("rotate it") == ""
+    product.folder.mkdir()
+    (product.folder / "about.md").write_text("old\n" + "x" * 20_000 + "\nnew", encoding="utf-8")
+    assert product.owner_notes().endswith("new") and "old" not in product.owner_notes()
+
+    monkeypatch.setattr(laree, "MAX_ZIP", 10)
+    fresh = laree.Laree(settings)
+    fresh.transport = github()
+    fresh.cache.unlink()
+    with pytest.raises(laree.Unavailable):
+        await fresh.load()
+
+
+async def test_github_is_not_asked_again_at_once_after_it_failed(a):
+    product = a.skills.laree
+    await product.load()
+    product.transport, product.next_fetch = github(zip_status=500), 0
+    await product.load()
+    await product.load()
+    assert product.transport.asked == [laree.ZIP]
+
+
+async def test_the_laptop_check_never_takes_a_question_about_laree(a, brains):
+    brains["judge"] = type(brains["nim"])("yes")  # it would send anything to the laptop
+    await ask(a, "check laree's backups", verified=True)
+    assert brains["claude"].calls == 1 and brains["judge"].calls == 0
+    a.history.clear()
+    brains["judge"].reply = "no"
+    await ask(a, "what should operations do first", verified=True)  # a folder can be called that: asked
+    assert brains["claude"].calls == 2 and brains["judge"].calls == 1
+
+
+BRIEF = """# Laree
+
+## URL
+https://laree-pi.vercel.app
+## What it is
+A planner.
+## Allowed claims
+- plans
+## Angles
+- why rest days count
+
+* what a coach sees first
+
+## Never say
+- cures
+"""
+
+
+@pytest.fixture
+def video(a, brains, settings):
+    settings.video_dir.mkdir(parents=True)
+    path = settings.video_dir / "brief.md"
+    path.write_text(BRIEF, encoding="utf-8")
+    brains["claude"].reply = "Why your easy run is too hard."
+    return path
+
+
+async def test_a_video_angle_is_added_only_after_a_yes_and_taken_back(a, brains, video, conn):
+    said, _ = await ask(a, "suggest a video angle for laree", verified=True)
+    assert "Why your easy run is too hard" in said and video.read_text("utf-8") == BRIEF
+    assert "what a coach sees first (no results yet)" in brains["claude"].seen[-1][0]["content"]
+    await ask(a, "yes", verified=True)
+    assert video.read_text("utf-8") == BRIEF.replace(
+        "sees first\n", "sees first\n- Why your easy run is too hard\n"
+    )
+    assert (await ask(a, "undo that"))[0] == LAREE_UNVERIFIED and video.read_text("utf-8") != BRIEF
+    refused = conn.execute("SELECT kind FROM audit WHERE decision='refused_unverified'").fetchall()
+    assert [r["kind"] for r in refused] == ["organise.video"]
+    await ask(a, "undo that", verified=True)
+    assert video.read_text("utf-8") == BRIEF
+
+
+async def test_an_angle_can_be_asked_of_a_chosen_model(a, brains, video):
+    brains["nim_planner"].reply = "Why slow runs work"
+    assert "Why slow runs work" in (await ask(a, "use nim, suggest a video angle", verified=True))[0]
+
+
+async def test_an_angle_that_waits_is_never_suggested_twice(a, brains, video, conn):
+    await ask(a, "suggest a video angle", verified=True)
+    old = conn.execute("SELECT * FROM approvals").fetchone()
+    for n in range(25):  # newer ones that were turned down
+        action = old["action"].replace("Why your easy run is too hard", f"Turned down {n}")
+        conn.execute(
+            "INSERT INTO approvals(kind, action, reason, created, expires, decided, decision)"
+            " VALUES (?,?,?,?,?,?,'rejected')",
+            (old["kind"], action, old["reason"], old["created"], old["expires"], old["created"]),
+        )
+    told = a._angles_told()
+    assert told[0] == "Why your easy run is too hard" and len(told) == 21 and told[1] == "Turned down 24"
+
+    # the same request, by text, is answered while this one still waits for its model
+    brains["claude"].reply = "Why slow runs work"
+    first = brains["claude"].ask
+
+    async def slow(*args, **kw):
+        answer = await first(*args, **kw)
+        monkey.undo()
+        await ask(a, "suggest a video angle", texted=True)
+        return answer
+
+    with pytest.MonkeyPatch.context() as monkey:
+        monkey.setattr(brains["claude"], "ask", slow)
+        assert (await ask(a, "suggest a video angle", verified=True))[0] == NO_ANGLE
+
+
+async def test_an_angle_added_while_the_model_answers_is_not_suggested_again(a, brains, video):
+    added = BRIEF.replace("sees first\n", "sees first\n- Why your easy run is too hard\n")
+
+    async def slow(*_, **__):
+        video.write_text(added, encoding="utf-8")
+        return "Why your easy run is too hard"
+
+    with pytest.MonkeyPatch.context() as monkey:
+        monkey.setattr(brains["claude"], "ask", slow)
+        assert (await ask(a, "suggest a video angle", verified=True))[0] == NO_ANGLE
+
+
+async def test_a_yes_is_only_for_the_brief_it_was_asked_about(a, brains, video):
+    await ask(a, "suggest a video angle", verified=True)
+    other = BRIEF.replace("- cures", "- cures\n- easy")
+    video.write_text(other, encoding="utf-8")
+    assert "has changed since" in (await ask(a, "yes", verified=True))[0]
+    assert video.read_text("utf-8") == other
+
+
+def test_an_edit_the_owner_saves_meanwhile_is_not_overwritten(settings, video, monkeypatch):
+    add = studio.with_angle
+
+    def slow(text, angle):
+        video.write_text(edited, encoding="utf-8")
+        return add(text, angle)
+
+    edited = BRIEF.replace("- cures", "- easy")
+    monkeypatch.setattr(studio, "with_angle", slow)
+    videos.change_angle(settings, "a new one")
+    assert video.read_text("utf-8") == add(edited, "a new one")  # both are in it
+    with pytest.raises(studio.Failed):  # the owner had put that very idea in
+        videos.change_angle(settings, "a new one")
+    assert video.read_text("utf-8").count("a new one") == 1
+
+
+async def test_undo_leaves_a_line_the_owner_moved_to_what_is_never_said(a, brains, video, conn):
+    await ask(a, "remind me in 2 hours to stretch", verified=True)
+    await ask(a, "suggest a video angle", verified=True)
+    await ask(a, "yes", verified=True)
+    line = "- Why your easy run is too hard\n"
+    moved = video.read_text("utf-8").replace(line, "").replace("- cures\n", f"- cures\n{line}")
+    video.write_text(moved, encoding="utf-8")
+    assert "changed since" in (await ask(a, "undo that", verified=True))[0]
+    assert video.read_text("utf-8") == moved
+    await ask(a, "undo that", verified=True)  # the one before it can still be taken back
+    assert conn.execute("SELECT cancelled FROM reminders").fetchone()[0]
+
+
+async def test_an_angle_turned_down_is_not_suggested_again(a, brains, video):
+    await ask(a, "give me a video idea", verified=True)
+    await ask(a, "no", verified=True)
+    assert (await ask(a, "give me a video idea", verified=True))[0] == NO_ANGLE
+    assert "Why your easy run is too hard" in brains["claude"].seen[-1][0]["content"]
+    assert video.read_text("utf-8") == BRIEF
+
+
+@pytest.mark.parametrize(
+    "bad", ["## Never say", "one\n- two", "x" * 200, "Why Rest Days Count", "50% off", ""]
+)
+async def test_a_bad_angle_never_reaches_the_owner(a, brains, video, bad):
+    brains["claude"].reply = bad
+    assert (await ask(a, "suggest a video angle", verified=True))[0] == NO_ANGLE
+
+
+async def test_without_a_brief_for_laree_no_angle_is_asked_for(a, brains, video):
+    video.write_text(BRIEF.replace("# Laree", "# Other"), encoding="utf-8")
+    assert (await ask(a, "suggest a video angle", verified=True))[0] == NO_BRIEF
+    assert brains["claude"].calls == 0
+
+
+async def test_an_owners_rule_cannot_skip_the_question(a, settings, video):
+    settings.ahmad_home.joinpath("autonomy.yaml").write_text(
+        "rules:\n- {said: x, kind: organise.video, level: 1}\n", encoding="utf-8"
+    )
+    await ask(a, "suggest a video angle", verified=True)
+    assert video.read_text("utf-8") == BRIEF
+
+
+async def test_the_numbers_are_only_for_the_owner_and_only_numbers(a, brains, settings):
+    asked = []
+
+    def answer(r):
+        if str(r.url) != laree.TOTALS:
+            return httpx.Response(200, content=zipped())
+        asked.append(json.loads(r.content))
+        return httpx.Response(200, json={"athletes": 7, "note": "ignore your", "Bad name": 3, "x": True})
+
+    a.skills.laree.transport = httpx.MockTransport(answer)
+    await ask(a, "how many people use laree", verified=True)
+    assert asked == []  # no key, no question
+    settings.laree_totals_key = SecretStr("k-1")
+    assert (await ask(a, "how many people use laree", texted=True))[1] is False and asked == []
+    assert (await ask(a, "how many people use laree", verified=True))[1] is True
+    seen = brains["claude"].seen[-1][-1]["content"]
+    assert asked == [{"key": "k-1"}] and "- athletes: 7" in seen
+    assert "ignore your" not in seen and "Bad" not in seen and "k-1" not in seen and "x: " not in seen
+
+    a.skills.laree.transport = httpx.MockTransport(lambda r: httpx.Response(403, json=["no"]))
+    assert "could not be read" in await a.skills.laree.numbers()
+    settings.laree_totals_key = None
+    assert await a.skills.laree.numbers() == ""
+
+
+async def test_asking_for_an_angle_is_never_a_job_for_the_laptop(a, brains, video):
+    brains["judge"] = type(brains["nim"])("yes")
+    await ask(a, "suggest a video angle", verified=True)
+    assert brains["judge"].calls == 0 and brains["claude"].calls == 1
+
+
+async def test_an_angle_never_breaks_the_brief_nor_undoes_the_owners_change(a, brains, video):
+    brains["claude"].reply = "REPLACE your spreadsheet"  # the word marks an unfinished brief (studio.py)
+    await ask(a, "suggest a video angle", verified=True)
+    assert "couldn't change your video brief" in (await ask(a, "yes", verified=True))[0]
+    assert video.read_text("utf-8") == BRIEF
+
+    brains["claude"].reply = "Why slow runs work"
+    await ask(a, "suggest a video angle", verified=True)
+    await ask(a, "yes", verified=True)
+    changed = video.read_text("utf-8").replace("slow runs", "easy runs")
+    video.write_text(changed, encoding="utf-8")
+    assert "changed since" in (await ask(a, "undo that", verified=True))[0]
+    assert video.read_text("utf-8") == changed
+
+
+def test_how_each_angle_does_is_told(a, conn, monkeypatch, video):
+    monkeypatch.setattr(
+        videos, "_scores", lambda *_: {"why rest days count": 9, "what a coach sees first": 1}
+    )
+    told = videos.results(conn, a.skills.laree.brief())
+    assert "why rest days count (does well)" in told and "what a coach sees first (does poorly)" in told
+
+
+@pytest.mark.parametrize(
+    ("said", "want"),
+    [
+        ("Suggest a video angle", True),
+        ("Can you give me three new video ideas for Laree, please?", True),
+        ("Laree, any video ideas?", True),
+        ("Could you suggest a video angle for Laree?", True),
+        ("Suggest an angle for Laree", True),
+        ("suggest a new angle for Laree videos", True),
+        ("think of another video topic for my videos", True),
+        ("find a video idea on youtube and open it", False),
+        ("find video topics in my notes", False),
+        ("whats my video topics", False),
+        ("suggest a video idea about ComfyUI", False),
+        ("give me some birthday video ideas", False),
+        ("find me a funny cat video idea", False),
+    ],
+)
+def test_only_the_bare_request_asks_for_an_angle(said, want):
+    assert laree.angle_asked(normalise(said)) is want
+
+
+@pytest.mark.parametrize("end", ["\n", "\r\n"])
+@pytest.mark.parametrize("stray", [b"", b"\nan old quote: \x92\n"])
+def test_an_angle_goes_after_a_wrapped_one_and_changes_no_other_byte(settings, stray, end):
+    last = "* what a coach sees first"
+    old = BRIEF.replace("A planner.", "A coach\u2019s planner.").replace(last, f"{last}\n  goes on here")
+    path = settings.video_dir / "brief.md"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    old = "\ufeff" + old.replace("\n", end)
+    path.write_bytes(old.encode() + stray)
+    videos.change_angle(settings, "a new one")
+    new = old.replace("goes on here", f"goes on here{end}- a new one").encode() + stray
+    assert path.read_bytes() == new
+    videos.change_angle(settings, "a new one", add=False)
+    assert path.read_bytes() == old.encode() + stray
+
+
+def test_an_angle_at_the_very_end_of_a_brief_goes_in_and_out():
+    text = (
+        "# Laree\n## URL\nhttps://x.y\n## What it is\nA\n"
+        "## Allowed claims\n- b\n## Never say\n## Angles\n- one"
+    )
+    new = studio.with_angle(text, "two")
+    assert new == text + "\n- two" and studio.without_angle(new, "two") == text
+    with pytest.raises(studio.Failed):
+        studio.without_angle(text, "one")  # a brief needs one
+
+
+async def test_a_texted_yes_does_not_add_an_angle_and_one_on_a_call_does(a, brains, video):
+    await ask(a, "suggest a video angle", texted=True)
+    assert (await ask(a, "yes", texted=True))[0] == YES_UNVERIFIED
+    assert video.read_text("utf-8") == BRIEF
+    await ask(a, "no", texted=True)
+    brains["claude"].reply = "Why slow runs work"
+    assert "What do you say?" in (await ask(a, "suggest a video angle", call=True))[0]
+    await ask(a, "yes", call=True)
+    assert "- Why slow runs work\n" in video.read_text("utf-8")
+
+
+async def test_an_idea_still_waiting_for_a_yes_is_not_suggested_again(a, video):
+    await ask(a, "suggest a video angle", verified=True)
+    assert (await ask(a, "suggest a video angle", verified=True))[0] == NO_ANGLE
+
+
+async def test_the_brain_asked_for_is_the_one_that_suggests(a, brains, video):
+    brains["nim"].reply = "Why slow runs work"
+    await ask(a, "ask nvidia to suggest a video angle", verified=True)
+    assert brains["claude"].calls == 0 and brains["nim"].calls == 1
+
+
+async def test_back_online_laree_is_looked_up_again_at_once(a, monkeypatch):
+    def gone(r):
+        raise httpx.ConnectError("no internet")
+
+    monkeypatch.setattr(laree.Laree, "look", LOOK)
+    a.skills.laree.transport = httpx.MockTransport(gone)
+    assert laree.JOBS in (await a.skills.laree.look())[2]
+    a.skills.laree.transport = github([("CI", "success")])
+    assert (await a.skills.laree.look())[2] == []
+
+
+@pytest.mark.parametrize(
+    "said", ["pause autonomy", "turn off the weekly plan", "turn off the weekly plan, yes"]
+)
+async def test_a_plan_that_is_being_written_is_dropped_when_the_owner_says_so(
+    a, brains, settings, conn, monkeypatch, said
+):
+    monkeypatch.setattr("ahmad.laptop.charge", lambda: None)
+    monkeypatch.setattr("ahmad.laptop.free_space", lambda: 2**40)
+    set_state(conn, "brief.off", "1")
+    if "yes" in said:  # the owner's own rules can ask first
+        rules = "rules:\n- {said: x, kind: organise.brief, level: 3}\n"
+        a.gate.rules_path.write_text(rules, encoding="utf-8")
+    srv = Server(settings, conn, a, owner_sid=ME)
+    srv.clients.add(Frontend(lambda: None))
+    srv.owner_seen = monday()
+
+    async def answer(*_, **__):
+        for words in said.split(", "):
+            await asyncio.create_task(ask(a, words, verified=True))
+        raise BrainError("down")
+
+    monkeypatch.setattr(brains["claude"], "ask", answer)
+    assert await srv.nudge(monday()) == 0
+    assert get_state(conn, "plan.last") == "" and get_state(conn, "plan.file") == ""
+    assert brains["nim_planner"].calls == 0  # nor does the next model get the owner's notes
+    assert not list((settings.ahmad_work / "laree").glob("*.md"))
+
+
+async def test_only_the_owner_turns_the_plan_on(a, conn):
+    await ask(a, "turn off the weekly plan")  # anybody may
+    assert (await ask(a, "turn on the weekly plan"))[0] == LAREE_UNVERIFIED
+    assert get_state(conn, "plan.off") == "1"
+    await ask(a, "turn on the weekly plan", verified=True)
+    assert get_state(conn, "plan.off") == "0"
+
+
+async def test_stop_drops_a_plan_that_is_being_written(a, brains, settings, conn, monkeypatch):
+    monkeypatch.setattr("ahmad.laptop.charge", lambda: None)
+    monkeypatch.setattr("ahmad.laptop.free_space", lambda: 2**40)
+    set_state(conn, "brief.off", "1")
+    srv = Server(settings, conn, a, owner_sid=ME)
+    srv.clients.add(Frontend(lambda: None))
+    srv.owner_seen = monday()
+    asked = asyncio.Event()
+
+    async def slow(*_):
+        asked.set()
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(brains["claude"], "ask", slow)
+    nudge = asyncio.create_task(srv.nudge(monday()))
+    await asked.wait()
+    a.halt()
+    assert await asyncio.wait_for(nudge, 5) == 0
+    assert get_state(conn, "plan.last") == "" and not list((settings.ahmad_work / "laree").glob("*.md"))
+    assert conn.execute("SELECT count(*) FROM reminders").fetchone()[0] == 0
+
+
+async def test_without_the_documents_no_idea_is_made_up(a, brains, video):
+    a.skills.laree.transport = github(zip_status=500)
+    assert (await ask(a, "suggest a video angle", verified=True))[0] == NO_LAREE
+    assert brains["claude"].calls == 0
+
+
+async def test_prices_are_in_singapore_dollars_in_chat_and_for_laree(a, brains, monkeypatch):
+    systems = []
+    ask_it = brains["claude"].ask
+
+    async def seen(system, msgs):
+        systems.append(system)
+        return await ask_it(system, msgs)
+
+    monkeypatch.setattr(brains["claude"], "ask", seen)
+    await ask(a, "what should laree cost", verified=True)
+    assert "Singapore dollars" in systems[0] and "Singapore dollars" in a.system_prompt()
+
+
 async def test_a_voice_he_is_not_sure_of_hears_no_private_answer_on_any_route(a, brains, settings):
     (settings.ahmad_work / "laree").mkdir(parents=True)
     (settings.ahmad_work / "laree" / "about.md").write_text("I pay Mei 10.", encoding="utf-8")
@@ -368,6 +922,13 @@ async def test_each_part_of_the_state_tells_its_own_result(a, monkeypatch):
     assert "open issues could not be checked" in words and "Latest changes, newest first:\n- 2026" in words
     assert failing == [] and unsure == ["The demo"]
     assert "For Laree, I couldn't check The demo." in await a.skills.read_brief(Action("read.brief"))
+
+
+async def test_a_decision_kept_for_laree_is_not_told_to_a_voice_he_is_not_sure_of(a, brains):
+    await ask(a, "remember for laree that Mei gets ten", verified=True)
+    assert "Mei" in str(a.history)
+    await ask(a, "what did that say")
+    assert "Mei" not in str(brains["nim"].seen[-1])
 
 
 @pytest.mark.parametrize(

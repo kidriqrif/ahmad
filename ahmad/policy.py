@@ -400,13 +400,18 @@ class Gate:
     def offered(self, kind: str) -> None:
         set_state(self.conn, f"offered:{kind}", now())  # counting starts again from here
 
-    async def undo(self) -> Outcome:
+    async def undo(self, may: Callable[[Action], bool] = lambda a: True) -> Outcome:
+        """Reverse the last thing, if `may` allows that."""
         row = self.conn.execute(
             "SELECT * FROM undo WHERE undone IS NULL AND expires > ? ORDER BY id DESC LIMIT 1", (now(),)
         ).fetchone()
         if row is None:
             return Outcome("gone", "There's nothing I can undo.")
-        out = await self.run(_load(row["inverse"]), actor="owner")
+        inverse = _load(row["inverse"])
+        if not may(inverse):
+            audit(self.conn, "owner", inverse.kind, "refused_unverified", target=inverse.target)
+            return Outcome("unverified", "")
+        out = await self.run(inverse, actor="owner")
         if out.status in ("ran", "needs_approval"):  # a queued inverse is answered through the approval
             self.conn.execute("UPDATE undo SET undone=? WHERE id=?", (now(), row["id"]))
         return out

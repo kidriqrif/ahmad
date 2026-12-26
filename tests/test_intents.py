@@ -105,6 +105,9 @@ def test_dashboard_needs_the_whole_utterance(said):
         ("show me my reminders", "reminders"),
         ("show my videos", "videos"),
         ("go home", "dashboard"),
+        ("Ahmad, open the Ahmad tab", "ahmad"),
+        ("show me the ahmad page please", "ahmad"),
+        ("open ahmad", None),  # the program
         ("open my videos", None),  # the folder on the laptop
         ("what are my reminders", None),  # answered aloud
         ("show me the details of the plan", None),

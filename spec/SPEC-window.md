@@ -46,6 +46,9 @@ is a separate channel for alerts and texts when the owner is away (`spec/SPEC-co
   everything i say"). Core sends no copy of a voice turn to the window: no page opens for it, and the Chat transcript
   holds only typed lines, their answers and alerts. The Answer page and the line that showed its time are gone.
 - **List** opens for "show my reminders" or "show my videos", asked or picked in the menu, with no menu beside it.
+- **Ahmad** (owner, 2026-12-26) is in the menu and opens for "open the Ahmad tab". It shows his state, whether each
+  thing he does unasked is on or off, and how many lessons he has kept from laptop jobs (never their text). It changes
+  nothing: the owner tells him, such as "turn off the morning brief".
 - **Your okay** is open while approvals wait: how many, whether any is urgent, and "Ask me what's waiting."
   Never what an approval would do.
 - **Message** opens for an alert (a reminder, a nudge, a held answer) and shows it large, with no menu; a later one joins it,

@@ -6,12 +6,15 @@ Nothing is written and nothing is audited: the window asks every few seconds."""
 
 from __future__ import annotations
 
+import json
 import sqlite3
 from datetime import UTC, datetime, timedelta
 
 from ahmad.core import crosspost, freebusy, notify, ringer, youtube
 from ahmad.core.config import Settings
-from ahmad.core.store import is_halted, now
+from ahmad.core.store import get_state, is_halted, now
+
+HABITS = ("brief", "checkin", "plan", "warnings")  # what he does unasked: skills.py turns each on and off
 
 
 def _cut(text, n: int) -> str:
@@ -50,6 +53,10 @@ def snapshot(conn: sqlite3.Connection, s: Settings, started: datetime) -> dict:
         "core": {
             "halted": is_halted(conn),
             "uptime_s": int((datetime.now(started.tzinfo) - started).total_seconds()),
+        },
+        "ahmad": {
+            "habits": {h: get_state(conn, f"{h}.off") != "1" for h in HABITS},
+            "lessons": len(json.loads(get_state(conn, "computer.lessons") or "[]")),
         },
         "links": {
             "telegram": notify.configured(s),

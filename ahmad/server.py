@@ -26,7 +26,7 @@ from ahmad.assistant import Assistant
 from ahmad.computer import HALTED
 from ahmad.core import callctl, callproto, dash, freebusy, notify, pipes, ringer, videos, win32, youtube
 from ahmad.core.config import Settings
-from ahmad.core.store import audit, get_state, is_halted, now, open_store, set_state
+from ahmad.core.store import audit, get_state, is_halted, is_paused, now, open_store, set_state
 from ahmad.policy import Action
 from ahmad.skills import NO_REASON, spoken_when
 from ahmad.texting import CALL_FAILED, CALLING, CANT_CALL, FIXED, ON_A_CALL, Say, Texting
@@ -149,7 +149,8 @@ class Server:
         if verified:
             for w in list(self.clients):
                 self._start(self._show(w, {"type": "show", "what": page}))
-            text = f"Opening {'your' if page in ('reminders', 'videos') else 'the'} {page}."
+            named = "Ahmad page" if page == "ahmad" else page
+            text = f"Opening {'your' if page in ('reminders', 'videos') else 'the'} {named}."
         else:
             text = "I can only show that to you, and I could not confirm it is you."
         await self.send(writer, {"type": "say", "id": mid, "text": text})
@@ -333,6 +334,7 @@ class Server:
         rows = self.conn.execute(
             "SELECT id, alerts, rings, urgent FROM approvals WHERE (urgent=1 OR created <= ?)"
             " AND decided IS NULL AND expires > ? AND alerts < ? AND (alerted IS NULL OR alerted <= ?)"
+            " AND kind != 'organise.video'"  # an idea he suggested: nothing waits for the answer
             " ORDER BY id",
             (now(-AWAY_AFTER), now(), ALERT_MAX, now(-ALERT_EVERY)),
         ).fetchall()
@@ -531,12 +533,31 @@ class Server:
         for part, due, target in (
             ("brief", nudges.brief_due, ""),
             ("checkin", nudges.checkin_due, "evening"),
+            ("plan", nudges.plan_due, "laree"),  # last: it asks a model, and raises when none answers
         ):
+            if is_halted(self.conn):  # said while the part before was being put together
+                break
+            if target == "laree" and is_paused(self.conn):  # "I won't do anything on my own"
+                continue
             if due(self.conn, t, self.owner_seen):
                 set_state(self.conn, f"{part}.tried", t.isoformat())  # a failure waits before the next try
-                text = await self.a.skills.read_brief(Action("read.brief", target=target))
-                set_state(self.conn, f"{part}.last", t.date().isoformat())  # with the text, no await between
-                self.hold(text)
+                if target == "laree":
+                    plan = self.a.plan = asyncio.ensure_future(self.a.laree_plan())
+                    self.a.track(plan)  # a halt cancels it
+                    try:
+                        text = await plan
+                    except asyncio.CancelledError:
+                        if asyncio.current_task().cancelling():
+                            raise  # core is shutting down
+                        return len(said)
+                    if text is None or self.a.plan_unwanted():  # paused or turned off meanwhile
+                        continue
+                else:
+                    text = await self.a.skills.read_brief(Action("read.brief", target=target))
+                    if is_halted(self.conn):
+                        break
+                self.hold(text)  # first: a crash in between says it twice, not never
+                set_state(self.conn, f"{part}.last", t.date().isoformat())
                 said.append(text)
                 audit(self.conn, "core", "message.owner", "delivered", 1, brief=True)
         return len(said)
