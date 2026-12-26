@@ -56,7 +56,8 @@ the note, "add milk to my to-do list"
 - Give a brief of the day, and say how the laptop is doing: "brief me", "battery level"
 - Say what is on their calendar: "what's on today", "my next meeting"
 - Be the marketing, HR and operations team of Laree, their product: know its documents, check how it runs, \
-and write posts, plans and job ads: "how's Laree doing", or the job with the word Laree in it
+and write posts, plans and job ads: "how's Laree doing", or the job with the word Laree in it. A decision \
+they tell you after the words for Laree is kept for later
 - Work the laptop. See its screen, open programs, files and websites, click, type, find and change \
 files, change the volume, control music, lock it, tidy the desktop: "read my screen", "open notepad", \
 "volume down", "pause", "lock my laptop". {laptop}
@@ -474,6 +475,39 @@ class Assistant:
                 trace["private"] = False
             yield NO_LAREE
             return
+        reply, draft, answer, _ = await self._as_team(request, material, past, override)
+        # Laree's public documents are full of words such as "private beta" and "health data", so the reply
+        # is not judged by its words: only the question, the owner's notes and earlier turns can be private
+        private = is_private(request) or bool(notes) or any(m["private"] for m in past)
+        self._remember(epoch, request, reply, private, trace.get("call") if call and trace else None, answer)
+        if trace is not None:
+            trace["private"] = private
+        if texted and draft:
+            room = notify.MAX_TEXT - len(reply) - len(CUT) - 10
+            draft = draft if len(draft) <= room else draft[:room].rstrip() + CUT
+            reply = f"{reply}\n\n{draft}"
+        yield reply
+
+    async def laree_plan(self) -> str:
+        """The week's plan for Laree, unasked (nudges.py). Raises when it could not be written, so that it is
+        tried again."""
+        product, epoch = self.skills.laree, self.epoch
+        last = product.read_draft(get_state(self.conn, "plan.file"))
+        request = laree.WEEK.format(last=f"\n\nLast week's plan:\n{last}" if last else "")
+        material = await product.material("plan priorities risks next steps roadmap", product.owner_notes())
+        reply, draft, answer, file = await self._as_team(request, material, [], None)
+        if not draft:
+            raise laree.Unavailable("no plan came back")
+        set_state(self.conn, "plan.file", file)
+        # private: the plan may repeat the owner's notes
+        self._remember(epoch, "(You wrote this week's plan for Laree.)", reply, True, None, answer)
+        return f"Your week for Laree. {reply}"
+
+    async def _as_team(
+        self, request: str, material: str, past: list[dict], override: str | None
+    ) -> tuple[str, str, str, str]:
+        """(what to say, the written piece or "", the whole answer, the name of the file it is in or "")."""
+        product, file = self.skills.laree, ""
         chain = CHAINS[override or "claude"]
         audit(self.conn, "core", "brain.route", "routed", chain=chain, reason="laree")
         system = laree.PROMPT.format(now=self.now(), owner=self.owner_line(), mark=laree.DRAFT_MARK)
@@ -487,23 +521,14 @@ class Assistant:
         if draft:
             reply = reply.removesuffix(" Want more?")  # the rest is in the file
             try:
-                audit(self.conn, "core", "laree.draft", "saved", file=product.save(draft))
+                file = product.save(draft)
+                audit(self.conn, "core", "laree.draft", "saved", file=file)
                 reply += " It's saved in your Laree folder."
             except OSError:
                 reply += " I couldn't save it to your Laree folder."
         if used:
             reply = f"{reply} {footer(chain, used)}".strip()
-        # Laree's public documents are full of words such as "private beta" and "health data", so the reply
-        # is not judged by its words: only the question, the owner's notes and earlier turns can be private
-        private = is_private(request) or bool(notes) or any(m["private"] for m in past)
-        self._remember(epoch, request, reply, private, trace.get("call") if call and trace else None, answer)
-        if trace is not None:
-            trace["private"] = private
-        if texted and draft:
-            room = notify.MAX_TEXT - len(reply) - len(CUT) - 10
-            draft = draft if len(draft) <= room else draft[:room].rstrip() + CUT
-            reply = f"{reply}\n\n{draft}"
-        yield reply
+        return reply, draft, answer, file
 
     def _may_laptop(self, verified: bool, texted: bool, call: bool = False) -> bool:
         return verified or call or (texted and get_state(self.conn, "computer.by_text") == "1")

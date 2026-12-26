@@ -1,16 +1,20 @@
 import asyncio
 import io
 import zipfile
-from datetime import datetime
+from datetime import datetime, timedelta
 
 import httpx
 import pytest
+from test_server import ME, Frontend
 
-from ahmad import laree
+from ahmad import laree, skills
 from ahmad.assistant import NO_LAREE, ON_IT, Assistant
 from ahmad.core import notify
+from ahmad.core.store import get_state, set_state
 from ahmad.intents import normalise
+from ahmad.nudges import plan_due
 from ahmad.policy import Action
+from ahmad.server import Server
 from ahmad.speakable import speakable
 
 LOOK = laree.Laree.look  # conftest replaces it for every test
@@ -226,3 +230,116 @@ async def test_asking_to_see_laree_may_go_to_the_laptop(a, brains, said, laptop)
     brains["judge"] = type(brains["nim"])("no")
     await ask(a, said, verified=True)
     assert brains["judge"].calls == laptop
+
+
+@pytest.mark.parametrize(
+    ("said", "kept"),
+    [
+        ("For Laree, the price is 10 ringgit.", "the price is 10 ringgit"),
+        ("for larry we have two beta coaches", "we have two beta coaches"),
+        ("Remember for Laree that Mei designs the logo", "Mei designs the logo"),
+        ("for laree we decided to launch in March", "to launch in March"),
+        ("note that Laree's budget is 50 a month", "Laree's budget is 50 a month"),
+        ("for laree the post is too long", None),
+        ("for laree what is the price", None),
+        ("for laree write a post", None),
+        ("for laree i need a job ad", None),
+        ("note that larry has my keys", None),
+    ],
+)
+def test_a_decision_about_laree_is_told_from_a_request(said, kept):
+    a = skills.match(normalise(said), raw=said)
+    assert (a.details["text"] if a and a.target == "laree" else None) == kept
+
+
+async def test_a_decision_is_kept_used_and_taken_back(a, brains, settings):
+    said, _ = await ask(a, "For Laree, the price is 10 ringgit.")
+    assert said == "Okay, I'll keep that for Laree: the price is 10 ringgit."
+    about = settings.ahmad_work / "laree" / "about.md"
+    assert about.read_text("utf-8").endswith(": the price is 10 ringgit\n")
+    await ask(a, "what does laree cost", verified=True)
+    assert "the price is 10 ringgit" in brains["claude"].seen[-1][-1]["content"]
+    await ask(a, "undo that", verified=True)
+    assert about.read_text("utf-8") == ""
+
+
+def monday(hour=9, days=0):
+    return datetime(2026, 12, 28, hour).astimezone() + timedelta(days=days)
+
+
+def test_the_plan_is_due_once_a_week(conn):
+    def due(t):
+        return plan_due(conn, t, t)
+
+    assert due(monday()) and due(monday(days=2)) and not due(monday(days=5)) and not due(monday(15))
+    assert not plan_due(conn, monday(), None)
+    set_state(conn, "plan.last", monday(days=1).date().isoformat())
+    assert not due(monday(days=2)) and due(monday(days=7))
+    set_state(conn, "plan.off", "1")
+    assert not due(monday(days=7))
+    assert skills.match("turn off the weekly plan").target == "plan"
+
+
+async def test_the_plan_comes_by_itself_and_follows_up_on_the_last(a, brains, settings, conn, monkeypatch):
+    monkeypatch.setattr("ahmad.laptop.charge", lambda: None)
+    monkeypatch.setattr("ahmad.laptop.free_space", lambda: 2**40)
+    set_state(conn, "brief.off", "1")
+    srv = Server(settings, conn, a, owner_sid=ME)
+    srv.clients.add(Frontend(lambda: None))
+
+    def held():
+        return [r["text"] for r in conn.execute("SELECT text FROM reminders")]
+
+    srv.owner_seen = monday()
+    brains["claude"].fail = brains["nim"].fail = True
+    with pytest.raises(laree.Unavailable):
+        await srv.nudge(monday())
+    assert held() == [] and get_state(conn, "plan.last") == ""  # tried again later
+    brains["claude"].fail = False
+    brains["claude"].reply = f"Three things.\n{laree.DRAFT_MARK}\n# Week one\nFix the backup."
+    srv.owner_seen = later = monday() + timedelta(minutes=16)
+    assert await srv.nudge(later) == 1
+    assert held() == ["Your week for Laree. Three things. It's saved in your Laree folder."]
+    assert "Last week's plan" not in brains["claude"].seen[-1][-1]["content"]
+    assert await srv.nudge(later) == 0
+
+    srv.owner_seen = monday(days=7)
+    assert await srv.nudge(monday(days=7)) == 1
+    assert "Last week's plan:\n# Week one\nFix the backup." in brains["claude"].seen[-1][-1]["content"]
+    assert a.history[-1]["private"]
+
+
+async def test_what_is_sent_and_fetched_is_limited(a, monkeypatch, settings):
+    product = a.skills.laree
+    await product.load()
+    monkeypatch.setattr(laree, "FOUND", 5)
+    assert product.find("rotate it") == ""
+    product.folder.mkdir()
+    (product.folder / "about.md").write_text("old\n" + "x" * 20_000 + "\nnew", encoding="utf-8")
+    assert product.owner_notes().endswith("new") and "old" not in product.owner_notes()
+
+    monkeypatch.setattr(laree, "MAX_ZIP", 10)
+    fresh = laree.Laree(settings)
+    fresh.transport = github()
+    fresh.cache.unlink()
+    with pytest.raises(laree.Unavailable):
+        await fresh.load()
+
+
+async def test_github_is_not_asked_again_at_once_after_it_failed(a):
+    product = a.skills.laree
+    await product.load()
+    product.transport, product.next_fetch = github(zip_status=500), 0
+    await product.load()
+    await product.load()
+    assert product.transport.asked == [laree.ZIP]
+
+
+async def test_the_laptop_check_never_takes_a_question_about_laree(a, brains):
+    brains["judge"] = type(brains["nim"])("yes")  # it would send anything to the laptop
+    await ask(a, "check laree's backups", verified=True)
+    assert brains["claude"].calls == 1 and brains["judge"].calls == 0
+    a.history.clear()
+    brains["judge"].reply = "no"
+    await ask(a, "what should operations do first", verified=True)  # a folder can be called that: asked
+    assert brains["claude"].calls == 2 and brains["judge"].calls == 1

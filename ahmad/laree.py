@@ -41,6 +41,19 @@ NOT_DOCS = ("THIRD_PARTY_NOTICES.md",)
 _NAME = r"(?:laree|la ree|lah ree|lauree|larie|lari|larry|laurie)s?"
 _TEAM = r"marketing|hr|h r|human resources|operations|ops"
 _ABOUT = re.compile(rf"\b(?:{_NAME}|my (?:{_TEAM})|(?:{_TEAM}) (?:team|department|person|manager))\b")
+# A decision to keep: "for laree the price is ten ringgit", "remember for laree ...", "note that laree ...".
+# Said bare, it must read as a statement, and not as a remark on something he has just written.
+_KEEP = [
+    re.compile(p)
+    for p in (
+        rf"(?:remember|note|note down|make a note|decision) (?:for|about|on) {_NAME} (?:that )?(.+)",
+        rf"for {_NAME} (?:remember|note|note down|(?:we|i)(?:ve)? decided)(?: that| on)? (.+)",
+        rf"for {_NAME} ((?!.*\b(?:what|how|why|can|could|need|want|post|plan|ad|draft|caption)\b)"
+        r"(?:the|our|we|its|my|nobody|no one)\b.*\b(?:is|are|isnt|arent|will|wont|starts?|costs?|have|has|pay)\b.+)",  # noqa: E501
+        # not the misheard names: "note that larry called" is about a person
+        r"(?:remember|note|note down|make a note)(?: that)? ((?:laree|la ree|lauree)s?\b.+)",
+    )
+]
 _WORK = re.compile(rf"\b(?:{_TEAM})\b")
 _COMMON = set(
     "a about all an and any are as at be can could did do does for from get give has have how i in is it its "
@@ -90,6 +103,13 @@ Videos for Laree's channel are made by another part of you, not here.
 - If the request has nothing to do with Laree (a person called Larry, say), just answer it normally."""
 
 
+WEEK = """Write my plan for Laree for this week, as my operations team, with marketing and HR where they \
+matter. In the file: what is broken, what changed since last week, then the three things to do \
+this week in order, each with why and the first step. End with the text or checklist I need for \
+the first of them, ready to use. If last week's plan is below, say what became of it as far as the \
+material shows, and don't just repeat it. Aloud, say what the three things are.{last}"""
+
+
 class Unavailable(Exception):
     pass
 
@@ -107,6 +127,11 @@ def team_work(said: str) -> bool:
 
 def on_screen(said: str) -> bool:
     return bool(_ON_SCREEN.fullmatch(said))
+
+
+def to_keep(said: str) -> re.Match | None:
+    """The decision in `said` (normalised) as group 1, if it is one to keep."""
+    return next((m for p in _KEEP if (m := p.fullmatch(said))), None)
 
 
 def sections(name: str, text: str) -> list[tuple[str, str]]:
@@ -241,9 +266,9 @@ class Laree:
         return "\n\n".join(out)
 
     def owner_notes(self) -> str:
-        """What the owner wrote for him in about.md: things the public repository does not say."""
+        """What the owner wrote or told him to keep in about.md: what the public repository does not say."""
         try:
-            return (self.folder / "about.md").read_text("utf-8-sig", errors="replace")[:20_000].strip()
+            return (self.folder / "about.md").read_text("utf-8-sig", errors="replace")[-20_000:].strip()
         except OSError:
             return ""
 
@@ -320,7 +345,7 @@ class Laree:
             "README.md, the start": readme[:6000],
             "PRODUCT.md": self.docs.get("PRODUCT.md", "")[:12_000],
             "Parts of the other documents that fit the question": self.find(asked),
-            "What the owner wrote down for you (wins over everything else)": notes,
+            "What the owner told you (wins over all else, a later date over an earlier one)": notes,
         }
         try:
             brief = studio.parse_brief(
@@ -333,6 +358,13 @@ class Laree:
                 f"May be claimed: {'; '.join(brief.allowed)}\nNever say: {'; '.join(brief.never)}"
             )
         return "\n\n".join(f"## {title}\n{text}" for title, text in parts.items() if text)
+
+    def read_draft(self, name: str) -> str:
+        """A written piece as it is now: the owner may have changed or deleted it."""
+        try:
+            return (self.folder / name).read_text("utf-8-sig", errors="replace")[:8000] if name else ""
+        except OSError:
+            return ""
 
     def save(self, draft: str) -> str:
         """Keep a written piece where the owner can open it. Returns the file's name."""

@@ -22,7 +22,9 @@ often needs more than one of them, and all three need the same facts.
   sections that fit, up to 30,000 characters.
 - The live state: the last run of each automatic job, the two sites, the count of open issues and the latest commit
   titles. Never the text of an issue, which a stranger can write.
-- `about.md` in the drafts folder, if the owner writes one. It is private: an answer that saw it is marked so, and a
+- `about.md` in the drafts folder: what the owner wrote there, or told him to keep (`laree.to_keep`; saved with a date
+  through the same gate and undo as a note). Said bare, "for Laree, the price is ten" is kept only when it reads as a
+  statement and not as a remark on a piece he has just written. It is private: an answer that saw it is marked so, and a
   text never gets it.
 - The allowed and forbidden claims of the video brief, if there is one.
 
@@ -32,5 +34,10 @@ Windows limits it to about 32,000 characters.
 ## What he does with it
 He says up to three sentences. Anything written goes below a marker line and into a file in `ahmad_work\laree`, and into
 the reply when the request was a text. The morning brief names what is failing.
+
+## The week's plan
+Once a week, in the hours of the morning brief, on the first weekday the owner asks something
+(`nudges.plan_due`). It gets last week's plan as the file is then, so the owner's own changes to it count. It is told at
+the laptop only. When no model answers it is tried again after a quarter of an hour.
 
 He drafts only. Posting, sending, hiring and changing Laree itself are not part of this.
