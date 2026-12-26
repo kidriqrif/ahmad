@@ -37,8 +37,7 @@ SECTION, FOUND = 3000, 30_000  # characters: of one piece of a document, and of 
 FOLLOW_UP = 600  # seconds after an answer about Laree in which the next request can be about it too
 DRAFT_MARK = "=== DRAFT ==="
 LOOK_WAIT = 10  # seconds for each question to GitHub or a site: httpx's own timeout is per read
-OFFLINE = "Nothing about Laree could be checked just now."
-UNCHECKED = "The automatic jobs could not be checked."
+JOBS = "the automatic jobs"
 NOT_DOCS = ("THIRD_PARTY_NOTICES.md",)
 
 # How speech recognition writes the name. "Larry" can be a person too: the prompt says what to do then
@@ -319,7 +318,10 @@ class Laree:
         except OSError:
             return None
         brief = studio.parse_brief(text)
-        return brief if brief and "laree" in brief.name.casefold() else None
+        sites = tuple(f"{url.rstrip('/')}/" for url in SITES.values())
+        if brief and re.search(r"\blaree\b", brief.name, re.I) and f"{brief.url}/".startswith(sites):
+            return brief
+        return None
 
     async def numbers(self) -> str:
         """How many people use Laree, in lines. Only whole numbers under plain names get through."""
@@ -349,8 +351,9 @@ class Laree:
 
     # ---- how it runs -------------------------------------------------------------------------------------
 
-    async def look(self) -> tuple[str, list[str]]:
-        """(how Laree runs right now in words, the names of its automatic jobs and sites that are failing).
+    async def look(self) -> tuple[str, list[str], list[str]]:
+        """(how Laree runs right now in words, the names of its automatic jobs and sites that are failing, and
+        what could not be checked).
         Only counts, names and the owner's own commit titles: a stranger can write an issue."""
         if self.state and time.monotonic() - self.state[0] < STATE_FRESH:
             return self.state[1:]
@@ -362,6 +365,7 @@ class Laree:
                 *(self._answers(c, url) for url in SITES.values()),
             )
         lines, failing = [f"Checked at {datetime.now().astimezone():%A %d %B, %H:%M}."], []
+        unsure = []
         try:
             jobs: dict[str, list[dict]] = {}
             for run in runs["workflow_runs"]:  # the newest first
@@ -375,30 +379,34 @@ class Laree:
                     line += f" It has not worked in its last {streak} runs."
                 lines.append(line)
         except (KeyError, TypeError):
-            lines.append(UNCHECKED)
-        # nothing answered at all: it is this laptop's internet, not the sites
-        online = runs or repo or commits or any(ok is not None for ok in sites)
-        if not online:
-            lines.append(OFFLINE)
+            unsure.append(JOBS)
+            lines.append("The automatic jobs could not be checked.")
         for (name, url), ok in zip(SITES.items(), sites, strict=True):
-            if not online:
-                lines.append(f"{name} ({url}) could not be checked.")
+            if ok is None:  # it, or this laptop's internet
+                unsure.append(name)
+                lines.append(f"{name} ({url}) gave no answer, so it could not be checked.")
                 continue
             lines.append(f"{name} ({url}) {'answers' if ok else 'does not work'}.")
             if not ok:
                 failing.append(name)
         try:
             lines.append(f"Open issues and pull requests on GitHub: {repo['open_issues_count']}.")
-            lines.append("Latest changes, newest first:")
-            lines += [
+        except (KeyError, TypeError):
+            lines.append("The number of open issues could not be checked.")
+        try:
+            latest = [
                 f"- {x['commit']['author']['date'][:10]} {x['commit']['message'].splitlines()[0][:120]}"
                 for x in commits
             ]
+            lines += ["Latest changes, newest first:", *latest]
         except (KeyError, TypeError, IndexError):
             lines.append("The latest changes could not be checked.")
-        if online:  # without internet, the next question looks again
-            self.state = (time.monotonic(), "\n".join(lines), failing)
-        return "\n".join(lines), failing
+        found = "\n".join(lines), failing, unsure
+        if (
+            runs or repo or commits or any(ok is not None for ok in sites)
+        ):  # no internet: look again next time
+            self.state = (time.monotonic(), *found)
+        return found
 
     async def _json(self, c: httpx.AsyncClient, path: str) -> object:
         try:
@@ -423,7 +431,7 @@ class Laree:
     async def material(self, asked: str, notes: str) -> str:
         """What the model is given with a question. `asked` is what to look for in the documents."""
         await self.load()
-        state, _ = await self.look()
+        state, *_ = await self.look()
         readme = self.docs["README.md"].partition("## Five-minute demo")[0]
         parts = {
             "How Laree runs right now": state,

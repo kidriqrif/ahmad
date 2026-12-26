@@ -168,7 +168,10 @@ NOT_VERIFIED = "I can only do that when I'm sure it's you, so I've left things a
 YES_UNVERIFIED = "I can only take a yes when I'm sure it's you. Press the key and say yes."
 NAME_UNVERIFIED = "I can only keep your name when I'm sure it's you. Press the key and say it again."
 NAME_FORGOTTEN = "Okay, I've forgotten your name."
-NO_BRIEF = "I need a complete video brief for Laree first. It's the file I make your videos from."
+NO_BRIEF = (
+    "I need a complete video brief for Laree first, with the address of its app or its demo in it. "
+    "It's the file I make your videos from."
+)
 NO_ANGLE = "I couldn't come up with a good one just now. Ask me again in a bit."
 CUT = "\n\n(The rest is in the file on the laptop.)"  # Telegram takes only so much in one message
 CUT_LOST = "\n\n(The rest did not fit in this text, and it isn't saved. Ask me again for a shorter one.)"
@@ -201,6 +204,10 @@ LAPTOP_UNVERIFIED = "I only work the laptop when I'm sure it's you. Press the ke
 LAPTOP_NOT_BY_TEXT = (
     "I don't work the laptop from texts yet. At the laptop, say: let me control the laptop by text."
 )
+
+
+def _owner_only(past: list[dict]) -> bool:
+    return any(m.get("owner_only") for m in past)
 
 
 class Assistant:
@@ -396,12 +403,15 @@ class Assistant:
             yield refusal
             return
         # a text or a call gets only what the phone was given, so no private turn can be repeated back to it.
-        # A call was given every answer of its own
+        # A call was given every answer of its own. A voice at the laptop that may not be the owner's
+        # gets nothing that an earlier answer took from about.md or the laptop
         past = [
             m
             for m in self.history
             if not ((texted or call) and m["private"]) or (mark is not None and m.get("call") is mark)
         ]
+        if not (verified or call):
+            past = [m for m in past if not m.get("owner_only")]
         # the question Ahmad ended on, if this turn follows one
         asked = past[-1] if past and "?" in past[-1]["content"] else None
         # asked only of someone who may use the laptop: anyone else is answered, not refused over a guess
@@ -454,7 +464,7 @@ class Assistant:
             or bool(system is None and self.told())  # the prompt held the saved facts: the answer may too
             or any(m["private"] for m in past)  # any earlier turn it saw may be repeated
         )
-        self._remember(epoch, rest, reply, private, mark)
+        self._remember(epoch, rest, reply, private, mark, _owner_only(past))
         if trace is not None:
             trace["private"] = private
         yield reply
@@ -477,8 +487,7 @@ class Assistant:
         # the owner's own notes about Laree are not public: only for a voice that is surely theirs, or a call,
         # and never for Telegram's chat
         notes = await product.private_notes() if verified or call else ""
-        if not (verified or call):  # nor what an earlier answer took from them
-            past = [m for m in past if not m["private"]]
+        recent = time.monotonic() - laree.FOLLOW_UP  # before the documents, which can take a while
         # a follow-up says little by itself, so the request before it helps to find the right documents
         before = past[-2]["content"] if len(past) > 1 and "laree" in past[-1] else ""
         try:
@@ -488,18 +497,28 @@ class Assistant:
                 trace["private"] = False
             yield NO_LAREE
             return
-        reply, draft, answer, file = await self._as_team(request, material, past, override)
+        # a whole draft goes along only while it can be the one meant; after that, what was said of it
+        before = [
+            {
+                "role": m["role"],
+                "content": m["full"] if m.get("laree", 0) > recent and "full" in m else m["content"],
+            }
+            for m in past
+        ]
+        save = verified or texted or call  # nobody else gets a file
+        reply, draft, answer, file = await self._as_team(request, material, before, override, save)
         # Laree's public documents are full of words such as "private beta" and "health data", so the reply
         # is not judged by its words: only the question, the owner's notes and earlier turns can be private
         private = is_private(request) or bool(notes) or any(m["private"] for m in past)
-        self._remember(epoch, request, reply, private, trace.get("call") if call and trace else None, answer)
+        mark = trace.get("call") if call and trace else None
+        self._remember(epoch, request, reply, private, mark, bool(notes) or _owner_only(past), answer)
         if trace is not None:
             trace["private"] = private
         if texted and draft:
-            cut = CUT if file else CUT_LOST
-            room = notify.MAX_TEXT - len(reply) - len(cut) - 10
-            draft = draft if len(draft) <= room else draft[:room].rstrip() + cut
             reply = f"{reply}\n\n{draft}"
+            if len(reply) > notify.MAX_TEXT:
+                cut = CUT if file else CUT_LOST
+                reply = reply[: notify.MAX_TEXT - len(cut)].rstrip() + cut
         yield reply
 
     async def _angle(
@@ -569,19 +588,18 @@ class Assistant:
         if file:
             set_state(self.conn, "plan.file", file)
         # private: the plan may repeat the owner's notes
-        self._remember(epoch, "(You wrote this week's plan for Laree.)", reply, True, None, answer)
+        self._remember(epoch, "(You wrote this week's plan for Laree.)", reply, True, None, True, answer)
         return f"Your week for Laree. {reply}"
 
     async def _as_team(
-        self, request: str, material: str, past: list[dict], override: str | None
+        self, request: str, material: str, before: list[dict], override: str | None, save: bool = True
     ) -> tuple[str, str, str, str]:
         """(what to say, the written piece or "", the whole answer, the name of the file it is in or "")."""
         product, file = self.skills.laree, ""
         chain = CHAINS[override or "claude"]
         audit(self.conn, "core", "brain.route", "routed", chain=chain, reason="laree")
         system = laree.PROMPT.format(now=self.now(), owner=self.owner_line(), mark=laree.DRAFT_MARK)
-        msgs = [{"role": m["role"], "content": m.get("full", m["content"])} for m in past]
-        msgs.append({"role": "user", "content": f"<material>\n{material}\n</material>\n\n{request}"})
+        msgs = [*before, {"role": "user", "content": f"<material>\n{material}\n</material>\n\n{request}"}]
         # NIM answers as the planner, with longer limits, or it would cut a written piece short
         stand_ins = {"claude": "claude_team", "nim": "nim_planner"}
         answer, used = await self.think(chain, msgs, system=system, stand_ins=stand_ins)
@@ -589,12 +607,15 @@ class Assistant:
         reply = speakable(said) or "I've written it down."
         if draft:
             reply = reply.removesuffix(" Want more?")  # the rest is in the file
-            try:
-                file = product.save(draft)
-                audit(self.conn, "core", "laree.draft", "saved", file=file)
-                reply += " It's saved in your Laree folder."
-            except OSError:
-                reply += " I couldn't save it to your Laree folder."
+            if save:
+                try:
+                    file = product.save(draft)
+                    audit(self.conn, "core", "laree.draft", "saved", file=file)
+                    reply += " It's saved in your Laree folder."
+                except OSError:
+                    reply += " I couldn't save it to your Laree folder."
+            else:
+                reply += " To keep it as a file, press the key and ask me again."
         if used:
             reply = f"{reply} {footer(chain, used)}".strip()
         return reply, draft, answer, file
@@ -635,7 +656,8 @@ class Assistant:
         # without the lesson: chat is not told those
         # on a call as it was said: a follow-up there must not bring back a number that was left out
         kept = without_long_numbers(result.say) if call else result.say
-        self._remember(epoch, request, kept, private, mark)
+        # owner_only: anything here can come from the owner's files, about.md included
+        self._remember(epoch, request, kept, private, mark, True)
         lesson = result.lesson.strip(" .")
         # said as it is kept, so the owner hears a wrong one; not after a "forget" that came during the job
         if not private and epoch == self.epoch and self._learn(lesson):
@@ -718,12 +740,14 @@ class Assistant:
         reply: str,
         private: bool,
         call: object = None,
+        owner_only: bool = False,  # it saw about.md or the laptop, or an answer that did
         about_laree: str | None = None,  # the whole answer, with what was written to a file
     ) -> None:
         if epoch != self.epoch:  # "start fresh" ran while this turn was in flight
             return
-        self.history.append({"role": "user", "content": said, "private": private, "call": call})
-        answer = {"role": "assistant", "content": reply, "private": private, "call": call}
+        marks = {"private": private, "call": call, "owner_only": owner_only}
+        self.history.append({"role": "user", "content": said, **marks})
+        answer = {"role": "assistant", "content": reply, **marks}
         if about_laree is not None:
             answer |= {"laree": time.monotonic(), "full": about_laree}
         self.history.append(answer)

@@ -49,7 +49,8 @@ documents. No key and nothing the owner said is sent there.
 The question, or last week's plan, the parts of the documents that fit it, and the owner's own `about.md` go to the
 online model that answers. `about.md` is used for the weekly plan, which nobody has to ask for ("turn off the weekly
 plan" stops it), and otherwise only when Ahmad is sure who asks (the key, or a call), and never for a text. An answer
-that used it is not sent along with a later question unless he is sure again. If the owner sets a key for it, Ahmad also
+that used it is not sent along with a later question unless he is sure again, and a written piece goes along whole for
+ten minutes only. If the owner sets a key for it, Ahmad also
 asks Laree's database for totals (people, sessions, errors), never for a name or a record; they are treated like
 `about.md`.
 
@@ -57,7 +58,7 @@ If the owner has a video brief for Laree, what it says videos may and may never 
 the owner texts, because it is there to shape what gets published: keep secrets out of the brief and in `about.md`. For
 a video angle, the angles in the brief and how they do go there as well.
 
-What Ahmad writes is kept as a file on the owner's computer.
+What Ahmad writes is kept as a file on the owner's computer, when he is sure who asked.
 
 ## Stopping it
 

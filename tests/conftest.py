@@ -25,7 +25,7 @@ def no_real_github(monkeypatch):
     """No test asks GitHub or Laree's sites anything. Tests of laree.py give it a transport of their own."""
 
     async def quiet(self):
-        return "", []
+        return "", [], []
 
     monkeypatch.setattr(laree.Laree, "look", quiet)
 

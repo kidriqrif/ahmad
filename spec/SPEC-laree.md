@@ -25,7 +25,7 @@ often needs more than one of them, and all three need the same facts.
 - `about.md` in the drafts folder: what the owner wrote there, or told him to keep (`laree.to_keep`; saved with a date
   through the same gate and undo as a note). He keeps one only when told to ("remember for Laree that ..."): a bare "for
   Laree, the price is ten" is answered, since no pattern tells it from a request. It is private: an answer that saw it is marked so, and a
-  text never gets it. When Ahmad is not sure who speaks, he also leaves out the earlier answers that saw it.
+  text never gets it. When Ahmad is not sure who speaks, he also leaves out the earlier answers that saw it, on every route.
 - Laree's totals, when `LAREE_TOTALS_KEY` is set: counts from its `owner_totals` function, which has a key of its own and
   can return nothing else. They are as private as `about.md`.
 - The allowed and forbidden claims of the video brief, if there is one. They count as public, since they shape what gets
@@ -36,7 +36,8 @@ Windows limits it to about 32,000 characters.
 
 ## What he does with it
 He says up to three sentences. Anything written goes below a marker line and into a file in `ahmad_work\laree`, and into
-the reply when the request was a text. The morning brief names what is failing.
+the reply when the request was a text. The morning brief names what is failing, and
+apart from that what could not be checked. A voice at the laptop that may not be the owner's gets no file.
 
 ## The week's plan
 Once a week, in the hours of the morning brief, on the first weekday the owner asks something
