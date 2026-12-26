@@ -15,9 +15,11 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import os
 import random
 import shutil
 import time
+from dataclasses import replace
 from datetime import datetime, timedelta
 from pathlib import Path
 from statistics import mean, median
@@ -252,7 +254,8 @@ async def _make(
     saved = (
         folder / "script.json"
     )  # there when a stop or a restart cut this video off: its clips are kept too
-    mark = hashlib.sha256(repr(brief).encode()).hexdigest()
+    # not the other angles: one more in the list must not throw away the clips of a video being made
+    mark = hashlib.sha256(repr((replace(brief, angles=()), angle)).encode()).hexdigest()
     try:
         text = saved.read_text("utf-8", errors="replace")
         if mark not in text:
@@ -427,6 +430,34 @@ async def tick(
         await _fail(s, conn, job, f"an unexpected error ({type(e).__name__})", "make")
         return "failed"
     return await tick(s, conn, transport=transport, _again=True)
+
+
+def results(conn, brief: studio.Brief) -> str:
+    """Each angle of the brief with how it does, for whoever thinks up the next one."""
+    scores = _scores(conn, brief.angles)
+    usual = mean(scores.values()) if scores else 0
+    word = {
+        a: "does well" if x > usual else "does poorly" if x < usual else "average" for a, x in scores.items()
+    }
+    return "\n".join(f"- {a} ({word.get(a, 'no results yet')})" for a in brief.angles)
+
+
+def change_angle(s: Settings, angle: str, add: bool = True) -> None:
+    """Add an angle to the owner's brief, or take that one out again. Raises studio.Failed or OSError."""
+    path = s.video_dir / BRIEF
+    text = path.read_text("utf-8-sig")
+    if add:
+        new = studio.with_angle(text, angle)
+    else:
+        lines = text.splitlines()
+        if lines.count(f"- {angle}") != 1:
+            raise studio.Failed("that angle has been changed since")
+        new = "\n".join(x for x in lines if x != f"- {angle}") + "\n"
+        if studio.parse_brief(new) is None:
+            raise studio.Failed("it is the last angle")
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(new, encoding="utf-8")
+    os.replace(tmp, path)
 
 
 def settled(conn) -> bool:

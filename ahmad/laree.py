@@ -25,6 +25,9 @@ from ahmad.core.config import Settings
 REPO = "kidriqrif/laree"
 ZIP = f"https://codeload.github.com/{REPO}/zip/refs/heads/main"
 API = f"https://api.github.com/repos/{REPO}"
+# the project's public address and public key, as in Laree's own app; what opens the totals is the owner's key
+TOTALS = "https://lqxvjonypveaxsmcgbql.supabase.co/rest/v1/rpc/owner_totals"
+PUBLIC_KEY = "sb_publishable_epuJ5T4ZJRv0aD_zY-5aPg_bMqmazBE"
 SITES = {"The live app": "https://laree-pi.vercel.app", "The demo": "https://kidriqrif.github.io/laree/"}
 DOCS_FRESH = 24 * 3600  # seconds a downloaded copy is used before it is fetched again
 RETRY = 600  # after a failed download, how long the old copy is used without trying again
@@ -42,6 +45,19 @@ NOT_DOCS = ("THIRD_PARTY_NOTICES.md",)
 _NAME = r"(?:laree|la ree|lah ree|lauree|larie|lari|larry|laurie)s?"
 _TEAM = r"marketing|hr|h r|human resources|operations|ops"
 _ABOUT = re.compile(rf"\b(?:{_NAME}|my (?:{_TEAM})|(?:{_TEAM}) (?:team|department|person|manager))\b")
+# A decision to keep: "for laree the price is ten ringgit", "remember for laree ...", "note that laree ...".
+# Said bare, it must read as a statement, and not as a remark on something he has just written.
+_KEEP = [
+    re.compile(p)
+    for p in (
+        rf"(?:remember|note|note down|make a note|decision) (?:for|about|on) {_NAME} (?:that )?(.+)",
+        rf"for {_NAME} (?:remember|note|note down|(?:we|i)(?:ve)? decided)(?: that| on)? (.+)",
+        rf"for {_NAME} ((?!.*\b(?:what|how|why|can|could|need|want|post|plan|ad|draft|caption)\b)"
+        r"(?:the|our|we|its|my|nobody|no one)\b.*\b(?:is|are|isnt|arent|will|wont|starts?|costs?|have|has|pay)\b.+)",  # noqa: E501
+        # not the misheard names: "note that larry called" is about a person
+        r"(?:remember|note|note down|make a note)(?: that)? ((?:laree|la ree|lauree)s?\b.+)",
+    )
+]
 _WORK = re.compile(rf"\b(?:{_TEAM})\b")
 _COMMON = set(
     "a about all an and any are as at be can could did do does for from get give has have how i in is it its "
@@ -91,6 +107,33 @@ Videos for Laree's channel are made by another part of you, not here.
 - If the request has nothing to do with Laree (a person called Larry, say), just answer it normally."""
 
 
+WEEK = """Write my plan for Laree for this week, as my operations team, with marketing and HR where they \
+matter. In the file: what is broken, what changed since last week, then the three things to do \
+this week in order, each with why and the first step. End with the text or checklist I need for \
+the first of them, ready to use. If last week's plan is below, say what became of it as far as the \
+material shows, and don't just repeat it. Aloud, say what the three things are.{last}"""
+
+
+# only the bare request: "find a video idea on youtube and open it" is a job for the laptop
+_ANGLE = re.compile(
+    rf"(?:(?:can you|please|(?:for )?{_NAME}) )*(?:suggest|give me|think of|come up with|find me|any) "
+    r"(?:\w+ ){0,4}?"
+    rf"(?:video (?:angle|idea|topic)s?(?: (?:for|about) (?:{_NAME}|the app|(?:my |{_NAME} )?videos?))?"
+    rf"|(?:angle|idea|topic)s? for (?:my |the |{_NAME} )*videos?)(?: please)?"
+)
+ANGLE = """Think of one new angle for the short promotion videos about Laree. An angle is the one idea a \
+video is built on, such as a problem it solves or a thing people get wrong. It must be true to \
+Laree's documents and to what may be claimed, be different from the angles below, and take after \
+the ones that do well. No numbers, names, prices or results in it. Reply with only the angle: one \
+line of plain words, at most 100 characters, no quotes, no full stop, and no other text.
+
+The angles now, and how their videos do:
+{angles}
+
+Turned down before, so not these or close to them:
+{turned_down}"""
+
+
 class Unavailable(Exception):
     pass
 
@@ -108,6 +151,25 @@ def team_work(said: str) -> bool:
 
 def on_screen(said: str) -> bool:
     return bool(_ON_SCREEN.fullmatch(said))
+
+
+def to_keep(said: str) -> re.Match | None:
+    """The decision in `said` (normalised) as group 1, if it is one to keep."""
+    return next((m for p in _KEEP if (m := p.fullmatch(said))), None)
+
+
+def angle_asked(said: str) -> bool:
+    return bool(_ANGLE.fullmatch(said))
+
+
+def check_angle(answer: str, known: tuple[str, ...]) -> str:
+    """The angle in a model's answer, one plain line: it goes into the owner's file. Else Unavailable."""
+    angle = answer.strip().strip("\"'“”.").strip()
+    if not re.fullmatch(r"[A-Za-z][A-Za-z ,'’;:?()&-]{8,118}", angle):
+        raise Unavailable("not a plain line")
+    if angle.casefold() in (a.casefold() for a in known):
+        raise Unavailable("not a new one")
+    return angle
 
 
 def sections(name: str, text: str) -> list[tuple[str, str]]:
@@ -242,11 +304,46 @@ class Laree:
         return "\n\n".join(out)
 
     def owner_notes(self) -> str:
-        """What the owner wrote for him in about.md: things the public repository does not say."""
+        """What the owner wrote or told him to keep in about.md: what the public repository does not say."""
         try:
-            return (self.folder / "about.md").read_text("utf-8-sig", errors="replace")[:20_000].strip()
+            return (self.folder / "about.md").read_text("utf-8-sig", errors="replace")[-20_000:].strip()
         except OSError:
             return ""
+
+    def brief(self) -> studio.Brief | None:
+        """The owner's brief for videos, when it is complete and about Laree: another product can have one."""
+        try:
+            text = (self.s.video_dir / "brief.md").read_text("utf-8-sig", errors="replace")
+        except OSError:
+            return None
+        brief = studio.parse_brief(text)
+        return brief if brief and "laree" in brief.name.casefold() else None
+
+    async def numbers(self) -> str:
+        """How many people use Laree, in lines. Only whole numbers under plain names get through."""
+        if not (key := self.s.laree_totals_key):
+            return ""
+        try:
+            async with asyncio.timeout(LOOK_WAIT), httpx.AsyncClient(transport=self.transport) as c:
+                r = await c.post(
+                    TOTALS, headers={"apikey": PUBLIC_KEY}, json={"key": key.get_secret_value().strip()}
+                )
+            r.raise_for_status()
+            found = r.json()
+            lines = [
+                f"- {name.replace('_', ' ')}: {n}"
+                for name, n in found.items()
+                if type(n) is int and re.fullmatch(r"[a-z0-9_]{1,60}", name)
+            ]
+        except (httpx.HTTPError, TimeoutError, ValueError, AttributeError):
+            return "Laree's numbers could not be read just now."
+        return "\n".join(["Laree's numbers right now, counted in its database:", *lines])
+
+    async def private_notes(self) -> str:
+        """What is not public about Laree: what the owner told him, and its numbers."""
+        # look() is asked along with it, and kept for material(): two waits in a row are too long on a call
+        numbers, _ = await asyncio.gather(self.numbers(), self.look())
+        return "\n\n".join(x for x in (self.owner_notes(), numbers) if x)
 
     # ---- how it runs -------------------------------------------------------------------------------------
 
@@ -330,19 +427,20 @@ class Laree:
             "README.md, the start": readme[:6000],
             "PRODUCT.md": self.docs.get("PRODUCT.md", "")[:12_000],
             "Parts of the other documents that fit the question": self.find(asked),
-            "What the owner wrote down for you (wins over everything else)": notes,
+            "What the owner told you (wins over all else, a later date over an earlier one)": notes,
         }
-        try:
-            brief = studio.parse_brief(
-                (self.s.video_dir / "brief.md").read_text("utf-8-sig", errors="replace")
-            )
-        except OSError:
-            brief = None
-        if brief and "laree" in brief.name.casefold():  # the videos can be about another product
+        if brief := self.brief():
             parts["From the owner's brief for promotion videos"] = (
                 f"May be claimed: {'; '.join(brief.allowed)}\nNever say: {'; '.join(brief.never)}"
             )
         return "\n\n".join(f"## {title}\n{text}" for title, text in parts.items() if text)
+
+    def read_draft(self, name: str) -> str:
+        """A written piece as it is now: the owner may have changed or deleted it."""
+        try:
+            return (self.folder / name).read_text("utf-8-sig", errors="replace")[:8000] if name else ""
+        except OSError:
+            return ""
 
     def save(self, draft: str) -> str:
         """Keep a written piece where the owner can open it. Returns the file's name."""

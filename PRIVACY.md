@@ -42,14 +42,21 @@ reminder, as a text answer is.
 
 ## Laree, the owner's product
 
-When the owner asks about Laree, and for the morning brief, Ahmad asks GitHub for the public state of Laree's repository
-and opens its two public sites. About once a day, when asked, it also downloads the public documents. No key and nothing
-the owner said is sent there. The question, the parts of the documents that fit it, and the owner's own `about.md` go to
-the online model that answers. `about.md` is used only when Ahmad is sure who asks (the key, or a call), and never for a
-text. An answer that used it is not sent along with a later question unless he is sure again. If the owner has a video
-brief for Laree, what it says videos may and may never claim goes to the model too, also when the owner texts, because it
-is there to shape what gets published: keep secrets out of the brief and in `about.md`. What Ahmad writes is kept as a file on
-the owner's computer.
+When the owner asks about Laree, for the morning brief and for a plan once a week, Ahmad asks GitHub for the public
+state of Laree's repository and opens its two public sites. About once a day, when asked, it also downloads the public
+documents. No key and nothing the owner said is sent there.
+
+The question, or last week's plan, the parts of the documents that fit it, and the owner's own `about.md` go to the
+online model that answers. `about.md` is used only when Ahmad is sure who asks (the key, or a call), and never for a
+text. An answer that used it is not sent along with a later question unless he is sure again. If the owner sets a key
+for it, Ahmad also asks Laree's database for totals (people, sessions, errors), never for a name or a record; they are
+treated like `about.md`.
+
+If the owner has a video brief for Laree, what it says videos may and may never claim goes to the model too, also when
+the owner texts, because it is there to shape what gets published: keep secrets out of the brief and in `about.md`. For
+a video angle, the angles in the brief and how they do go there as well.
+
+What Ahmad writes is kept as a file on the owner's computer.
 
 ## Stopping it
 

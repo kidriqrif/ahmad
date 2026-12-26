@@ -111,8 +111,16 @@ action passes one policy gate and lands in an append-only audit log. See
   jobs and its two sites. Then "make it shorter" and the like work for ten minutes. What he writes is saved in
   `C:\ProgramData\Ahmad\work\laree`, and a text also gets it as the reply. He only drafts: he posts, sends and hires
   nothing. When a job or a site is failing, your morning brief says so. For what the repository doesn't say (pay, plans,
-  people), write it in `about.md` in that folder; it goes to the model that answers, but only when he is sure it's you (the key, or a call), and never
-  into a reply to a text. See
+  people), say "for Laree, the price is ten ringgit" or "remember for Laree that ..." ("undo that" takes it back), or
+  write it in `about.md` in that folder yourself; it goes to the model that answers, but only when he is
+  sure it's you (the key, or a call), and never into a reply to a text.
+  Once a week, on the first weekday morning you ask him something, he writes a plan by himself: what broke, what changed
+  and the three things to do. It follows up on last week's. "Turn off the weekly plan" stops it.
+  He can also know Laree's numbers (people, sessions logged, errors; never who): run the SQL under "Let the assistant read
+  the totals" in Laree's runbook, put the key it shows in `%USERPROFILE%\.ahmad-staging\ahmad.env` as
+  `LAREE_TOTALS_KEY=...`, then `import-env` and `svc restart`. Like `about.md`, they never go into a text.
+  "Suggest a video angle" gives one idea for Laree's videos, from its documents and from how your videos do. It goes into
+  your `brief.md` only after your yes ("undo that" takes it out), and one you turn down does not come back. See
   [spec/SPEC-laree.md](spec/SPEC-laree.md).
 - **Calendar (setup needed):** say "what's on my calendar today" (or "tomorrow", "this week", "on Friday"),
   "what do I have tomorrow", "am I free tomorrow" or "when's my next meeting". He says times and titles, five at

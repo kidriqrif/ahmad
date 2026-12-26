@@ -531,10 +531,14 @@ class Server:
         for part, due, target in (
             ("brief", nudges.brief_due, ""),
             ("checkin", nudges.checkin_due, "evening"),
+            ("plan", nudges.plan_due, "laree"),  # last: it asks a model, and raises when none answers
         ):
             if due(self.conn, t, self.owner_seen):
                 set_state(self.conn, f"{part}.tried", t.isoformat())  # a failure waits before the next try
-                text = await self.a.skills.read_brief(Action("read.brief", target=target))
+                if target == "laree":
+                    text = await self.a.laree_plan()
+                else:
+                    text = await self.a.skills.read_brief(Action("read.brief", target=target))
                 set_state(self.conn, f"{part}.last", t.date().isoformat())  # with the text, no await between
                 self.hold(text)
                 said.append(text)

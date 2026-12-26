@@ -905,7 +905,7 @@ async def test_a_half_made_video_keeps_its_angle_when_the_brief_is_reordered(s, 
     await cut_off(s, conn, monkeypatch)
     (s.video_dir / "brief.md").write_text(BRIEF.replace("- one\n- two", "- two\n- one"))
     await videos.tick(s, conn)
-    assert [x[1] for x in fakes["log"] if x[0] == "script"] == ["one", "one"]
+    assert [x[1] for x in fakes["log"] if x[0] == "script"] == ["one"]  # its script and clips are kept
     (s.video_dir / "brief.md").write_text(BRIEF.replace("- one\n- two", "- three"))
     conn.execute("UPDATE videos SET state='making'")
     await videos.tick(s, conn)  # its angle is gone from the brief
