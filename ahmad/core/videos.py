@@ -13,6 +13,7 @@ more often it is picked. Every third video still takes the next in turn, so none
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import hashlib
 import json
 import os
@@ -261,7 +262,10 @@ async def _make(
         # a video begun before 2026-12-27 has the mark of the whole brief: it goes on, under the new one
         if (old := hashlib.sha256(repr(brief).encode()).hexdigest()) in text:
             text = text.replace(old, mark)
-            saved.write_text(text, "utf-8")
+            tmp = saved.with_name("script.tmp")
+            with contextlib.suppress(OSError):  # failing here must not cost the clips; it is tried again
+                tmp.write_text(text, "utf-8")
+                os.replace(tmp, saved)
         if mark not in text:
             raise studio.Failed("the brief changed")
         script = studio.check_script(text, brief, angle)

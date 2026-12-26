@@ -591,7 +591,7 @@ class Assistant:
             yield out.text
 
     def _angles_told(self) -> list[str]:
-        """All the angles that wait for an answer, and the last 20 that were turned down or ran out."""
+        """All the angles that wait for an answer, and the last 20 that were turned down."""
         rows = self.conn.execute(
             "SELECT action, decided IS NULL AND expires > ? AS waiting FROM approvals"
             " WHERE kind='organise.video' AND (decision='rejected' OR decided IS NULL)"
