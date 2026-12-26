@@ -116,6 +116,9 @@ action passes one policy gate and lands in an append-only audit log. See
   sure it's you (the key, or a call), and never into a reply to a text.
   Once a week, on the first weekday morning you ask him something, he writes a plan by himself: what broke, what changed
   and the three things to do. It follows up on last week's. "Turn off the weekly plan" stops it.
+  He can also know Laree's numbers (people, sessions logged, errors; never who): run the SQL under "Let the assistant read
+  the totals" in Laree's runbook, put the key it shows in `%USERPROFILE%\.ahmad-staging\ahmad.env` as
+  `LAREE_TOTALS_KEY=...`, then `import-env` and `svc restart`. Like `about.md`, they never go into a text.
   "Suggest a video angle" gives one idea for Laree's videos, from its documents and from how your videos do. It goes into
   your `brief.md` only after your yes ("undo that" takes it out), and one you turn down does not come back. See
   [spec/SPEC-laree.md](spec/SPEC-laree.md).

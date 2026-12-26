@@ -473,7 +473,7 @@ class Assistant:
         product = self.skills.laree
         # the owner's own notes about Laree are not public: only for a voice that is surely theirs, or a call,
         # and never for Telegram's chat
-        notes = product.owner_notes() if verified or call else ""
+        notes = await product.private_notes() if verified or call else ""
         # a follow-up says little by itself, so the request before it helps to find the right documents
         before = past[-2]["content"] if len(past) > 1 and "laree" in past[-1] else ""
         try:
@@ -548,7 +548,9 @@ class Assistant:
         product, epoch = self.skills.laree, self.epoch
         last = product.read_draft(get_state(self.conn, "plan.file"))
         request = laree.WEEK.format(last=f"\n\nLast week's plan:\n{last}" if last else "")
-        material = await product.material("plan priorities risks next steps roadmap", product.owner_notes())
+        material = await product.material(
+            "plan priorities risks next steps roadmap", await product.private_notes()
+        )
         reply, draft, answer, file = await self._as_team(request, material, [], None)
         if not draft:
             raise laree.Unavailable("no plan came back")

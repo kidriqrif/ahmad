@@ -26,6 +26,8 @@ often needs more than one of them, and all three need the same facts.
   through the same gate and undo as a note). Said bare, "for Laree, the price is ten" is kept only when it reads as a
   statement and not as a remark on a piece he has just written. It is private: an answer that saw it is marked so, and a
   text never gets it.
+- Laree's totals, when `LAREE_TOTALS_KEY` is set: counts from its `owner_totals` function, which has a key of its own and
+  can return nothing else. They are as private as `about.md`.
 - The allowed and forbidden claims of the video brief, if there is one.
 
 The material goes in the message, not in the system prompt: that one is a command-line argument to `claude.exe`, and

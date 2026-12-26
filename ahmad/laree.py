@@ -25,6 +25,9 @@ from ahmad.core.config import Settings
 REPO = "kidriqrif/laree"
 ZIP = f"https://codeload.github.com/{REPO}/zip/refs/heads/main"
 API = f"https://api.github.com/repos/{REPO}"
+# the project's public address and public key, as in Laree's own app; what opens the totals is the owner's key
+TOTALS = "https://lqxvjonypveaxsmcgbql.supabase.co/rest/v1/rpc/owner_totals"
+PUBLIC_KEY = "sb_publishable_epuJ5T4ZJRv0aD_zY-5aPg_bMqmazBE"
 SITES = {"The live app": "https://laree-pi.vercel.app", "The demo": "https://kidriqrif.github.io/laree/"}
 DOCS_FRESH = 24 * 3600  # seconds a downloaded copy is used before it is fetched again
 RETRY = 600  # after a failed download, how long the old copy is used without trying again
@@ -311,6 +314,30 @@ class Laree:
             return None
         brief = studio.parse_brief(text)
         return brief if brief and "laree" in brief.name.casefold() else None
+
+    async def numbers(self) -> str:
+        """How many people use Laree, in lines. Only whole numbers under plain names get through."""
+        if not (key := self.s.laree_totals_key):
+            return ""
+        try:
+            async with asyncio.timeout(LOOK_WAIT), httpx.AsyncClient(transport=self.transport) as c:
+                r = await c.post(
+                    TOTALS, headers={"apikey": PUBLIC_KEY}, json={"key": key.get_secret_value().strip()}
+                )
+            r.raise_for_status()
+            found = r.json()
+            lines = [
+                f"- {name.replace('_', ' ')}: {n}"
+                for name, n in found.items()
+                if type(n) is int and re.fullmatch(r"[a-z0-9_]{1,60}", name)
+            ]
+        except (httpx.HTTPError, TimeoutError, ValueError, AttributeError):
+            return "Laree's numbers could not be read just now."
+        return "\n".join(["Laree's numbers right now, counted in its database:", *lines])
+
+    async def private_notes(self) -> str:
+        """What is not public about Laree: what the owner told him, and its numbers."""
+        return "\n\n".join(x for x in (self.owner_notes(), await self.numbers()) if x)
 
     # ---- how it runs -------------------------------------------------------------------------------------
 

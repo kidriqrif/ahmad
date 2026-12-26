@@ -96,6 +96,9 @@ class Settings(BaseSettings):
     tiktok_client_secret: SecretStr | None = None
     tiktok_refresh_token: SecretStr | None = None
 
+    # opens Laree's totals and nothing else (laree.py; Laree's runbook says how to make it)
+    laree_totals_key: SecretStr | None = None
+
     @field_validator("telegram_ringer_api_id", "telegram_ringer_owner_access", mode="before")
     @classmethod
     def _plain_number_or_zero(cls, value: object) -> object:

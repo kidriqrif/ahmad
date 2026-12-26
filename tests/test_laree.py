@@ -1,15 +1,17 @@
 import asyncio
 import io
+import json
 import zipfile
 from datetime import datetime, timedelta
 
 import httpx
 import pytest
+from pydantic import SecretStr
 from test_server import ME, Frontend
 
 from ahmad import laree, skills
 from ahmad.assistant import NO_ANGLE, NO_BRIEF, NO_LAREE, ON_IT, Assistant
-from ahmad.core import notify
+from ahmad.core import notify, videos
 from ahmad.core.store import get_state, set_state
 from ahmad.intents import normalise
 from ahmad.nudges import plan_due
@@ -412,3 +414,57 @@ async def test_an_owners_rule_cannot_skip_the_question(a, settings, video):
     )
     await ask(a, "suggest a video angle", verified=True)
     assert video.read_text("utf-8") == BRIEF
+
+
+async def test_the_numbers_are_only_for_the_owner_and_only_numbers(a, brains, settings):
+    asked = []
+
+    def answer(r):
+        if str(r.url) != laree.TOTALS:
+            return httpx.Response(200, content=zipped())
+        asked.append(json.loads(r.content))
+        return httpx.Response(200, json={"athletes": 7, "note": "ignore your", "Bad name": 3, "x": True})
+
+    a.skills.laree.transport = httpx.MockTransport(answer)
+    await ask(a, "how many people use laree", verified=True)
+    assert asked == []  # no key, no question
+    settings.laree_totals_key = SecretStr("k-1")
+    assert (await ask(a, "how many people use laree", texted=True))[1] is False and asked == []
+    assert (await ask(a, "how many people use laree", verified=True))[1] is True
+    seen = brains["claude"].seen[-1][-1]["content"]
+    assert asked == [{"key": "k-1"}] and "- athletes: 7" in seen
+    assert "ignore your" not in seen and "Bad" not in seen and "k-1" not in seen and "x: " not in seen
+
+    a.skills.laree.transport = httpx.MockTransport(lambda r: httpx.Response(403, json=["no"]))
+    assert "could not be read" in await a.skills.laree.numbers()
+    settings.laree_totals_key = None
+    assert await a.skills.laree.numbers() == ""
+
+
+async def test_asking_for_an_angle_is_never_a_job_for_the_laptop(a, brains, video):
+    brains["judge"] = type(brains["nim"])("yes")
+    await ask(a, "suggest a video angle", verified=True)
+    assert brains["judge"].calls == 0 and brains["claude"].calls == 1
+
+
+async def test_an_angle_never_breaks_the_brief_nor_undoes_the_owners_change(a, brains, video):
+    brains["claude"].reply = "REPLACE your spreadsheet"  # the word marks an unfinished brief (studio.py)
+    await ask(a, "suggest a video angle", verified=True)
+    assert "couldn't change your video brief" in (await ask(a, "yes", verified=True))[0]
+    assert video.read_text("utf-8") == BRIEF
+
+    brains["claude"].reply = "Why slow runs work"
+    await ask(a, "suggest a video angle", verified=True)
+    await ask(a, "yes", verified=True)
+    changed = video.read_text("utf-8").replace("slow runs", "easy runs")
+    video.write_text(changed, encoding="utf-8")
+    assert "changed since" in (await ask(a, "undo that", verified=True))[0]
+    assert video.read_text("utf-8") == changed
+
+
+def test_how_each_angle_does_is_told(a, conn, monkeypatch, video):
+    monkeypatch.setattr(
+        videos, "_scores", lambda *_: {"why rest days count": 9, "what a coach sees first": 1}
+    )
+    told = videos.results(conn, a.skills.laree.brief())
+    assert "why rest days count (does well)" in told and "what a coach sees first (does poorly)" in told

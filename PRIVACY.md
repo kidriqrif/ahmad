@@ -46,7 +46,9 @@ When the owner asks about Laree, for the morning brief and for a plan once a wee
 and opens its two public sites. About once a day, when asked, it also downloads the public documents. No key and nothing
 the owner said is sent there. The question, or last week's plan, the parts of the documents that fit it, and the owner's own `about.md` go to
 the online model that answers. `about.md` is used only when Ahmad is sure who asks (the key, or a call), and never for a
-text. For a video angle, the angles in the
+text. If the
+owner sets a key for it, Ahmad also asks Laree's database for totals (people, sessions, errors), never for a name or a
+record; they are treated like `about.md`. For a video angle, the angles in the
 owner's video brief and how they do go there too. What Ahmad writes is kept as a file on
 the owner's computer.
 
