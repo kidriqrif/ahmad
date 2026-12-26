@@ -281,7 +281,13 @@ async def test_another_products_brief_is_left_out(a, settings):
 
 @pytest.mark.parametrize(
     ("said", "laptop"),
-    [("show me the laree folder", 1), ("what does the laree folder say about pricing", 0)],
+    [
+        ("show me the laree folder", 1),
+        ("take a screenshot of the laree app", 1),
+        ("play larry june on spotify", 1),
+        ("what does the laree folder say about pricing", 0),
+        ("ask the marketing team for a post", 0),
+    ],
 )
 async def test_asking_to_see_laree_may_go_to_the_laptop(a, brains, said, laptop):
     brains["judge"] = type(brains["nim"])("no")
@@ -754,7 +760,7 @@ async def test_the_owners_notes_go_along_only_when_it_is_surely_about_laree(a, b
     assert (await ask(a, said, verified=True))[1] is bool(sent)
     assert ("Mei" in str(brains["claude"].seen[-1])) is bool(sent)
     await ask(a, "make it shorter", verified=True)
-    assert ("Mei" in str(brains["claude"].seen[-1])) is bool(sent)
+    assert "Mei" not in str(brains["claude"].seen[-1])
 
 
 async def test_what_the_laptop_said_on_a_call_is_marked_for_the_owner_only(a, monkeypatch):
@@ -767,6 +773,21 @@ async def test_what_the_laptop_said_on_a_call_is_marked_for_the_owner_only(a, mo
         x async for x in a.hear("open the about file on my laptop", verified=False, call=True, trace=trace)
     ]
     assert "Mei gets ten." in said and trace["owner_only"] is True
+
+
+async def test_a_damaged_copy_is_fetched_again(a):
+    good, out = "# Team\n" + "José draws. " * 200, io.BytesIO()
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("laree-main/README.md", good)
+    data = bytearray(out.getvalue())
+    data[60:70] = b"\xff" * 10
+    product = a.skills.laree
+    product.cache.parent.mkdir(parents=True, exist_ok=True)
+    product.cache.write_bytes(data)
+    with pytest.raises(laree.BAD_ZIP):
+        laree.read_zip(bytes(data))
+    await product.load()
+    assert laree.ZIP in product.transport.asked and "README.md" in product.docs
 
 
 async def test_mail_told_to_the_owner_is_not_told_to_a_voice_he_is_not_sure_of(a, brains, monkeypatch):

@@ -10,7 +10,7 @@ often needs more than one of them, and all three need the same facts.
 ## When it answers
 - The request names Laree. Speech recognition also writes it as "Larry", "Lari" or "Laurie"; the prompt answers
   normally when it really was somebody else, also when the documents cannot be fetched.
-- It names a team: "my HR", "the marketing team". These are never handed to laptop control. A bare "marketing" or
+- It names a team: "my HR", "the marketing team". These are never handed to laptop control, but "play Larry June" can be. A bare "marketing" or
   "operations" can be a folder, so there the laptop check goes first.
 - It comes within ten minutes of such an answer and is not for the laptop ("make it shorter").
 - Skills, stop, rules, and requests that clearly open or change something on the laptop still go first.
@@ -27,7 +27,8 @@ often needs more than one of them, and all three need the same facts.
   Laree, the price is ten" is answered, since no pattern tells it from a request. It is private: an answer that saw it is marked so, and a
   text never gets it. When Ahmad is not sure who speaks, he also leaves out the earlier answers that saw it, on every route.
   One not heard on a call is not said at the laptop: Ahmad asks the owner to press the key and ask what it was.
-  It goes along only when the request surely is about Laree: a person called Larry, or "operations" alone, is not enough.
+  It goes along only when the request itself names Laree or "my HR": a person called Larry, "operations" alone or a
+  follow-up is not enough. A follow-up still has the earlier answer.
 - Laree's totals, when `LAREE_TOTALS_KEY` is set: counts from its `owner_totals` function, which has a key of its own and
   can return nothing else. They are as private as `about.md`.
 - The allowed and forbidden claims of the video brief, if there is one. They count as public, since they shape what gets
