@@ -413,7 +413,7 @@ class Assistant:
             or quick.match(plain(rest))
             or (
                 self._may_laptop(verified, texted, call)
-                and (not laree.about(n) or laree.on_screen(n))
+                and (not laree.not_a_person(n) or laree.on_screen(n))
                 and not self._was_told(rest)
                 and await self._needs_laptop(rest, bool(asked))
             )
@@ -475,9 +475,8 @@ class Assistant:
         # the owner's own notes about Laree are not public: only for a voice that is surely theirs, or a call,
         # and never for Telegram's chat
         owner = verified or call
-        # a person called Larry is no reason to send them, nor a follow-up to an answer that had none
-        seen = past and "laree" in past[-1] and past[-1]["owner_only"]
-        sure = bool(seen) or laree.surely(intents.normalise(request))
+        # a person called Larry is no reason to send them. A follow-up has the earlier answer to go by
+        sure = laree.surely(intents.normalise(request))
         notes = product.owner_notes() if sure and owner else ""
         left_out = laree.NOTES_LEFT_OUT if owner and not sure else ""
         recent = time.monotonic() - laree.FOLLOW_UP  # before the documents, which can take a while
@@ -514,7 +513,10 @@ class Assistant:
             reply = reply.removesuffix(" Want more?")  # the rest is in the file
             if verified or texted or call:
                 try:
-                    audit(self.conn, "core", "laree.draft", "saved", file=product.save(draft))
+                    product.save(draft)
+                    audit(
+                        self.conn, "core", "laree.draft", "saved"
+                    )  # not its name, which has the title in it
                     reply += " It's saved in your Laree folder."
                 except OSError:
                     reply += " I couldn't save it to your Laree folder."

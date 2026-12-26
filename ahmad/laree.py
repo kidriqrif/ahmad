@@ -14,6 +14,7 @@ import re
 import sqlite3
 import time
 import zipfile
+import zlib
 from datetime import datetime
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
@@ -36,10 +37,13 @@ FOLLOW_UP = 600  # seconds after an answer about Laree in which the next request
 DRAFT_MARK = "=== DRAFT ==="
 LOOK_WAIT = 10  # seconds for each question to GitHub or a site: httpx's own timeout is per read
 JOBS = "the automatic jobs"
+# what a damaged zip raises
+BAD_ZIP = (zipfile.BadZipFile, zlib.error, EOFError, RuntimeError)
 NOT_DOCS = ("THIRD_PARTY_NOTICES.md",)
 
 # How speech recognition writes the name. "Larry" can be a person too: the prompt says what to do then
-_NAME = r"(?:laree|la ree|lah ree|lauree|larie|lari|larry|laurie)s?"
+_PERSON = r"(?:lari|larry|laurie)s?"
+_NAME = rf"(?:(?:laree|la ree|lah ree|lauree|larie)s?|{_PERSON})"
 _TEAM = r"marketing|hr|h r|human resources|operations|ops"
 _ABOUT = re.compile(rf"\b(?:{_NAME}|my (?:{_TEAM})|(?:{_TEAM}) (?:team|department|person|manager))\b")
 # without a word that can also be a person's name, or a team of anybody's
@@ -53,7 +57,8 @@ _COMMON = set(
 
 # asks to see something, not to be told about it: the laptop check may take it although it names Laree
 _ON_SCREEN = re.compile(
-    r"(?:show|bring up|pull up|go to)\b.*\b(?:folder|files?|site|website|app|page|repo|repository)"
+    r"(?:show|bring up|pull up|go to|switch to|take a screenshot of)\b"
+    r".*\b(?:folder|files?|site|website|app|page|repo|repository|window|tab)"
 )
 
 PROMPT = """You are Ahmad, a voice assistant and a friend to your owner. The owner built Laree alone, and \
@@ -99,8 +104,8 @@ NO_DOCUMENTS = (
 )
 
 NOTES_LEFT_OUT = (
-    "(Left out, because it is not certain that this is about Laree. If it is and you miss them, say that the "
-    'owner can ask again with the words "my Laree team".)'
+    "(Left out, because the request does not name Laree. If it is about Laree and you miss them, say that "
+    'the owner can ask again with the words "my Laree team".)'
 )
 
 
@@ -111,6 +116,11 @@ class Unavailable(Exception):
 def about(said: str) -> bool:
     """`said` is normalised (intents.normalise). Names Laree, or one of the three teams."""
     return bool(_ABOUT.search(said))
+
+
+def not_a_person(said: str) -> bool:
+    """`about`, but for more than a name that a person can have: "play larry june" may be for the laptop."""
+    return about(re.sub(rf"\b{_PERSON}\b", "", said))
 
 
 def surely(said: str) -> bool:
@@ -211,14 +221,14 @@ class Laree:
                     self._use(read_zip(self.cache.read_bytes()))
                     age = time.time() - self.cache.stat().st_mtime
                     self.next_fetch = time.monotonic() + DOCS_FRESH - age
-                except (OSError, zipfile.BadZipFile, Unavailable):
+                except (OSError, *BAD_ZIP, Unavailable):
                     pass  # fetched again below
             if self.docs and time.monotonic() < self.next_fetch:
                 return
             try:
                 data = await self._download()
                 self._use(read_zip(data))
-            except (httpx.HTTPError, TimeoutError, zipfile.BadZipFile, Unavailable) as e:
+            except (httpx.HTTPError, TimeoutError, *BAD_ZIP, Unavailable) as e:
                 self.next_fetch = time.monotonic() + RETRY
                 if not self.docs:
                     raise Unavailable("no copy of the documents") from e
