@@ -10,7 +10,7 @@ from pydantic import SecretStr
 from test_server import ME, Frontend
 
 from ahmad import laree, skills
-from ahmad.assistant import NO_ANGLE, NO_BRIEF, NO_LAREE, ON_IT, Assistant
+from ahmad.assistant import NO_ANGLE, NO_BRIEF, NO_LAREE, ON_IT, YES_UNVERIFIED, Assistant
 from ahmad.core import notify, videos
 from ahmad.core.store import get_state, set_state
 from ahmad.intents import normalise
@@ -468,3 +468,32 @@ def test_how_each_angle_does_is_told(a, conn, monkeypatch, video):
     )
     told = videos.results(conn, a.skills.laree.brief())
     assert "why rest days count (does well)" in told and "what a coach sees first (does poorly)" in told
+
+
+@pytest.mark.parametrize(
+    ("said", "want"),
+    [
+        ("Suggest a video angle", True),
+        ("Can you give me three new video ideas for Laree, please?", True),
+        ("Laree, any video ideas?", True),
+        ("suggest a new angle for Laree videos", True),
+        ("think of another video topic for my videos", True),
+        ("find a video idea on youtube and open it", False),
+        ("find video topics in my notes", False),
+        ("whats my video topics", False),
+        ("suggest a video idea about ComfyUI", False),
+    ],
+)
+def test_only_the_bare_request_asks_for_an_angle(said, want):
+    assert laree.angle_asked(normalise(said)) is want
+
+
+async def test_a_texted_yes_does_not_add_an_angle_and_one_on_a_call_does(a, brains, video):
+    await ask(a, "suggest a video angle", texted=True)
+    assert (await ask(a, "yes", texted=True))[0] == YES_UNVERIFIED
+    assert video.read_text("utf-8") == BRIEF
+    await ask(a, "no", texted=True)
+    brains["claude"].reply = "Why slow runs work"
+    assert "What do you say?" in (await ask(a, "suggest a video angle", call=True))[0]
+    await ask(a, "yes", call=True)
+    assert "- Why slow runs work\n" in video.read_text("utf-8")

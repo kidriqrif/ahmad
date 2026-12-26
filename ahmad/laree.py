@@ -113,9 +113,12 @@ the first of them, ready to use. If last week's plan is below, say what became o
 material shows, and don't just repeat it. Aloud, say what the three things are.{last}"""
 
 
+# only the bare request: "find a video idea on youtube and open it" is a job for the laptop
 _ANGLE = re.compile(
-    r"(?:(?:can you|please|laree|for laree) )*(?:suggest|give me|think of|come up with|find|any|whats)\b"
-    r".{0,30}\bvideo (?:angle|idea|topic)s?\b.*"
+    rf"(?:(?:can you|please|(?:for )?{_NAME}) )*(?:suggest|give me|think of|come up with|find me|any) "
+    r"(?:\w+ ){0,4}?"
+    rf"(?:video (?:angle|idea|topic)s?(?: (?:for|about) (?:{_NAME}|the app|(?:my |{_NAME} )?videos?))?"
+    rf"|(?:angle|idea|topic)s? for (?:my |the |{_NAME} )*videos?)(?: please)?"
 )
 ANGLE = """Think of one new angle for the short promotion videos about Laree. An angle is the one idea a \
 video is built on, such as a problem it solves or a thing people get wrong. It must be true to \
@@ -337,7 +340,9 @@ class Laree:
 
     async def private_notes(self) -> str:
         """What is not public about Laree: what the owner told him, and its numbers."""
-        return "\n\n".join(x for x in (self.owner_notes(), await self.numbers()) if x)
+        # look() is asked along with it, and kept for material(): two waits in a row are too long on a call
+        numbers, _ = await asyncio.gather(self.numbers(), self.look())
+        return "\n\n".join(x for x in (self.owner_notes(), numbers) if x)
 
     # ---- how it runs -------------------------------------------------------------------------------------
 
