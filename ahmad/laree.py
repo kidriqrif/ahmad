@@ -41,28 +41,29 @@ DRAFT_MARK = "=== DRAFT ==="
 LOOK_WAIT = 10  # seconds for each question to GitHub or a site: httpx's own timeout is per read
 JOBS = "the automatic jobs"
 # what a damaged zip raises
-BAD_ZIP = (zipfile.BadZipFile, zlib.error, EOFError, RuntimeError)
+BAD_ZIP = (zipfile.BadZipFile, zlib.error, EOFError, RuntimeError, ValueError, OSError)
 NOT_DOCS = ("THIRD_PARTY_NOTICES.md",)
 
 # How speech recognition writes the name. "Larry" can be a person too: the prompt says what to do then
 _PERSON = r"(?:lari|larry|laurie)s?"
-_NAME = rf"(?:(?:laree|la ree|lah ree|lauree|larie)s?|{_PERSON})"
+_LAREE = r"(?:laree|la ree|lah ree|lauree|larie)s?"
+_NAME = rf"(?:{_LAREE}|{_PERSON})"
 _TEAM = r"marketing|hr|h r|human resources|operations|ops"
 _ABOUT = re.compile(rf"\b(?:{_NAME}|my (?:{_TEAM})|(?:{_TEAM}) (?:team|department|person|manager))\b")
 # A decision to keep: "remember for laree that ...", "for laree we decided ...", "note that laree ...".
 # Only when he is told to keep it: no pattern tells "the price is ten" from "the price is ten, fix it".
+# Not with a person's name: "make a note about larry that ..." is an ordinary note.
 _SAVE = r"(?:remember|keep in mind|note|note down|make a note|decision)(?: that)?"
 _KEEP = [
     re.compile(p)
     for p in (
-        rf"{_SAVE} (?:for|about|on) {_NAME} (?:that )?(.+)",
-        rf"for {_NAME} (?:{_SAVE}|(?:we|i)(?:ve)? decided(?: that| on)?) (.+)",
-        # not the misheard names: "note that larry called" is about a person
-        rf"{_SAVE} ((?:laree|la ree|lauree)s?\b.+)",
+        rf"{_SAVE} (?:for|about|on) {_LAREE} (?:that )?(.+)",
+        rf"for {_LAREE} (?:{_SAVE}|(?:we|i)(?:ve)? decided(?: that| on)?) (.+)",
+        rf"{_SAVE} ({_LAREE}\b.+)",
     )
 ]
 # without a word that can also be a person's name, or a team of anybody's
-_SURE = re.compile(rf"\b(?:laree|la ree|lah ree|lauree|larie)s?\b|\bmy (?:{_TEAM})\b")
+_SURE = re.compile(rf"\b{_LAREE}\b|\bmy (?:{_TEAM})\b")
 _WORK = re.compile(rf"\b(?:{_TEAM})\b")
 _COMMON = set(
     "a about all an and any are as at be can could did do does for from get give has have how i in is it its "
@@ -72,8 +73,8 @@ _COMMON = set(
 
 # asks to see something, not to be told about it: the laptop check may take it although it names Laree
 _ON_SCREEN = re.compile(
-    r"(?:show|bring up|pull up|go to|switch to|take a screenshot of)\b"
-    r".*\b(?:folder|files?|site|website|app|page|repo|repository|window|tab)"
+    r"(?:(?:please|can you|could you) )*(?:show|bring up|pull up|go to|switch to|take a screenshot of)\b"
+    r".*\b(?:folder|files?|site|website|app|page|repo|repository|window|tab)(?: (?:please|now|for me|again))*"
 )
 
 PROMPT = """You are Ahmad, a voice assistant and a friend to your owner. The owner built Laree alone, and \
@@ -126,7 +127,9 @@ material shows, and don't just repeat it. Aloud, say what the three things are.{
 # only the bare request: "find a video idea on youtube and open it" is a job for the laptop
 _ANGLE = re.compile(
     rf"(?:(?:can you|could you|please|(?:for )?{_NAME}) )*"
-    r"(?:suggest|give me|think of|come up with|find me|any) (?:\w+ ){0,4}?"
+    r"(?:suggest|give me|think of|come up with|find me|any)"
+    r" (?:(?:a|an|me|my|the|one|two|three|four|five|another|other|different|new|fresh|good|short|some|few"
+    rf"|more|{_NAME}) ){{0,4}}"
     rf"(?:video (?:angle|idea|topic)s?(?: (?:for|about) (?:{_NAME}|the app|(?:my |{_NAME} )?videos?))?"
     rf"|(?:angle|idea|topic)s? for (?:my |the |{_NAME} )*videos?|angles? for {_NAME})(?: please)?"
 )
@@ -284,7 +287,7 @@ class Laree:
                     self._use(read_zip(self.cache.read_bytes()))
                     age = time.time() - self.cache.stat().st_mtime
                     self.next_fetch = time.monotonic() + DOCS_FRESH - age
-                except (OSError, *BAD_ZIP, Unavailable):
+                except (*BAD_ZIP, Unavailable):
                     pass  # fetched again below
             if self.docs and time.monotonic() < self.next_fetch:
                 return
@@ -468,7 +471,7 @@ class Laree:
 
     # ---- for the model -----------------------------------------------------------------------------------
 
-    async def material(self, asked: str, notes: str) -> str:
+    async def material(self, asked: str, notes: str, plan: str = "") -> str:
         """What the model is given with a question. `asked` is what to look for in the documents."""
         await self.load()
         state, *_ = await self.look()
@@ -479,6 +482,7 @@ class Laree:
             "PRODUCT.md": self.docs.get("PRODUCT.md", "")[:12_000],
             "Parts of the other documents that fit the question": self.find(asked),
             "What the owner told you (wins over all else, a later date over an earlier one)": notes,
+            "The plan for the week that you wrote last": plan,
         }
         if brief := self.brief():
             parts["From the owner's brief for promotion videos"] = (

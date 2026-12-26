@@ -283,7 +283,8 @@ async def test_another_products_brief_is_left_out(a, settings):
     ("said", "laptop"),
     [
         ("show me the laree folder", 1),
-        ("take a screenshot of the laree app", 1),
+        ("take a screenshot of the laree app now", 1),
+        ("can you show me the laree folder please", 1),
         ("play larry june on spotify", 1),
         ("what does the laree folder say about pricing", 0),
         ("ask the marketing team for a post", 0),
@@ -360,6 +361,8 @@ async def test_a_voice_he_is_not_sure_of_gets_nothing_from_an_earlier_private_an
         ("For Laree, the price is 10 dollars.", None),
         ("for laree write a post", None),
         ("note that larry has my keys", None),
+        ("note for laurie that her surgery is friday", None),
+        ("make a note about larry that he owes me fifty", None),
         ("remember about laree", None),
     ],
 )
@@ -416,14 +419,42 @@ async def test_the_plan_comes_by_itself_and_follows_up_on_the_last(a, brains, se
     brains["claude"].reply = f"Three things.\n{laree.DRAFT_MARK}\n# Week one\nFix the backup."
     srv.owner_seen = later = monday() + timedelta(minutes=16)
     assert await srv.nudge(later) == 1
-    assert held() == [PLAN_READY] and "Three things." in str(a.history)
+    assert held() == [PLAN_READY] and not a.history  # a follow-up is about what the owner asked for last
     assert "Last week's plan" not in brains["claude"].seen[-1][-1]["content"]
     assert await srv.nudge(later) == 0
 
     srv.owner_seen = monday(days=7)
     assert await srv.nudge(monday(days=7)) == 1
     assert "Last week's plan:\n# Week one\nFix the backup." in brains["claude"].seen[-1][-1]["content"]
-    assert a.history[-1]["private"]
+    # asked for later, it comes from the file, and only for the owner
+    said, private = await ask(a, "what's in the laree plan", verified=True)
+    assert (
+        "# Week one" in brains["claude"].seen[-1][-1]["content"] and private and a.history[-1]["owner_only"]
+    )
+    await ask(a, "what's in the laree plan")
+    assert "# Week one" not in brains["claude"].seen[-1][-1]["content"]
+
+
+@pytest.mark.parametrize("why", ["stop during the brief", "pause autonomy"])
+async def test_no_plan_is_written_after_a_stop_or_while_paused(a, brains, settings, conn, monkeypatch, why):
+    monkeypatch.setattr("ahmad.laptop.charge", lambda: None)
+    monkeypatch.setattr("ahmad.laptop.free_space", lambda: 2**40)
+    srv = Server(settings, conn, a, owner_sid=ME)
+    srv.clients.add(Frontend(lambda: None))
+    srv.owner_seen = monday()
+
+    async def brief(_):
+        if why == "stop during the brief":
+            a.halt()
+        return "Good morning."
+
+    monkeypatch.setattr(a.skills, "read_brief", brief)
+    if why == "pause autonomy":
+        await ask(a, "pause autonomy", verified=True)
+    await srv.nudge(monday())
+    held = [r["text"] for r in conn.execute("SELECT text FROM reminders")]
+    assert held == ([] if why == "stop during the brief" else ["Good morning."])
+    assert brains["claude"].calls == 0 and get_state(conn, "plan.last") == ""
 
 
 async def test_what_is_sent_and_fetched_is_limited(a, monkeypatch, settings):
@@ -599,10 +630,22 @@ def test_how_each_angle_does_is_told(a, conn, monkeypatch, video):
         ("find video topics in my notes", False),
         ("whats my video topics", False),
         ("suggest a video idea about ComfyUI", False),
+        ("give me some birthday video ideas", False),
+        ("find me a funny cat video idea", False),
     ],
 )
 def test_only_the_bare_request_asks_for_an_angle(said, want):
     assert laree.angle_asked(normalise(said)) is want
+
+
+def test_an_angle_goes_after_a_wrapped_one_and_into_a_brief_in_an_old_encoding(settings):
+    last = "* what a coach sees first"
+    old = BRIEF.replace("A planner.", "A coach\u2019s planner.").replace(last, f"{last}\n  goes on here")
+    path = settings.video_dir / "brief.md"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(old, encoding="cp1252")
+    videos.change_angle(settings, "a new one")
+    assert path.read_text("utf-8") == old.replace("goes on here", "goes on here\n- a new one")
 
 
 async def test_a_texted_yes_does_not_add_an_angle_and_one_on_a_call_does(a, brains, video):
@@ -788,6 +831,10 @@ async def test_a_damaged_copy_is_fetched_again(a):
         laree.read_zip(bytes(data))
     await product.load()
     assert laree.ZIP in product.transport.asked and "README.md" in product.docs
+    data = bytearray(zipped())
+    data[-3] = 0x7F  # in the record at the end
+    with pytest.raises(laree.BAD_ZIP):
+        laree.read_zip(bytes(data))
 
 
 async def test_mail_told_to_the_owner_is_not_told_to_a_voice_he_is_not_sure_of(a, brains, monkeypatch):

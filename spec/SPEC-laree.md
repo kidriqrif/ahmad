@@ -45,7 +45,9 @@ apart from that what could not be checked. A voice at the laptop that may not be
 ## The week's plan
 Once a week, in the hours of the morning brief, on the first weekday the owner asks something
 (`nudges.plan_due`). It gets last week's plan as the file is then, so the owner's own changes to it count. At the laptop he
-only says that it is ready: it may repeat the owner's notes, and anybody can be there. The owner presses the key to ask. When no model answers it is tried again after a quarter of an hour.
+only says that it is ready: it may repeat the owner's notes, and anybody can be there. The owner presses the
+key to ask, and the file goes along like `about.md`; it is not in the history. When no model answers or it cannot be
+saved, it is tried again after a quarter of an hour. None is written after a stop or while autonomy is paused.
 
 ## Angles for videos
 "Suggest a video angle" asks for one new angle, given the ones in the brief, how each does (`videos.results`) and the

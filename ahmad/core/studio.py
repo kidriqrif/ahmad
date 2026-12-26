@@ -117,6 +117,8 @@ def with_angle(text: str, angle: str) -> str:
     before = parse_brief(text)
     if before is None or last is None:
         raise Failed("the brief is missing or incomplete")
+    while last + 1 < len(lines) and lines[last + 1].strip() and not lines[last + 1].lstrip().startswith("#"):
+        last += 1  # the owner's last angle goes on over the next line
     lines.insert(last + 1, f"- {angle}")
     new = "\n".join(lines) + "\n"
     if parse_brief(new) != replace(before, angles=(*before.angles, angle)):

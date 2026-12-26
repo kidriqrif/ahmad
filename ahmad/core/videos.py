@@ -445,7 +445,10 @@ def results(conn, brief: studio.Brief) -> str:
 def change_angle(s: Settings, angle: str, add: bool = True) -> None:
     """Add an angle to the owner's brief, or take that one out again. Raises studio.Failed or OSError."""
     path = s.video_dir / BRIEF
-    text = path.read_text("utf-8-sig")
+    try:
+        text = path.read_text("utf-8-sig")
+    except UnicodeDecodeError:  # saved by an older Windows program
+        text = path.read_text("cp1252")
     if add:
         new = studio.with_angle(text, angle)
     else:

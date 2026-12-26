@@ -173,7 +173,7 @@ NO_BRIEF = (
     "It's the file I make your videos from."
 )
 NO_ANGLE = "I couldn't come up with a good one just now. Ask me again in a bit."
-PLAN_READY = "I've written your week for Laree. Press the key and ask me what's in it."
+PLAN_READY = "I've written your week for Laree. Press the key and ask me what's in the Laree plan."
 CUT = "\n\n(The rest is in the file on the laptop.)"  # Telegram takes only so much in one message
 CUT_LOST = "\n\n(The rest did not fit in this text, and it isn't saved. Ask me again for a shorter one.)"
 NO_LAREE = "I couldn't get Laree's documents just now. Check the internet and ask me again."
@@ -497,19 +497,20 @@ class Assistant:
         # a person called Larry is no reason to send them. A follow-up has the earlier answer to go by
         sure = laree.surely(intents.normalise(request))
         notes = await product.private_notes() if sure and owner else ""
+        plan = product.read_draft(get_state(self.conn, "plan.file")) if sure and owner else ""
         left_out = laree.NOTES_LEFT_OUT if owner and not sure else ""
         recent = time.monotonic() - laree.FOLLOW_UP  # before the documents, which can take a while
         # a follow-up says little by itself, so the request before it helps to find the right documents
         before = past[-2]["content"] if len(past) > 1 and "laree" in past[-1] else ""
         try:
-            material = await product.material(f"{request} {before}", notes or left_out)
+            material = await product.material(f"{request} {before}", notes or left_out, plan)
         except laree.Unavailable:
             if sure:
                 if trace is not None:
                     trace["private"] = False
                 yield NO_LAREE
                 return
-            material, notes = laree.NO_DOCUMENTS, ""  # it may be about somebody called Larry
+            material = laree.NO_DOCUMENTS  # it may be about somebody called Larry
         # a whole draft goes along only while it can be the one meant; after that, what was said of it
         before = [
             {
@@ -522,9 +523,9 @@ class Assistant:
         reply, draft, answer, file = await self._as_team(request, material, before, override, save)
         # Laree's public documents are full of words such as "private beta" and "health data", so the reply
         # is not judged by its words: only the question, the owner's notes and earlier turns can be private
-        private = is_private(request) or bool(notes) or any(m["private"] for m in past)
+        private = is_private(request) or bool(notes or plan) or any(m["private"] for m in past)
         mark = trace.get("call") if call and trace else None
-        owner_only = bool(notes) or _owner_only(past)
+        owner_only = bool(notes or plan) or _owner_only(past)
         self._remember(epoch, request, reply, private, mark, owner_only, answer)
         if trace is not None:
             trace |= {"private": private, "owner_only": owner_only}
@@ -590,19 +591,17 @@ class Assistant:
     async def laree_plan(self) -> str:
         """The week's plan for Laree, unasked (nudges.py). Raises when it could not be written, so that it is
         tried again."""
-        product, epoch = self.skills.laree, self.epoch
+        product = self.skills.laree
         last = product.read_draft(get_state(self.conn, "plan.file"))
         request = laree.WEEK.format(last=f"\n\nLast week's plan:\n{last}" if last else "")
         material = await product.material(
             "plan priorities risks next steps roadmap", await product.private_notes()
         )
-        reply, draft, answer, file = await self._as_team(request, material, [], None)
-        if not draft:
-            raise laree.Unavailable("no plan came back")
-        if file:
-            set_state(self.conn, "plan.file", file)
-        # private: the plan may repeat the owner's notes
-        self._remember(epoch, "(You wrote this week's plan for Laree.)", reply, True, None, True, answer)
+        *_, file = await self._as_team(request, material, [], None)
+        if not file:
+            raise laree.Unavailable("no plan came back, or it could not be saved")
+        # not in the history: "make it shorter" is about what the owner asked for last, not about this
+        set_state(self.conn, "plan.file", file)
         return PLAN_READY  # said aloud unasked, to whoever is there
 
     async def _as_team(

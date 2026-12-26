@@ -26,7 +26,7 @@ from ahmad.assistant import Assistant
 from ahmad.computer import HALTED
 from ahmad.core import callctl, callproto, dash, freebusy, notify, pipes, ringer, videos, win32, youtube
 from ahmad.core.config import Settings
-from ahmad.core.store import audit, get_state, is_halted, now, open_store, set_state
+from ahmad.core.store import audit, get_state, is_halted, is_paused, now, open_store, set_state
 from ahmad.policy import Action
 from ahmad.skills import NO_REASON, spoken_when
 from ahmad.texting import CALL_FAILED, CALLING, CANT_CALL, FIXED, ON_A_CALL, Say, Texting
@@ -535,6 +535,10 @@ class Server:
             ("checkin", nudges.checkin_due, "evening"),
             ("plan", nudges.plan_due, "laree"),  # last: it asks a model, and raises when none answers
         ):
+            if is_halted(self.conn):  # said while the part before was being put together
+                break
+            if target == "laree" and is_paused(self.conn):  # "I won't do anything on my own"
+                continue
             if due(self.conn, t, self.owner_seen):
                 set_state(self.conn, f"{part}.tried", t.isoformat())  # a failure waits before the next try
                 if target == "laree":
@@ -548,6 +552,8 @@ class Server:
                         return len(said)
                 else:
                     text = await self.a.skills.read_brief(Action("read.brief", target=target))
+                    if is_halted(self.conn):
+                        break
                 set_state(self.conn, f"{part}.last", t.date().isoformat())  # with the text, no await between
                 self.hold(text)
                 said.append(text)
