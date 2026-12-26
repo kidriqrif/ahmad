@@ -95,6 +95,13 @@ def test_reminders_are_the_next_five_undone_ones_by_due_time(settings, conn):
     got = snap(conn, settings)["reminders"]
     assert [r["text"] for r in got] == ["r1", "r2", "r3", "r4", "r5"]
     assert all(r.keys() == {"due", "text"} for r in got)
+    for n in (8, 9):
+        conn.execute(
+            "INSERT INTO reminders(due, text, created) VALUES (?,?,?)",
+            (now(n * HOUR), f"Your {n} hour timer is done.", now()),
+        )
+    got = snap(conn, settings)["reminders"]
+    assert [r["text"] for r in got] == ["r1", "r2", "r3", "r4", "r5", "Your 8 hour timer is done."]
     assert got == sorted(got, key=lambda r: r["due"])
 
 

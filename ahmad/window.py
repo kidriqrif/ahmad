@@ -786,7 +786,8 @@ class Chat:
         self.stopped_by = stopped
 
     def focused(self) -> bool:
-        return self.root.focus_get() is not None
+        # Tk can still name a widget as focused when its window has gone to the tray
+        return bool(self.root.winfo_viewable()) and self.root.focus_get() is not None
 
     def age_tabs(self) -> None:
         """A message or video closes once it has been in front, in the focused window, for SEEN_FOR. A list
@@ -804,8 +805,7 @@ class Chat:
     def on_pill(self, name: str) -> None:
         """The owner clicked the pill: open the window on what it showed."""
         if name == "alert":
-            self.open_tab(self.message)
-            self.tabs.select(self.message)  # also when a draft in the chat kept it from coming forward
+            self.open_asked(self.message)
         self.summon(bell=False)
         self.root.focus_force()
 
@@ -880,11 +880,9 @@ class Chat:
             self.show("ahmad" if kind in ("say", "alert") else "note", text)
             if kind == "alert":
                 self.add_message(text)
-                if self.focused():
-                    self.summon()
-                else:  # in the owner's way as little as possible: the pill, and the bell
+                if not self.focused():
                     self.pill.alerts.append(text)
-                    self.root.bell()
+                self.root.bell()
         self.age_tabs()
         # nothing is counted down that cannot come: he is stopped, or not reachable
         self.pill.update(None if self.stopped_by else self.last, self.focused())

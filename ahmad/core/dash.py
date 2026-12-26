@@ -75,9 +75,13 @@ def snapshot(conn: sqlite3.Connection, s: Settings, started: datetime) -> dict:
         "reminders": [
             {"due": r["due"], "text": _cut(r["text"], 200)}
             for r in conn.execute(
-                # a held answer is due the moment it is made (Server.hold); a real reminder is due later
-                "SELECT due, text FROM reminders WHERE delivered IS NULL AND cancelled IS NULL"
-                " AND due > created AND call<2 ORDER BY due LIMIT 5"
+                # a held answer is due the moment it is made (Server.hold); a real reminder is due later.
+                # The next timer is in the list whatever comes before it: the pill counts it down
+                "WITH next AS (SELECT id, due, text FROM reminders WHERE delivered IS NULL"
+                " AND cancelled IS NULL AND due > created AND call<2)"
+                " SELECT due, text FROM next WHERE id IN (SELECT id FROM next ORDER BY due LIMIT 5) OR id ="
+                " (SELECT id FROM next WHERE text GLOB 'Your * timer is done.' ORDER BY due LIMIT 1)"
+                " ORDER BY due"
             )
         ],
         "videos": {

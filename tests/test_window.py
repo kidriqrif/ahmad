@@ -485,13 +485,13 @@ async def test_missing_optional_parts_still_draw(root, monkeypatch):
 async def test_an_alert_with_the_window_in_front_opens_the_message_tab(root, monkeypatch):
     monkeypatch.setattr(window, "RETRY", 60)
     seen = []
-    monkeypatch.setattr(Chat, "summon", lambda self: seen.append(self.tabs.select()))
+    monkeypatch.setattr(root, "bell", lambda: seen.append(chat.tabs.select()))
     monkeypatch.setattr(Chat, "focused", lambda self: True)
     chat = Chat(root, FakeCore())
     for n in range(7):
         chat.inbox.put(("alert", f"call mum {n}"))
     chat.pump()
-    assert seen[0] == str(chat.message) and len(seen) == 7  # in front when the window is raised
+    assert seen[0] == str(chat.message) and len(seen) == 7  # in front when it rings
     assert "ahmad: call mum 0" in transcript(chat)  # nothing is lost when the tab closes
     shown = chat.message.shown["title"].split()
     assert shown[2] == "6" and len(chat.messages) == window.KEPT  # newest first, at most five
@@ -520,6 +520,9 @@ async def test_an_alert_waits_on_the_pill_until_it_is_clicked(root, monkeypatch)
 @pytest.mark.parametrize("state", ["withdrawn", "iconic"])
 async def test_an_answer_leaves_the_window_in_the_tray_or_on_the_taskbar(root, monkeypatch, state):
     chat = await opened(root, monkeypatch)
+    root.focus_force()
+    chat.entry.focus_force()  # the owner was typing to him just before
+    root.update()
     root.state(state)
     root.update()
     for kind in ("say", "alert"):

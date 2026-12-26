@@ -57,9 +57,11 @@ def shown(tk_root, monkeypatch):
     p.top.destroy()
 
 
-def press(p, x):
+def press(p, x, later=5000):
+    """`later` is how many milliseconds after the press before; a double click is under half a second."""
+    press.at = getattr(press, "at", 0) + later
     p.top.update()
-    p.c.event_generate("<Button-1>", x=x, y=20)
+    p.c.event_generate("<Button-1>", x=x, y=20, time=press.at)
 
 
 def test_the_cross_puts_one_thing_away_and_a_new_one_shows(shown):
@@ -75,7 +77,8 @@ def test_the_cross_puts_one_thing_away_and_a_new_one_shows(shown):
     p.alerts += ["one", "two"]
     p.update(data(), False)
     press(p, pill.WIDE - 10)
-    press(p, pill.WIDE - 10)  # a double click puts one away, not two
+    p.update(data(), False)  # the next one is already on show
+    press(p, pill.WIDE - 10, later=200)  # a double click puts one away, not two
     p.alerts.append("three")  # comes right after the cross
     p.update(data(), False)
     assert p.shown == ("alert", "three", "+1") and p.alerts == ["one", "three"]
