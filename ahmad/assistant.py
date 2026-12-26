@@ -1044,7 +1044,6 @@ class Assistant:
                 owner = verified or texted or call
                 out = await self.gate.undo(lambda a: owner or not skills.owners_word(a))
                 if out.status == "unverified":
-                    audit(self.conn, "owner", "organise.notes", "refused_unverified", target="laree")
                     return LAREE_UNVERIFIED
                 if out.status == "needs_approval":
                     self._set_open(texted, ("approval", out.approval))

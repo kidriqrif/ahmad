@@ -409,6 +409,7 @@ class Gate:
             return Outcome("gone", "There's nothing I can undo.")
         inverse = _load(row["inverse"])
         if not may(inverse):
+            audit(self.conn, "owner", inverse.kind, "refused_unverified", target=inverse.target)
             return Outcome("unverified", "")
         out = await self.run(inverse, actor="owner")
         if out.status in ("ran", "needs_approval"):  # a queued inverse is answered through the approval

@@ -525,7 +525,7 @@ def video(a, brains, settings):
     return path
 
 
-async def test_a_video_angle_is_added_only_after_a_yes_and_taken_back(a, brains, video):
+async def test_a_video_angle_is_added_only_after_a_yes_and_taken_back(a, brains, video, conn):
     said, _ = await ask(a, "suggest a video angle for laree", verified=True)
     assert "Why your easy run is too hard" in said and video.read_text("utf-8") == BRIEF
     assert "what a coach sees first (no results yet)" in brains["claude"].seen[-1][0]["content"]
@@ -534,6 +534,8 @@ async def test_a_video_angle_is_added_only_after_a_yes_and_taken_back(a, brains,
         "sees first\n", "sees first\n- Why your easy run is too hard\n"
     )
     assert (await ask(a, "undo that"))[0] == LAREE_UNVERIFIED and video.read_text("utf-8") != BRIEF
+    refused = conn.execute("SELECT kind FROM audit WHERE decision='refused_unverified'").fetchall()
+    assert [r["kind"] for r in refused] == ["organise.video"]
     await ask(a, "undo that", verified=True)
     assert video.read_text("utf-8") == BRIEF
 
