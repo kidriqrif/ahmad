@@ -786,14 +786,32 @@ def test_a_missing_painting_leaves_a_plain_page(tk_root, monkeypatch, tmp_path):
     assert hud.piece(tk_root, (400, 300)).get(200, 100) != (7, 13, 28)  # and the real one is there
 
 
+def test_the_menu_items_stay_apart_in_a_low_window(tk_root):
+    top = tk.Toplevel(tk_root)
+    menu = hud.Menu(top, "Ahmad", lambda key: None)
+    menu.place(x=0, y=0, width=150, height=350)
+    top.geometry("400x390")
+    menu.show([(str(i), f"Page {i}") for i in range(8)], ("full", "Full screen"), "0")
+    top.update()
+    spots = menu.spots()
+    assert all(b - a >= menu.step() for (a, *_), (b, *_) in zip(spots, spots[1:], strict=False))
+    assert [menu.under(y + 3) for y, *_ in spots] == [key for _, key, _ in spots]
+    top.destroy()
+
+
 async def test_the_menu_picks_pages_by_mouse_and_keyboard(root, monkeypatch):
     monkeypatch.setattr(Chat, "summon", lambda self, bell=True: None)
     chat = await opened(root, monkeypatch)
     answer(chat, waiting(0))
     menu = chat.menu
-    assert [label for _, label in menu.items] == ["Home", "Chat", "Reminders", "Videos", "Details"]
+    assert [label for _, label in menu.items] == ["Home", "Chat", "Ahmad", "Reminders", "Videos", "Details"]
     spots = {label: top for top, _, label in menu.spots()}
-    for label, page in (("Chat", chat.chat_tab), ("Details", chat.dash.details), ("Home", chat.dash_tab)):
+    for label, page in (
+        ("Chat", chat.chat_tab),
+        ("Ahmad", chat.about),
+        ("Details", chat.dash.details),
+        ("Home", chat.dash_tab),
+    ):
         menu.click(types.SimpleNamespace(y=spots[label] + 5))
         root.update()
         assert chat.tabs.select() == str(page) == menu.chosen, label
@@ -1142,6 +1160,7 @@ async def test_asking_for_a_page_puts_it_in_front(root, monkeypatch):
     for what, page in (
         ("chat", chat.chat_tab),
         ("details", chat.dash.details),
+        ("ahmad", chat.about),
         ("reminders", chat.listing),
         ("dashboard", chat.dash_tab),
         ("videos", chat.listing),
@@ -1156,8 +1175,24 @@ async def test_asking_for_a_page_puts_it_in_front(root, monkeypatch):
     chat.close()
 
 
+async def test_the_ahmad_page_shows_what_he_does_unasked_and_closes(root, monkeypatch):
+    chat = await opened(root, monkeypatch)
+    assert chat.about.shown["title"] == window.WAITING
+    habits = {"brief": True, "checkin": True, "plan": False, "warnings": True}
+    answer(chat, {**waiting(0), "ahmad": {"habits": habits, "lessons": 3}})
+    chat.pick(str(chat.about))
+    assert chat.about.shown["title"] == "Ahmad is running"
+    assert [r[1] for r in chat.about.shown["rows"]] == ["On", "On", "Off", "On", "3"]
+    for data in (waiting(0), None):  # a core from before this page, and none at all: nothing is made up
+        answer(chat, data)
+        assert {r[1] for r in chat.about.shown["rows"]} == {"-"}
+    chat.tabs.select(chat.about)
+    chat.back()
+    assert not chat.is_open(chat.about)
+    chat.close()
+
+
 async def test_a_list_closes_by_itself_and_the_page_before_it_is_back(root, monkeypatch):
-    monkeypatch.setattr(window, "SEEN_FOR", 0.3)
     monkeypatch.setattr(Chat, "summon", lambda self, bell=True: None)
     monkeypatch.setattr(Chat, "focused", lambda self: False)  # in the tray, or behind another program
     chat = await opened(root, monkeypatch)
@@ -1168,10 +1203,11 @@ async def test_a_list_closes_by_itself_and_the_page_before_it_is_back(root, monk
     root.update()
     assert chat.tabs.select() == str(chat.listing) and not chat.menu.winfo_manager()
     assert chat.listing.shown["rows"][0][0] == "call mum" and not chat.listing.shown["lines"]
-    chat.listed_at -= 9
+    chat.listed_at -= window.SEEN_FOR + 1
     chat.show_page("reminders")  # asked for again while it is in front: its time starts again
     chat.age_tabs()
     assert chat.is_open(chat.listing)
+    monkeypatch.setattr(window, "SEEN_FOR", 0.3)  # only now: a busy computer draws slowly
     await until(root, lambda: not chat.is_open(chat.listing), "closed, though nobody looked")
     assert chat.tabs.select() == str(chat.dash.details) and chat.menu.winfo_manager() == "place"
     chat.close()

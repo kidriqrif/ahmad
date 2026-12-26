@@ -176,6 +176,7 @@ PAGES: dict[str, list[str]] = {
     "dashboard": DASHBOARD,
     "chat": [f"{v} {n}" for v in _SHOW for n in ("chat", "the chat")],
     "details": [f"{v} {n}" for v in _SHOW for n in ("details", "the details")],
+    "ahmad": [f"{v} {t}ahmad {n}" for v in _SHOW for t in ("", "the ", "your ") for n in ("tab", "page")],
     # not "open my videos": that is the folder on the laptop
     "reminders": [f"{v} {n}" for v in ("show", "show me") for n in ("reminders", "my reminders")],
     "videos": [f"{v} my videos" for v in ("show", "show me")],
