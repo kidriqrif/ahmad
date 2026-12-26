@@ -359,6 +359,7 @@ The speaker model is [WeSpeaker ResNet34](https://huggingface.co/Wespeaker/wespe
   speech model changes (last on 2026-12-26, to `small.en`), run `calls` between the two, or calls and voice notes
   stop working. If `calls` says the model is not in the cache, first run
   `& "$env:LOCALAPPDATA\Ahmad\venv\Scripts\ahmad-voice.exe" fetch --stt small.en`.
+- **Back to an older core:** let a video that is being made finish first; an older version starts it again.
 - **Voice:** run `powershell -NoProfile -ExecutionPolicy RemoteSigned -File ops\install-voice.ps1` again.
   It restarts a running frontend.
 - **The elevated copy**, when `ops/ahmad-setup.ps1` changes: copy it next to the old one, review what changed,

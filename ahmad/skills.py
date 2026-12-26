@@ -666,9 +666,12 @@ def _spoken_dur(sec: int, adjective: bool = False) -> str:
 
 
 def owners_word(a: Action) -> bool:
-    """Whether this needs the owner's own word: a decision kept for Laree, or her weekly plan turned on."""
-    return (a.kind, a.target) == ("self.note", "laree") or (
-        a.target == "plan" and a.details.get("on") is True
+    """Whether this needs the owner's own word: a decision for Laree kept or taken back, or the weekly plan
+    turned on."""
+    return (
+        (a.kind, a.target) == ("self.note", "laree")
+        or a.details.get("file") == "about.md"
+        or (a.target == "plan" and a.details.get("on") is True)
     )
 
 
@@ -1049,7 +1052,10 @@ class Skills:
         if not add:
             return "Okay, taken out of your video ideas."
         undo = Action(
-            "organise.video", target="remove", details={"angle": angle}, summary="take that idea out"
+            "organise.video",
+            target="remove",
+            details={"angle": angle, "brief": a.details.get("brief")},
+            summary="take that idea out",
         )
         journal(self.conn, undo)
         return "Okay, it's in your video ideas. A coming video will try it."

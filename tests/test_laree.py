@@ -22,6 +22,7 @@ from ahmad.assistant import (
     YES_UNVERIFIED,
     Assistant,
 )
+from ahmad.brains import BrainError
 from ahmad.computer import Result
 from ahmad.core import notify, studio, videos
 from ahmad.core.store import get_state, set_state
@@ -381,6 +382,7 @@ async def test_a_decision_is_kept_used_and_taken_back(a, brains, settings):
     assert about.read_text("utf-8").endswith(": the price is 10 dollars\n")
     await ask(a, "what does laree cost", verified=True)
     assert "the price is 10 dollars" in brains["claude"].seen[-1][-1]["content"]
+    assert (await ask(a, "undo that"))[0] == LAREE_UNVERIFIED and about.read_text("utf-8")
     await ask(a, "undo that", verified=True)
     assert about.read_text("utf-8") == ""
 
@@ -562,6 +564,18 @@ async def test_an_angle_that_waits_is_never_suggested_twice(a, brains, video, co
         monkey.undo()
         await ask(a, "suggest a video angle", texted=True)
         return answer
+
+    with pytest.MonkeyPatch.context() as monkey:
+        monkey.setattr(brains["claude"], "ask", slow)
+        assert (await ask(a, "suggest a video angle", verified=True))[0] == NO_ANGLE
+
+
+async def test_an_angle_added_while_the_model_answers_is_not_suggested_again(a, brains, video):
+    added = BRIEF.replace("sees first\n", "sees first\n- Why your easy run is too hard\n")
+
+    async def slow(*_, **__):
+        video.write_text(added, encoding="utf-8")
+        return "Why your easy run is too hard"
 
     with pytest.MonkeyPatch.context() as monkey:
         monkey.setattr(brains["claude"], "ask", slow)
@@ -764,12 +778,13 @@ async def test_a_plan_that_is_being_written_is_dropped_when_the_owner_says_so(
     srv.owner_seen = monday()
 
     async def answer(*_, **__):
-        await ask(a, said)
-        return f"Three things.\n{laree.DRAFT_MARK}\n# Week one\nFix the backup."
+        await asyncio.create_task(ask(a, said))
+        raise BrainError("down")
 
     monkeypatch.setattr(brains["claude"], "ask", answer)
     assert await srv.nudge(monday()) == 0
     assert get_state(conn, "plan.last") == "" and get_state(conn, "plan.file") == ""
+    assert brains["nim_planner"].calls == 0  # nor does the next model get the owner's notes
     assert not list((settings.ahmad_work / "laree").glob("*.md"))
 
 

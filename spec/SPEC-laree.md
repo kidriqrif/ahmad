@@ -55,7 +55,7 @@ the owner (the key, a call or their own chat) turns it on, because it sends thei
 "Suggest a video angle" asks for one new angle, given the ones in the brief, how each does (`videos.results`) and the
 last 20 turned down. The answer must be one plain line without digits or markup. It always asks first, whatever rule the
 owner has set: videos made from it go public. After the yes it is added to the `## Angles` list of `brief.md`, and no other
-byte of the file changes. The yes counts only for the brief as it was: changed claims, or another product, and it is
-refused. "Undo that" looks only in the list of angles.
+byte of the file changes. The yes counts only for the brief as it was: when anything he uses from it but
+the list of angles has changed, or it is about another product, it is refused, and so is taking the angle out again. "Undo that" looks only in the list of angles.
 
 He drafts only. Posting, sending, hiring and changing Laree itself are not part of this.

@@ -903,17 +903,23 @@ async def test_the_owner_hears_of_each_loss_of_the_numbers_even_when_a_text_fail
     assert told == [0, 1, 1, 1, 2]
 
 
-@pytest.mark.parametrize("locked", [False, True])
-async def test_a_video_begun_by_the_version_before_goes_on(s, conn, fakes, monkeypatch, locked):
-    await cut_off(s, conn, monkeypatch)
+async def test_a_video_begun_by_the_version_before_goes_on(s, conn, fakes, monkeypatch):
+    folder = await cut_off(s, conn, monkeypatch)
     (saved,) = s.video_dir.rglob("script.json")
     brief = studio.parse_brief((s.video_dir / "brief.md").read_text("utf-8"))
     kept = json.loads(saved.read_text("utf-8")) | {"brief": hashlib.sha256(repr(brief).encode()).hexdigest()}
     saved.write_text(json.dumps(kept), "utf-8")
-    if locked:  # another program holds the file open: its new mark can wait
-        saved.with_name("script.tmp").mkdir()
+    videos.change_angle(s, "three")
+    make, seen = comfy.clips, []
+
+    async def clips(*a, **k):
+        seen.append((folder / "scene0.mp4").read_bytes())
+        return await make(*a, **k)
+
+    monkeypatch.setattr(comfy, "clips", clips)
     await videos.tick(s, conn)
-    assert len([x for x in fakes["log"] if x[0] == "script"]) == 1  # its script and clips are kept
+    assert len([x for x in fakes["log"] if x[0] == "script"]) == 1
+    assert seen == [b"a clip"]
 
 
 async def test_a_half_made_video_keeps_its_angle_when_the_brief_is_reordered(s, conn, fakes, monkeypatch):

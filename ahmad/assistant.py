@@ -233,6 +233,7 @@ class Assistant:
         self.history: deque[dict] = deque(maxlen=12)
         self.epoch = 0  # bumped by "start fresh", so turns still running can't write into the new history
         self.tasks: set[asyncio.Task] = set()
+        self.plan: asyncio.Task | None = None  # the weekly plan, while it is being written
         # the question Ahmad just asked: ("approval", id) or ("offer", kind). Any other turn closes it.
         self.open: tuple[str, int | str] | None = None
         # the same for texts, kept apart: a yes at the laptop must not answer what only a text asked
@@ -385,6 +386,8 @@ class Assistant:
                 yield LAREE_UNVERIFIED
                 return
             out = await self.gate.run(action)
+            if self.plan_unwanted():
+                self.drop_plan()
             if out.status == "needs_approval":
                 # kept out of history, so a stray "yes" later can't lead a brain to say it was done
                 self._set_open(texted, ("approval", out.approval))
@@ -572,8 +575,9 @@ class Assistant:
             answer, used = await self.think(chain, msgs, system=system, stand_ins=stand_ins)
             if not used:
                 raise laree.Unavailable("no answer")
-            # looked up again: the same request by text can have been answered meanwhile
-            angle = laree.check_angle(answer, (*brief.angles, *self._angles_told()))
+            # looked up again: the same request by text can have been answered meanwhile, with a yes too
+            known = (self.skills.laree.brief() or brief).angles
+            angle = laree.check_angle(answer, (*known, *self._angles_told()))
         except laree.Unavailable:
             yield NO_ANGLE
             return
@@ -601,23 +605,27 @@ class Assistant:
         keep = 20 + sum(r["waiting"] for r in rows)
         return [json.loads(r["action"])["details"]["angle"] for r in rows[:keep]]
 
+    def plan_unwanted(self) -> bool:
+        return is_paused(self.conn) or get_state(self.conn, "plan.off") == "1"
+
+    def drop_plan(self) -> None:
+        """Stop writing the weekly plan, also between one model and the next."""
+        if self.plan:
+            self.plan.cancel()
+
     async def laree_plan(self) -> str | None:
         """The week's plan for Laree, unasked (nudges.py). Raises when it could not be written, so that it is
         tried again. None when the owner paused him or turned the plan off meanwhile: nothing is kept then."""
-
-        def unwanted() -> bool:
-            return is_paused(self.conn) or get_state(self.conn, "plan.off") == "1"
-
         product = self.skills.laree
         last = product.read_draft(get_state(self.conn, "plan.file"))
         request = laree.WEEK.format(last=f"\n\nLast week's plan:\n{last}" if last else "")
         material = await product.material(
             "plan priorities risks next steps roadmap", await product.private_notes()
         )
-        if unwanted():  # before anything is sent
+        if self.plan_unwanted():  # before anything is sent; ahmadctl cannot cancel this
             return None
         _, draft, *_ = await self._as_team(request, material, [], None, save=False)
-        if unwanted():
+        if self.plan_unwanted():
             return None
         if not draft:
             raise laree.Unavailable("no plan came back")
@@ -996,6 +1004,7 @@ class Assistant:
                 return "Okay, I'm back."
             case "pause_autonomy":
                 set_state(self.conn, "autonomy_paused", "1")
+                self.drop_plan()
                 return "Okay, autonomy's paused. I won't do anything on my own until you say resume autonomy."
             case "resume_autonomy":
                 set_state(self.conn, "autonomy_paused", "0")
@@ -1030,7 +1039,11 @@ class Assistant:
             case "recap":
                 return self._recap()
             case "undo":
-                out = await self.gate.undo()
+                owner = verified or texted or call
+                out = await self.gate.undo(lambda a: owner or not skills.owners_word(a))
+                if out.status == "unverified":
+                    audit(self.conn, "owner", "organise.notes", "refused_unverified", target="laree")
+                    return LAREE_UNVERIFIED
                 if out.status == "needs_approval":
                     self._set_open(texted, ("approval", out.approval))
                     if call:
