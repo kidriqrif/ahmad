@@ -549,3 +549,25 @@ async def test_a_texted_yes_does_not_add_an_angle_and_one_on_a_call_does(a, brai
     assert "What do you say?" in (await ask(a, "suggest a video angle", call=True))[0]
     await ask(a, "yes", call=True)
     assert "- Why slow runs work\n" in video.read_text("utf-8")
+
+
+async def test_an_idea_still_waiting_for_a_yes_is_not_suggested_again(a, video):
+    await ask(a, "suggest a video angle", verified=True)
+    assert (await ask(a, "suggest a video angle", verified=True))[0] == NO_ANGLE
+
+
+async def test_the_brain_asked_for_is_the_one_that_suggests(a, brains, video):
+    brains["nim"].reply = "Why slow runs work"
+    await ask(a, "ask nvidia to suggest a video angle", verified=True)
+    assert brains["claude"].calls == 0 and brains["nim"].calls == 1
+
+
+async def test_back_online_laree_is_looked_up_again_at_once(a, monkeypatch):
+    def gone(r):
+        raise httpx.ConnectError("no internet")
+
+    monkeypatch.setattr(laree.Laree, "look", LOOK)
+    a.skills.laree.transport = httpx.MockTransport(gone)
+    assert laree.OFFLINE in (await a.skills.laree.look())[0]
+    a.skills.laree.transport = github([("CI", "success")])
+    assert laree.OFFLINE not in (await a.skills.laree.look())[0]

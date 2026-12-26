@@ -394,8 +394,9 @@ class Laree:
             ]
         except (KeyError, TypeError, IndexError):
             lines.append("The latest changes could not be checked.")
-        self.state = (time.monotonic(), "\n".join(lines), failing)
-        return self.state[1:]
+        if online:  # without internet, the next question looks again
+            self.state = (time.monotonic(), "\n".join(lines), failing)
+        return "\n".join(lines), failing
 
     async def _json(self, c: httpx.AsyncClient, path: str) -> object:
         try:

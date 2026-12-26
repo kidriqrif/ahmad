@@ -47,10 +47,11 @@ state of Laree's repository and opens its two public sites. About once a day, wh
 documents. No key and nothing the owner said is sent there.
 
 The question, or last week's plan, the parts of the documents that fit it, and the owner's own `about.md` go to the
-online model that answers. `about.md` is used only when Ahmad is sure who asks (the key, or a call), and never for a
-text. An answer that used it is not sent along with a later question unless he is sure again. If the owner sets a key
-for it, Ahmad also asks Laree's database for totals (people, sessions, errors), never for a name or a record; they are
-treated like `about.md`.
+online model that answers. `about.md` is used for the weekly plan, which nobody has to ask for ("turn off the weekly
+plan" stops it), and otherwise only when Ahmad is sure who asks (the key, or a call), and never for a text. An answer
+that used it is not sent along with a later question unless he is sure again. If the owner sets a key for it, Ahmad also
+asks Laree's database for totals (people, sessions, errors), never for a name or a record; they are treated like
+`about.md`.
 
 If the owner has a video brief for Laree, what it says videos may and may never claim goes to the model too, also when
 the owner texts, because it is there to shape what gets published: keep secrets out of the brief and in `about.md`. For

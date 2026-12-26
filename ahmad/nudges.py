@@ -3,7 +3,8 @@ evening check-in and the week's plan for Laree.
 
 Decisions only: server.py calls these once a minute and holds what they return for the laptop, where it is
 spoken and shown like a reminder. Each one keeps a note in the state table so a restart repeats nothing.
-Nothing here ever leaves the laptop.
+What they say never leaves the laptop. To write the plan, the owner's notes about Laree go to the online
+model (PRIVACY.md).
 """
 
 from __future__ import annotations

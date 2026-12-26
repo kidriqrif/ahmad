@@ -333,6 +333,7 @@ class Server:
         rows = self.conn.execute(
             "SELECT id, alerts, rings, urgent FROM approvals WHERE (urgent=1 OR created <= ?)"
             " AND decided IS NULL AND expires > ? AND alerts < ? AND (alerted IS NULL OR alerted <= ?)"
+            " AND kind != 'organise.video'"  # an idea he suggested: nothing waits for the answer
             " ORDER BY id",
             (now(-AWAY_AFTER), now(), ALERT_MAX, now(-ALERT_EVERY)),
         ).fetchall()
