@@ -20,6 +20,16 @@ from ahmad.server import Server
 from ahmad.speakable import speakable
 
 LOOK = laree.Laree.look  # conftest replaces it for every test
+
+
+@pytest.fixture(autouse=True)
+def no_real_weather(monkeypatch):
+    async def none(*_):
+        return skills.NO_WEATHER
+
+    monkeypatch.setattr(skills.Skills, "weather", none)
+
+
 DOCS = {
     "README.md": "# Laree\nA training planner.\n## Five-minute demo\nPress things.",
     "PRODUCT.md": "# Product\nPricing is undecided. A private beta with health data.",
