@@ -258,7 +258,8 @@ async def test_another_products_brief_is_left_out(a, settings):
     ("said", "laptop"),
     [
         ("show me the laree folder", 1),
-        ("take a screenshot of the laree app", 1),
+        ("take a screenshot of the laree app now", 1),
+        ("can you show me the laree folder please", 1),
         ("play larry june on spotify", 1),
         ("what does the laree folder say about pricing", 0),
         ("ask the marketing team for a post", 0),
@@ -412,6 +413,10 @@ async def test_a_damaged_copy_is_fetched_again(a):
         laree.read_zip(bytes(data))
     await product.load()
     assert laree.ZIP in product.transport.asked and "README.md" in product.docs
+    data = bytearray(zipped())
+    data[-3] = 0x7F  # in the record at the end
+    with pytest.raises(laree.BAD_ZIP):
+        laree.read_zip(bytes(data))
 
 
 async def test_mail_told_to_the_owner_is_not_told_to_a_voice_he_is_not_sure_of(a, brains, monkeypatch):

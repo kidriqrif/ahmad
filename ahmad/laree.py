@@ -38,7 +38,7 @@ DRAFT_MARK = "=== DRAFT ==="
 LOOK_WAIT = 10  # seconds for each question to GitHub or a site: httpx's own timeout is per read
 JOBS = "the automatic jobs"
 # what a damaged zip raises
-BAD_ZIP = (zipfile.BadZipFile, zlib.error, EOFError, RuntimeError)
+BAD_ZIP = (zipfile.BadZipFile, zlib.error, EOFError, RuntimeError, ValueError, OSError)
 NOT_DOCS = ("THIRD_PARTY_NOTICES.md",)
 
 # How speech recognition writes the name. "Larry" can be a person too: the prompt says what to do then
@@ -57,8 +57,8 @@ _COMMON = set(
 
 # asks to see something, not to be told about it: the laptop check may take it although it names Laree
 _ON_SCREEN = re.compile(
-    r"(?:show|bring up|pull up|go to|switch to|take a screenshot of)\b"
-    r".*\b(?:folder|files?|site|website|app|page|repo|repository|window|tab)"
+    r"(?:(?:please|can you|could you) )*(?:show|bring up|pull up|go to|switch to|take a screenshot of)\b"
+    r".*\b(?:folder|files?|site|website|app|page|repo|repository|window|tab)(?: (?:please|now|for me|again))*"
 )
 
 PROMPT = """You are Ahmad, a voice assistant and a friend to your owner. The owner built Laree alone, and \
@@ -221,7 +221,7 @@ class Laree:
                     self._use(read_zip(self.cache.read_bytes()))
                     age = time.time() - self.cache.stat().st_mtime
                     self.next_fetch = time.monotonic() + DOCS_FRESH - age
-                except (OSError, *BAD_ZIP, Unavailable):
+                except (*BAD_ZIP, Unavailable):
                     pass  # fetched again below
             if self.docs and time.monotonic() < self.next_fetch:
                 return
