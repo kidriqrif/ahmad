@@ -68,6 +68,7 @@ def test_the_cross_puts_one_thing_away_and_a_new_one_shows(shown):
     p.alerts += ["one", "two"]
     p.update(data(), False)
     press(p, pill.WIDE - 10)
+    press(p, pill.WIDE - 10)  # a double click puts one away, not two
     p.alerts.append("three")  # comes right after the cross
     p.update(data(), False)
     assert p.shown == ("alert", "three", "+1") and p.alerts == ["one", "three"]
@@ -81,6 +82,7 @@ def test_what_was_put_away_stays_away_when_core_misses_one_answer(shown):
     p.update(timer, False)
     press(p, pill.WIDE - 10)
     p.update(None, False)
+    p.update(data(), False)  # core lists only the next five
     p.update(timer, False)
     assert p.shown is None
 

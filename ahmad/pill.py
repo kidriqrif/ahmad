@@ -73,6 +73,7 @@ class Pill:
         self.alerts: list[str] = []  # came while the window was not in front, and not seen yet
         self.away: set[str] = set()  # what the owner put away with the cross
         self.shown: tuple[str, str, str] | None = None
+        self.clicked = False
         self.top = tk.Toplevel(root, bg=KEY)
         self.top.withdraw()
         self.top.title("")
@@ -92,6 +93,9 @@ class Pill:
         if self.shown is None:  # it went away under the pointer
             return
         name = self.shown[0]
+        if self.clicked:  # a second press, before the next thing is on show
+            return
+        self.clicked = True
         if event.x < WIDE - LINE:
             self.alerts.clear()  # the window has them all
             self.on_open(name)
@@ -105,8 +109,9 @@ class Pill:
         if in_front:
             self.alerts.clear()  # the window has them all
         found = candidates(self.alerts, data, datetime.now(UTC))
-        if data:  # without an answer from core nothing is known to be over
-            self.away &= {name for name, *_ in found}  # it is over: the next one of that name may show
+        self.clicked = False
+        if data and not data["core"].get("working"):  # that job is over: the next one may show
+            self.away.discard("work")
         new = next((x for x in found if x[0] not in self.away), None)
         if new and (in_front or covered()):
             new = None  # what came meanwhile is kept, and shows when the screen is free again
