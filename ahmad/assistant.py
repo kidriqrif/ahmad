@@ -30,6 +30,7 @@ from ahmad.brains import (
     route,
 )
 from ahmad.computer import BUSY, HALTED, Computer, plain
+from ahmad.core import notify
 from ahmad.core.config import Settings
 from ahmad.core.store import audit, get_state, is_halted, is_paused, set_state
 from ahmad.policy import Gate, load_rules, name_of, save_rule
@@ -166,6 +167,7 @@ NOT_VERIFIED = "I can only do that when I'm sure it's you, so I've left things a
 YES_UNVERIFIED = "I can only take a yes when I'm sure it's you. Press the key and say yes."
 NAME_UNVERIFIED = "I can only keep your name when I'm sure it's you. Press the key and say it again."
 NAME_FORGOTTEN = "Okay, I've forgotten your name."
+CUT = "\n\n(The rest is in the file on the laptop.)"  # Telegram takes only so much in one message
 NO_LAREE = "I couldn't get Laree's documents just now. Check the internet and ask me again."
 FACT_UNVERIFIED = "I only go into things about you when I'm sure it's you. Press the key and say it again."
 FACT_SAVED = "Okay, I'll remember that."
@@ -401,7 +403,7 @@ class Assistant:
             or quick.match(plain(rest))
             or (
                 self._may_laptop(verified, texted, call)
-                and not laree.about(n)
+                and (not laree.about(n) or laree.on_screen(n))
                 and not self._was_told(rest)
                 and await self._needs_laptop(rest, bool(asked))
             )
@@ -412,7 +414,7 @@ class Assistant:
         # "make it shorter" after an answer about Laree is about Laree too
         lately = past and time.monotonic() - past[-1].get("laree", float("-inf")) < laree.FOLLOW_UP
         if laree.about(n) or laree.team_work(n) or (lately and not self._was_told(rest)):
-            async for line in self._laree(rest, override, texted, call, trace, epoch, past):
+            async for line in self._laree(rest, override, verified, texted, call, trace, epoch, past):
                 yield line
             return
         # the facts stay at the laptop, so say so rather than let a brain claim not to know
@@ -449,6 +451,7 @@ class Assistant:
         self,
         request: str,
         override: str | None,
+        verified: bool,
         texted: bool,
         call: bool,
         trace: dict | None,
@@ -459,8 +462,9 @@ class Assistant:
         the reply to a text, where the owner may be away from the laptop."""
         yield ON_IT  # at the laptop too: a written piece takes a while
         product = self.skills.laree
-        # the owner's own notes about Laree are not public, so Telegram's chat never gets them
-        notes = "" if texted else product.owner_notes()
+        # the owner's own notes about Laree are not public: only for a voice that is surely theirs, or a call,
+        # and never for Telegram's chat
+        notes = product.owner_notes() if verified or call else ""
         # a follow-up says little by itself, so the request before it helps to find the right documents
         before = past[-2]["content"] if len(past) > 1 and "laree" in past[-1] else ""
         try:
@@ -495,7 +499,11 @@ class Assistant:
         self._remember(epoch, request, reply, private, trace.get("call") if call and trace else None, answer)
         if trace is not None:
             trace["private"] = private
-        yield f"{reply}\n\n{draft}" if texted and draft else reply
+        if texted and draft:
+            room = notify.MAX_TEXT - len(reply) - len(CUT) - 10
+            draft = draft if len(draft) <= room else draft[:room].rstrip() + CUT
+            reply = f"{reply}\n\n{draft}"
+        yield reply
 
     def _may_laptop(self, verified: bool, texted: bool, call: bool = False) -> bool:
         return verified or call or (texted and get_state(self.conn, "computer.by_text") == "1")

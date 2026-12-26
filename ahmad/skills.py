@@ -21,12 +21,11 @@ from urllib.parse import urlparse
 
 import httpx
 
-from ahmad import agenda, laptop, small
+from ahmad import agenda, laptop, laree, small
 from ahmad.agenda import CONTROL as _CONTROL
 from ahmad.core.config import Settings
 from ahmad.core.store import get_state, is_halted, now, set_state
 from ahmad.intents import normalise
-from ahmad.laree import Laree
 from ahmad.mail import Letter, Mail, MailError
 from ahmad.policy import Action, Failed, Gate, journal
 
@@ -847,7 +846,7 @@ class Skills:
     def __init__(self, s: Settings, conn: sqlite3.Connection, summarise: Think, write: Think | None = None):
         self.s, self.conn, self.summarise, self.write = s, conn, summarise, write
         self._drafting = asyncio.Lock()
-        self.laree = Laree(s)
+        self.laree = laree.Laree(s)
 
     def register(self, gate: Gate) -> None:
         gate.register("read.time", self.time)
@@ -921,7 +920,10 @@ class Skills:
         # only when asked for: the brief that arrives on its own never looks at mail
         if a.details.get("asked") and not evening and (people := await self.mail_count()):
             parts.append(f"You've got {people} new email{'s' if people > 1 else ''} from people.")
-        if not evening and (failing := (await self.laree.look())[1]):
+        checked, failing = ("", []) if evening else await self.laree.look()
+        if laree.UNCHECKED in checked:
+            parts.append("I couldn't check on Laree's automatic jobs.")
+        if failing:
             parts.append(f"Laree needs a look: {' and '.join(failing)} {FAILING[len(failing) > 1]} working.")
         if rows := self.pending():
             due = datetime.fromisoformat(rows[0]["due"]).astimezone()

@@ -111,7 +111,8 @@ action passes one policy gate and lands in an append-only audit log. See
   jobs and its two sites. Then "make it shorter" and the like work for ten minutes. What he writes is saved in
   `C:\ProgramData\Ahmad\work\laree`, and a text also gets it as the reply. He only drafts: he posts, sends and hires
   nothing. When a job or a site is failing, your morning brief says so. For what the repository doesn't say (pay, plans,
-  people), write it in `about.md` in that folder; it goes to the model that answers, but never into a reply to a text. See
+  people), write it in `about.md` in that folder; it goes to the model that answers, but only when he is sure it's you (the key, or a call), and never
+  into a reply to a text. See
   [spec/SPEC-laree.md](spec/SPEC-laree.md).
 - **Calendar (setup needed):** say "what's on my calendar today" (or "tomorrow", "this week", "on Friday"),
   "what do I have tomorrow", "am I free tomorrow" or "when's my next meeting". He says times and titles, five at

@@ -1,11 +1,14 @@
+import asyncio
 import io
 import zipfile
+from datetime import datetime
 
 import httpx
 import pytest
 
 from ahmad import laree
 from ahmad.assistant import NO_LAREE, ON_IT, Assistant
+from ahmad.core import notify
 from ahmad.intents import normalise
 from ahmad.policy import Action
 from ahmad.speakable import speakable
@@ -130,6 +133,7 @@ async def test_no_github_breaks_nothing(a, monkeypatch):
     monkeypatch.setattr(laree.Laree, "look", LOOK)
     a.skills.laree.transport = httpx.MockTransport(lambda r: httpx.Response(403))
     words, _ = await a.skills.laree.look()
+    assert "couldn't check on Laree" in await a.skills.read_brief(Action("read.brief"))
     assert "jobs could not be checked" in words and "changes could not be checked" in words
 
 
@@ -159,7 +163,9 @@ async def test_public_documents_are_not_private_but_the_owners_notes_are(a, brai
     (settings.ahmad_work / "laree" / "about.md").write_text("I pay Mei 10.", encoding="utf-8")
     assert (await ask(a, "who works for laree", texted=True))[1] is False
     assert "Mei" not in str(brains["claude"].seen)
-    assert (await ask(a, "who works for laree"))[1] is True
+    assert (await ask(a, "who works for laree"))[1] is False  # no key: it may not be the owner
+    assert "Mei" not in str(brains["claude"].seen)
+    assert (await ask(a, "who works for laree", verified=True))[1] is True
     assert "Mei" in str(brains["claude"].seen[-1])
     await ask(a, "and what else", texted=True)  # the answer that saw the notes is not shown to a text
     assert "who works for laree" not in str(brains["claude"].seen[-1][-2:])
@@ -167,3 +173,56 @@ async def test_public_documents_are_not_private_but_the_owners_notes_are(a, brai
 
 def test_a_new_paragraph_is_no_sentence_of_its_own():
     assert speakable("One thing.\n\nAnother \nthing.") == "One thing. Another. thing."
+
+
+async def test_a_slow_answer_does_not_hold_up_the_brief(a, monkeypatch):
+    async def never(r):
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(laree.Laree, "look", LOOK)
+    monkeypatch.setattr(laree, "LOOK_WAIT", 0.01)
+    a.skills.laree.transport = httpx.MockTransport(never)
+    async with asyncio.timeout(5):
+        words, failing = await a.skills.laree.look()
+    assert laree.UNCHECKED in words and failing == []  # no internet is not a broken site
+
+
+def test_two_pieces_of_one_name_are_both_kept(a, monkeypatch):
+    class Still(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime(2026, 12, 26, 9)
+
+    monkeypatch.setattr(laree, "datetime", Still)
+    product = a.skills.laree
+    first, second = product.save("# Post\none"), product.save("# Post\ntwo")
+    assert first != second and "one" in product.folder.joinpath(first).read_text("utf-8")
+
+
+async def test_a_long_piece_says_that_it_is_cut_in_a_text(a, brains):
+    brains["claude"].reply = f"Done.\n{laree.DRAFT_MARK}\n# Long\n" + "word " * 2000
+    said, _ = await ask(a, "write a policy for laree", texted=True)
+    assert len(said) <= notify.MAX_TEXT and said.endswith("file on the laptop.)")
+
+
+async def test_a_name_with_an_accent_is_found(a):
+    a.skills.laree._use({"README.md": "# Team\nJosé draws."})
+    assert "José draws" in a.skills.laree.find("Who is José?")
+
+
+async def test_another_products_brief_is_left_out(a, settings):
+    brief = "# {}\n## URL\nhttps://x.example\n## What it is\nA.\n## Allowed claims\n- zebra\n## Angles\n- b\n"
+    settings.video_dir.mkdir(parents=True)
+    for name, used in (("Other", False), ("Laree", True)):
+        (settings.video_dir / "brief.md").write_text(brief.format(name), encoding="utf-8")
+        assert ("zebra" in await a.skills.laree.material("price", "")) is used
+
+
+@pytest.mark.parametrize(
+    ("said", "laptop"),
+    [("show me the laree folder", 1), ("what does the laree folder say about pricing", 0)],
+)
+async def test_asking_to_see_laree_may_go_to_the_laptop(a, brains, said, laptop):
+    brains["judge"] = type(brains["nim"])("no")
+    await ask(a, said, verified=True)
+    assert brains["judge"].calls == laptop

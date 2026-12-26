@@ -45,7 +45,8 @@ reminder, as a text answer is.
 When the owner asks about Laree, and for the morning brief, Ahmad asks GitHub for the public state of Laree's repository
 and opens its two public sites. About once a day, when asked, it also downloads the public documents. No key and nothing
 the owner said is sent there. The question, the parts of the documents that fit it, and the owner's own `about.md` go to
-the online model that answers. An answer to a text is given without `about.md`. What Ahmad writes is kept as a file on
+the online model that answers. `about.md` is used only when Ahmad is sure who asks (the key, or a call), and never for a
+text. What Ahmad writes is kept as a file on
 the owner's computer.
 
 ## Stopping it

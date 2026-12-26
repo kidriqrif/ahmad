@@ -33,6 +33,8 @@ MAX_ZIP, MAX_DOC = 30_000_000, 400_000  # bytes
 SECTION, FOUND = 3000, 30_000  # characters: of one piece of a document, and of all pieces sent
 FOLLOW_UP = 600  # seconds after an answer about Laree in which the next request can be about it too
 DRAFT_MARK = "=== DRAFT ==="
+LOOK_WAIT = 10  # seconds for each question to GitHub or a site: httpx's own timeout is per read
+UNCHECKED = "The automatic jobs could not be checked."
 NOT_DOCS = ("THIRD_PARTY_NOTICES.md",)
 
 # How speech recognition writes the name. "Larry" can be a person too: the prompt says what to do then
@@ -44,6 +46,11 @@ _COMMON = set(
     "a about all an and any are as at be can could did do does for from get give has have how i in is it its "
     "me my now of on or our please should so tell than that the their them there they this to up us was we "
     "what when where which who why will with would you your".split()
+)
+
+# asks to see something, not to be told about it: the laptop check may take it although it names Laree
+_ON_SCREEN = re.compile(
+    r"(?:show|bring up|pull up|go to)\b.*\b(?:folder|files?|site|website|app|page|repo|repository)"
 )
 
 PROMPT = """You are Ahmad, a voice assistant and a friend to your owner. The owner built Laree alone, and \
@@ -96,6 +103,10 @@ def team_work(said: str) -> bool:
     """Only a team's word ("what should operations do first"). It can also be the name of a file or a folder,
     so this counts once the request is known not to be for the laptop."""
     return bool(_WORK.search(said))
+
+
+def on_screen(said: str) -> bool:
+    return bool(_ON_SCREEN.fullmatch(said))
 
 
 def sections(name: str, text: str) -> list[tuple[str, str]]:
@@ -214,7 +225,7 @@ class Laree:
     def find(self, asked: str) -> str:
         """The parts of the documents that fit the question best."""
         # quoted, because a bare word such as NOT or a stray sign means something to FTS5
-        words = {w for w in re.findall(r"[a-z0-9]+", asked.lower()) if w not in _COMMON and w != "laree"}
+        words = {w for w in re.findall(r"[^\W_]+", asked.lower()) if w not in _COMMON and w != "laree"}
         if not words or self.index is None:
             return ""
         rows = self.index.execute(
@@ -264,10 +275,10 @@ class Laree:
                     line += f" It has not worked in its last {streak} runs."
                 lines.append(line)
         except (KeyError, TypeError):
-            lines.append("The automatic jobs could not be checked.")
+            lines.append(UNCHECKED)
         for (name, url), ok in zip(SITES.items(), sites, strict=True):
             lines.append(f"{name} ({url}) {'answers' if ok else 'did not answer'}.")
-            if not ok:
+            if not ok and (runs or repo or commits):  # nothing answered at all: it is this laptop's internet
                 failing.append(name)
         try:
             lines.append(f"Open issues and pull requests on GitHub: {repo['open_issues_count']}.")
@@ -283,16 +294,18 @@ class Laree:
 
     async def _json(self, c: httpx.AsyncClient, path: str) -> object:
         try:
-            r = await c.get(API + path)
+            async with asyncio.timeout(LOOK_WAIT):
+                r = await c.get(API + path)
             r.raise_for_status()
             return r.json()
-        except (httpx.HTTPError, ValueError):
+        except (httpx.HTTPError, TimeoutError, ValueError):
             return None
 
     async def _answers(self, c: httpx.AsyncClient, url: str) -> bool:
         try:
-            return (await c.get(url)).is_success
-        except httpx.HTTPError:
+            async with asyncio.timeout(LOOK_WAIT):
+                return (await c.get(url)).is_success
+        except (httpx.HTTPError, TimeoutError):
             return False
 
     # ---- for the model -----------------------------------------------------------------------------------
@@ -315,7 +328,7 @@ class Laree:
             )
         except OSError:
             brief = None
-        if brief:
+        if brief and "laree" in brief.name.casefold():  # the videos can be about another product
             parts["From the owner's brief for promotion videos"] = (
                 f"May be claimed: {'; '.join(brief.allowed)}\nNever say: {'; '.join(brief.never)}"
             )
@@ -324,7 +337,13 @@ class Laree:
     def save(self, draft: str) -> str:
         """Keep a written piece where the owner can open it. Returns the file's name."""
         title = re.sub(r"[^a-z0-9]+", "-", draft.splitlines()[0].lower()).strip("-")[:60].strip("-")
-        name = f"{datetime.now():%Y-%m-%d %H%M%S} {title or 'draft'}.md"
+        stem = f"{datetime.now():%Y-%m-%d %H%M%S} {title or 'draft'}"
         self.folder.mkdir(parents=True, exist_ok=True)
-        (self.folder / name).write_text(draft + "\n", encoding="utf-8")
-        return name
+        for name in (f"{stem}.md", *(f"{stem} {n}.md" for n in range(2, 10))):
+            try:
+                with open(self.folder / name, "x", encoding="utf-8") as f:  # never over an earlier piece
+                    f.write(draft + "\n")
+                return name
+            except FileExistsError:
+                continue
+        raise FileExistsError(stem)
