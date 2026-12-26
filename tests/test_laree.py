@@ -294,6 +294,14 @@ async def test_a_voice_he_is_not_sure_of_gets_nothing_from_an_earlier_private_an
         ("Remember for Laree that Mei designs the logo", "Mei designs the logo"),
         ("for laree we decided to launch in March", "to launch in March"),
         ("note that Laree's budget is 50 a month", "Laree's budget is 50 a month"),
+        ("Remember that for Laree the price is ten ringgit.", "the price is ten ringgit"),
+        ("Make a note that for Laree, Mei owns the logo", "Mei owns the logo"),
+        ("For Laree, the beta opens in March.", "the beta opens in March"),
+        ("For Laree, we charge RM 9.90 a month", "we charge RM 9.90 a month"),
+        ("For Laree the price is ten ringgit, should we raise it?", None),
+        ("For Laree, the price is ten ringgit, right?", None),
+        ("For Laree, the next step is a beta, give me a checklist.", None),
+        ("For Laree the backup is broken. Fix it.", None),
         ("for laree the post is too long", None),
         ("for laree what is the price", None),
         ("for laree write a post", None),
@@ -331,7 +339,8 @@ def test_the_plan_is_due_once_a_week(conn):
     assert not due(monday(days=2)) and due(monday(days=7))
     set_state(conn, "plan.off", "1")
     assert not due(monday(days=7))
-    assert skills.match("turn off the weekly plan").target == "plan"
+    for said in ("turn off the weekly plan", "turn off the weekly plan for laree", "turn off the laree plan"):
+        assert skills.match(said).target == "plan"
 
 
 async def test_the_plan_comes_by_itself_and_follows_up_on_the_last(a, brains, settings, conn, monkeypatch):
@@ -528,6 +537,8 @@ def test_how_each_angle_does_is_told(a, conn, monkeypatch, video):
         ("Suggest a video angle", True),
         ("Can you give me three new video ideas for Laree, please?", True),
         ("Laree, any video ideas?", True),
+        ("Could you suggest a video angle for Laree?", True),
+        ("Suggest an angle for Laree", True),
         ("suggest a new angle for Laree videos", True),
         ("think of another video topic for my videos", True),
         ("find a video idea on youtube and open it", False),
@@ -571,3 +582,31 @@ async def test_back_online_laree_is_looked_up_again_at_once(a, monkeypatch):
     assert laree.OFFLINE in (await a.skills.laree.look())[0]
     a.skills.laree.transport = github([("CI", "success")])
     assert laree.OFFLINE not in (await a.skills.laree.look())[0]
+
+
+async def test_stop_drops_a_plan_that_is_being_written(a, brains, settings, conn, monkeypatch):
+    monkeypatch.setattr("ahmad.laptop.charge", lambda: None)
+    monkeypatch.setattr("ahmad.laptop.free_space", lambda: 2**40)
+    set_state(conn, "brief.off", "1")
+    srv = Server(settings, conn, a, owner_sid=ME)
+    srv.clients.add(Frontend(lambda: None))
+    srv.owner_seen = monday()
+    asked = asyncio.Event()
+
+    async def slow(*_):
+        asked.set()
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(brains["claude"], "ask", slow)
+    nudge = asyncio.create_task(srv.nudge(monday()))
+    await asked.wait()
+    a.halt()
+    assert await asyncio.wait_for(nudge, 5) == 0
+    assert get_state(conn, "plan.last") == "" and not list((settings.ahmad_work / "laree").glob("*.md"))
+    assert conn.execute("SELECT count(*) FROM reminders").fetchone()[0] == 0
+
+
+async def test_without_the_documents_no_idea_is_made_up(a, brains, video):
+    a.skills.laree.transport = github(zip_status=500)
+    assert (await ask(a, "suggest a video angle", verified=True))[0] == NO_LAREE
+    assert brains["claude"].calls == 0

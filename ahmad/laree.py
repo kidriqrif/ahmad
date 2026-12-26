@@ -50,14 +50,21 @@ _ABOUT = re.compile(rf"\b(?:{_NAME}|my (?:{_TEAM})|(?:{_TEAM}) (?:team|departmen
 _KEEP = [
     re.compile(p)
     for p in (
-        rf"(?:remember|note|note down|make a note|decision) (?:for|about|on) {_NAME} (?:that )?(.+)",
+        r"(?:remember|note|note down|make a note|decision)(?: that)? (?:for|about|on) "
+        rf"{_NAME} (?:that )?(.+)",
         rf"for {_NAME} (?:remember|note|note down|(?:we|i)(?:ve)? decided)(?: that| on)? (.+)",
         rf"for {_NAME} ((?!.*\b(?:what|how|why|can|could|need|want|post|plan|ad|draft|caption)\b)"
-        r"(?:the|our|we|its|my|nobody|no one)\b.*\b(?:is|are|isnt|arent|will|wont|starts?|costs?|have|has|pay)\b.+)",  # noqa: E501
+        r"(?:the|our|we|its|my|nobody|no one)\b.*\b(?:is|are|isnt|arent|will|wont|starts?|opens?|launch|launches|costs?|charge|have|has|pay)\b.+)",  # noqa: E501
         # not the misheard names: "note that larry called" is about a person
         r"(?:remember|note|note down|make a note)(?: that)? ((?:laree|la ree|lauree)s?\b.+)",
     )
 ]
+# what makes it more than a statement: "..., right?", "..., give me a checklist"
+_ASKS = re.compile(
+    r"\?|[,.;] *(?:(?:so|and|then|now|please) )*(?:can|could|should|would|what|how|why|when|who|give|make"
+    r"|write|draft|tell|show|fix|check|help|undo|right|is|are|do|does)\b",
+    re.I,
+)
 _WORK = re.compile(rf"\b(?:{_TEAM})\b")
 _COMMON = set(
     "a about all an and any are as at be can could did do does for from get give has have how i in is it its "
@@ -116,10 +123,10 @@ material shows, and don't just repeat it. Aloud, say what the three things are.{
 
 # only the bare request: "find a video idea on youtube and open it" is a job for the laptop
 _ANGLE = re.compile(
-    rf"(?:(?:can you|please|(?:for )?{_NAME}) )*(?:suggest|give me|think of|come up with|find me|any) "
-    r"(?:\w+ ){0,4}?"
+    rf"(?:(?:can you|could you|please|(?:for )?{_NAME}) )*"
+    r"(?:suggest|give me|think of|come up with|find me|any) (?:\w+ ){0,4}?"
     rf"(?:video (?:angle|idea|topic)s?(?: (?:for|about) (?:{_NAME}|the app|(?:my |{_NAME} )?videos?))?"
-    rf"|(?:angle|idea|topic)s? for (?:my |the |{_NAME} )*videos?)(?: please)?"
+    rf"|(?:angle|idea|topic)s? for (?:my |the |{_NAME} )*videos?|angles? for {_NAME})(?: please)?"
 )
 ANGLE = """Think of one new angle for the short promotion videos about Laree. An angle is the one idea a \
 video is built on, such as a problem it solves or a thing people get wrong. It must be true to \
@@ -153,8 +160,11 @@ def on_screen(said: str) -> bool:
     return bool(_ON_SCREEN.fullmatch(said))
 
 
-def to_keep(said: str) -> re.Match | None:
-    """The decision in `said` (normalised) as group 1, if it is one to keep."""
+def to_keep(said: str, raw: str = "") -> re.Match | None:
+    """The decision in `said` (normalised) as group 1, if it is one to keep. `raw` is what was heard, with its
+    punctuation: a question or a request in it needs an answer."""
+    if _ASKS.search(raw):
+        return None
     return next((m for p in _KEEP if (m := p.fullmatch(said))), None)
 
 

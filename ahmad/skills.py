@@ -148,7 +148,8 @@ _BRIEF = re.compile(
 _EVENING = re.compile(r"^(?:good evening|(?:give me |do )?(?:my |the )?evening check ?-?in)$")
 _SWITCH = re.compile(
     r"^(?:turn|switch) (on|off) (?:my |the )?"
-    r"(?:(morning brief(?:ing)?)|(evening check ?-?ins?)|((?:laree|weekly|monday) plan)"
+    r"(?:(morning brief(?:ing)?)|(evening check ?-?ins?)"
+    r"|((?:(?:laree )?weekly|laree|monday) plan(?: for laree)?)"
     r"|(?:battery |laptop )?(?:warnings|nudges))$"
 )
 _SWITCHES = {  # what the owner can turn off: its note in the state table, and what it is called aloud
@@ -715,7 +716,7 @@ def match(n: str, base: datetime | None = None, raw: str = "") -> Action | None:
     if m := _TODO_TICK.match(n):
         what = m[1] or m[2] or m[3]
         return Action("organise.notes", target="tick", details={"what": what}, summary=f"tick off {what}")
-    if m := laree.to_keep(n):
+    if m := laree.to_keep(n, raw):
         what = _original(raw, m[1], n[m.end(1) :])
         return Action("self.note", target="laree", details={"text": what}, summary="keep that for Laree")
     if m := _NOTE.match(n):

@@ -537,7 +537,14 @@ class Server:
             if due(self.conn, t, self.owner_seen):
                 set_state(self.conn, f"{part}.tried", t.isoformat())  # a failure waits before the next try
                 if target == "laree":
-                    text = await self.a.laree_plan()
+                    plan = asyncio.ensure_future(self.a.laree_plan())
+                    self.a.track(plan)  # a halt cancels it
+                    try:
+                        text = await plan
+                    except asyncio.CancelledError:
+                        if asyncio.current_task().cancelling():
+                            raise  # core is shutting down
+                        return len(said)
                 else:
                     text = await self.a.skills.read_brief(Action("read.brief", target=target))
                 set_state(self.conn, f"{part}.last", t.date().isoformat())  # with the text, no await between
