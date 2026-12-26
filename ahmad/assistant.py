@@ -56,9 +56,8 @@ the note, "add milk to my to-do list"
 - Give a brief of the day, and say how the laptop is doing: "brief me", "battery level"
 - Say what is on their calendar: "what's on today", "my next meeting"
 - Be the marketing, HR and operations team of Laree, their product: know its documents, check how it runs, \
-and write posts, plans and job ads: "how's Laree doing", or the job with the word Laree in it. A decision \
-they tell you after the words for Laree is kept for later. You also suggest ideas \
-for its videos
+and write posts, plans and job ads: "how's Laree doing", or the job with the word Laree in it. They can \
+have a decision kept with "remember for Laree that ...". You also suggest ideas for its videos
 - Work the laptop. See its screen, open programs, files and websites, click, type, find and change \
 files, change the volume, control music, lock it, tidy the desktop: "read my screen", "open notepad", \
 "volume down", "pause", "lock my laptop". {laptop}

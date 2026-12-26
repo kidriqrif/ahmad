@@ -289,24 +289,29 @@ async def test_a_voice_he_is_not_sure_of_gets_nothing_from_an_earlier_private_an
 @pytest.mark.parametrize(
     ("said", "kept"),
     [
-        ("For Laree, the price is 10 ringgit.", "the price is 10 ringgit"),
-        ("for larry we have two beta coaches", "we have two beta coaches"),
         ("Remember for Laree that Mei designs the logo", "Mei designs the logo"),
+        (
+            "Remember that for Laree, the beta is free. Do not charge athletes.",
+            "the beta is free. Do not charge athletes",
+        ),
+        (
+            "Remember for Laree that we have three coaches, who are all in Penang.",
+            "we have three coaches, who are all in Penang",
+        ),
+        (
+            "Make a note that for Laree, the price is ten ringgit, when the beta ends.",
+            "the price is ten ringgit, when the beta ends",
+        ),
+        ("Keep in mind that for Laree the price is ten ringgit.", "the price is ten ringgit"),
+        ("For Laree, remember that the trial lasts two weeks.", "the trial lasts two weeks"),
         ("for laree we decided to launch in March", "to launch in March"),
         ("note that Laree's budget is 50 a month", "Laree's budget is 50 a month"),
-        ("Remember that for Laree the price is ten ringgit.", "the price is ten ringgit"),
-        ("Make a note that for Laree, Mei owns the logo", "Mei owns the logo"),
-        ("For Laree, the beta opens in March.", "the beta opens in March"),
-        ("For Laree, we charge RM 9.90 a month", "we charge RM 9.90 a month"),
         ("For Laree the price is ten ringgit, should we raise it?", None),
-        ("For Laree, the price is ten ringgit, right?", None),
-        ("For Laree, the next step is a beta, give me a checklist.", None),
-        ("For Laree the backup is broken. Fix it.", None),
-        ("for laree the post is too long", None),
-        ("for laree what is the price", None),
+        ("For Laree, our landing page is weak, rewrite it.", None),
+        ("For Laree, the price is 10 ringgit.", None),
         ("for laree write a post", None),
-        ("for laree i need a job ad", None),
         ("note that larry has my keys", None),
+        ("remember about laree", None),
     ],
 )
 def test_a_decision_about_laree_is_told_from_a_request(said, kept):
@@ -315,7 +320,7 @@ def test_a_decision_about_laree_is_told_from_a_request(said, kept):
 
 
 async def test_a_decision_is_kept_used_and_taken_back(a, brains, settings):
-    said, _ = await ask(a, "For Laree, the price is 10 ringgit.")
+    said, _ = await ask(a, "Remember for Laree that the price is 10 ringgit.")
     assert said == "Okay, I'll keep that for Laree: the price is 10 ringgit."
     about = settings.ahmad_work / "laree" / "about.md"
     assert about.read_text("utf-8").endswith(": the price is 10 ringgit\n")

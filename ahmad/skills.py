@@ -716,7 +716,7 @@ def match(n: str, base: datetime | None = None, raw: str = "") -> Action | None:
     if m := _TODO_TICK.match(n):
         what = m[1] or m[2] or m[3]
         return Action("organise.notes", target="tick", details={"what": what}, summary=f"tick off {what}")
-    if m := laree.to_keep(n, raw):
+    if m := laree.to_keep(n):
         what = _original(raw, m[1], n[m.end(1) :])
         return Action("self.note", target="laree", details={"text": what}, summary="keep that for Laree")
     if m := _NOTE.match(n):

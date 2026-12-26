@@ -23,8 +23,8 @@ often needs more than one of them, and all three need the same facts.
 - The live state: the last run of each automatic job, the two sites, the count of open issues and the latest commit
   titles. Never the text of an issue, which a stranger can write.
 - `about.md` in the drafts folder: what the owner wrote there, or told him to keep (`laree.to_keep`; saved with a date
-  through the same gate and undo as a note). Said bare, "for Laree, the price is ten" is kept only when it reads as a
-  statement and not as a remark on a piece he has just written. It is private: an answer that saw it is marked so, and a
+  through the same gate and undo as a note). He keeps one only when told to ("remember for Laree that ..."): a bare "for
+  Laree, the price is ten" is answered, since no pattern tells it from a request. It is private: an answer that saw it is marked so, and a
   text never gets it. When Ahmad is not sure who speaks, he also leaves out the earlier answers that saw it.
 - Laree's totals, when `LAREE_TOTALS_KEY` is set: counts from its `owner_totals` function, which has a key of its own and
   can return nothing else. They are as private as `about.md`.
