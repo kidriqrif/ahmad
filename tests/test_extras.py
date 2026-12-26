@@ -246,9 +246,17 @@ def test_a_tiny_answer_is_said_in_full():
         ("20.10 minus 19.99 minus 0.11", "0"),
         ("1.1 * 100 - 110", "0"),
         ("1 / 3", "0.333333"),
+        ("1/1000000000", "0.000000001"),
         ("10 / 4", "2.5"),
         ("2 ** 0.5", "1.414214"),
     ],
 )
 def test_sums_are_worked_out_exactly(said, answer):
     assert small.calc(f"what is {said}") == f"That's {answer}."
+
+
+@pytest.mark.parametrize("base", ["0.1", "1.000001"])
+def test_a_power_of_a_power_of_a_power_is_quick(base):
+    started = time.monotonic()
+    small.calc(f"what is ((({base} ** 100) ** 100) ** 100) ** 100")
+    assert time.monotonic() - started < 1

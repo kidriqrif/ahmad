@@ -135,20 +135,20 @@ _WEATHER_LATER = re.compile(
     r"\b(?:tomorrow|week|weekend|month|yesterday|(?:mon|tues|wednes|thurs|fri|satur|sun)day)\b"
 )
 _HARDWARE = re.compile(r"\b(cpu|processor|gpu|laptop|computer|pc|battery)\b")  # their heat is no weather
-_DEVICE = r"(?:desktop|laptop|computer|pc)"
-_MY_PLACES = rf"(?:folders?|downloads|{_DEVICE}|drive|photos|pictures|calendar|contacts)(?: folder)?"
-_MY_THINGS = (  # "tips for saving battery on my laptop" is for the web, "the tax letter on my laptop" is not
-    r"(?:my|files?|folders?|documents?|docs?|pdfs?|photos?|pictures?|videos?|scans?|letters?|notes?|receipts?"
-    r"|invoices?|contracts?|statements?|payslips?|certificates?|passwords?|spreadsheets?|cv|resume)"
+_MY = r"my (?:(?:google|one|hard|usb|work|text|whatsapp|personal|old|new) )?"
+_MY_PLACES = (
+    r"(?:folders?|downloads|desktop|laptop|computer|pc|(?:one)?drive|photos|pictures|calendar|contacts)"
+    r"(?: folder)?"
 )
 _SEARCH_MINE = re.compile(  # the owner's own things: the words must not go to a search engine
-    r"^(?:search|look up|google) (?:(?:in |through )?my |.* in my )"
+    rf"^(?:search|look up|google) (?:(?:in |through )?{_MY}|.* in {_MY})"
     r"(?:e ?mails?|mail|inbox|gmail|notes|messages|documents|files)\b"
     # "google my laptop wont turn on" and "search how to print on my laptop" are for the web
-    rf"|^(?:search|look up|google) (?:in |through )?my {_MY_PLACES}(?: for .+)?$"
-    r"|^(?:search|look up) (?!(?:the web|online|google)\b)"
-    r"(?!(?:for )?(?:how|why|what|whats|when|where|which|can|is)\b)"
-    rf"(?:.*\b{_MY_THINGS} (?:.+ )?(?:in|on) my {_DEVICE}|.+ (?:in|on) my (?!{_DEVICE}$){_MY_PLACES})$"
+    rf"|^(?:search|look up|google) (?:in |through )?{_MY}{_MY_PLACES}(?: for .+)?(?: please)?$"
+    # so are these. Anything else on the laptop may be the name of a private file
+    r"|^(?:search|look up) (?!(?:for )?(?:how|why|what|whats|when|where|which|can|is|do|does|should"
+    r"|tips (?:for|on|to)|ways to|(?:the )?best way to)\b|(?:the web|online|google) for\b)"
+    rf".+ (?:in|on) {_MY}{_MY_PLACES}(?: please)?$"
 )
 CANT_SEARCH = "I can't search your email, notes or files, so I haven't looked."
 _SEARCH = re.compile(r"^(?:search (?:the web |online )?for|search|look up|google) (.+)$")
@@ -245,7 +245,16 @@ _SPLIT = re.compile(  # task|duration, with one number cut in two between them
     r"|\b(?:twenty|thirty|tutty|forty|fifty|sixty|seventy|eighty|ninety)"
     r"\|(?:one|two|three|tree|four|five|six|seven|eight|nine)\b)"
 )
-_MINUTES = re.compile(r"(?:and )?(?:\d\d|fifteen|twenty|thirty|tutty|forty|fifty)\b")
+_MINUTES = re.compile(
+    rf"(?:and )?(?:\d\d|fifteen|twenty|thirty|tutty|forty|fifty|(?:a )?quarter)\b|and {_N}\b"
+)
+# "1.5 hours from now to eat" and "one point five hours from now to eat", as they come
+_SPLIT_FIRST = re.compile(rf"^remind me (?:{_N} |{_N} point ){DUR} (?:from now|later)\b")
+_SIGNS = re.compile(  # what normalise takes away: "5/1 at 6 pm", "in 1½ hours", "in 1/2 hour"
+    r"(?:\bme|\bon) \d{1,2}/\d{1,2}\b|\b\d{1,2}/\d{1,2}(?:/\d+)?(?= at\b|\W*$)"
+    r"|(?:[¼½¾]|\d/\d) ?(?:h(?:ou)?rs?|min(?:ute)?s?)\b",
+    re.I,
+)
 _MONTHS = "january february march april may june july august september october november december".split()
 _WEEKDAYS = "monday tuesday wednesday thursday friday saturday sunday".split()
 _MONTH = rf"(?:{'|'.join(_MONTHS)})"
@@ -281,13 +290,13 @@ _MISHEARD = re.compile(
     rf"|\b(?:{'|'.join(_HEARD)})(?= at \d|$)"
 )
 # "jan 5", "on fri", "5/1", "tmr": days these rules don't read
-_DAY3 = r"(?:mon|tues?|wed|thurs?|thu|fri|sat|sun)"
+_DAY3 = r"(?:mon|tues?|weds?|thurs?|thu|fri|sat|sun)"
 _MONTH3 = r"(?:jan|feb|mar|apr|jun|jul|aug|sept?|oct|nov|dec)"
 _SHORT = (
     rf"(?:(?:every|on|next|this) {_DAY3}|on (?:20\d\d )?\d{{1,2}} \d{{1,2}}(?: (?:20)?\d\d)?"
-    rf"|(?:on )?(?:the )?\d{{1,2}}{_ORD}? {_MONTH3}(?: 20\d\d)?"
+    rf"|(?:on )?(?:the )?\d{{1,2}}{_ORD}? (?:of )?{_MONTH3}(?: 20\d\d)?"
     rf"|(?:on )?{_MONTH3} \d{{1,2}}{_ORD}?(?: 20\d\d)?"
-    r"|(?:mon|tues?|wed|thurs?|thu|fri)|tmrw?)"  # "sat" and "sun" are words of their own
+    rf"|(?:mon|tues?|weds?|thurs?|thu|fri)|(?:sat|sun) {_PARTS}|tmrw?)"  # "sat" and "sun" are words too
     rf"(?: {_PARTS})?"
 )
 _SHORT_DATE = re.compile(rf"^{_SHORT}\b|\b{_SHORT}$")
@@ -489,7 +498,9 @@ def _clock_reminder(n: str, base: datetime, call: bool, wake: bool) -> Action | 
     if tail and re.search(rf"\b(?:{'|'.join(_HEARD)})$", rest):
         return _say(WHICH_TIME)  # "to pay rent fry day 6 pm"
     short = _timed(head + tail) and _SHORT_DATE.search(rest)
-    if short and not _ABOUT.search(rest[: short.start()].rstrip()):  # "book a flight for jan 5" is a task
+    # "at 9 am to book a flight for jan 5" is a task; "book a flight for jan 5 at 9 am" can be either
+    settled = _timed(head) or dated(tail)
+    if short and not (settled and _ABOUT.search(rest[: short.start()].rstrip())):
         return _say(WHICH_TIME)
     if _timed(tail) and (loose or not head and re.search(rf"\bat {CLOCK} and ", rest)):
         return _say(WHICH_TIME)  # "call mum at 5 and dad at 6"
@@ -736,6 +747,8 @@ def match(n: str, base: datetime | None = None, raw: str = "") -> Action | None:
         )
     asked = _PLEASE.sub("", n)
     if asked.startswith(("remind me ", "call me ", "ring me ", "phone me ", "wake me ")):
+        if _SIGNS.search(raw):
+            return _say(WHICH_TIME)
         asked = _MISHEARD.sub(lambda m: _HEARD[m[0]], asked)
     if asked.startswith("remind me "):
         n = re.sub(r"(?<! say) please(?=$| to )", "", asked)
@@ -824,6 +837,8 @@ def _call(m: re.Match, base: datetime) -> Action | None:
 def _remind(n: str, base: datetime, call: bool = False, wake: bool = False) -> Action | None:
     if _NOT_NOW.match(n):
         return _say(ONCE_ONLY)
+    if _SPLIT_FIRST.match(n):
+        return _say(WHICH_TIME)
     if (m := _IN.match(n)) or (m := _IN_END.match(n)):
         if m.re is _IN:
             sec, task = _seconds(m[1] or m[2]), m[3] or ""
@@ -840,7 +855,7 @@ def _remind(n: str, base: datetime, call: bool = False, wake: bool = False) -> A
             if m[3] and _SPLIT.search(f"{task}|{m[3]}"):
                 return _say(WHICH_TIME)
         if m.re is _IN and (
-            re.match(rf"(?:and )?{_N} to\b", task)
+            re.match(rf"(?!(?:one to one|an? to)\b)(?:and )?{_N} to\b", task)
             or (re.search(r"h(?:ou)?rs?$", m[1] or m[2]) and _MINUTES.match(task))
         ):
             return _say(WHICH_TIME)  # "in 1 hour 30 to call mum", "in 1 hour and 30 call mum"

@@ -20,7 +20,7 @@ BASE = datetime(2026, 11, 29, 15, 0).astimezone()  # 3 pm
 
 
 def m(said):
-    return skills.match(normalise(said), BASE)
+    return skills.match(normalise(said), BASE, said)
 
 
 @pytest.mark.parametrize(
@@ -473,6 +473,19 @@ def test_the_part_of_the_day_sets_the_time(said, due, task):
         "remind me to pay fri at 6 pm",
         "remind me to pay on fri evening at 6",
         "remind me at 6 pm fri to pay",
+        "remind me to book a table for fri at 8 pm",
+        "remind me to submit the form by jan 5 at 6 pm",
+        "remind me to pay on the 1st of jan at 5 pm",
+        "remind me to pay on weds at 3 pm",
+        "remind me to feed the cat sat morning at 9",
+        "remind me 1.5 hours from now to eat",
+        "remind me one point five hours from now to eat",
+        "remind me 5/1 at 3 pm to call mum",
+        "remind me to call mum 5/1 at 3 pm",
+        "remind me in 1½ hours to call mum",
+        "remind me in 1/2 hour to call mum",
+        "remind me in an hour and a quarter to call mum",
+        "remind me in 1 hour and 5 call mum",
         "remind me to eat seventy five minutes from now",
         "remind me to eat ninety five minutes from now",
         "remind me to eat one point five hours from now",
@@ -558,6 +571,12 @@ def test_a_weather_question_about_here_and_today_names_no_other_place():
         "search my laptop for the tax letter",
         "search for my passport scan on my laptop",
         "look up the tax letter on my laptop",
+        "search for the oncology report on my laptop",
+        "search for the oncology report on my laptop please",
+        "search online banking statement in my downloads",
+        "search best holiday pictures in my photos",
+        "search my google drive for tax returns",
+        "search for the bank in my work email",
         "search for the invoice from ali on my desktop",
         "google my calendar for friday",
         "search my photos",
@@ -806,6 +825,9 @@ def test_a_day_with_words_it_cannot_place_sets_nothing(said):
         "to buy the fri paper at 9 am",
         "in 1 hour to buy 30 eggs",
         "in 10 minutes 20 pushups",
+        "in 20 minutes one to one with sam",
+        "in 20 minutes a to do list review",
+        "at 9 am to add 1/2 cup of sugar",
         "to pay 1 50 at 9 am",
         "to read chapter 3 in 5 minutes",
         "to send 3 files 10 minutes from now",

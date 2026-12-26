@@ -55,13 +55,23 @@ async def tell(s: Settings, text: str) -> bool:
     return False
 
 
-async def _tell_to_look(s: Settings, conn, text: str = "") -> None:
-    """Only the owner can check, so what did not go out is kept and sent with the next look at the factory."""
-    text = "\n".join(filter(None, (get_state(conn, "video.unsaid"), text)))
-    if text:
-        set_state(conn, "video.unsaid", text)  # first, in case this is where the service is stopped
-        if await tell(s, text):
-            set_state(conn, "video.unsaid", "")
+def _keep(conn, text: str) -> None:
+    """Something to tell the owner that must not be lost: _tell_kept sends it. Kept before the row is marked,
+    so that a crash in between says it twice and not never."""
+    set_state(conn, "video.unsaid", f"{get_state(conn, 'video.unsaid')}\n{text}".strip())
+
+
+async def _tell_kept(s: Settings, conn) -> None:
+    """What did not go out stays, for the next look at the factory."""
+    lines = get_state(conn, "video.unsaid").splitlines()
+    while lines:
+        n = 1  # as many as fit in one text
+        while n < len(lines) and len("\n".join(lines[: n + 1])) <= notify.MAX_TEXT:
+            n += 1
+        if not await tell(s, "\n".join(lines[:n])):
+            return
+        del lines[:n]
+        set_state(conn, "video.unsaid", "\n".join(lines))
 
 
 def _flag(conn, key: str, on: bool) -> bool:
@@ -73,6 +83,9 @@ def _flag(conn, key: str, on: bool) -> bool:
 
 async def _fail(s: Settings, conn, job: int, reason: str, step: str, look: bool = False) -> None:
     """`look`: it may be public all the same and only the owner can check, so he is always told."""
+    said = f"A video did not get made: {reason}."
+    if look:
+        _keep(conn, said)
     conn.execute("UPDATE videos SET state='failed' WHERE id=?", (job,))
     set_state(conn, "video.failed_at", now())
     set_state(conn, "video.cut", "0")
@@ -80,10 +93,9 @@ async def _fail(s: Settings, conn, job: int, reason: str, step: str, look: bool 
     audit(conn, "core", f"video.{step}", "failed", 1, job=job, reason=reason)
     shutil.rmtree(s.video_dir / "jobs" / str(job), ignore_errors=True)
     # texted once until an upload works again, but an owner who was told "I'll keep it" hears how it ended
-    said = f"A video did not get made: {reason}."
     first = _flag(conn, "video.failing", True)
     if look:
-        await _tell_to_look(s, conn, said)
+        await _tell_kept(s, conn)
     elif first or tries > UPLOAD_TRIES:
         await tell(s, said)
 
@@ -97,15 +109,17 @@ def _tidy(s: Settings, conn, video: int) -> None:
 
 
 async def _post_fail(s: Settings, conn, video: int, platform: str, reason: str, look: bool = False) -> None:
+    said = f"The video did not reach {crosspost.NAMES[platform]}: {reason}."
+    if look:
+        _keep(conn, said)
     conn.execute(
         "UPDATE posts SET state='failed', at=? WHERE video=? AND platform=?", (now(), video, platform)
     )
     audit(conn, "core", "video.post", "failed", 1, job=video, platform=platform, reason=reason)
     # reset by the next post to that platform that works
-    said = f"The video did not reach {crosspost.NAMES[platform]}: {reason}."
     first = _flag(conn, f"post.failing.{platform}", True)
     if look:
-        await _tell_to_look(s, conn, said)
+        await _tell_kept(s, conn)
     elif first:
         await tell(s, said)
     _tidy(s, conn, video)
@@ -391,7 +405,7 @@ async def tick(
     """One look at the factory. Returns a short word for what it did (tests read it)."""
     if not youtube.configured(s) or is_halted(conn):
         return "off"
-    await _tell_to_look(s, conn)
+    await _tell_kept(s, conn)
     # one loop runs this, so an "uploading" row seen here belongs to a run that died
     for (job,) in conn.execute("SELECT id FROM videos WHERE state='uploading'").fetchall():
         reason = "an upload was cut off, so check the channel before anything else"

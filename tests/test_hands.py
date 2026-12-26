@@ -678,7 +678,7 @@ async def test_a_copy_that_runs_out_of_time_is_never_put_there(settings, tmp_pat
             r, w, id=2, op="perform", kind="act.file", args=args,
             digest=info["digest"], expires=time.time() + 9, level=2,
         )  # fmt: skip
-        assert done["error"] == "failed"
+        assert done["error"] == "no_answer"
         gate.set()
         assert await asyncio.get_running_loop().run_in_executor(None, ended.wait, 5)
         assert d.log == [] and (old.read_text(encoding="utf-8") == "old" if there else not old.exists())
@@ -805,3 +805,43 @@ def test_a_copy_of_a_read_only_file_is_not_left_behind(tmp_path, folder):
     file.chmod(stat.S_IREAD)
     kinds._discard(part)
     assert not part.exists()
+
+
+def test_the_original_cannot_be_replaced_while_its_copy_is_removed(tmp_path, monkeypatch):
+    source, real, tried = tmp_path / "source.txt", kinds._discard, []
+    source.write_text("the original", encoding="utf-8")
+    (tmp_path / "theirs").write_text("something else", encoding="utf-8")
+
+    def copied_only(path, to):
+        shutil.copy2(path, to)
+        raise PermissionError("in use")
+
+    def another_program_first(part):
+        with pytest.raises(PermissionError):
+            (tmp_path / "theirs").replace(source)
+        tried.append(1)
+        real(part)
+
+    monkeypatch.setattr("shutil.move", copied_only)
+    monkeypatch.setattr(kinds, "_discard", another_program_first)
+    args = {"op": "move", "path": str(source), "to": str(tmp_path / "new.txt")}
+    with pytest.raises(PermissionError):
+        see(Kinds(FakeDesktop()), "act.file", args)
+    assert tried and source.read_text("utf-8") == "the original" and not list(tmp_path.glob("~ahmad-*"))
+
+
+def test_a_file_that_is_still_written_to_leaves_no_copy(tmp_path, monkeypatch):
+    source = tmp_path / "rec.log"
+    source.write_text("one", encoding="utf-8")
+
+    def copied_while_it_grew(path, to):
+        shutil.copy2(path, to)
+        with path.open("a", encoding="utf-8") as f:
+            f.write(" two")
+        raise PermissionError("in use")
+
+    monkeypatch.setattr("shutil.move", copied_while_it_grew)
+    args = {"op": "move", "path": str(source), "to": str(tmp_path / "new.log")}
+    with pytest.raises(PermissionError):
+        see(Kinds(FakeDesktop()), "act.file", args)
+    assert [p.name for p in tmp_path.iterdir()] == ["rec.log"] and source.read_text("utf-8") == "one two"

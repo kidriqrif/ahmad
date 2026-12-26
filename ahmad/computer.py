@@ -45,6 +45,7 @@ YOURS = "That would send or pay, so you have to press that one yourself."
 HALTED = "I'm stopped right now. Say carry on when you want me back."
 MUDDLED = "I got muddled working that out, so I stopped."
 TOO_MANY = "That was taking too many steps, so I stopped."
+NOT_SURE = "One file took too long to move, so I stopped. It's on your desktop or in the new Tidied folder."
 TOO_SLOW = "That was taking too long, so I stopped."
 # a refusal or a stop ends the task; anything else goes back to the planner to try another way
 ENDS = {"refused", "send", "spend", "halted", "brake", "half_done"}  # the last says where a copy is
@@ -455,7 +456,9 @@ class Computer:
                 try:
                     await self._step("act.file", {"op": "move", "path": f"~/Desktop/{name}", "to": to})
                     moved += 1
-                except HandsError:  # most likely open in a program: the rest can still go
+                except HandsError as e:  # most likely open in a program: the rest can still go
+                    if e.code == "no_answer":  # hands gave up waiting, so nobody knows where this one is
+                        raise Stop(NOT_SURE) from e
                     stuck += 1
         except Stop as e:
             by_then = f" I'd moved {moved} of {len(plan)} files by then." if moved else ""

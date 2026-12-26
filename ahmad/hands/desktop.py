@@ -435,10 +435,10 @@ class Desktop:
                     process.kill()
                     break
                 time.sleep(0.05)
+            code, left = (None, False) if give_up else (process.returncode, reader.is_alive())
             if give_up is None and (stop.is_set() or time.monotonic() > end):  # since the last look
                 _end_job(job, 1)
-                give_up = end
-            code, left = (None, False) if give_up else (process.returncode, reader.is_alive())
+                code, left = None if stop.is_set() or left else code, False  # it may have ended in time
             return code, bytes(tail).decode("utf-8", errors="replace")[-MAX_OUTPUT:], left
         finally:
             _close_handle(job)

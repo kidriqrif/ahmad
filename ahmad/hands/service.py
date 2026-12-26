@@ -134,7 +134,7 @@ class Hands:
         elif work not in done:
             stop.set()  # the abandoned thread runs on: it must not finish what is reported as failed
             self._abandon()
-            reply = {"ok": False, "error": "failed", "why": "That program isn't answering."}
+            reply = {"ok": False, "error": "no_answer", "why": "That program isn't answering."}
         elif work.cancelled():  # it was queued behind a stuck call when those threads were thrown away
             reply = {"ok": False, "error": "failed", "why": "I was still busy. Ask me again."}
         else:

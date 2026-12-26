@@ -372,11 +372,11 @@ class Kinds:
         if not path.exists() or to.is_relative_to(path):
             raise Refused("unidentifiable", f"I can't {op} {path.name} there.")
 
-        def mark() -> tuple[int, ...]:
+        def mark() -> tuple[int, int]:
             s = path.stat()
-            return s.st_dev, s.st_ino, s.st_size, s.st_mtime_ns
+            return s.st_dev, s.st_ino  # not its size or time: a program may be adding to it
 
-        before: list[tuple[int, ...]] = []
+        before: list[tuple[int, int]] = []
 
         def make(new: Path) -> None:
             if op == "move":
@@ -389,8 +389,12 @@ class Kinds:
 
         def undo(new: Path) -> None:
             # a file that would not go is still whole. One that is not the same is another program's new one
-            if op != "move" or (path.is_file() and mark() in before):
+            if op != "move":
                 _discard(new)
+            elif path.is_file():
+                with path.open("rb"):  # while it is open here, Windows lets nobody replace it
+                    if mark() in before:
+                        _discard(new)
             elif not path.exists():  # if any of the source is left, the new one may be the only whole copy
                 shutil.move(new, path)
 

@@ -206,6 +206,6 @@ def test_a_stop_in_the_last_wait_ends_what_was_left(tmp_path, monkeypatch, by):
 
     monkeypatch.setattr(desktop.time, "sleep", the_last_wait)
     ended, _, left = desktop.Desktop().run([sys.executable, "-c", code], Path.home(), 30, stop)
-    assert ended is None and not left
+    assert ended == (None if by == "stop" else 0) and not left  # it ended by itself, before the deadline
     sleep(5)
     assert not lived.exists()

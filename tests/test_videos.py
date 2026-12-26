@@ -977,3 +977,39 @@ async def test_a_warning_to_look_that_did_not_go_out_is_sent_later(
     await videos.tick(s, conn)
     await videos.tick(s, conn)
     assert sum("before anything else" in t for t in fakes["texts"]) == 1
+
+
+async def test_a_long_list_of_warnings_goes_out_whole_and_in_parts(s, conn, fakes, monkeypatch):
+    lines = [f"Warning {n}: check Facebook before anything else. {'x' * 60}" for n in range(100)]
+    set_state(conn, "video.unsaid", "\n".join(lines))
+    sent = []
+
+    async def once(s, text):
+        if len(sent) == 1 and not down.pop():
+            raise notify.Unsent("down")
+        sent.append(text)
+
+    down = [True, False]  # the second text fails the first time
+    monkeypatch.setattr(notify, "send", once)
+    await videos._tell_kept(s, conn)
+    assert len(sent) == 1 and get_state(conn, "video.unsaid").startswith("Warning ")
+    await videos._tell_kept(s, conn)
+    assert "\n".join(sent).splitlines() == lines and max(map(len, sent)) <= notify.MAX_TEXT
+    assert get_state(conn, "video.unsaid") == ""
+
+
+async def test_a_crash_while_an_upload_is_given_up_on_does_not_lose_the_warning(s, conn, fakes, monkeypatch):
+    conn.execute(
+        "INSERT INTO videos(created, angle, state, title, sha) VALUES (?,0,'uploading','T','x')", (now(),)
+    )
+    (s.video_dir / "brief.md").unlink()
+
+    def killed(*a, **k):
+        raise SystemExit
+
+    with monkeypatch.context() as patch:
+        patch.setattr(videos.shutil, "rmtree", killed)
+        with pytest.raises(SystemExit):
+            await videos.tick(s, conn)
+    await videos.tick(s, conn)
+    assert sum("check the channel" in t for t in fakes["texts"]) == 1

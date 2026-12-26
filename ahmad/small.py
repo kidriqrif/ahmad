@@ -49,6 +49,9 @@ def _eval(node: ast.AST) -> Fraction | float:
         a, b = _eval(node.left), _eval(node.right)
         if isinstance(node.op, ast.Pow) and (abs(b) > 100 or abs(a) > 1e6):
             raise ValueError("too big")
+        if isinstance(node.op, ast.Pow) and isinstance(a, Fraction) and a:
+            if abs(b) * max(a.numerator.bit_length(), a.denominator.bit_length()) > 10_000:
+                a = float(a)  # exactly, a power of a power could take minutes and fill the memory
         r = _OPS[type(node.op)](a, b)
         if isinstance(r, complex) or r != r:  # a root of a negative, or inf minus inf: there is no answer
             raise ValueError("no answer")
@@ -74,7 +77,7 @@ def calc(said: str) -> str | None:
         return None
     if abs(value) >= TOO_BIG:
         return "That's too big for me to say out loud."
-    if value and abs(value) < 1e-9:
+    if value and abs(value) < Fraction(1, 10**9):
         return "That's too small for me to say out loud."
     if value and abs(value) < 1e-4:  # rounded below it would be 0.0 or "1e-05"
         return f"That's {Decimal(f'{float(value):.3g}'):f}."

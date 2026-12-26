@@ -1317,3 +1317,20 @@ async def test_a_program_that_worked_and_left_an_app_open_is_no_failure(
     a = assistant(settings, conn, brains)
     await say(a, "click save on my screen")
     assert a.lessons() == []
+
+
+async def test_a_tidy_ends_at_a_move_that_never_answered(
+    settings, conn, brains, laptop, desktop, monkeypatch
+):
+    _clutter(desktop)
+    a = assistant(settings, conn, brains)
+    real = a.computer._step
+
+    async def step(kind, args):
+        if kind == "act.file" and args["path"].endswith("notes"):
+            raise computer.HandsError("no_answer", "That program isn't answering.")
+        return await real(kind, args)
+
+    monkeypatch.setattr(a.computer, "_step", step)
+    [out] = await say(a, "tidy my desktop")
+    assert out.startswith(computer.NOT_SURE) and "moved 2 of 7 files by then" in out
