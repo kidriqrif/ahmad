@@ -16,7 +16,7 @@ import time
 import zipfile
 from datetime import datetime
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 import httpx
 
@@ -42,6 +42,8 @@ NOT_DOCS = ("THIRD_PARTY_NOTICES.md",)
 _NAME = r"(?:laree|la ree|lah ree|lauree|larie|lari|larry|laurie)s?"
 _TEAM = r"marketing|hr|h r|human resources|operations|ops"
 _ABOUT = re.compile(rf"\b(?:{_NAME}|my (?:{_TEAM})|(?:{_TEAM}) (?:team|department|person|manager))\b")
+# without a word that can also be a person's name, or a team of anybody's
+_SURE = re.compile(rf"\b(?:laree|la ree|lah ree|lauree|larie)s?\b|\bmy (?:{_TEAM})\b")
 _WORK = re.compile(rf"\b(?:{_TEAM})\b")
 _COMMON = set(
     "a about all an and any are as at be can could did do does for from get give has have how i in is it its "
@@ -96,6 +98,11 @@ NO_DOCUMENTS = (
     "the owner can ask again when the internet is back."
 )
 
+NOTES_LEFT_OUT = (
+    "(Left out, because it is not certain that this is about Laree. If it is and you miss them, say that the "
+    'owner can ask again with the words "my Laree team".)'
+)
+
 
 class Unavailable(Exception):
     pass
@@ -104,6 +111,24 @@ class Unavailable(Exception):
 def about(said: str) -> bool:
     """`said` is normalised (intents.normalise). Names Laree, or one of the three teams."""
     return bool(_ABOUT.search(said))
+
+
+def surely(said: str) -> bool:
+    """About Laree beyond doubt: only then do the owner's own notes go along to the online model."""
+    return bool(_SURE.search(said))
+
+
+def is_ours(url: str) -> bool:
+    """One of Laree's own addresses, whatever comes after "?" or "#"."""
+    try:
+        a = urlsplit(url)
+    except ValueError:
+        return False
+    path = unquote(a.path).replace("\\", "/")
+    if {".", ".."} & set(path.split("/")):  # "/laree/../other" is another site
+        return False
+    sites = tuple(f"{u.rstrip('/')}/" for u in SITES.values())
+    return f"{a.scheme}://{a.netloc.lower()}{path.rstrip('/')}/".startswith(sites)
 
 
 def team_work(said: str) -> bool:
@@ -349,13 +374,10 @@ class Laree:
             brief = studio.parse_brief(
                 (self.s.video_dir / "brief.md").read_text("utf-8-sig", errors="replace")
             )
-            address = urlsplit(brief.url if brief else "")
-        except (OSError, ValueError):  # no brief, or no real address in it
-            brief, address = None, urlsplit("")
+        except OSError:
+            brief = None
         # the videos can be about another product
-        url = address._replace(netloc=address.netloc.lower()).geturl().rstrip("/") + "/"
-        ours = url.startswith(tuple(f"{u.rstrip('/')}/" for u in SITES.values()))
-        if brief and ours and re.search(r"\blaree\b", brief.name, re.I):
+        if brief and is_ours(brief.url) and re.search(r"\blaree\b", brief.name, re.I):
             parts["From the owner's brief for promotion videos"] = (
                 f"May be claimed: {'; '.join(brief.allowed)}\nNever say: {'; '.join(brief.never)}"
             )

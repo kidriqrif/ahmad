@@ -105,7 +105,7 @@ ENDED_WELL = frozenset(
     }
 )
 WENT_WRONG = "Sorry, something went wrong on my side."
-UNHEARD = "You didn't hear my last answer on the call. Press the key and ask me again."
+UNHEARD = "You didn't hear my last answer on the call. Press the key and ask me what it was."
 FAILURE_LIMIT = 2  # counted failures with no connected call between them, after which two-way calling pauses
 COOL_DOWN_SECONDS = 6 * 60 * 60  # the pause: from the last counted failure, then the next call is a probe
 # Memory of this core process only: a restart forgets it, which is as good a moment as any to try again.

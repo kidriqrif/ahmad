@@ -24,7 +24,8 @@ often needs more than one of them, and all three need the same facts.
   titles. Never the text of an issue, which a stranger can write.
 - `about.md` in the drafts folder, if the owner writes one. It is private: an answer that saw it is marked so, and a
   text never gets it. When Ahmad is not sure who speaks, he also leaves out the earlier answers that saw it, on every route.
-  One not heard on a call is not said at the laptop: Ahmad asks the owner to press the key and ask again.
+  One not heard on a call is not said at the laptop: Ahmad asks the owner to press the key and ask what it was.
+  It goes along only when the request surely is about Laree: a person called Larry, or "operations" alone, is not enough.
 - The allowed and forbidden claims of the video brief, if there is one. They count as public, since they shape what gets
   published: a text gets them too. Anything private belongs in `about.md`.
 
