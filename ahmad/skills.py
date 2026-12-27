@@ -241,24 +241,34 @@ _TIMER = re.compile(rf"^(?:set |start )?(?:a |an )?(?:timer (?:for )?{DUR}|{DUR}
 _AFTER = rf"(?:(?:in|after) {DUR}(?: from now)?|{DUR} from now)"
 _IN = re.compile(rf"^remind me {_AFTER}(?: (.+))?$")
 _IN_END = re.compile(rf"^remind me (.+?) {_AFTER}$")
-_SPLIT = re.compile(  # task|duration, with one number cut in two between them
-    rf"(?:\b(?:{_N} point|hundred(?: and)?|{_N} (?:day|week)s? and)\|"
+_LONG = rf"{_N} (?:day|week|month|year)s?"
+_SPLIT = re.compile(  # task|duration, with one amount of time cut in two between them
+    rf"(?:\b(?:(?!an? ){_N} point|hundred(?!\|(?:\d|an? ))(?: and)?|{_LONG} and|quarters? of)\|"
+    rf"|\bfor\|{_ONE} (?:and )?{_ONE}"
+    # "1 day|3 hours", not "2 pills a day|3 hours", "buy food for 3 days|3 hours" or "stay 2 days|10 minutes"
+    rf"|(?:^|\b(?!(?:for|the|these|our|next|last|past|first)\b)\w+ )(?!an? ){_LONG}"
+    rf"\|(?!an? ){_N}\s*(?:hour|hr|day|week)s?\b"
     r"|\b(?:twenty|thirty|tutty|forty|fifty|sixty|seventy|eighty|ninety)"
     r"\|(?:one|two|three|tree|four|five|six|seven|eight|nine)\b)"
 )
 _MINUTES = re.compile(
-    rf"(?:and )?(?:\d\d|fifteen|twenty|thirty|tutty|forty|fifty|(?:a )?quarter)\b|and {_N}\b"
+    rf"(?:and )?(?:\d\d|fifteen|twenty|thirty|tutty|forty|fifty|a quarter)\b|and (?:{_N}|quarter)\b"
 )
-# "1.5 hours from now to eat" and "one point five hours from now to eat", as they come
-_SPLIT_FIRST = re.compile(rf"^remind me (?:{_N} |{_N} point ){DUR} (?:from now|later)\b")
+# "1.5 hours from now to eat" and "one point five hours from now", as they come, and "in 1 day 3 hours to eat"
+_SPLIT_FIRST = re.compile(
+    rf"^remind me (?!(?:{_AFTER}|{_LONG} from now)\b)"  # "forty five days from now" is one number
+    rf"(?:(?:{_N} |{_N} point )(?:{DUR}|{_LONG}) (?:from now|later)"
+    rf"|(?:(?:in|after) )?{_LONG}(?: and | (?!an? ))(?:{_ONE}|{_LONG}))\b"
+)
 # what normalise takes away: "in 1½ hours", "in 1/2 hour", and then "5/1 at 6 pm"
-_FRACTION = r"(?:\d{1,2} ?)?(?:[¼½¾]|\d/\d) ?(?:h(?:ou)?rs?|min(?:ute)?s?)\b"
+_FRACTION = r"(?:\d{1,2} ?)?(?:[¼½¾]|\d/\d)[ -]?(?:h(?:ou)?rs?|min(?:ute)?s?)\b"
 _SIGN_FIRST = re.compile(rf"\bme (?:up )?(?:(?:in|after) )?{_FRACTION}", re.I)
 _SLASHED = (
     r"\b(?:(?:0?[1-9]|[12]\d|3[01])/(?:0?[1-9]|1[0-2])|(?:0?[1-9]|1[0-2])/(?:1[3-9]|2\d|3[01]))(?:/\d+)?"
 )
 _SIGN = re.compile(
-    rf"\b(?:in|after) {_FRACTION}\W*$|(?:{_FRACTION}|\d[.,]\d+ ?(?:h(?:ou)?rs?|min(?:ute)?s?)) from now\b"
+    rf"\b(?:in|after) {_FRACTION}(?:\W*please)?\W*$"
+    rf"|(?:{_FRACTION}|\d[.,]\d+ ?(?:h(?:ou)?rs?|min(?:ute)?s?|days?|weeks?)) from now\b"
     rf"|(?:\bme|\bon) {_SLASHED}(?=\W*$| (?:at|to)\b)|{_SLASHED} at\b",
     re.I,
 )
@@ -505,6 +515,8 @@ def _clock_reminder(n: str, base: datetime, call: bool, wake: bool) -> Action | 
         rest = rest[: m.start()].rstrip()
     if tail and re.search(rf"\b(?:{'|'.join(_HEARD)})$", rest):
         return _say(WHICH_TIME)  # "to pay rent fry day 6 pm"
+    if tail and tail[-1]["n2"] and _SPLIT.search(f"{rest}|{tail[-1][0]}"):
+        return _say(WHICH_TIME)  # "to eat 2 weeks 3 days from now", "to eat twenty two days from now"
     short = _timed(head + tail) and _SHORT_DATE.search(rest)
     # "at 9 am to book a flight for jan 5" is a task; "book a flight for jan 5 at 9 am" can be either
     settled = _timed(head) or dated(tail)
@@ -739,6 +751,8 @@ def match(n: str, base: datetime | None = None, raw: str = "") -> Action | None:
         if asked.match(n):
             return Action("read.laptop", details={"what": what}, summary="check the laptop")
     if m := _TIMER.match(n):
+        if re.search(_FRACTION, raw):
+            return _say(WHICH_TIME)  # "for 1½ hours" comes as "for 1 hours"
         sec = _seconds(m[1] or m[2])
         if sec > _LONGEST:
             return _say(TOO_LONG)

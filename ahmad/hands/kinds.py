@@ -92,13 +92,17 @@ def _discard(part: Path) -> None:
         part.unlink()
 
 
-def _holds(path: Path, part: Path) -> bool:
-    """Whether `path` still starts with all that was copied from it. A program may have added to it since."""
-    with path.open("rb") as source, part.open("rb") as copy:
-        while chunk := copy.read(1 << 20):
-            if source.read(len(chunk)) != chunk:
-                return False
-    return True
+def _drive(path: Path) -> int:
+    return path.stat().st_dev
+
+
+def _move(path: Path, to: Path) -> None:
+    """To a name that nothing has. On one drive nothing is copied, so what is open in a program just stays
+    where it is. To another drive it is copied first, and that copy is kept if the original would not go."""
+    if _drive(path) == _drive(to.parent):
+        path.rename(to)
+    else:
+        shutil.move(path, to)
 
 
 def _shown(text: str, limit: int) -> str:
@@ -358,7 +362,7 @@ class Kinds:
             with contextlib.suppress(Exception):  # what could not be undone is still there, and is said
                 undo(part)
             if part.exists():  # a move that half happened: this may be the only whole copy, so say where
-                raise Refused("half_done", f"I couldn't finish that. Look in {part} for the copy.") from e
+                raise Refused("half_done", f"I couldn't finish that. What was copied is in {part}.") from e
             raise
 
     def act_file(self, args: dict) -> Target:
@@ -383,22 +387,17 @@ class Kinds:
 
         def make(new: Path) -> None:
             if op == "move":
-                shutil.move(path, new)
+                _move(path, new)
             elif path.is_dir():
                 shutil.copytree(path, new)
             else:
                 shutil.copy2(path, new)
 
         def undo(new: Path) -> None:
-            # a file that would not go is still whole, unless another program has changed or replaced it
             if op != "move":
                 _discard(new)
-            elif path.is_file():
-                with path.open("rb"):  # while it is open here, Windows lets nobody replace it
-                    if _holds(path, new):
-                        _discard(new)
             elif not path.exists():  # if any of the source is left, the new one may be the only whole copy
-                shutil.move(new, path)
+                _move(new, path)
 
         def transfer(stop: threading.Event) -> str:
             self._put(to, make, undo, stop)

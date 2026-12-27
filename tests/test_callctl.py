@@ -284,6 +284,47 @@ async def test_yes_approves_only_the_question_just_read_then_the_next(env):
     assert child.words()[1] == f"sent Next one. {question(env, second)}"
 
 
+async def about_email(env):
+    store.set_state(env.conn, "autonomy_paused", "1")  # so that it asks
+    look = Action("read.email", target="inbox", summary="look at your new email")
+    mail = (await env.a.gate.run(look)).approval
+    store.set_state(env.conn, "autonomy_paused", "0")
+    return mail
+
+
+async def test_an_approval_about_email_is_asked_after_the_others(env):
+    mail, first, second = await about_email(env), await pending(env.a, "A"), await pending(env.a, "B")
+    child = FakeChild(["yes", "yes", "yes", SILENCE])
+    await env.place(child, approvals=[mail, first, second])
+    assert child.words() == [
+        question(env, first),
+        f"sent Next one. {question(env, second)}",
+        f"sent Next one. {question(env, mail)}",
+        callctl.FIXED[assistant_module.YES_UNVERIFIED],
+    ]
+    assert env.handled == ["A", "B"] and env.a.gate.waiting() == [mail]
+
+
+async def test_on_a_call_about_email_the_others_can_be_answered(env):
+    mail, other = await about_email(env), await pending(env.a, "A")
+    talk = ["tell me a joke", "what's waiting", "tell me a joke", "tell me a joke"]
+    child = FakeChild([*talk, "yes", "yes", SILENCE])
+    await env.place(child, approvals=[mail])
+    assert child.words()[0] == question(env, mail)
+    assert f"2 things are waiting. First one. {question(env, other)}" in child.words()
+    # both were put twice by then, so the first yes only has a question read again: not the one about email
+    assert child.words()[-2:] == [question(env, other), f"sent Next one. {question(env, mail)}"]
+    assert env.handled == ["A"] and env.a.gate.waiting() == [mail]
+
+
+async def test_a_no_rejects_an_approval_about_email_also_after_a_refused_yes(env):
+    mail = await about_email(env)
+    child = FakeChild(["remind me in 10 minutes to eat", "yes", "cancel that", SILENCE])
+    await env.place(child, approvals=[mail])
+    assert decided(env.conn, mail)["decision"] == "rejected"
+    assert env.conn.execute("SELECT cancelled FROM reminders").fetchone()["cancelled"] is None
+
+
 @pytest.mark.parametrize("word", ["okay", "sure"])
 async def test_okay_in_conversation_approves_nothing(env, word):
     n = await pending(env.a)

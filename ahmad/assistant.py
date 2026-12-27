@@ -244,10 +244,15 @@ class Assistant:
     def _set_open(self, texted: bool, question: tuple[str, int | str] | None) -> None:
         setattr(self, "open_texted" if texted else "open", question)
 
-    def offer_waiting(self, texted: bool = False) -> bool:
+    def waiting(self, call: bool = False) -> list[int]:
+        """The approvals to ask about, oldest first. On a call those about email come last: a yes to them
+        needs the key, so asked first they would keep the owner from the others."""
+        return sorted(self.gate.waiting(), key=lambda i: call and self.gate.kind_of(i) in MAIL_KINDS)
+
+    def offer_waiting(self, texted: bool = False, call: bool = False) -> bool:
         """Ask about the oldest approval still waiting: the next yes or no answers it. False when nothing
         waits (and then nothing is opened)."""
-        waiting = self.gate.waiting()
+        waiting = self.waiting(call)
         if waiting:
             self._set_open(texted, ("approval", waiting[0]))
         return bool(waiting)
@@ -838,7 +843,7 @@ class Assistant:
                     f"{text} You've said yes to {name_of(kind)} a few times now. Want me to stop asking? "
                     "Press the key and say yes, or say no."
                 )
-        if waiting := self.gate.waiting():
+        if waiting := self.waiting(call):
             return f"{text} Next one. {self._ask(waiting[0], call, trace, texted)}"
         return text
 
@@ -1050,7 +1055,7 @@ class Assistant:
             case "read_rules":
                 return self._read_rules()
             case "whats_waiting":
-                if not self.offer_waiting(texted):
+                if not self.offer_waiting(texted, call):
                     return "Nothing's waiting for you."
                 count = len(self.gate.waiting())  # an approval can expire between the two reads, so not == 1
                 head = "One thing's waiting." if count <= 1 else f"{count} things are waiting. First one."

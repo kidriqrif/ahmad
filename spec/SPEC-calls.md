@@ -94,7 +94,7 @@ The numbers are in section 5. "Core" is `ahmad.server` plus `ahmad.core.callctl`
    never runs the plain ring for this slot. Core audits `call placed`.
 7. The owner answers and media connects: the child sends `connected`. Core audits `call answered`, and opens the
    conversation (section 6.5): it sends `{"say": "alert_urgent" or "alert_calm", "listen": false}`, then the
-   first approval question still waiting as `{"speak": <text>, "listen": true}`. If no approval is waiting, it
+   first approval question still waiting (section 6.3) as `{"speak": <text>, "listen": true}`. If none waits, it
    sends `{"say": "sorted", "listen": true}` instead. The urgent line is used when any approval due in this ring
    is urgent, the calm one otherwise (the same choice `notify.push` makes).
 8. The child speaks the line or the text (section 5), sends `spoke` (with the key, or `speech` for a `speak`), then
@@ -373,6 +373,9 @@ went wrong (held for the laptop if the call is over), and the call goes on.
   Ordinary talk with "okay" or "sure" approves nothing, because no approval question is open. There is no speaker
   check (section 15, item 3).
 - **A spoken no rejects the approval just asked**, with `Gate.reject`, which works for any waiting approval.
+- **They are asked oldest first, and those about email last** (the opening asks only about those of its own ring). A
+  yes to one about email needs the key, so asked first it would keep the owner from the others. That yes is refused
+  and leaves the question open, so a no can still reject it. Otherwise it stays queued for the laptop.
 - A reply counts as an answer only when `Assistant.open` is set to the question just asked. As at the laptop, a
   turn that is not a yes or no closes the question; Ahmad reads it again once after answering (section 6.5). While
   it still waits, a bare yes or no that comes later is not acted on: it has the question read again, as the
@@ -470,7 +473,8 @@ runs at all, because a child is always waiting. It is listed in section 15.
 
 ### 7.4 `ahmad/assistant.py`
 Add `Assistant.offer_waiting(self) -> bool` (set `self.open = ("approval", id)` for the oldest waiting
-approval and return whether there was one) and make `whats_waiting` use it.
+approval and return whether there was one) and make `whats_waiting` use it. `Assistant.waiting(call=True)` gives
+the order for a call (section 6.3).
 
 Two-way calls add a `call` flag (owner, 2026-12-21):
 - `Assistant.hear(text, verified, trace=None, texted=False, call=False)`. The call always passes `verified=False`

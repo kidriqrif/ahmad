@@ -5,7 +5,7 @@ and Piper have American, British and Indian-English male voices, and none sound 
 up, pick the closest from the samples below.
 
 ## Listen and pick
-Samples are on this laptop in `%USERPROFILE%\ahmad-voice-samples\` (not in the repo). Every one says: "It's seven
+Samples are on this laptop in `local\voice-samples\` in this folder (not in the repo). Every one says: "It's seven
 thirty in the evening. It's twenty six degrees and drizzling in Singapore. Okay, I've stopped everything." They are
 WAV files, so double-click to play them.
 

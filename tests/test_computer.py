@@ -1280,19 +1280,20 @@ async def test_a_file_that_is_open_does_not_stop_the_tidy(settings, conn, brains
 async def test_a_tidy_says_where_a_half_moved_file_is(settings, conn, brains, laptop, desktop, monkeypatch):
     (desktop / "a.txt").write_text("a", encoding="utf-8")
     (desktop / "b.txt").write_text("b", encoding="utf-8")
-    real = shutil.move
 
     def and_a_new_one(path, to):
-        real(path, to)
+        shutil.move(path, to)
         Path(path).write_text("something else", encoding="utf-8")
 
     def no_rename(self, to):
         raise OSError("cut off")
 
-    monkeypatch.setattr("shutil.move", and_a_new_one)
+    monkeypatch.setattr("ahmad.hands.kinds._move", and_a_new_one)
     monkeypatch.setattr(Path, "rename", no_rename)
     [out] = await say(assistant(settings, conn, brains), "tidy my desktop")
-    assert "Look in" in out and "~ahmad-" in out and (desktop / "b.txt").read_text("utf-8") == "b"
+    assert (
+        "What was copied is in" in out and "~ahmad-" in out and (desktop / "b.txt").read_text("utf-8") == "b"
+    )
 
 
 async def test_a_tidy_ends_at_a_move_that_never_answered(

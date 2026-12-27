@@ -9,6 +9,9 @@ persona.md
 autonomy.yaml
 !*.example.*
 
+# the owner's own things for this project, kept here so that it is all in one folder: voice samples, plans, tools
+/local/
+
 # voice data: recordings, enrollment embeddings, trained wake models
 data/
 recordings/

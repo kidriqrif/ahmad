@@ -289,9 +289,11 @@ The first version is a strict subset of the design above. Each limit below only 
   unverified. A program that outlives the task is not covered: close that before sending or spending is on.
 - **No "undo that" for computer actions.** An overwritten file goes to the Recycle Bin, and only once the new
   one is ready beside it: a write, copy or move that fails leaves the old file where it was, or at worst in the Bin.
-  A new file is made the same way, so a copy that fails leaves nothing half made under its name. A move that fails
-  partway keeps what it copied under a `~ahmad-` name and says so. A request given up on for taking too long is
-  stopped like a halted one, so it replaces nothing afterwards.
+  A new file is made the same way, so a copy that fails leaves nothing half made under its name. A move on one
+  drive copies nothing, so what is open in a program stays whole where it is. A move to another drive copies first;
+  if the original would not go, what was copied is kept under a `~ahmad-` name, and Ahmad says where, unless the move
+  was stopped or took too long. A request given up on for taking too long is stopped like a halted one, so it replaces
+  nothing afterwards.
 - **The owner's own mouse and keyboard end nothing** (owner, 2026-12-24: "dont stop work when i touch mouse", then
   "press key also keep working"). Until then hands listened for real input and stopped at it. What stops a task now is
   "stop everything", by voice, in the window or by text. Hands acts on elements by identity and sends no pointer or

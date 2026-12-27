@@ -25,13 +25,13 @@ import logging
 import sqlite3
 import subprocess
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Collection
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
 
 from ahmad import brains, intents
-from ahmad.assistant import MAIL_UNVERIFIED, ON_IT
+from ahmad.assistant import MAIL_UNVERIFIED, ON_IT, YES_UNVERIFIED
 from ahmad.core import callproto as cp
 from ahmad.core import calltext, ringer, studio
 from ahmad.core.config import Settings
@@ -459,10 +459,13 @@ class _Call:
             self.unsaid.append(mark)
             self._send({"speak": part, "listen": i == len(parts)})
 
+    def _first(self, ids: Collection[int]) -> int | None:
+        """Which of these approvals to ask about: the oldest that still waits, and one about email last."""
+        return next((i for i in self.a.waiting(call=True) if i in ids), None)
+
     def _open(self) -> None:
         """Read out the first of this ring's approvals that still waits."""
-        waiting = self.a.gate.waiting()
-        self.asked = next((i for i in self.approvals if i in waiting), None)
+        self.asked = self._first(self.approvals)
         if self.asked is None:
             self._say("sorted")
         else:
@@ -491,12 +494,12 @@ class _Call:
         elif (
             self.asked is None
             and intents.match_reply(text)
-            and (still := self.reasked & set(self.a.gate.waiting()))
+            and (still := self._first(self.reasked))
             and not (self.asks_back and intents.match_reply(text) == "yes")  # that yes is for "Want more?"
         ):
             # misheard twice, then a clear yes or no: put the question again, or "cancel that" would undo
             # something else
-            self.asked = min(still)
+            self.asked = still
             self._speak(self.a.gate.ask(self.asked, call=True))
         else:
             self.turn = asyncio.ensure_future(self._turn(text))
@@ -524,6 +527,8 @@ class _Call:
             if self.a.open in ours:
                 self.a.open = None
         new = self.asked = trace.get("asked")
+        if YES_UNVERIFIED in lines:  # the question stays open: a no still answers it
+            self.asked = asked
         question = ""
         if (
             asked is not None
@@ -536,8 +541,8 @@ class _Call:
             self.asked = asked
             question = self.a.gate.ask(asked, call=True)
         elif asked is None and new is None and intents.match_reply(text):  # a yes to "Want more?", or was it?
-            if still := self.reasked & set(self.a.gate.waiting()):
-                self.asked = min(still)
+            if still := self._first(self.reasked):
+                self.asked = still
                 question = self.a.gate.ask(self.asked, call=True)
         answer = "\n".join(_CALL_LINES.get(line, line) for line in lines)
         ask = "" if new is None else self.a.gate.ask(new, call=True)
