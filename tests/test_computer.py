@@ -535,6 +535,25 @@ async def test_what_could_not_be_looked_at_is_never_called_done(
     assert out.done is None and out.say == f"Saved it. {computer.UNSEEN}" and not out.lesson
 
 
+@pytest.mark.parametrize("then", [act("act.clipboard", text="x"), act("act.shell", argv=["bad"])])
+async def test_a_press_not_looked_at_yet_is_looked_at_after_a_later_step(
+    settings, conn, brains, laptop, monkeypatch, then
+):
+    d, _ = laptop
+    d.output = (1, "no")
+    real = computer.Computer._after
+    looks = []
+
+    async def after(self, step):
+        looks.append(step["do"])
+        return None if len(looks) == 1 else await real(self, step)
+
+    monkeypatch.setattr(computer.Computer, "_after", after)
+    done = '{"say": "Saved it.", "worked": true}'
+    out, shown = await job(settings, conn, brains, act("see.window"), PRESS, then, done)
+    assert looks == ["act.click"] * 2 and "The window now" in shown and out.done is True
+
+
 async def test_a_press_that_never_answered_may_have_happened(settings, conn, brains, laptop, monkeypatch):
     real = computer.Hands.call
 
@@ -627,7 +646,7 @@ async def test_a_step_that_fails_stops_the_ones_after_it(settings, conn, brains,
     assert d.log == [("click", "Save")]
     result = brains["claude"].seen[2][-1]["content"]
     assert "Failed:" in result and "Not run because of that: the 1 after it." in result
-    assert "The window now" not in result
+    assert "The window now" in result  # what the one that worked left
 
 
 async def test_a_sending_press_among_several_steps_still_ends_the_task(settings, conn, brains, laptop):

@@ -539,7 +539,7 @@ class Computer:
         retried, step = False, 0
         fixed = None  # False once a step has failed, True once an action has worked after that
         acted = on_screen = False  # something was done, or may have been; and by a step in ON_SCREEN
-        blind = False  # nothing has been looked at since such a step
+        blind = None  # such a step, while nothing has been looked at since
         try:
             async with asyncio.timeout(TASK_SECONDS), self._session():
                 for turn in range(1, MAX_STEPS + 1):
@@ -610,9 +610,9 @@ class Computer:
                                 acted = acted or kind.startswith("act.")
                                 on_screen = on_screen or kind in ON_SCREEN
                             if unsure or (not failed and kind in ON_SCREEN):
-                                blind = True
+                                blind = command
                             elif not bad and (kind.startswith("see.") or kind == "act.shell"):
-                                blind = False
+                                blind = None
                             results.append(f"Result of step {step}:\n{_quoted(seen)}")
                             if unsure:
                                 results.append("That may still have happened: look before you do it again.")
@@ -620,12 +620,10 @@ class Computer:
                                 if left := len(commands) - i - 1:
                                     results.append(f"Not run because of that: the {left} after it.")
                                 break
-                        if not failed and blind:
-                            if after := await self._after(
-                                next(c for c in reversed(commands) if c["do"] in ON_SCREEN)
-                            ):
+                        if blind and not unsure:
+                            if after := await self._after(blind):
                                 results.append(after[0])
-                                private, blind = private or after[1], False
+                                private, blind = private or after[1], None
                             else:
                                 results.append("It could not be looked at after that.")
                     msgs.append({"role": "assistant", "content": answer[:20_000]})
