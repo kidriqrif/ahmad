@@ -443,28 +443,44 @@ class Assistant:
         # the question Ahmad ended on, if this turn follows one
         asked = past[-1] if past and "?" in past[-1]["content"] else None
         angle_asked = laree.angle_asked(intents.normalise(rest))  # also after "use nim, ..."
+        # "make it shorter" after an answer about Laree is about Laree too
+        lately = past and time.monotonic() - past[-1].get("laree", float("-inf")) < laree.FOLLOW_UP
+        for_laree = laree.about(n) or laree.team_work(n) or (lately and not self._was_told(rest))
+        chain, reason = route(rest, override)
+        msgs = [*past, {"role": "user", "content": rest}]
+        # only the prompt built here lacks the saved facts: a text or a call never gets them
+        system = self.system_prompt(texted, call) if texted or call else None
+        if texted:  # a wording that intents.is_call_me missed: the brain itself cannot start a call
+            system += CALL_HINT
+        needed = intents.is_computer(rest) or quick.match(plain(rest))
+        early = None
         # asked only of someone who may use the laptop: anyone else is answered, not refused over a guess
         if (
-            intents.is_computer(rest)
-            or quick.match(plain(rest))
-            or (
-                self._may_laptop(verified, texted, call)
-                and (not laree.not_a_person(n) or laree.on_screen(n))
-                and not angle_asked
-                and not self._was_told(rest)
-                and await self._needs_laptop(rest, bool(asked))
-            )
+            not needed
+            and self._may_laptop(verified, texted, call)
+            and (not laree.not_a_person(n) or laree.on_screen(n))
+            and not angle_asked
+            and not self._was_told(rest)
         ):
+            # NIM answers while the judge decides. Not Claude, nor Haiku for a NIM that is down: an answer
+            # that is thrown away would spend the plan
+            if chain[0] == "nim" and not for_laree and time.monotonic() >= self.judge_paused_until:
+                early = asyncio.create_task(self.think(chain, msgs, system=system))
+            needed = True  # also when a halt ends the wait
+            try:
+                needed = await self._needs_laptop(rest, bool(asked))
+            finally:
+                if needed and early:
+                    early.cancel()
+        if needed:
             async for line in self._laptop(rest, override, verified, texted, trace, epoch, past, call):
                 yield line
             return
-        # "make it shorter" after an answer about Laree is about Laree too
-        lately = past and time.monotonic() - past[-1].get("laree", float("-inf")) < laree.FOLLOW_UP
         if angle_asked:
             async for line in self._angle(override, texted, call, trace):
                 yield line
             return
-        if laree.about(n) or laree.team_work(n) or (lately and not self._was_told(rest)):
+        if for_laree:
             async for line in self._laree(rest, override, verified, texted, call, trace, epoch, past):
                 yield line
             return
@@ -474,16 +490,10 @@ class Assistant:
                 trace["private"] = False
             yield FACT_UNVERIFIED
             return
-        chain, reason = route(rest, override)
         audit(self.conn, "core", "brain.route", "routed", chain=chain, reason=reason)
         if (texted or call) and chain[0] == "claude":
             yield ON_IT  # Claude takes a few seconds; say something first
-        msgs = [*past, {"role": "user", "content": rest}]
-        # only the prompt built here lacks the saved facts: a text or a call never gets them
-        system = self.system_prompt(texted, call) if texted or call else None
-        if texted:  # a wording that intents.is_call_me missed: the brain itself cannot start a call
-            system += CALL_HINT
-        answer, used = await self.think(chain, msgs, system=system)
+        answer, used = await (early or self.think(chain, msgs, system=system))
         reply = speakable(answer)
         if used:
             reply = f"{reply} {footer(chain, used)}".strip()

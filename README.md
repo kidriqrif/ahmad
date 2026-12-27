@@ -39,7 +39,8 @@ action passes one policy gate and lands in an append-only audit log. See
   "Forget my name" removes it and starts a fresh chat.
 - **About you:** press the hotkey and say "remember that I …" or "remember my …". He keeps it across restarts, and it
   goes with every chat request at the laptop to whichever model answers, online ones included, but never with a
-  text or a call. "What do you know about me" reads it
+  text or a call. He starts on an answer while he works out whether you asked for a job on the laptop, so it goes with
+  some of those requests too. "What do you know about me" reads it
   back, and "forget everything about me" clears it and starts a fresh chat. He won't keep passwords, PINs or long
   numbers.
 - **Stop:** say "stop everything". He only hears you during a turn or after "hey Jarvis", so if he isn't listening, press the hotkey

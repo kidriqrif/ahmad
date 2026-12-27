@@ -55,6 +55,89 @@ async def test_kill_switch_never_waits_on_a_brain(settings, conn, names):
     assert await say(a, "what time is it") == ["I'm stopped right now. Say carry on when you want me back."]
 
 
+class Watched(FakeBrain):
+    """A brain that waits to be let go, and notes when it was asked and whether it was cut off."""
+
+    def __init__(self, reply="fine"):
+        super().__init__(reply)
+        self.asked, self.go, self.cut = asyncio.Event(), asyncio.Event(), False
+
+    async def ask(self, system, messages):
+        self.asked.set()
+        try:
+            await self.go.wait()
+        except asyncio.CancelledError:
+            self.cut = True
+            raise
+        return await super().ask(system, messages)
+
+
+async def test_the_answer_is_written_while_the_judge_decides_and_said_only_after(settings, conn, brains):
+    brains |= {"nim": Watched("from nim"), "judge": Watched("no")}
+    a = Assistant(settings, conn, brains)
+    turn = asyncio.create_task(say(a, "tell me a joke", True))
+    async with asyncio.timeout(5):
+        await asyncio.gather(brains["nim"].asked.wait(), brains["judge"].asked.wait())
+        brains["nim"].go.set()
+        await asyncio.sleep(0.05)
+        assert not turn.done() and not a.history
+        brains["judge"].go.set()
+        assert await turn == ["from nim"]
+    assert brains["nim"].calls == 1 and len(a.history) == 2
+
+
+async def test_a_laptop_job_drops_the_answer_already_begun(settings, conn, brains, monkeypatch):
+    brains |= {"nim": Watched("from nim"), "judge": Watched("yes")}
+    a = Assistant(settings, conn, brains)
+
+    async def job(*_):
+        await asyncio.sleep(0.05)
+        assert brains["nim"].cut  # before the job, not after it
+        yield "Did it."
+
+    monkeypatch.setattr(a, "_laptop", job)
+    turn = asyncio.create_task(say(a, "tell me a joke", True))
+    async with asyncio.timeout(5):
+        await asyncio.gather(brains["nim"].asked.wait(), brains["judge"].asked.wait())
+        brains["judge"].go.set()
+        assert await turn == ["Did it."]
+    # the recap counts these rows as questions
+    assert not conn.execute("SELECT 1 FROM audit WHERE kind='brain.route'").fetchall() and not a.history
+
+
+async def test_a_halt_ends_both_the_judge_and_the_answer_begun(settings, conn, brains):
+    brains |= {"nim": Watched(), "judge": Watched()}
+    a = Assistant(settings, conn, brains)
+    turn = asyncio.create_task(say(a, "tell me a joke", True))
+    a.track(turn)
+    async with asyncio.timeout(5):
+        await asyncio.gather(brains["nim"].asked.wait(), brains["judge"].asked.wait())
+        await say(a, "stop everything")
+        await asyncio.gather(turn, return_exceptions=True)
+        await asyncio.sleep(0)
+    assert turn.cancelled() and brains["nim"].cut and brains["judge"].cut
+
+
+@pytest.mark.parametrize(
+    ("said", "nim_down"),
+    [("use claude, tell me a joke", False), ("tell me a joke", True), ("make it shorter", False)],
+)
+async def test_no_answer_that_would_spend_the_plan_is_begun_early(settings, conn, brains, said, nim_down):
+    brains |= {"judge": Watched("no"), "haiku": Watched("no")}
+    a = Assistant(settings, conn, brains)
+    a.judge_paused_until = time.monotonic() + 60 if nim_down else 0
+    if said == "make it shorter":  # of an answer about Laree, which is another brain's work
+        a._remember(a.epoch, "write a caption for Laree", "Here it is.", False)
+        a.history[-1]["laree"] = time.monotonic()
+    turn = asyncio.create_task(say(a, said, True))
+    async with asyncio.timeout(5):
+        await brains["haiku" if nim_down else "judge"].asked.wait()
+        await asyncio.sleep(0.05)
+    assert brains["claude"].calls == brains["nim"].calls == 0
+    turn.cancel()
+    await asyncio.gather(turn, return_exceptions=True)
+
+
 async def test_kill_switch_works_with_failing_brains(settings, conn):
     failing = {k: FakeBrain(fail=True) for k in ("claude", "nim")}
     a = Assistant(settings, conn, failing)
