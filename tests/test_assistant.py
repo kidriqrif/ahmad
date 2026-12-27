@@ -12,6 +12,7 @@ from pydantic import SecretStr
 
 from ahmad import brains, intents, laptop, laree, quick, skills
 from ahmad.assistant import (
+    CALLS_UNVERIFIED,
     FACT_FULL,
     FACT_IS_TASK,
     FACT_SAVED,
@@ -103,6 +104,49 @@ async def test_a_laptop_job_drops_the_answer_already_begun(settings, conn, brain
         assert await turn == ["Did it."]
     # the recap counts these rows as questions
     assert not conn.execute("SELECT 1 FROM audit WHERE kind='brain.route'").fetchall() and not a.history
+
+
+@pytest.mark.parametrize("judged", ["yes", "no"])
+async def test_haiku_is_not_asked_before_the_judge_has_answered(settings, conn, brains, monkeypatch, judged):
+    brains |= {"nim": FakeBrain(fail=True), "judge": Watched(judged)}
+    a = Assistant(settings, conn, brains)
+
+    async def job(*_):
+        yield "Did it."
+
+    monkeypatch.setattr(a, "_laptop", job)
+    turn = asyncio.create_task(say(a, "tell me a joke", True))
+    async with asyncio.timeout(5):
+        while not brains["nim"].calls:
+            await asyncio.sleep(0.01)
+        await asyncio.sleep(0.05)
+        assert brains["haiku"].calls == 0
+        brains["judge"].go.set()
+        said = await turn
+    assert said == (["Did it."] if judged == "yes" else ["from haiku NIM didn't answer, so Haiku did."])
+    assert brains["nim"].calls == 1 and brains["haiku"].calls == (judged == "no")
+
+
+async def test_facts_forgotten_while_the_judge_decides_are_not_in_the_answer(settings, conn, brains):
+    brains |= {"nim": Watched("from nim"), "judge": Watched("no")}
+    a = Assistant(settings, conn, brains)
+    await say(a, "remember that I like peanuts", True)
+    seen = []
+    real = brains["nim"].ask
+
+    async def ask(system, messages):
+        seen.append(system)
+        return await real(system, messages)
+
+    brains["nim"].ask = ask
+    turn = asyncio.create_task(say(a, "tell me a joke", True))
+    async with asyncio.timeout(5):
+        await brains["nim"].asked.wait()
+        await say(a, "forget everything about me", True)
+        brains["nim"].go.set()
+        brains["judge"].go.set()
+        assert await turn == ["from nim"]
+    assert "peanuts" in seen[0] and "peanuts" not in seen[-1] and len(seen) == 2
 
 
 async def test_a_halt_ends_both_the_judge_and_the_answer_begun(settings, conn, brains):
@@ -549,7 +593,7 @@ async def test_chat_is_told_what_he_can_do_here_whatever_the_persona(settings, c
 
 def test_the_words_chat_tells_the_owner_to_say_do_work(settings, conn, brains):
     said = re.findall(r'"([^"]+)"', Assistant(settings, conn, brains).abilities())
-    assert len(said) == 21
+    assert len(said) == 22
     for words in said:
         whole = f"{words} cats" if words in ("search for", "note that", "remember for Laree") else words
         n = intents.normalise(whole)
@@ -653,6 +697,15 @@ async def test_facts_are_kept_read_back_and_forgotten(settings, conn, brains):
     a.history.append({"role": "user", "content": "x", "private": True})
     assert await say(a, "forget everything about me") == [FACTS_FORGOTTEN]
     assert not a.told() and not a.history
+
+
+async def test_a_call_that_repeats_is_taken_only_from_the_owner(settings, conn, brains):
+    a = Assistant(settings, conn, brains)
+    assert await say(a, "call me every day at 7") == [CALLS_UNVERIFIED]
+    assert await say(a, "remind me every day at 7 to run") == [
+        "Okay, I'll remind you to run every day at 7 a.m."
+    ]
+    assert await say(a, "call me every day at 7", True) != [CALLS_UNVERIFIED]
 
 
 async def test_a_question_he_was_told_the_answer_to_is_no_laptop_task(settings, conn, brains):

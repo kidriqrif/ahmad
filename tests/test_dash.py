@@ -94,7 +94,7 @@ def test_reminders_are_the_next_five_undone_ones_by_due_time(settings, conn):
     )
     got = snap(conn, settings)["reminders"]
     assert [r["text"] for r in got] == ["r1", "r2", "r3", "r4", "r5"]
-    assert all(r.keys() == {"due", "text"} for r in got)
+    assert all(r.keys() == {"due", "text", "repeat"} for r in got)
     for n in (8, 9):
         conn.execute(
             "INSERT INTO reminders(due, text, created) VALUES (?,?,?)",
@@ -330,7 +330,7 @@ async def test_a_snapshot_that_raises_gets_no_data_and_the_connection_lives_on(
 
 
 def test_the_audit_clock_has_an_index_and_the_schema_is_version_8(conn):
-    assert conn.execute("PRAGMA user_version").fetchone()[0] == store.VERSION == 9
+    assert conn.execute("PRAGMA user_version").fetchone()[0] == store.VERSION == 10
     row = conn.execute("SELECT tbl_name, sql FROM sqlite_master WHERE name='audit_ts'").fetchone()
     assert tuple(row) == ("audit", "CREATE INDEX audit_ts ON audit(ts)")
 

@@ -28,7 +28,10 @@ action passes one policy gate and lands in an append-only audit log. See
 - **Reminders:** "remind me at 5 to leave", "remind me in 20 minutes to check the oven", or for a day or a date:
   "remind me on Friday to pay rent", "next Monday at 9", "on 3 January", "on the 5th", "the day after tomorrow",
   "in two weeks". With no time he takes 9 in the morning, and he reads back the day, date and time, so listen for a
-  wrong one. When the words can mean two times he says so and sets nothing: say it again with the date. Repeating reminders are not supported.
+  wrong one. When the words can mean two times he says so and sets nothing: say it again with the date.
+  "Every day at 8", "every weekday morning" and "every Friday at 6" repeat until you cancel them; say them before what to do.
+  Other repeats, such as every two hours or once a month, are not supported. "Cancel my reminder to take pills" or "stop reminding me to take
+  pills" cancels just that one. "Call me" and "wake me up" can repeat too, set by key press, by text or on a call.
 - **This laptop:** ask "how much battery do I have", "how much RAM is free", "how much disk space is left",
   "how long has my laptop been on", "what are my laptop specs" or "how's my laptop doing". Windows answers at
   once, with no model and no internet. Deeper questions (installed programs, what is using memory) he looks up

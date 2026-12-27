@@ -99,6 +99,10 @@ MIGRATIONS = [
     """
     ALTER TABLE reminders ADD COLUMN call INTEGER NOT NULL DEFAULT 0;
     """,
+    # the weekdays it comes on, Monday 0: "0123456", "4". Empty: once
+    """
+    ALTER TABLE reminders ADD COLUMN repeat TEXT NOT NULL DEFAULT '';
+    """,
 ]
 VERSION = len(MIGRATIONS)
 ACTORS = {"owner", "core", "claude", "nim", "haiku", "ahmadctl"}
@@ -107,6 +111,28 @@ ACTORS = {"owner", "core", "claude", "nim", "haiku", "ahmadctl"}
 def now(after: timedelta = timedelta(0)) -> str:
     """UTC, ISO, to the second: rows compare as strings."""
     return (datetime.now(UTC) + after).isoformat(timespec="seconds")
+
+
+def turns(due: datetime, repeat: str, at: datetime) -> tuple[datetime, datetime]:
+    """Of a repeat due at `due`: the last time it was due by `at` (or `due`), and the first after `at`."""
+    if not repeat or set(repeat) - set("0123456"):
+        raise ValueError(f"not a repeat: {repeat!r}")
+    last, day = due, due.astimezone().replace(tzinfo=None)  # the wall clock, so summer time moves nothing
+    while True:
+        day += timedelta(days=1)
+        if str(day.weekday()) in repeat:
+            t = day.astimezone(UTC)
+            if t > at:
+                return last, t
+            last = t
+
+
+def repeat_words(repeat: str) -> str:
+    """ "every day", "every weekday", "every Friday", or nothing for what comes once."""
+    if not repeat:
+        return ""
+    names = "Monday Tuesday Wednesday Thursday Friday Saturday Sunday".split()
+    return "every " + ({"0123456": "day", "01234": "weekday"}.get(repeat) or names[int(repeat)])
 
 
 def open_store(path: Path) -> sqlite3.Connection:

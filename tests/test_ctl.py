@@ -54,6 +54,7 @@ async def test_it_cannot_turn_on_what_sends_the_owners_notes_away(ahmad, conn):
         ("organise.reminders", "cancel all my reminders", ctl.EX_NOPERM),
         ("self.reminder", "", ctl.EX_USAGE),
         ("self.reminder", "call me at 7", ctl.EX_NOPERM),
+        ("self.reminder", "remind me every day at 7 to buy milk", ctl.EX_NOPERM),
         ("", "", ctl.EX_USAGE),
         ("read.web", "search for my bank password reset", ctl.EX_NOPERM),
         ("read.notes", "what's on my to-do list", ctl.EX_NOPERM),

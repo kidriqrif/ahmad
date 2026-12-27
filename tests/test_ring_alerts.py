@@ -580,7 +580,7 @@ def test_a_version_3_database_gets_the_rings_column(tmp_path):
     c.commit()
     c.close()
     c = open_store(path)
-    assert c.execute("PRAGMA user_version").fetchone()[0] == store.VERSION == 9
+    assert c.execute("PRAGMA user_version").fetchone()[0] == store.VERSION == 10
     r = c.execute("SELECT urgent, alerts, rings FROM approvals").fetchone()
     assert tuple(r) == (1, 2, 0)
 
@@ -1184,6 +1184,43 @@ async def test_a_call_due_rings_once_with_no_window_and_is_not_spoken_as_a_remin
     assert store.get_state(conn, "ring.last") == ""  # approvals keep their own count of rings
     timed.srv.clients.add(object())
     assert await timed.srv.deliver_due() == 0
+
+
+def repeating_call(conn, ago=timedelta(0)):
+    n = call_set(conn, ago)
+    conn.execute("UPDATE reminders SET repeat='0123456' WHERE id=?", (n,))
+    return n
+
+
+def still_planned(conn, n):
+    r = conn.execute("SELECT * FROM reminders WHERE id=?", (n,)).fetchone()
+    soon = store.now() < r["due"] <= store.now(timedelta(days=1))
+    return soon and r["call"] == 1 and not (r["delivered"] or r["cancelled"])
+
+
+async def test_a_call_that_repeats_rings_once_and_is_planned_again(timed, conn):
+    n = repeating_call(conn)
+    await rung(timed)
+    await rung(timed)
+    assert len(timed.placed) == 1 and held(conn) == [] and still_planned(conn, n)
+    assert conn.execute("SELECT count(*) FROM reminders WHERE delivered IS NOT NULL").fetchone()[0] == 1
+
+
+async def test_a_call_that_repeats_and_was_missed_for_days_is_one_line(timed, conn):
+    n = repeating_call(conn, timedelta(days=3, hours=2))
+    await rung(timed)
+    assert timed.placed == [] and len(held(conn)) == 1 and still_planned(conn, n)
+
+
+async def test_a_call_that_repeats_goes_on_after_a_halt_or_a_crash_while_it_rang(timed, conn):
+    n = repeating_call(conn)
+    timed.srv.ring_due()
+    timed.a.halt()
+    await until(lambda: not timed.srv.calling)
+    assert len(held(conn)) == 1 and still_planned(conn, n)
+    conn.execute("UPDATE reminders SET delivered=NULL WHERE call=2")  # as a crash leaves it
+    timed.srv.recover_calls()
+    assert len(held(conn)) == 2 and still_planned(conn, n)
 
 
 async def test_a_call_nobody_picks_up_sends_one_text_without_the_reason(timed, conn):

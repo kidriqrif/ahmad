@@ -72,7 +72,8 @@ answers in plain English.
   works from any turn. "Just do X" needs a verified speaker, and for a floored kind it is refused with the reason.
   "It", "that" and "this" are never X, so "just do it" stays an approval reply. "Just do/handle X" with an unknown
   X is an ordinary request ("just do the maths for me"), so it passes through to skills and the brains.
-- **Reminders and timers** (parsed in `ahmad/skills.py`). Once each, never repeating. A time for today or
+- **Reminders and timers** (parsed in `ahmad/skills.py`). Once, or every day, every weekday or one
+  day of the week. A time for today or
   tomorrow, a duration ("in 48 hours"), or a day or date: a weekday, "next Monday", "3 January", "on the 5th",
   "the day after tomorrow", "in 3 days", "in two weeks". A day with no clock time is 9 in the morning, and the
   answer says so; a day or date is read back with its weekday, date and time. A weekday is the next one to come
@@ -80,10 +81,16 @@ answers in plain English.
   two Fridays is refused, with both dates. A date past this year means next year; one that does not exist or is more than 366
   days off is refused. What says when is read from the two ends of the sentence, and if it can be read two ways
   nothing is set. A few mishearings of day names ("fry day", "wensday") are read as the day where a day says when.
-  A repeat, a weekend or "next week" that says when gets a fixed refusal; so does a time over a year.
+  A repeat is read as if it said "tomorrow", so its time means what it does for any one day ("every weekday at 8" is
+  8 in the morning). Only clear wordings are taken, since a wrong repeat comes back day after day: what follows a day
+  and time said first starts with "to", no second time may be left in the task, and a repeat at the end of a sentence
+  that has its time at the start, or a clause in its task, is asked about. Any other repeat, one with a first or last day or an exception, a weekend or "next week" that says
+  when gets a fixed refusal; so does a time over a year.
   A call at a set time ("call me at 7", "wake me up at 6 30") is read the same way (SPEC-calls.md, section 3.3).
   "Cancel my timers" and "cancel my reminders" each cancel only their own kind; the
-  singular cancels only when there is exactly one. "Undo that" brings back what was cancelled, if still to come.
+  singular cancels only when there is exactly one. "Cancel my reminder to X" and "stop reminding me to X"
+  cancel the one whose text has all those words, and that repeats on the days named, if any; if several differ they are listed and none is cancelled. "Undo that"
+  brings back what was cancelled, if still to come; a repeat comes back at its next time.
   Answers held for the laptop are neither.
 - **Replies** are short plain-English sentences, such as "Okay, I've stopped everything."
 

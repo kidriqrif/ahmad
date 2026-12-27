@@ -52,7 +52,8 @@ reply here says was done, was done.
 - Search the web: "search for" and the thing
 - Set timers and reminders, keep notes and to-dos: "remind me in ten minutes to stretch", "note that" and \
 the note, "add milk to my to-do list"
-- Set a reminder for a day, or phone them at a set time: "remind me on friday to stretch", "call me friday"
+- Set a reminder for a day, or one that repeats, or phone them at a set time: "remind me on friday to \
+stretch", "remind me every weekday to stretch", "call me friday"
 - Give a brief of the day, and say how the laptop is doing: "brief me", "battery level"
 - Say what is on their calendar: "what's on today", "my next meeting"
 - Be the marketing, HR and operations team of Laree, their product: know its documents, check how it runs, \
@@ -145,6 +146,9 @@ owner will get back to them. Do not sign it."""
 JUDGE_PAUSE = 60  # seconds without asking after a failure: NIM being down costs one wait, not one a turn
 
 NOTES = {"self.note", "read.notes", "organise.notes"}  # what the owner's notes say is not sent to the phone
+CALLS_UNVERIFIED = (
+    "I only take calls that repeat from you, so press the key first, or text me. I haven't set anything."
+)
 NO_LOCAL = "I don't have an offline brain any more, so I can't keep that on the laptop. I haven't sent it."
 KEY_SAID = "That has a key in it, so I haven't sent it anywhere."
 # texts only: a text shows no other sign of life, and at the laptop the line only delayed the answer
@@ -390,6 +394,15 @@ class Assistant:
                 audit(self.conn, "owner", action.kind, "refused_unverified")
                 yield CALENDAR_UNVERIFIED
                 return
+            # a phone that rings every day is more than a guest or the television may set up
+            if (
+                action.details.get("call")
+                and action.details.get("repeat")
+                and not (verified or texted or call)
+            ):
+                audit(self.conn, "owner", action.kind, "refused_unverified")
+                yield CALLS_UNVERIFIED
+                return
             # what is kept for Laree steers later answers and plans, and a plan sends the owner's notes about
             # it to an online model: not on the word of just anybody near the laptop
             if skills.owners_word(action) and not (verified or texted or call):
@@ -462,16 +475,18 @@ class Assistant:
             and not angle_asked
             and not self._was_told(rest)
         ):
-            # NIM answers while the judge decides. Not Claude, nor Haiku for a NIM that is down: an answer
-            # that is thrown away would spend the plan
+            # NIM alone answers while the judge decides. Not Claude, nor Haiku for a NIM that is down: an
+            # answer that is thrown away would spend the plan
             if chain[0] == "nim" and not for_laree and time.monotonic() >= self.judge_paused_until:
-                early = asyncio.create_task(self.think(chain, msgs, system=system))
+                early = asyncio.create_task(self.think(chain[:1], msgs, system=system))
             needed = True  # also when a halt ends the wait
             try:
                 needed = await self._needs_laptop(rest, bool(asked))
             finally:
-                if needed and early:
+                # "forget everything about me" meanwhile: it was begun with what is now forgotten
+                if early and (needed or epoch != self.epoch):
                     early.cancel()
+                    early = None
         if needed:
             async for line in self._laptop(rest, override, verified, texted, trace, epoch, past, call):
                 yield line
@@ -493,7 +508,9 @@ class Assistant:
         audit(self.conn, "core", "brain.route", "routed", chain=chain, reason=reason)
         if (texted or call) and chain[0] == "claude":
             yield ON_IT  # Claude takes a few seconds; say something first
-        answer, used = await (early or self.think(chain, msgs, system=system))
+        answer, used = await early if early else ("", None)
+        if not used:
+            answer, used = await self.think(chain[1:] if early else chain, msgs, system=system)
         reply = speakable(answer)
         if used:
             reply = f"{reply} {footer(chain, used)}".strip()

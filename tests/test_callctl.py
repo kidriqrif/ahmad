@@ -351,7 +351,7 @@ async def test_a_yes_to_his_own_question_is_answered_before_the_approval_is_read
 
     async def think(_chain, messages, **_kw):
         heard.append(messages[-1]["content"])
-        return "Cats purr. Want more?", None
+        return "Cats purr. Want more?", "nim"
 
     monkeypatch.setattr(env.a, "think", think)
     child = FakeChild(["tell me about cats", "and about dogs", "yes", SILENCE])
@@ -553,7 +553,7 @@ async def test_a_call_cannot_draw_out_an_earlier_private_turn(env, monkeypatch):
 
     async def think(chain, messages, **_kw):
         seen.extend(messages)
-        return "Nothing much.", None
+        return "Nothing much.", "nim"
 
     monkeypatch.setattr(env.a, "think", think)
     child = FakeChild(["how was the day", SILENCE])
@@ -566,7 +566,7 @@ async def test_a_call_sees_its_own_private_turns_and_nothing_else_does(env, monk
 
     async def think(chain, messages, **_kw):
         seen.append(str(messages))
-        return "Nothing much.", None
+        return "Nothing much.", "nim"
 
     monkeypatch.setattr(env.a, "think", think)
 

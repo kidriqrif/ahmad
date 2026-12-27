@@ -164,7 +164,9 @@ call and `Texting` sends back its answer at once: calling, already on a call, ca
 "Call me at 7", "wake me up at 6 30" or "ring me on Friday at 9 about the dentist", said, typed, texted or on a call.
 It is a row in `reminders` with `call` set, read by the same parser as a reminder, so it is listed, cancelled and
 undone like one. It is refused when asked if calls are not set up (`callctl.can_answer`), and `ahmadctl` cannot set
-one.
+one. It can repeat like a reminder ("wake me up every weekday at 6 30"), but only when set by key press, by text or on a
+call: a guest or a television must not make the phone ring every day. Each ring is a row of its own, so a crash, a halt
+or a missed one does not end the repeat. `ahmadctl` can set no reminder that repeats either, as it cannot cancel one.
 
 - `Server.ring_due` runs beside the reminders and needs no window. The row is marked before anything is tried, so it
   is due once. While halted nothing happens; more than 15 minutes late there is no ring, only a missed line on the

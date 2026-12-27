@@ -504,7 +504,7 @@ async def test_a_wording_that_is_missed_is_answered_with_what_to_type(tx, monkey
 
     async def think(_chain, _msgs, system=None):
         prompts.append(system)
-        return "ok", None
+        return "ok", "nim"
 
     monkeypatch.setattr(tx.a, "think", think)
     await feed(tx, msg("i would love to hear your voice on the phone"))

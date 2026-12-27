@@ -26,7 +26,7 @@ from ahmad.assistant import Assistant
 from ahmad.computer import HALTED
 from ahmad.core import callctl, callproto, dash, freebusy, notify, pipes, ringer, videos, win32, youtube
 from ahmad.core.config import Settings
-from ahmad.core.store import audit, get_state, is_halted, is_paused, now, open_store, set_state
+from ahmad.core.store import audit, get_state, is_halted, is_paused, now, open_store, set_state, turns
 from ahmad.policy import Action
 from ahmad.skills import NO_REASON, spoken_when
 from ahmad.texting import CALL_FAILED, CALLING, CANT_CALL, FIXED, ON_A_CALL, Say, Texting
@@ -205,6 +205,7 @@ class Server:
             ).fetchone()
             if not still_due:
                 continue
+            r = _latest(r)
             text = r["text"]
             if datetime.now(UTC) - datetime.fromisoformat(r["due"]) > LATE:
                 text = f"I missed this one earlier. {text}"
@@ -214,8 +215,8 @@ class Server:
                     return sent  # whatever is left stays due for after the resume
                 took |= await self.send(w, {"type": "say", "id": None, "text": text, "alert": True})
             if took:  # if no frontend took it, it stays due for the next one that subscribes
-                self.conn.execute("UPDATE reminders SET delivered=? WHERE id=?", (now(), r["id"]))
-                audit(self.conn, "core", "message.owner", "delivered", 1, reminder=r["id"])
+                self._settled(i := self._this_time(r))
+                audit(self.conn, "core", "message.owner", "delivered", 1, reminder=i)
                 sent += 1
         return sent
 
@@ -231,10 +232,12 @@ class Server:
             " ORDER BY due",
             (now(),),
         ).fetchall():
+            r = _latest(r)
             due = datetime.fromisoformat(r["due"]).astimezone()
             late = datetime.now(UTC) - due > CALL_LATE
             if busy and not late:
                 continue  # it rings when the call going on now is over
+            r["id"] = self._this_time(r)
             self.conn.execute("UPDATE reminders SET call=2 WHERE id=?", (r["id"],))
             audit(self.conn, "core", "message.owner", "call due", 1, reminder=r["id"])
             reason, missed = _missed(r)
@@ -260,6 +263,29 @@ class Server:
                 task = asyncio.create_task(self._ring_at_time(why, text, begun))
                 task.add_done_callback(over)
                 self.a.track(task)  # a halt hangs up
+
+    def _this_time(self, r: dict) -> int:
+        """The row to mark for this one time. A repeat moves on to its next time and leaves a row that comes
+        once for this one, so its own id stays good for a cancel or "undo that"."""
+        if not r["repeat"]:
+            return r["id"]
+        following = turns(datetime.fromisoformat(r["due"]), r["repeat"], datetime.now(UTC))[1]
+        self.conn.execute(
+            "BEGIN IMMEDIATE"
+        )  # both or neither: else a crash could say it twice, or never again
+        try:
+            i = self.conn.execute(
+                "INSERT INTO reminders(due, text, created, call) VALUES (?,?,?,?)",
+                (r["due"], r["text"], r["created"], r["call"]),
+            ).lastrowid
+            self.conn.execute(
+                "UPDATE reminders SET due=? WHERE id=?", (following.isoformat(timespec="seconds"), r["id"])
+            )
+            self.conn.execute("COMMIT")
+        except BaseException:
+            self.conn.execute("ROLLBACK")
+            raise
+        return i
 
     def _settled(self, i: int) -> None:
         self.conn.execute("UPDATE reminders SET delivered=? WHERE id=?", (now(), i))
@@ -653,6 +679,14 @@ class Server:
             except Exception as e:  # like respond(): one bad reminder must not take the service down
                 audit(self.conn, "core", "core.error", "failed", error=type(e).__name__, where="reminder")
                 await asyncio.sleep(60)  # a fault that stays must not add a row to the audit log every second
+
+
+def _latest(r: sqlite3.Row) -> dict:
+    """A due row, a repeat as of the last time it was due: a laptop asleep for a week missed one, not 7."""
+    if not r["repeat"]:
+        return dict(r)
+    last = turns(datetime.fromisoformat(r["due"]), r["repeat"], datetime.now(UTC))[0]
+    return dict(r) | {"due": last.isoformat(timespec="seconds")}
 
 
 def _missed(r) -> tuple[str, str]:
