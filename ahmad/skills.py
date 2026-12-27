@@ -131,8 +131,9 @@ _WEATHER_IN = re.compile(
     r"|an? |\d))(.+?)"
     r"(?: (?:like|today|tonight|now|right now|please))*$"
 )
-_WEATHER_LATER = re.compile(
-    r"\b(?:tomorrow|week|weekend|month|yesterday|(?:mon|tues|wednes|thurs|fri|satur|sun)day)\b"
+_WEATHER_DAY = re.compile(
+    r"\b(?:day after (?:tomorrow|tmrw?)|(tomorrow|tmrw?)"
+    r"|days|week|weekend|month|yesterday|(?:mon|tues|wednes|thurs|fri|satur|sun)day)s?\b"
 )
 _HARDWARE = re.compile(r"\b(cpu|processor|gpu|laptop|computer|pc|battery)\b")  # their heat is no weather
 _MY = r"my (?:(?:google|one|hard|usb|work|text|whatsapp|personal|old|new) )?"
@@ -806,7 +807,9 @@ def match(n: str, base: datetime | None = None, raw: str = "") -> Action | None:
         return Action("read.web", target=m[1], summary=f"search the web for {m[1]}")
     if _WEATHER.search(n) and not _HARDWARE.search(n) and len(n.split()) <= 12:
         place = _WEATHER_IN.search(n)
-        asked = {"place": place[1] if place else "", "later": bool(_WEATHER_LATER.search(n))}
+        days = _WEATHER_DAY.findall(n)  # "" for one the forecast does not cover
+        day = "" if not days else "tomorrow" if all(days) else "later"
+        asked = {"place": place[1] if place else "", "day": day}
         return Action("read.weather", details=asked, summary="check the weather")
     if (answer := small.calc(raw or n)) is not None:
         return Action("read.calc", details={"answer": answer}, summary="work out a sum")
@@ -978,13 +981,14 @@ class Skills:
 
     async def weather(self, a: Action) -> str:
         place, home = a.details.get("place", ""), normalise(self.s.ahmad_place)
-        if a.details.get("later") or (place not in home and home not in place):
-            return f"I only have today's weather in {self.s.ahmad_place}."
+        tomorrow = a.details.get("day") == "tomorrow"
+        if a.details.get("day") == "later" or (place not in home and home not in place):
+            return f"I only have today's and tomorrow's weather in {self.s.ahmad_place}."
         params = {
             "latitude": self.s.ahmad_lat,
             "longitude": self.s.ahmad_lon,
             "timezone": "auto",
-            "forecast_days": 1,
+            "forecast_days": 2,
             "current": "temperature_2m,weather_code",
             "daily": "temperature_2m_max,temperature_2m_min,precipitation_probability_max",
         }
@@ -994,12 +998,15 @@ class Skills:
                 r.raise_for_status()
                 d = r.json()
             cur, day = d["current"], d["daily"]
+            high = round(day["temperature_2m_max"][tomorrow])
+            rain = day["precipitation_probability_max"][tomorrow]
+            if tomorrow:
+                where = self.s.ahmad_place
+                return f"Tomorrow's high in {where} is {high}, with a {rain} percent chance of rain."
             desc = _WMO.get(int(cur["weather_code"]), "a bit mixed")
-            rain = day["precipitation_probability_max"][0]
             return (
                 f"It's {round(cur['temperature_2m'])} degrees and {desc} in {self.s.ahmad_place}. "
-                f"Today's high is {round(day['temperature_2m_max'][0])}, with a {rain} percent chance "
-                f"of rain."
+                f"Today's high is {high}, with a {rain} percent chance of rain."
             )
         except (httpx.HTTPError, KeyError, IndexError, TypeError, ValueError):
             return NO_WEATHER

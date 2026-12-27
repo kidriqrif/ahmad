@@ -4,7 +4,7 @@ Always-on, voice-first personal assistant that runs on this laptop, on Windows 1
 `agent-staging`. The owner reviews and merges into `main`.
 
 Status: **Phase 1 walking skeleton.** Press a hotkey, ask in English, and Ahmad answers out loud: time, date,
-Singapore weather, web search, reminders and timers, or a chat with Claude or NVIDIA NIM. Every
+Singapore weather for today and tomorrow, web search, reminders and timers, or a chat with Claude or NVIDIA NIM. Every
 action passes one policy gate and lands in an append-only audit log. See
 [spec/phase1-capability-map.md](spec/phase1-capability-map.md), [docs/models.md](docs/models.md) and
 [docs/voices.md](docs/voices.md).

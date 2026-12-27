@@ -7,6 +7,7 @@ import threading
 import time
 from datetime import UTC, datetime, timedelta
 
+import httpx
 import pytest
 from pydantic import SecretStr
 
@@ -609,11 +610,53 @@ def test_a_time_already_past_today_is_said_so():
 
 
 @pytest.mark.parametrize(
-    "said", ["will it rain tomorrow", "what's the weather in Tokyo", "how hot is it in the oven"]
+    "said",
+    [
+        "what's the weather in Tokyo",
+        "what's the weather in Tokyo tomorrow",
+        "how hot is it in the oven",
+        "will it rain the day after tomorrow",
+        "will it rain tomorrow and the day after tomorrow",
+        "will it rain tomorrow or on friday",
+        "what's friday's weather",
+        "what's the weather for the next 3 days",
+    ],
 )
 async def test_weather_for_another_day_or_place_is_not_answered_with_todays(settings, conn, said):
     sk = skills.Skills(settings.model_copy(update={"ahmad_place": "Penang"}), conn, None)
-    assert await sk.weather(m(said)) == "I only have today's weather in Penang."
+    assert await sk.weather(m(said)) == "I only have today's and tomorrow's weather in Penang."
+
+
+@pytest.mark.parametrize(
+    ("said", "answer"),
+    [
+        (
+            "what's the weather",
+            "It's 27 degrees and mostly clear in Singapore. "
+            "Today's high is 31, with a 40 percent chance of rain.",
+        ),
+        *(
+            (said, "Tomorrow's high in Singapore is 28, with a 92 percent chance of rain.")
+            for said in (
+                "will it rain tomorrow",
+                "will it rain tmr",
+                "what's tomorrow's weather",
+                "what's the weather in Singapore tomorrow",
+            )
+        ),
+    ],
+)
+async def test_the_weather_is_that_of_the_day_asked_about(settings, conn, monkeypatch, said, answer):
+    def forecast(request):
+        assert request.url.params["forecast_days"] == "2"
+        days = {"temperature_2m_max": [31.2, 28.4], "precipitation_probability_max": [40, 92]}
+        return httpx.Response(
+            200, json={"current": {"temperature_2m": 27.1, "weather_code": 1}, "daily": days}
+        )
+
+    client = httpx.AsyncClient
+    monkeypatch.setattr(httpx, "AsyncClient", lambda: client(transport=httpx.MockTransport(forecast)))
+    assert await skills.Skills(settings, conn, None).weather(m(said)) == answer
 
 
 def test_a_weather_question_about_here_and_today_names_no_other_place():
@@ -623,7 +666,7 @@ def test_a_weather_question_about_here_and_today_names_no_other_place():
         "weather in celsius",
         "will it rain in the next hour",
     ):
-        assert m(said).details == {"place": "", "later": False}
+        assert m(said).details == {"place": "", "day": ""}
 
 
 @pytest.mark.parametrize(
