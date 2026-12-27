@@ -50,6 +50,14 @@ def main() -> None:
     load_settings(SETTINGS)  # before the command reads its options
 
 
+def _online(v, log=lambda line: None) -> None:
+    """Better hearing from Groq, if voice.env has a key. Not an option of a command: --help would show it."""
+    from ahmad.voice.speech import Groq
+
+    if key := os.environ.get("GROQ_API_KEY", "").strip():
+        v.online = Groq(key, log=log)
+
+
 def _models(stt: str, voice: str, tts_model: str, voice_dir: Path, speed: float = 1.0):
     from ahmad.voice.speech import Ears, Mouth
 
@@ -78,15 +86,15 @@ def run(
     ears, mouth = _models(stt, voice, tts_model, voice_dir, speed)
     log(f"models loaded in {time.monotonic() - t:.1f}s (stt {stt}, voice {voice})")
     v = Voice(ears, mouth, Speaker(), CoreClient(), end_silence=end_silence, mine=Voiceprint(voice_dir, log))
+    v.wake_ready = lambda: (voice_dir / PRINT).exists()  # no guest can start a turn before it knows you
+    _online(v, log)
+    log(f"hearing: the laptop{', then Groq' if v.online else ' alone'}")
     if wake and wakeword.ready(voice_dir):
         try:
             v.wake, v.wake_dir = wakeword.load(voice_dir), voice_dir
         except Exception as e:  # a broken wake model must never stop the hotkey working
             log(f"wake word: could not load ({e.__class__.__name__}); the key still works")
         else:
-            v.wake_ready = lambda: (
-                voice_dir / PRINT
-            ).exists()  # no guest can start a turn before it knows you
             log('wake word: "hey Jarvis" (once your voice is learnt)')
     elif wake:
         log("wake word: its files are missing; run ops\\install-voice.ps1 to fetch them")
@@ -121,6 +129,7 @@ def file(
         await core.connect()
         sink = WavSink()
         v = Voice(ears, mouth, sink, core, source=lambda: wav_source(audio_in))
+        _online(v, typer.echo)
         v.on_heard = lambda text: typer.echo(f"heard: {text}")
         v.on_said = lambda text: typer.echo(f"ahmad: {text}")
         answered = await v.turn()

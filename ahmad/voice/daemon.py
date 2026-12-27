@@ -20,12 +20,12 @@ from pathlib import Path
 
 import numpy as np
 
-from ahmad.intents import is_kill, normalise
+from ahmad.intents import is_kill, match_reply, normalise
 from ahmad.speakable import chunks
 from ahmad.voice.audio import EARCONS, OUT_RATE, mic_source
 from ahmad.voice.client import CoreClient
 from ahmad.voice.hotkey import TALK_KEY, Hotkey, HotkeyTaken
-from ahmad.voice.speech import Ears, Mouth
+from ahmad.voice.speech import Ears, Groq, Mouth
 from ahmad.voice.wake import Detector
 
 FIRST_WORDS = 6.0  # after a key press, how long to wait for you to start talking
@@ -69,6 +69,7 @@ class Voice:
         self.wake: Detector | None = None
         self.wake_ready: Callable[[], bool] = lambda: True
         self.wake_dir: Path | None = None
+        self.online: Groq | None = None  # hears better than the laptop, once the laptop has heard something
 
     async def earcon(self, name: str, wait: bool = False) -> None:
         await self.sink.play(EARCONS[name])
@@ -95,6 +96,10 @@ class Voice:
             asyncio.to_thread(self.mine, audio, verified),
             asyncio.to_thread(self.ears.transcribe, audio, verified),
         )
+        if self.online and mine and text and not self.fixed(text) and (verified or self.wake_ready()):
+            # after the voice check, so that nobody else's voice leaves the laptop
+            better = await self.online(audio, verified)
+            text = text if better is None else better
         self.marks["transcribed"] = time.monotonic()
         if not text:
             if verified:
@@ -119,6 +124,12 @@ class Voice:
                 self.core.alerts.get_nowait()
         await self.reply(text, verified)
         return True
+
+    @staticmethod
+    def fixed(text: str) -> bool:
+        """A stop, a yes or no, or the wake word's switch: acted on as the laptop heard it, with no wait."""
+        n = normalise(text)
+        return bool(is_kill(text) or match_reply(text) or _OFF.match(n) or _ON.match(n))
 
     async def tell(self, text: str) -> None:
         await self.sink.play(await self.speak(text))

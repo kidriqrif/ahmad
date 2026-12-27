@@ -8,6 +8,7 @@ import time
 import wave
 from collections.abc import AsyncIterator
 from pathlib import Path
+from typing import BinaryIO
 
 import numpy as np
 
@@ -47,8 +48,8 @@ def read_wav(path: Path) -> tuple[np.ndarray, int]:
         return data, w.getframerate()
 
 
-def write_wav(path: Path, samples: np.ndarray, rate: int = OUT_RATE) -> None:
-    with wave.open(str(path), "wb") as w:
+def write_wav(to: Path | BinaryIO, samples: np.ndarray, rate: int = OUT_RATE) -> None:
+    with wave.open(str(to) if isinstance(to, Path) else to, "wb") as w:
         w.setnchannels(1)
         w.setsampwidth(2)
         w.setframerate(rate)

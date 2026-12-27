@@ -27,6 +27,15 @@ is stored in Ahmad's own database there.
 Nothing. Ahmad does not sell or share calendar information, and it does not log it. When the owner asks for it
 on a call, it is spoken to the owner, and Telegram carries that audio.
 
+## Speech at the computer
+
+Speech becomes text on the owner's computer. If the owner adds a Groq key, recordings of what is said to Ahmad also go
+to Groq (groq.com), with a fixed list of names Ahmad knows, to be turned into text more accurately. Once Ahmad has
+learnt the owner's voice, a recording that fails the voice check is not sent; before that, anyone who presses the key is
+sent. "Stop everything", a yes or no, and turning the wake word on or off are not sent. Groq says it does not
+keep recordings by default, but may log them for up to 30 days to look into faults or abuse, unless Zero Data Retention
+is switched on in its console. Ahmad keeps no recording.
+
 ## Phone calls (only if the owner turns on two-way calls)
 
 If the owner turns on two-way calls (`AHMAD_CALLS=1`), Ahmad speaks answers out loud on a Telegram call to the owner
@@ -66,4 +75,5 @@ What Ahmad writes is kept as a file on the owner's computer, when he is sure who
 
 The owner can remove access at any time at https://myaccount.google.com/permissions, or by deleting the
 `GOOGLE_CALENDAR_` lines from Ahmad's settings. The secret iCal address stops working when the owner
-presses "Reset" beside it in the calendar's settings.
+presses "Reset" beside it in the calendar's settings. Removing `GROQ_API_KEY` from `voice.env` and starting the voice
+program again keeps speech on the computer.

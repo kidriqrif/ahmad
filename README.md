@@ -12,6 +12,13 @@ action passes one policy gate and lands in an append-only audit log. See
 ## Use it
 - **Talk:** press <kbd>Win</kbd>+<kbd>Alt</kbd>+<kbd>A</kbd>, wait for the two-note chime, and speak. Ahmad
   answers, then listens for 8 more seconds for a follow-up. Press the hotkey while he's talking to cut him off.
+- **Better hearing (optional, off):** put `GROQ_API_KEY=` and a free key from console.groq.com in
+  `%LOCALAPPDATA%\Ahmad\voice.env`, and run step 7 of the setup again. The laptop still hears you first. If it was your
+  voice, and not a stop, a yes or no, or the wake word's switch, the recording then goes to Groq, whose larger model
+  hears better. If Groq takes over 2.5 seconds, fails, or the free 100 requests a day are used up, he uses what the
+  laptop heard. A stop that only Groq makes out comes that much later. In a
+  small test with made-up voices it was no more accurate than the laptop ([docs/benchmarks.md](docs/benchmarks.md)). Before Ahmad has learnt your voice, whoever
+  presses the key is sent too. Remove the line to turn it off.
 - **Wake word (2026-12-19):** once Ahmad has learnt your voice, say "hey Jarvis", wait for the chime, and ask. It
   runs on the laptop (three small openWakeWord files, fetched by `ops\install-voice.ps1`; no audio is kept and no
   score is logged), so the mic stays open while he is idle, the same as any wake word. Anyone's "hey Jarvis" before
