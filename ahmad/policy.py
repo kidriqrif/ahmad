@@ -12,7 +12,7 @@ import os
 import sqlite3
 from collections.abc import Awaitable, Callable
 from dataclasses import asdict, dataclass, field
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import yaml
@@ -300,9 +300,15 @@ class Gate:
             return Outcome("unavailable", "I can't do that yet.", lvl)
         if lvl == 3:
             reason = _reason(action, rules, paused)
+            expires, due = now(APPROVAL_TTL), action.details.get("due")
+            if action.kind == "self.reminder" and isinstance(due, datetime):  # a yes after that sets nothing
+                expires = min(expires, due.astimezone(UTC).isoformat(timespec="seconds"))
+                if expires <= now():  # a text that waited too long
+                    audit(self.conn, actor, action.kind, "failed", lvl, target=action.target)
+                    return Outcome("failed", "That time has already passed, so I haven't set it.", lvl)
             cur = self.conn.execute(
                 "INSERT INTO approvals(kind, action, reason, created, expires, urgent) VALUES (?,?,?,?,?,?)",
-                (action.kind, _dump(action), reason, now(), now(APPROVAL_TTL), int(_urgent(action))),
+                (action.kind, _dump(action), reason, now(), expires, int(_urgent(action))),
             )
             n = cur.lastrowid
             audit(self.conn, actor, action.kind, "needs_approval", lvl, target=action.target, approval=n)
@@ -312,6 +318,9 @@ class Gate:
         except Failed as e:
             audit(self.conn, actor, action.kind, "failed", lvl, target=action.target)
             return Outcome("failed", str(e), lvl)
+        except BaseException:  # a halt, or hands went away: it may have been done
+            audit(self.conn, actor, action.kind, "cut off", lvl, target=action.target)
+            raise
         audit(self.conn, actor, action.kind, "ran", lvl, target=action.target)
         return Outcome("ran", text, lvl)
 
@@ -364,6 +373,10 @@ class Gate:
         except asyncio.CancelledError:  # a halt (or a shutdown) stopped it mid-run: never counts as approved
             self._close(approval, "cancelled")
             audit(self.conn, "owner", action.kind, "cancelled", 3, target=action.target, approval=approval)
+            raise
+        except Exception:
+            self._close(approval, "failed")
+            audit(self.conn, "owner", action.kind, "cut off", 3, target=action.target, approval=approval)
             raise
         audit(self.conn, "owner", action.kind, "approved", 3, target=action.target, approval=approval)
         return Outcome("ran", text, 3)

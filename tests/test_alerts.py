@@ -3,7 +3,7 @@
 import asyncio
 import json
 import sqlite3
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 
 import httpx
 import pytest
@@ -328,7 +328,6 @@ async def paused_reminder(a, conn, *, due, provenance="owner", kind="self.remind
         (timedelta(hours=1), "owner", "self.reminder", 1),  # due before the approval expires
         (timedelta(hours=11, minutes=59), "owner", "self.reminder", 1),
         (timedelta(hours=13), "owner", "self.reminder", 0),  # would outlast the approval: waits at the laptop
-        (timedelta(minutes=-5), "owner", "self.reminder", 0),  # already past
         (
             timedelta(hours=1),
             "untrusted",
@@ -373,3 +372,16 @@ def test_doctor_checks_the_bot_without_sending_anything(monkeypatch):
     monkeypatch.setenv("AHMAD_TELEGRAM_URL", "http://api.telegram.org")
     assert not doctor._telegram().ok
     assert TOKEN not in json.dumps([doctor._telegram().detail, doctor._telegram().fix])
+
+
+async def test_a_reminder_that_waits_for_a_yes_expires_when_it_is_due(box, conn, monkeypatch):
+    srv, fake, a = box
+    monkeypatch.setattr(notify, "push", fake)
+    store.set_state(conn, "autonomy_paused", "1")
+    due = datetime.now(UTC).replace(microsecond=0) + timedelta(hours=1)
+    ask = Action("self.reminder", details={"due": due, "text": "Reminder: eat."}, summary="remind you")
+    n = (await a.gate.run(ask)).approval
+    assert datetime.fromisoformat(row(conn, n)["expires"]) == due
+    assert await srv.send_alerts() == 1
+    conn.execute("UPDATE approvals SET expires=?, alerted=NULL", (store.now(-timedelta(seconds=1)),))
+    assert await srv.send_alerts() == 0 and len(srv.pushed) == 1

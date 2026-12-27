@@ -3,10 +3,13 @@
 
 from __future__ import annotations
 
+import contextlib
 import math
 import os
 import secrets
 import shutil
+import stat
+import string
 import threading
 from collections import Counter
 from collections.abc import Callable
@@ -76,10 +79,30 @@ def _removable(said: object) -> Path:
 
 def _discard(part: Path) -> None:
     """Remove a half-made copy of our own."""
+
+    def writable(again: Callable[[str], object], name: str, _: object) -> None:
+        with contextlib.suppress(Exception):
+            os.chmod(name, stat.S_IWRITE)  # a copy of a read-only file is read-only too
+            again(name)
+
     if part.is_dir():
-        shutil.rmtree(part, ignore_errors=True)
+        shutil.rmtree(part, onexc=writable)
+    elif part.exists():
+        part.chmod(stat.S_IWRITE)
+        part.unlink()
+
+
+def _drive(path: Path) -> int:
+    return path.stat().st_dev
+
+
+def _move(path: Path, to: Path) -> None:
+    """To a name that nothing has. On one drive nothing is copied, so what is open in a program just stays
+    where it is. To another drive it is copied first, and that copy is kept if the original would not go."""
+    if _drive(path) == _drive(to.parent):
+        path.rename(to)
     else:
-        part.unlink(missing_ok=True)
+        shutil.move(path, to)
 
 
 def _shown(text: str, limit: int) -> str:
@@ -257,7 +280,7 @@ class Kinds:
 
     def act_open(self, args: dict) -> Target:
         said = _string(args, "target").strip()
-        found = self.desktop.resolve(said)  # (what to open, how to say it), or None
+        found = self.desktop.resolve(said) if said else None  # (what to open, how to say it)
         if found is None:
             raise Refused("unidentifiable", f"I can't find anything called {said}.")
         target, spoken = found
@@ -324,7 +347,8 @@ class Kinds:
             raise Refused("unidentifiable", f"{to.name} is a folder.")
         to.parent.mkdir(parents=True, exist_ok=True)
         # short whatever the destination is called: a long name of its own would not fit
-        part = to.with_name(f"~ahmad-{secrets.token_hex(4)}.tmp")
+        # and letters only: where a copy is left is said aloud, and long numbers are left out of that
+        part = to.with_name(f"~ahmad-{''.join(secrets.choice(string.ascii_lowercase) for _ in range(8))}.tmp")
         if part.exists():
             raise Refused("unidentifiable", f"{part.name} is in the way.")
         try:
@@ -335,9 +359,10 @@ class Kinds:
                 self.desktop.recycle(to)
             part.rename(to)  # never over anything: Windows refuses
         except BaseException as e:
-            undo(part)
+            with contextlib.suppress(Exception):  # what could not be undone is still there, and is said
+                undo(part)
             if part.exists():  # a move that half happened: this may be the only whole copy, so say where
-                raise Refused("failed", f"I couldn't finish that. Look in {part} for the copy.") from e
+                raise Refused("half_done", f"I couldn't finish that. What was copied is in {part}.") from e
             raise
 
     def act_file(self, args: dict) -> Target:
@@ -362,7 +387,7 @@ class Kinds:
 
         def make(new: Path) -> None:
             if op == "move":
-                shutil.move(path, new)
+                _move(path, new)
             elif path.is_dir():
                 shutil.copytree(path, new)
             else:
@@ -372,7 +397,7 @@ class Kinds:
             if op != "move":
                 _discard(new)
             elif not path.exists():  # if any of the source is left, the new one may be the only whole copy
-                shutil.move(new, path)
+                _move(new, path)
 
         def transfer(stop: threading.Event) -> str:
             self._put(to, make, undo, stop)

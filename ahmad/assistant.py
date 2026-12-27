@@ -238,14 +238,21 @@ class Assistant:
         self.open: tuple[str, int | str] | None = None
         # the same for texts, kept apart: a yes at the laptop must not answer what only a text asked
         self.open_texted: tuple[str, int | str] | None = None
+        # turns so far, by text and not: a slow answer opens its question only if no other turn came after it
+        self.turns = {False: 0, True: 0}
 
     def _set_open(self, texted: bool, question: tuple[str, int | str] | None) -> None:
         setattr(self, "open_texted" if texted else "open", question)
 
-    def offer_waiting(self, texted: bool = False) -> bool:
+    def waiting(self, call: bool = False) -> list[int]:
+        """The approvals to ask about, oldest first. On a call those about email come last: a yes to them
+        needs the key, so asked first they would keep the owner from the others."""
+        return sorted(self.gate.waiting(), key=lambda i: call and self.gate.kind_of(i) in MAIL_KINDS)
+
+    def offer_waiting(self, texted: bool = False, call: bool = False) -> bool:
         """Ask about the oldest approval still waiting: the next yes or no answers it. False when nothing
         waits (and then nothing is opened)."""
-        waiting = self.gate.waiting()
+        waiting = self.waiting(call)
         if waiting:
             self._set_open(texted, ("approval", waiting[0]))
         return bool(waiting)
@@ -262,10 +269,11 @@ class Assistant:
         self.tasks.add(task)
         task.add_done_callback(self.tasks.discard)
 
-    def close_question(self) -> None:
+    def close_question(self, texted: bool = False) -> None:
         """For a turn the server answers itself, without `hear`: it still closes the question just asked.
         A queued approval stays queued, so "what's waiting" can ask about it again."""
-        self.open = None
+        self.turns[texted] += 1
+        self._set_open(texted, None)
 
     def halt(self) -> str:
         set_state(self.conn, "halt", "1")
@@ -327,6 +335,7 @@ class Assistant:
         trace: dict | None = None,
         texted: bool = False,
         call: bool = False,
+        at: datetime | None = None,
     ) -> AsyncIterator[str]:
         """Yield each line Ahmad would say. `verified` is True only for the owner (see server.py). A caller
         that must keep private answers off other channels passes `trace`: it gets "private" set to False only
@@ -334,13 +343,15 @@ class Assistant:
         `texted` marks a message from the owner's own Telegram account.
         `call` marks a turn of a phone call with the owner. It is not `verified`: it only lets the laptop be
         worked, and lets a yes answer the approval that is open. `trace["call"]`, if the caller sets it, is a
-        mark of that one phone call: its turns see each other's private answers, which the phone was given."""
+        mark of that one phone call: its turns see each other's private answers, which the phone was given.
+        `at` is when it was said, if that was a while ago: "in 10 minutes" counts from then."""
         if intents.is_kill(text):  # before anything else, and with no brain involved
             yield self.halt()
             return
         n = intents.normalise(text)
         if not n:
             return
+        self.turns[texted] += 1
         said = intents.match_reply(text)
         if said and (self.open_texted if texted else self.open):
             yield await self._reply(said, verified, call, trace, texted)
@@ -367,7 +378,7 @@ class Assistant:
         mark = trace.get("call") if call and trace is not None else None
         override, rest = intents.split_override(text)
         refusal = NO_LOCAL if override == "local" else KEY_SAID if hide_keys(rest) != rest else None
-        action = skills.match(n, raw=text)
+        action = skills.match(n, at, text)
         if action and not (refusal and action.kind == "read.web"):  # a search leaves the laptop
             epoch = self.epoch
             if action.kind in MAIL_KINDS and not verified:  # a wake word or follow-up turn is not the key
@@ -553,6 +564,7 @@ class Assistant:
         """Suggest one new angle for Laree's videos. It goes into the brief only after the owner's yes."""
         if trace is not None:
             trace["private"] = False
+        turn = self.turns[texted]
         yield ON_IT
         brief = self.skills.laree.brief()
         if brief is None:
@@ -589,6 +601,9 @@ class Assistant:
         )
         out = await self.gate.run(action, suggested=3)  # always asks: videos made from it go public
         if out.status == "needs_approval":
+            if self.turns[texted] != turn:  # the next yes answers something else
+                yield "I've got a video idea for you. Ask me what's waiting."
+                return
             self._set_open(texted, ("approval", out.approval))
             yield self._ask(out.approval, call, trace, texted) if call else out.text
         else:
@@ -796,8 +811,9 @@ class Assistant:
 
     async def _reply(self, said: str, verified: bool, call: bool, trace: dict | None, texted: bool) -> str:
         what, ref = self.open_texted if texted else self.open
-        # a yes on a call answers an approval only, never an offer to stop asking
-        if said == "yes" and not (verified or (call and what == "approval")):  # the question stays open
+        # a yes on a call answers an approval only, never an offer to stop asking, and never one about email
+        by_call = call and what == "approval" and self.gate.kind_of(ref) not in MAIL_KINDS
+        if said == "yes" and not (verified or by_call):  # the question stays open
             audit(self.conn, "owner", f"{what}.reply", "refused_unverified")
             return YES_UNVERIFIED
         self._set_open(texted, None)
@@ -812,12 +828,14 @@ class Assistant:
         if said == "no":
             text = self.gate.reject(ref).text
         else:
-            kind = self.gate.kind_of(ref)
+            kind, turn = self.gate.kind_of(ref), self.turns[texted]
             out = await self.gate.approve(ref)
             if self.plan_unwanted():
                 self.drop_plan()
             text = out.text
             if out.status == "halted":  # it stays waiting for after "carry on"; don't ask it again now
+                return text
+            if self.turns[texted] != turn:  # it took a while, and the next yes answers something else
                 return text
             if out.status == "ran" and not call and self.gate.offer_due(kind):
                 self._set_open(texted, ("offer", kind))
@@ -825,7 +843,7 @@ class Assistant:
                     f"{text} You've said yes to {name_of(kind)} a few times now. Want me to stop asking? "
                     "Press the key and say yes, or say no."
                 )
-        if waiting := self.gate.waiting():
+        if waiting := self.waiting(call):
             return f"{text} Next one. {self._ask(waiting[0], call, trace, texted)}"
         return text
 
@@ -889,6 +907,11 @@ class Assistant:
             ).fetchall()
         )
 
+        # not from the log: a brief and a held answer are delivered the same way, but are due when made
+        said = self.conn.execute(
+            "SELECT count(*) FROM reminders WHERE delivered >= ? AND due > created AND call=0", (since,)
+        ).fetchone()[0]
+
         def n(*keys: str) -> int:
             return sum(counts.get(k, 0) for k in keys)
 
@@ -901,7 +924,7 @@ class Assistant:
                 (n("brain.route routed"), ("question", "questions")),
                 (n("read.web ran", "read.web approved"), ("search", "searches")),
                 (n("self.reminder ran", "self.reminder approved"), ("reminder set", "reminders set")),
-                (n("message.owner delivered"), ("reminder said", "reminders said")),
+                (said, ("reminder said", "reminders said")),
             ]
             if c
         ]
@@ -1032,7 +1055,7 @@ class Assistant:
             case "read_rules":
                 return self._read_rules()
             case "whats_waiting":
-                if not self.offer_waiting(texted):
+                if not self.offer_waiting(texted, call):
                     return "Nothing's waiting for you."
                 count = len(self.gate.waiting())  # an approval can expire between the two reads, so not == 1
                 head = "One thing's waiting." if count <= 1 else f"{count} things are waiting. First one."

@@ -7,6 +7,7 @@ import json
 import logging
 import sys
 import time
+from datetime import datetime
 
 import httpx
 import pytest
@@ -732,3 +733,10 @@ async def test_the_request_log_never_holds_the_token(tx, ears, caplog):
     caplog.set_level(logging.DEBUG)
     await feed(tx, note())
     assert TOKEN not in caplog.text
+
+
+async def test_a_text_that_waited_counts_from_when_it_was_sent(tx, conn):
+    sent = int(time.time()) - 300
+    await feed(tx, msg("remind me in 20 minutes to eat", date=sent))
+    [due] = [r["due"] for r in conn.execute("SELECT due FROM reminders WHERE text='Reminder: eat.'")]
+    assert datetime.fromisoformat(due).timestamp() == sent + 1200

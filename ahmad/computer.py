@@ -14,6 +14,7 @@ import json
 import os
 import re
 import secrets
+import string
 import time
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -44,9 +45,10 @@ YOURS = "That would send or pay, so you have to press that one yourself."
 HALTED = "I'm stopped right now. Say carry on when you want me back."
 MUDDLED = "I got muddled working that out, so I stopped."
 TOO_MANY = "That was taking too many steps, so I stopped."
+NOT_SURE = "One file took too long to move, so I stopped. It's on your desktop or in the new Tidied folder."
 TOO_SLOW = "That was taking too long, so I stopped."
 # a refusal or a stop ends the task; anything else goes back to the planner to try another way
-ENDS = {"refused", "send", "spend", "halted", "brake"}
+ENDS = {"refused", "send", "spend", "halted", "brake", "half_done"}  # the last says where a copy is
 
 PLAN_PROMPT = """You work the owner's Windows laptop for them. Reply with JSON objects and nothing else: \
 {"do": KIND, "args": {...}} to act, or {"say": "..."} to finish, with one or two short spoken sentences in \
@@ -444,17 +446,30 @@ class Computer:
             return Result(said, True, True)
         # shortcut: a random suffix, not a check that the folder is absent; a clash needs the same second
         # and 1 chance in 16 million
-        folder = f"~/Desktop/Tidied {time.strftime('%Y-%m-%d %H%M%S')} {secrets.token_hex(3)}"
-        moved = 0
+        # no long number in it: without_long_numbers would leave it out when he says where a file is
+        letters = "".join(secrets.choice(string.ascii_lowercase) for _ in range(4))
+        folder = f"~/Desktop/Tidied {time.strftime('%Y-%m-%d %H.%M.%S')} {letters}"
+        moved = stuck = 0
         try:
             for kind, name in plan:
-                await self._step(
-                    "act.file", {"op": "move", "path": f"~/Desktop/{name}", "to": f"{folder}/{kind}/{name}"}
-                )
-                moved += 1
-        except (Stop, HandsError) as e:
+                to = f"{folder}/{kind}/{name}"
+                try:
+                    await self._step("act.file", {"op": "move", "path": f"~/Desktop/{name}", "to": to})
+                    moved += 1
+                except HandsError as e:  # most likely open in a program: the rest can still go
+                    if e.code == "no_answer":  # hands gave up waiting, so nobody knows where this one is
+                        raise Stop(NOT_SURE) from e
+                    stuck += 1
+        except Stop as e:
             by_then = f" I'd moved {moved} of {len(plan)} files by then." if moved else ""
             return Result(f"{e}{by_then}", False, True)
+        if stuck:
+            kept += (
+                f" I couldn't move {stuck} {'file' if stuck == 1 else 'files'}. "
+                f"{'It' if stuck == 1 else 'They'} may be open in a program."
+            )
+            if not moved:
+                return Result(kept.lstrip(), False, True)
         more = (
             " There are more on your desktop that I didn't get to, so ask me again in a minute."
             if cut

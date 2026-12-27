@@ -6,6 +6,8 @@ import ast
 import operator
 import re
 import secrets
+from decimal import Decimal
+from fractions import Fraction
 
 _ASK = re.compile(r"^(?:what(?:'s|s| is)|calculate|work out|compute|how much is)\s+(.+?)[\s?.!]*$", re.I)
 _SUBS = [  # spoken forms to Python, in the order they must apply
@@ -35,11 +37,11 @@ MAX_DICE = 10
 MAX_LEN = 80
 
 
-def _eval(node: ast.AST) -> float:
+def _eval(node: ast.AST) -> Fraction | float:
     if isinstance(node, ast.Expression):
         return _eval(node.body)
     if isinstance(node, ast.Constant) and type(node.value) in (int, float):
-        return node.value
+        return Fraction(str(node.value))  # exact: 0.1 + 0.2 - 0.3 is 0. A float only after a root
     if isinstance(node, ast.UnaryOp) and type(node.op) in (ast.UAdd, ast.USub):
         value = _eval(node.operand)
         return -value if isinstance(node.op, ast.USub) else value
@@ -47,9 +49,22 @@ def _eval(node: ast.AST) -> float:
         a, b = _eval(node.left), _eval(node.right)
         if isinstance(node.op, ast.Pow) and (abs(b) > 100 or abs(a) > 1e6):
             raise ValueError("too big")
+        if isinstance(node.op, ast.Pow) and isinstance(a, Fraction):
+            if abs(b) * max(a.numerator.bit_length(), a.denominator.bit_length()) > 10_000:
+                a = float(a)  # exactly, a power of a power could take minutes and fill the memory
+                if not a:
+                    raise ValueError("too small for a float")
         r = _OPS[type(node.op)](a, b)
         if isinstance(r, complex) or r != r:  # a root of a negative, or inf minus inf: there is no answer
             raise ValueError("no answer")
+        if (
+            a
+            and b
+            and not r
+            and isinstance(r, float)
+            and not isinstance(node.op, (ast.Add, ast.Sub, ast.Mod))
+        ):
+            raise ValueError("too small for a float")  # it is not 0
         return r
     raise ValueError("not a sum")
 
@@ -72,8 +87,11 @@ def calc(said: str) -> str | None:
         return None
     if abs(value) >= TOO_BIG:
         return "That's too big for me to say out loud."
-    if isinstance(value, float):
-        value = int(value) if value.is_integer() else round(value, 6)
+    if value and abs(value) < Fraction(1, 10**9):
+        return "That's too small for me to say out loud."
+    if value and abs(value) < 1e-4:  # rounded below it would be 0.0 or "1e-05"
+        return f"That's {Decimal(f'{float(value):.3g}'):f}."
+    value = int(value) if value.is_integer() else round(float(value), 6)
     return f"That's {value:,}." if isinstance(value, int) else f"That's {value}."
 
 

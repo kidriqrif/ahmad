@@ -34,10 +34,10 @@ def m(said):
         ("what is -8 to the power of 0.5", "That's -2.828427."),
         ("what is (-8) to the power of 0.5", None),  # a complex number is no answer
         ("what is (-8) to the power of 0.5 mod 3", None),  # and must not raise TypeError
-        (  # float overflow gives inf, and inf minus inf is nan
+        (  # far past what a float can hold
             "what is 1000000.0 to the power of 33 times 1000000.0 to the power of 33"
             " minus 1000000.0 to the power of 33 times 1000000.0 to the power of 33",
-            None,
+            "That's 0.",
         ),
     ],
 )
@@ -230,3 +230,41 @@ async def test_what_can_you_do(settings, conn):
     assert m("what can you do about my back") is None
     out = await gate.run(m("what can you do"))
     assert out.status == "ran" and "draft replies" in out.text and "Just ask." in out.text
+
+
+def test_a_tiny_answer_is_said_in_full():
+    assert small.calc("what is 1/2000000") == "That's 0.0000005."
+    assert small.calc("what is 1 over 100000") == "That's 0.00001."
+    assert small.calc("what is 1/20000000000") == "That's too small for me to say out loud."
+    assert small.calc("what is 5 minus 5") == "That's 0."
+
+
+@pytest.mark.parametrize(
+    ("said", "answer"),
+    [
+        ("0.1 plus 0.2 minus 0.3", "0"),
+        ("20.10 minus 19.99 minus 0.11", "0"),
+        ("1.1 * 100 - 110", "0"),
+        ("1 / 3", "0.333333"),
+        ("(1.0041667**60)**10", "12.119625"),
+        ("1/1000000000", "0.000000001"),
+        ("10 / 4", "2.5"),
+        ("2 ** 0.5", "1.414214"),
+    ],
+)
+def test_sums_are_worked_out_exactly(said, answer):
+    assert small.calc(f"what is {said}") == f"That's {answer}."
+
+
+@pytest.mark.parametrize(
+    "said", ["((0.1**100)**5)**0.5", "(0.1**100)**100", "((0.1**100)**100)/((0.1**100)**100)"]
+)
+def test_what_is_too_small_to_work_out_is_never_said_to_be_zero(said):
+    assert small.calc(f"what is {said}") in (None, "That's too small for me to say out loud.")
+
+
+@pytest.mark.parametrize("base", ["0.1", "1.000001"])
+def test_a_power_of_a_power_of_a_power_is_quick(base):
+    started = time.monotonic()
+    small.calc(f"what is ((({base} ** 100) ** 100) ** 100) ** 100")
+    assert time.monotonic() - started < 1

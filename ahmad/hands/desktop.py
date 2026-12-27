@@ -430,6 +430,9 @@ class Desktop:
                     process.kill()
                     break
                 time.sleep(0.05)
+            if give_up is None and stop.is_set():  # since the last look
+                _end_job(job, 1)
+                give_up = end
             code = None if give_up else process.returncode
             return code, bytes(tail).decode("utf-8", errors="replace")[-MAX_OUTPUT:]
         finally:

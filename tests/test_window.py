@@ -501,7 +501,7 @@ async def test_an_alert_with_the_window_in_front_opens_the_message_tab(root, mon
 
 async def test_an_alert_waits_on_the_pill_until_it_is_clicked(root, monkeypatch):
     summoned, looking = [], [False]
-    monkeypatch.setattr(Chat, "summon", lambda self, bell=True: summoned.append(bell))
+    monkeypatch.setattr(Chat, "summon", lambda self: summoned.append(1))
     monkeypatch.setattr(Chat, "focused", lambda self: looking[0])
     chat = await opened(root, monkeypatch)
     chat.tabs.select(chat.chat_tab)
@@ -510,7 +510,7 @@ async def test_an_alert_waits_on_the_pill_until_it_is_clicked(root, monkeypatch)
     await settle(root, 0.3)
     assert chat.pill.shown == ("alert", "call mum", "") and chat.pill.top.winfo_viewable() and not summoned
     chat.pill.c.event_generate("<Button-1>", x=100, y=20)
-    assert summoned == [False] and chat.tabs.select() == str(chat.message)
+    assert summoned == [1] and chat.tabs.select() == str(chat.message)
     looking[0] = True
     await settle(root, 0.3)
     assert chat.pill.shown is None and not chat.pill.top.winfo_viewable()
@@ -844,7 +844,7 @@ def test_the_menu_items_stay_apart_in_a_low_window(tk_root):
 
 
 async def test_the_menu_picks_pages_by_mouse_and_keyboard(root, monkeypatch):
-    monkeypatch.setattr(Chat, "summon", lambda self, bell=True: None)
+    monkeypatch.setattr(Chat, "summon", lambda self: None)
     chat = await opened(root, monkeypatch)
     answer(chat, waiting(0))
     menu = chat.menu
@@ -1198,7 +1198,7 @@ async def test_full_screen_goes_on_and_off_by_its_control_f11_and_escape(root, m
 
 
 async def test_asking_for_a_page_puts_it_in_front(root, monkeypatch):
-    monkeypatch.setattr(Chat, "summon", lambda self, bell=True: None)
+    monkeypatch.setattr(Chat, "summon", lambda self: None)
     chat = await opened(root, monkeypatch)
     answer(chat, waiting(0))
     for what, page in (
@@ -1237,7 +1237,7 @@ async def test_the_ahmad_page_shows_what_he_does_unasked_and_closes(root, monkey
 
 
 async def test_a_list_closes_by_itself_and_the_page_before_it_is_back(root, monkeypatch):
-    monkeypatch.setattr(Chat, "summon", lambda self, bell=True: None)
+    monkeypatch.setattr(Chat, "summon", lambda self: None)
     monkeypatch.setattr(Chat, "focused", lambda self: False)  # in the tray, or behind another program
     chat = await opened(root, monkeypatch)
     answer(chat, SAMPLE)

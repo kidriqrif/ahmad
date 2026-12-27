@@ -20,7 +20,7 @@ BASE = datetime(2026, 11, 29, 15, 0).astimezone()  # 3 pm
 
 
 def m(said):
-    return skills.match(normalise(said), BASE)
+    return skills.match(normalise(said), BASE, said)
 
 
 @pytest.mark.parametrize(
@@ -236,6 +236,48 @@ async def test_held_answers_are_not_reminders(settings, conn):
             "and half the team to call",
         ),
         ("remind me 10 minutes from now to stretch", datetime(2026, 11, 29, 15, 10), "stretch"),
+        ("remind me forty five minutes from now to stretch", datetime(2026, 11, 29, 15, 45), "stretch"),
+        ("remind me forty five days from now to stretch", datetime(2027, 1, 13, 9, 0), "stretch"),
+        (
+            "remind me to plan the next 3 days 10 minutes from now",
+            datetime(2026, 11, 29, 15, 10),
+            "plan the next 3 days",
+        ),
+        (
+            "remind me to book a hotel for 2 weeks 2 days from now",
+            datetime(2026, 12, 1, 9, 0),
+            "book a hotel for 2 weeks",
+        ),
+        # a whole task and a whole delay, not one amount of time cut in two
+        (
+            "remind me to reply within 2 days 10 minutes from now",
+            datetime(2026, 11, 29, 15, 10),
+            "reply within 2 days",
+        ),
+        (
+            "remind me to take 2 pills a day 2 hours from now",
+            datetime(2026, 11, 29, 17, 0),
+            "take 2 pills a day",
+        ),
+        ("remind me in a week a second opinion", datetime(2026, 12, 6, 9, 0), "a second opinion"),
+        ("remind me to make a point 10 minutes from now", datetime(2026, 11, 29, 15, 10), "make a point"),
+        (
+            "remind me to pay him a hundred 10 minutes from now",
+            datetime(2026, 11, 29, 15, 10),
+            "pay him a hundred",
+        ),
+        (
+            "remind me to pack food for forty five days 3 hours from now",
+            datetime(2026, 11, 29, 18, 0),
+            "pack food for forty five days",
+        ),
+        (
+            "remind me to pack food for twenty one days 3 hours from now",
+            datetime(2026, 11, 29, 18, 0),
+            "pack food for twenty one days",
+        ),
+        ("remind me to pay him a hundred a week from now", datetime(2026, 12, 6, 9, 0), "pay him a hundred"),
+        ("remind me in an hour quarter finals start", datetime(2026, 11, 29, 16, 0), "quarter finals start"),
         ("remind me tomorrow to call mum at 5 pm", datetime(2026, 11, 30, 17, 0), "call mum"),
         ("remind me at 5 pm to call mum tomorrow", datetime(2026, 11, 30, 17, 0), "call mum"),
         (
@@ -459,6 +501,59 @@ def test_the_part_of_the_day_sets_the_time(said, due, task):
         "remind me in 3 days and 2 hours to eat",
         "remind me on sunday at 7 to eat",  # today's name: tonight, or next week?
         "remind me tomorrow night at 12 to lock up",
+        "remind me to eat 1.5 hours from now",
+        "remind me in 1 hour 30 to eat",
+        "remind me to eat twenty five minutes from now",
+        "remind me to eat sixty five minutes from now",
+        "remind me to eat one hundred twenty minutes from now",
+        "remind me to eat a hundred and twenty minutes from now",
+        "remind me to eat 1 day and 3 hours from now",
+        "remind me to leave 1 day 3 hours from now",
+        "remind me to leave two weeks 3 hours from now",
+        "remind me to leave twenty one days 3 hours from now",
+        "remind me to leave forty five days 3 hours from now",
+        "remind me to leave in one hundred 20 minutes from now",
+        "remind me to leave 2 weeks 3 days from now",
+        "remind me to leave 2 months 3 days from now",
+        "remind me to eat twenty two days from now",
+        "remind me to eat 1.5 days from now",
+        "remind me to eat a quarter of an hour from now",
+        "remind me to sleep for 8 hours 10 minutes from now",
+        "remind me in 1 day 3 hours to turn left at the point",
+        "remind me in two weeks three hours to eat",
+        "remind me 1 week 3 days from now to eat",
+        "call me in 1 day 3 hours about the rent",
+        "can you remind me to eat in 1½ hours please",
+        "set a timer for 1½ hours",
+        "set a 1½-hour timer",
+        "remind me in half an hour and 10 minutes to eat",
+        "remind me in 1 hour 30 call mum",
+        "remind me in 1 hour and 30 to call mum",
+        "remind me to pay on jan 5th 2027 at 6 pm",
+        "remind me to pay 5 jan 2027 at 6 pm",
+        "remind me to pay fri at 6 pm",
+        "remind me to pay on fri evening at 6",
+        "remind me at 6 pm fri to pay",
+        "remind me to book a table for fri at 8 pm",
+        "remind me to submit the form by jan 5 at 6 pm",
+        "remind me to pay on the 1st of jan at 5 pm",
+        "remind me to pay on weds at 3 pm",
+        "remind me to feed the cat sat morning at 9",
+        "remind me 1.5 hours from now to eat",
+        "remind me one point five hours from now to eat",
+        "remind me 5/1 at 3 pm to call mum",
+        "remind me at 6 pm to call mum on 5/1",
+        "remind me 2.5 hours from now to call mum",
+        "remind me to eat one hour and 10.5 minutes from now",
+        "remind me to call mum 5/1 at 3 pm",
+        "remind me in 1½ hours to call mum",
+        "remind me in 1/2 hour to call mum",
+        "remind me in an hour and a quarter to call mum",
+        "remind me in 1 hour and 5 call mum",
+        "remind me to eat seventy five minutes from now",
+        "remind me to eat ninety five minutes from now",
+        "remind me to eat one point five hours from now",
+        "call me 1.5 hours from now",
     ],
 )
 def test_a_time_that_can_be_read_two_ways_is_not_guessed(said):
@@ -532,10 +627,46 @@ def test_a_weather_question_about_here_and_today_names_no_other_place():
 
 
 @pytest.mark.parametrize(
-    "said", ["search my email for the bank statement", "search for the wifi password in my notes"]
+    "said",
+    [
+        "search my email for the bank statement",
+        "search for the wifi password in my notes",
+        "search my downloads for the payslip",
+        "search my laptop for the tax letter",
+        "search for my passport scan on my laptop",
+        "look up the tax letter on my laptop",
+        "search for the oncology report on my laptop",
+        "search for the oncology report on my laptop please",
+        "search online banking statement in my downloads",
+        "search best holiday pictures in my photos",
+        "search my google drive for tax returns",
+        "search for the bank in my work email",
+        "search for do not resuscitate documents on my laptop",
+        "search for how to divorce letter on my laptop",
+        "look up tips for the wedding speech in my downloads",
+        "search for the invoice from ali on my desktop",
+        "google my calendar for friday",
+        "search my photos",
+        "search for the beach trip in my photos",
+    ],
 )
 def test_the_owners_own_things_are_not_searched_on_the_web(said):
     assert m(said).details["answer"] == skills.CANT_SEARCH
+
+
+@pytest.mark.parametrize(
+    "said",
+    [
+        "google my laptop won't turn on",
+        "google how to print on my laptop",
+        "search how to fix a slow laptop",
+        "search the web for how to print on my laptop",
+        "search online for how to sort files on my laptop",
+        "look up the best way to clean a laptop screen",
+    ],
+)
+def test_a_question_about_the_laptop_is_still_searched_on_the_web(said):
+    assert m(said).kind == "read.web"
 
 
 def test_a_question_about_email_does_not_open_the_inbox():
@@ -737,10 +868,54 @@ def test_his_accent_as_it_gets_heard_sets_the_time_he_meant(heard, meant):
         "to pay at six on friday",
         "on friday at half past six to pay",
         "to submit the form by friday",
+        "to pay rent on Jan 5 at 9 am",
+        "to pay rent on 5th Jan at 9 am",
+        "to pay rent on 5/1 at 9 am",
+        "to pay rent on 2027-01-05 at 9 am",
+        "to pay rent on fri at 9 am",
+        "to pay rent every fri at 9 am",
+        "to pay rent tmr at 9 am",
+        "at 9 am on fri to pay rent",
+        "at 9 am to pay rent on fri",
     ],
 )
 def test_a_day_with_words_it_cannot_place_sets_nothing(said):
     assert m(f"remind me {said}").details["answer"] == skills.WHICH_TIME
+
+
+@pytest.mark.parametrize(
+    "said",
+    [
+        "at 9 am to book a flight for jan 5",
+        "to sit in the sun at 9 am",
+        "to buy the fri paper at 9 am",
+        "in 1 hour to buy 30 eggs",
+        "in 10 minutes 20 pushups",
+        "in 20 minutes one to one with sam",
+        "in 20 minutes a to do list review",
+        "at 9 am to add 1/2 cup of sugar",
+        "in 10 minutes to take a 1/2 hour break",
+        "in 10 minutes to sign the form by 5/1",
+        "at 9 am to take a 1/2 hour break",
+        "at 9 am to book a flight for 5/1",
+        "at 6 pm to split the bill 50/50",
+        "to split the bill 50/50 at 6 pm",
+        "tomorrow at 9 am to pay invoice 5/10",
+        "at 6 pm to check the server runs 24/7",
+        "at 6 pm to work on 1/2 of the essay",
+        "to read chapter 3 10 minutes from now",
+        "to call 911 10 minutes from now",
+        "to check the meeting point 10 minutes from now",
+        "to buy food for 3 days 10 minutes from now",
+        "to pay 1 50 at 9 am",
+        "to read chapter 3 in 5 minutes",
+        "to send 3 files 10 minutes from now",
+        "to read chapter 3 ten minutes from now",
+        "in 20 minutes to stretch",
+    ],
+)
+def test_words_that_only_look_like_a_short_date_or_a_time_stay_in_the_task(said):
+    assert m(f"remind me {said}").kind == "self.reminder"
 
 
 async def test_a_planned_call_is_cancelled_by_name_and_the_reminders_stay(settings, conn, monkeypatch):

@@ -141,3 +141,23 @@ def test_a_drive_without_a_recycle_bin_is_refused_before_the_shell_is_asked(tmp_
     with pytest.raises(OSError, match="Recycle Bin"):
         desktop.Desktop().recycle(tmp_path / "a.txt")
     assert not asked
+
+
+def test_a_stop_in_the_last_wait_ends_what_was_left(tmp_path, monkeypatch):
+    lived, stop = tmp_path / "lived", threading.Event()
+    app = f"import pathlib, time; time.sleep(4); pathlib.Path({str(lived)!r}).write_text('x')"
+    code = (
+        "import subprocess, sys; from subprocess import DEVNULL;"  # it does not hold the output
+        f"subprocess.Popen([sys.executable, '-c', {app!r}], stdout=DEVNULL, stderr=DEVNULL)"
+    )
+    sleep = time.sleep
+
+    def the_last_wait(_):
+        sleep(3)  # it has ended by now, and its output with it
+        stop.set()
+
+    monkeypatch.setattr(desktop.time, "sleep", the_last_wait)
+    ended, _ = desktop.Desktop().run([sys.executable, "-c", code], Path.home(), 30, stop)
+    assert ended is None
+    sleep(5)
+    assert not lived.exists()

@@ -4,6 +4,7 @@ import _winapi
 import asyncio
 import json
 import shutil
+import stat
 import threading
 import time
 from pathlib import Path
@@ -16,6 +17,7 @@ from ahmad.hands import kinds, rules, service
 from ahmad.hands.kinds import Kinds, full_path
 from ahmad.hands.rules import Refused
 from ahmad.hands.service import BRAKE, Hands
+from ahmad.speakable import without_long_numbers
 
 ME = win32.current_sid()
 SOMEONE_ELSE = "S-1-5-21-1111111111-2222222222-3333333333-1001"
@@ -246,7 +248,7 @@ def test_the_old_file_stays_when_the_new_one_cannot_be_made(tmp_path, monkeypatc
         monkeypatch.setattr(Path, "write_text", fails)
         args = {"op": op, "path": str(old), "text": "new"}
     else:
-        monkeypatch.setattr("shutil.move" if op == "move" else "shutil.copy2", fails)
+        monkeypatch.setattr("ahmad.hands.kinds._move" if op == "move" else "shutil.copy2", fails)
         args = {"op": op, "path": str(source), "to": str(old)}
     with pytest.raises(OSError):
         see(k, "act.file", args)
@@ -262,7 +264,7 @@ def test_a_stop_while_the_new_file_is_made_keeps_the_old_one(tmp_path, monkeypat
     old.write_text("old", encoding="utf-8")
     source.write_text("new", encoding="utf-8")
     stop = threading.Event()
-    owner, name = {"write": (Path, "write_text"), "copy": (shutil, "copy2"), "move": (shutil, "move")}[op]
+    owner, name = {"write": (Path, "write_text"), "copy": (shutil, "copy2"), "move": (kinds, "_move")}[op]
     real = getattr(owner, name)
 
     def slow(*args, **kw):  # the owner touches the mouse while this runs
@@ -612,20 +614,48 @@ def test_a_folder_copy_that_fails_leaves_nothing_behind(tmp_path, monkeypatch):
     assert [p.name for p in tmp_path.iterdir()] == ["src"]
 
 
-def test_a_move_that_half_happens_says_where_the_copy_is(tmp_path, monkeypatch):
-    source = tmp_path / "source.txt"
-    source.write_text("x", encoding="utf-8")
+def _with_an_open_file(tmp_path, folder):
+    """What to move, and the file in it that a program has open."""
+    source = tmp_path / "source"
+    if folder:
+        source.mkdir()
+        (source / "a.txt").write_text("a", encoding="utf-8")
+    held = source / "b.txt" if folder else source
+    held.write_text("b", encoding="utf-8")
+    return source, held
 
-    def keeps_the_source(path, to):
-        shutil.copy2(path, to)
-        raise PermissionError("in use")
 
-    monkeypatch.setattr("shutil.move", keeps_the_source)
-    args = {"op": "move", "path": str(source), "to": str(tmp_path / "new.txt")}
-    with pytest.raises(Refused) as e:
+@pytest.mark.parametrize("folder", [False, True])
+def test_what_is_open_stays_whole_and_leaves_no_copy(tmp_path, folder):
+    source, held = _with_an_open_file(tmp_path, folder)
+    args = {"op": "move", "path": str(source), "to": str(tmp_path / "new")}
+    with held.open(encoding="utf-8"), pytest.raises(OSError):
+        see(Kinds(FakeDesktop()), "act.file", args)
+    assert [p.name for p in tmp_path.iterdir()] == ["source"] and held.read_text("utf-8") == "b"
+    assert not folder or (source / "a.txt").read_text("utf-8") == "a"
+
+
+@pytest.mark.parametrize("folder", [False, True])
+def test_a_copy_on_another_drive_is_kept_and_named_when_the_original_would_not_go(
+    tmp_path, monkeypatch, folder
+):
+    monkeypatch.setattr(kinds, "_drive", lambda path: path)  # as if every folder were on a drive of its own
+    source, held = _with_an_open_file(tmp_path, folder)
+    args = {"op": "move", "path": str(source), "to": str(tmp_path / "new")}
+    with held.open(encoding="utf-8"), pytest.raises(Refused) as e:
         see(Kinds(FakeDesktop()), "act.file", args)
     [part] = tmp_path.glob("~ahmad-*")
-    assert str(part) in str(e.value) and source.exists()
+    assert e.value.code == "half_done" and str(part) in str(e.value) and held.exists()
+    copied = {p.name: p.read_text("utf-8") for p in ([*part.iterdir()] if folder else [part])}
+    assert copied == ({"a.txt": "a", "b.txt": "b"} if folder else {part.name: "b"})
+
+
+def test_opening_nothing_is_refused():
+    d = FakeDesktop()
+    d.known[""] = (r"C:\x\Run.lnk", "")
+    with pytest.raises(Refused) as e:
+        Kinds(d).identify("act.open", {"target": " "})
+    assert e.value.code == "unidentifiable"
 
 
 @pytest.mark.parametrize("there", [True, False])
@@ -658,7 +688,7 @@ async def test_a_copy_that_runs_out_of_time_is_never_put_there(settings, tmp_pat
             r, w, id=2, op="perform", kind="act.file", args=args,
             digest=info["digest"], expires=time.time() + 9, level=2,
         )  # fmt: skip
-        assert done["error"] == "failed"
+        assert done["error"] == "no_answer"
         gate.set()
         assert await asyncio.get_running_loop().run_in_executor(None, ended.wait, 5)
         assert d.log == [] and (old.read_text(encoding="utf-8") == "old" if there else not old.exists())
@@ -713,3 +743,75 @@ def test_hands_starts_over_after_too_many_stuck_calls():
         assert not restarted
         h._abandon()
     assert restarted == [1]
+
+
+def test_a_file_moved_away_is_kept_when_another_program_makes_a_new_one(tmp_path, monkeypatch):
+    source, real = tmp_path / "source.txt", kinds._move
+    source.write_text("the only copy", encoding="utf-8")
+
+    def and_a_new_one(path, to):
+        real(path, to)
+        source.write_text("something else", encoding="utf-8")
+        (tmp_path / "new.txt").mkdir()  # so the last step fails
+
+    monkeypatch.setattr(kinds, "_move", and_a_new_one)
+    monkeypatch.setattr(FakeDesktop, "recycle", lambda self, path: None)
+    args = {"op": "move", "path": str(source), "to": str(tmp_path / "new.txt")}
+    with pytest.raises(Refused) as e:
+        see(Kinds(FakeDesktop()), "act.file", args)
+    [part] = tmp_path.glob("~ahmad-*")
+    assert e.value.code == "half_done" and str(part) in str(e.value)
+    assert part.read_text("utf-8") == "the only copy" and source.read_text("utf-8") == "something else"
+
+
+def test_a_copy_is_kept_when_another_program_replaced_the_file_that_would_not_go(tmp_path, monkeypatch):
+    source = tmp_path / "source.txt"
+    source.write_text("the only copy", encoding="utf-8")
+
+    def copied_then_replaced(path, to):  # another drive: copied first, and then not removed
+        shutil.copy2(path, to)
+        (tmp_path / "theirs").write_text("something else", encoding="utf-8")
+        (tmp_path / "theirs").replace(path)
+        raise PermissionError("in use")
+
+    monkeypatch.setattr(kinds, "_move", copied_then_replaced)
+    args = {"op": "move", "path": str(source), "to": str(tmp_path / "new.txt")}
+    with pytest.raises(Refused) as e:
+        see(Kinds(FakeDesktop()), "act.file", args)
+    [part] = tmp_path.glob("~ahmad-*")
+    assert e.value.code == "half_done" and str(part) in str(e.value)
+    assert part.read_text("utf-8") == "the only copy" and source.read_text("utf-8") == "something else"
+
+
+def test_a_move_that_cannot_be_undone_says_where_the_copy_is(tmp_path, monkeypatch):
+    source, real = tmp_path / "source.txt", kinds._move
+    source.write_text("the only copy", encoding="utf-8")
+    (tmp_path / "new.txt").write_text("old", encoding="utf-8")
+
+    def there_but_not_back(path, to):
+        if to == source:
+            raise PermissionError("in use")
+        real(path, to)
+
+    def no_bin(self, path):
+        raise OSError("no")
+
+    monkeypatch.setattr(kinds, "_move", there_but_not_back)
+    monkeypatch.setattr(FakeDesktop, "recycle", no_bin)
+    args = {"op": "move", "path": str(source), "to": str(tmp_path / "new.txt")}
+    with pytest.raises(Refused) as e:
+        see(Kinds(FakeDesktop()), "act.file", args)
+    [part] = tmp_path.glob("~ahmad-*")
+    assert e.value.code == "half_done" and part.read_text("utf-8") == "the only copy"
+    assert part.name in without_long_numbers(str(e.value))
+
+
+@pytest.mark.parametrize("folder", [False, True])
+def test_a_copy_of_a_read_only_file_is_not_left_behind(tmp_path, folder):
+    part = tmp_path / "part"
+    file = part / "a.txt" if folder else part
+    file.parent.mkdir(exist_ok=True)
+    file.write_text("x", encoding="utf-8")
+    file.chmod(stat.S_IREAD)
+    kinds._discard(part)
+    assert not part.exists()

@@ -79,6 +79,7 @@ WORDS = {
     "rejected": "Rejected",
     "expired": "Expired",
     "cancelled": "Cancelled",
+    "cut off": "Cut off",
     "answered": "Answered",
     "routed": "Routed",
     "uploaded": "Uploaded",
@@ -806,7 +807,7 @@ class Chat:
         """The owner clicked the pill: open the window on what it showed."""
         if name == "alert":
             self.open_asked(self.message)
-        self.summon(bell=False)
+        self.summon()
         self.root.focus_force()
 
     def fit_to_screen(self) -> None:
@@ -872,7 +873,7 @@ class Chat:
                     self.close()
                     self.root.destroy()
                     return
-                self.summon(bell=False)
+                self.summon()
                 continue
             if kind == "show":  # core asked for a part of the window
                 self.show_page(text)
@@ -935,14 +936,14 @@ class Chat:
             self.open_asked(self.listing)
         else:
             return
-        self.summon(bell=False)
+        self.summon()
 
     def open_dash(self) -> None:
         """The owner said "show the dashboard": select Home, refresh it, raise the window quietly."""
         self.tabs.select(self.dash_tab)
         self.dash_again = self.dash_asked  # the request already out may predate this: ask again when it lands
         self.refresh_dash()
-        self.summon(bell=False)
+        self.summon()
 
     def refresh_dash(self) -> None:
         if self.reached and not self.dash_asked:
@@ -967,15 +968,13 @@ class Chat:
             self.dash_again = False
             self.refresh_dash()
 
-    def summon(self, bell: bool = True) -> None:
+    def summon(self) -> None:
         self.root.deiconify()
         self.root.lift()
         self.root.attributes("-topmost", True)  # raised above other windows, then released
         if self.topmost_id:
             self.root.after_cancel(self.topmost_id)
         self.topmost_id = self.root.after(2000, lambda: self.root.attributes("-topmost", False))
-        if bell:
-            self.root.bell()
 
     async def ask(self, text: str) -> None:
         if not self.core.connected:

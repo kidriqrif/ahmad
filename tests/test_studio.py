@@ -6,6 +6,8 @@ import base64
 import hashlib
 import json
 import subprocess
+import sys
+import time
 import wave
 
 import httpx
@@ -359,3 +361,15 @@ def test_a_copy_that_fails_leaves_no_half_file(tmp_path, monkeypatch):
     with pytest.raises(OSError):
         studio.ensure_models(source, target, {"a.bin": hashlib.sha256(b"model").hexdigest()})
     assert list(target.iterdir()) == []
+
+
+def test_a_laptop_that_slept_during_a_render_does_not_fail_it(tmp_path, monkeypatch):
+    ffmpeg = pytest.importorskip("imageio_ffmpeg")
+    monkeypatch.setattr(ffmpeg, "get_ffmpeg_exe", lambda: sys.executable)
+    real, start, run = time.monotonic, time.monotonic(), subprocess.run
+    # python instead of ffmpeg, with a clock that jumps eight hours while it works
+    monkeypatch.setattr(subprocess, "_time", lambda: real() + (8 * 3600 if real() - start > 0.3 else 0))
+    monkeypatch.setattr(
+        subprocess, "run", lambda argv, **k: run([argv[0], "-c", "import time; time.sleep(1)"], **k)
+    )
+    studio._ffmpeg([], tmp_path)

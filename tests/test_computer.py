@@ -3,7 +3,9 @@ over a test pipe, on a fake desktop."""
 
 import asyncio
 import json
+import shutil
 import sqlite3
+from pathlib import Path
 
 import pytest
 from conftest import FakeBrain
@@ -993,13 +995,13 @@ async def test_a_first_page_with_nothing_to_move_is_not_called_tidy(
 async def test_two_tidies_in_the_same_second_use_two_folders(
     settings, conn, brains, laptop, desktop, monkeypatch
 ):
-    monkeypatch.setattr(computer.time, "strftime", lambda fmt, *a: "2026-01-01 000000")
+    monkeypatch.setattr(computer.time, "strftime", lambda fmt, *a: "2026-01-01 00.00.00")
     a = assistant(settings, conn, brains)
     (desktop / "a.txt").write_text("first", encoding="utf-8")
     await say(a, "tidy my desktop")
     (desktop / "a.txt").write_text("second", encoding="utf-8")  # the same name again
     await say(a, "tidy my desktop")
-    folders = [p for p in desktop.iterdir() if p.name.startswith("Tidied 2026-01-01 000000 ")]
+    folders = [p for p in desktop.iterdir() if p.name.startswith("Tidied 2026-01-01 00.00.00 ")]
     assert len(folders) == 2
     assert sorted(f.joinpath("Documents", "a.txt").read_text("utf-8") for f in folders) == ["first", "second"]
 
@@ -1261,3 +1263,51 @@ async def test_a_lesson_from_a_job_running_when_he_was_told_to_forget_is_dropped
 
     brains["claude"] = Late(*rescued().replies)
     assert await say(a, "click save on my screen") == ["Saved it."] and a.lessons() == []
+
+
+async def test_a_file_that_is_open_does_not_stop_the_tidy(settings, conn, brains, laptop, desktop):
+    for name in ("a.txt", "b.txt"):
+        (desktop / name).write_text(name, encoding="utf-8")
+    a = assistant(settings, conn, brains)
+    with (desktop / "a.txt").open(encoding="utf-8"):
+        [out] = await say(a, "tidy my desktop")
+        assert out.startswith("Done. I put 1 loose file") and "I couldn't move 1 file. It may be open" in out
+        assert await say(a, "tidy my desktop") == ["I couldn't move 1 file. It may be open in a program."]
+    assert (desktop / "a.txt").exists() and not (desktop / "b.txt").exists()
+    assert not list(desktop.rglob("~ahmad-*"))
+
+
+async def test_a_tidy_says_where_a_half_moved_file_is(settings, conn, brains, laptop, desktop, monkeypatch):
+    (desktop / "a.txt").write_text("a", encoding="utf-8")
+    (desktop / "b.txt").write_text("b", encoding="utf-8")
+
+    def and_a_new_one(path, to):
+        shutil.move(path, to)
+        Path(path).write_text("something else", encoding="utf-8")
+
+    def no_rename(self, to):
+        raise OSError("cut off")
+
+    monkeypatch.setattr("ahmad.hands.kinds._move", and_a_new_one)
+    monkeypatch.setattr(Path, "rename", no_rename)
+    [out] = await say(assistant(settings, conn, brains), "tidy my desktop")
+    assert (
+        "What was copied is in" in out and "~ahmad-" in out and (desktop / "b.txt").read_text("utf-8") == "b"
+    )
+
+
+async def test_a_tidy_ends_at_a_move_that_never_answered(
+    settings, conn, brains, laptop, desktop, monkeypatch
+):
+    _clutter(desktop)
+    a = assistant(settings, conn, brains)
+    real = a.computer._step
+
+    async def step(kind, args):
+        if kind == "act.file" and args["path"].endswith("notes"):
+            raise computer.HandsError("no_answer", "That program isn't answering.")
+        return await real(kind, args)
+
+    monkeypatch.setattr(a.computer, "_step", step)
+    [out] = await say(a, "tidy my desktop")
+    assert out.startswith(computer.NOT_SURE) and "moved 2 of 7 files by then" in out
