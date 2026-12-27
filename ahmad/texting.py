@@ -61,6 +61,7 @@ ASK_THERE = "To say yes at the laptop, first ask me what's waiting."
 # a texted laptop task: what it saw stays on the laptop, and Telegram learns only how it ended
 DONE = "Done. The details are on the laptop."
 NOT_DONE = "I couldn't do that. The details are on the laptop."
+UNSURE = "I can't tell if that worked. The details are on the laptop."
 STOPPED = "Okay, I've stopped everything. Only the laptop can bring me back."
 HELLO = (
     "Ahmad here. Text me what you would say out loud. A yes, carry on and loosening rules need the laptop."
@@ -332,7 +333,7 @@ class Texting:
                 return
             if "done" in trace:
                 self.hold("Answer to your text: " + "\n".join(lines))
-                await self._say(DONE if trace["done"] else NOT_DONE)
+                await self._say({True: DONE, False: NOT_DONE, None: UNSURE}[trace["done"]])
             elif trace.get("private") is False or all(line in FIXED for line in lines):
                 if self.a.open_texted and not any(line in FIXED for line in lines):
                     lines.append(ASK_THERE)

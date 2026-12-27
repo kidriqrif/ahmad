@@ -308,7 +308,7 @@ The first version is a strict subset of the design above. Each limit below only 
 - **Who may drive the laptop:** a verified turn (a key press or the window). A voice follow-up with no key
   press cannot. The owner's text from Telegram can only after the owner has said "let me control the laptop by
   text" at the laptop (off to start: whoever holds the Telegram account would otherwise hold the laptop, so turn
-  on two-step verification first). A texted task answers with one fixed line (done, or not done); what it read
+  on two-step verification first). A texted task answers with one fixed line (done, not done, or can't tell); what it read
   is not sent to Telegram.
 - **No special wording.** A request that starts with a laptop word ("open", "click", "type") or names the screen goes
   to the laptop as it is. Any other request that is not a command, a reminder or a note is put to NIM, or
@@ -335,11 +335,25 @@ The first version is a strict subset of the design above. Each limit below only 
   that fails stops the rest, and the model is told how many did not run. A read of the windows ends an answer, because it
   gives the refs new meanings. So do words between the objects (a model imagining the results) and a closing line after
   a step: nothing is called done before its result was looked at. After a click or typing, core reads the same window again
-  and shows it, which saves the model asking. Measured once on a pretend form with Claude Haiku, two runs each: 40 and 49 s
+  and shows it, which saves the model asking; after opening, focusing or closing it shows the open windows. Measured once on a pretend form with Claude Haiku, two runs each: 40 and 49 s
   with 4 and 5 answers, against 79 and 86 s with 9 and 10 before.
+- **Looking again before "done"** (owner, 2026-12-27). What hands answers does not always show the effect:
+
+  | Kind | What its answer proves |
+  |---|---|
+  | `act.file`, `act.delete`, `act.clipboard` | It is done: hands checked, or Windows accepted it |
+  | `act.shell` | The exit code and the output, not the effect |
+  | `act.open`, `act.focus`, `act.close`, `act.click`, `act.type` | Only that it was asked for, so core looks again |
+
+  If a click closed its window, core shows the open windows instead. The closing line says whether the job `worked`:
+  true, false, or null for "can't tell". When core could not look after the last such step, it never counts as done and
+  Ahmad adds that you should check it. A closing line without `worked` counts as "can't tell" after a step on the screen
+  and as done otherwise, so a job that only looked and found nothing can still text "Done". A step that never answered
+  may still have happened: the model is told to look before it does it again. Core repeats nothing by itself. The model
+  still judges what it sees and can be wrong.
 - **Lessons** (owner, 2026-12-24). The closing answer may carry a `lesson`: one sentence for next time. Core, not the
   model, decides whether it may be kept: a step failed (a program that ended with a code other than 0 counts) and an
-  action worked after that, and nothing in the job (what it typed or ran included), the request, the reply or the turns before it was private. The
+  action worked after that, the job is known to have worked, and nothing in the job (what it typed or ran included), the request, the reply or the turns before it was private. The
   model that writes it has read the screen, and every later job sees it, so it may hold only plain English
   letters and simple punctuation (160 characters, no digit, path, address or second line), nothing on the private word list and nothing
   shaped like a key. Ahmad says it when he keeps it. At most 20 are kept, in core's state under `computer.lessons`;

@@ -27,7 +27,7 @@ from ahmad.assistant import (
     YES_UNVERIFIED,
     Assistant,
 )
-from ahmad.computer import HALTED
+from ahmad.computer import HALTED, Result
 from ahmad.core import callmodels, noteproc, notify, pipes, win32
 from ahmad.core.store import get_state, is_halted, set_state
 from ahmad.hands.service import Hands
@@ -375,6 +375,19 @@ async def test_a_texted_laptop_task_that_fails_says_only_that_it_failed(tx, conn
     set_state(conn, "computer.by_text", "1")
     await feed(tx, msg("open notepad"))  # hands is not running
     assert tx.sent == [texting.NOT_DONE]
+
+
+@pytest.mark.parametrize(
+    ("done", "text"), [(True, texting.DONE), (False, texting.NOT_DONE), (None, texting.UNSURE)]
+)
+async def test_a_texted_laptop_task_says_how_it_ended(tx, conn, monkeypatch, done, text):
+    async def run(*args, **kwargs):
+        return Result("Saved it.", done, True)
+
+    set_state(conn, "computer.by_text", "1")
+    monkeypatch.setattr(tx.a.computer, "direct", run)
+    await feed(tx, msg("click the save button"))
+    assert tx.sent[-1] == text
 
 
 async def test_facts_by_text_are_not_taken_but_can_be_dropped(tx):
