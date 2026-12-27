@@ -242,14 +242,15 @@ _AFTER = rf"(?:(?:in|after) {DUR}(?: from now)?|{DUR} from now)"
 _IN = re.compile(rf"^remind me {_AFTER}(?: (.+))?$")
 _IN_END = re.compile(rf"^remind me (.+?) {_AFTER}$")
 _LONG = rf"{_N} (?:day|week|month|year)s?"
+_TENS = r"(?:twenty|thirty|tutty|forty|fifty|sixty|seventy|eighty|ninety)"
 _SPLIT = re.compile(  # task|duration, with one amount of time cut in two between them
-    rf"(?:\b(?:(?!an? ){_N} point|hundred(?!\|(?:\d|an? ))(?: and)?|{_LONG} and|quarters? of)\|"
+    rf"(?:\b(?:(?!an? ){_N} point|hundred(?!\|(?:\d|an? ))(?: and)?"
+    rf"|(?:in|after) {_N} hundred|{_LONG} and|quarters? of)\|"
     rf"|\bfor\|{_ONE} (?:and )?{_ONE}"
     # "1 day|3 hours", not "2 pills a day|3 hours", "buy food for 3 days|3 hours" or "stay 2 days|10 minutes"
-    rf"|(?:^|\b(?!(?:for|the|these|our|next|last|past|first)\b)\w+ )(?!an? ){_LONG}"
+    rf"|(?:^|\b(?!(?:for|the|these|our|next|last|past|first|{_TENS})\b)\w+ )(?:{_TENS} )?(?!an? ){_LONG}"
     rf"\|(?!an? ){_N}\s*(?:hour|hr|day|week)s?\b"
-    r"|\b(?:twenty|thirty|tutty|forty|fifty|sixty|seventy|eighty|ninety)"
-    r"\|(?:one|two|three|tree|four|five|six|seven|eight|nine)\b)"
+    rf"|\b{_TENS}\|(?:one|two|three|tree|four|five|six|seven|eight|nine)\b)"
 )
 _MINUTES = re.compile(
     rf"(?:and )?(?:\d\d|fifteen|twenty|thirty|tutty|forty|fifty|a quarter)\b|and (?:{_N}|quarter)\b"
