@@ -14,9 +14,9 @@ action passes one policy gate and lands in an append-only audit log. See
   answers, then listens for 8 more seconds for a follow-up. Press the hotkey while he's talking to cut him off.
 - **Better hearing (optional, off):** put `GROQ_API_KEY=` and a free key from console.groq.com in
   `%LOCALAPPDATA%\Ahmad\voice.env`, and run step 7 of the setup again. The laptop still hears you first. If it was your
-  voice, and not a stop, a yes or no, or the wake word's switch, the recording then goes to Groq, whose larger model
+  voice, and not one of the things below that only the laptop may hear, the recording then goes to Groq, whose larger model
   hears better. If Groq takes over 2.5 seconds, fails, or the free 100 requests a day are used up, he uses what the
-  laptop heard. A yes, "carry on", a rule, a call, "undo that" or the wake word's switch counts only if the laptop itself heard it. A stop that only Groq makes out comes that much later. In a
+  laptop heard. A yes, "carry on", a rule, a call, "undo that" or the wake word's switch counts only if the laptop itself heard it, and is then not sent, and nor is a stop. A job on the laptop can come from what Groq heard, with the same checks on every step. A stop that only Groq makes out comes that much later. In a
   small test with made-up voices it was no more accurate than the laptop ([docs/benchmarks.md](docs/benchmarks.md)). Before Ahmad has learnt your voice, whoever
   presses the key is sent too. Remove the line to turn it off.
 - **Wake word (2026-12-19):** once Ahmad has learnt your voice, say "hey Jarvis", wait for the chime, and ask. It
@@ -37,8 +37,8 @@ action passes one policy gate and lands in an append-only audit log. See
   "in two weeks". With no time he takes 9 in the morning, and he reads back the day, date and time, so listen for a
   wrong one. When the words can mean two times he says so and sets nothing: say it again with the date.
   "Every day at 8", "every weekday morning" and "every Friday at 6" repeat until you cancel them; say them before what to do.
-  Other repeats, such as every two hours or once a month, are not supported. "Cancel my reminder to take pills" or "stop reminding me to take
-  pills" cancels just that one. If it is set for two times, add the time ("at 9 pm"), or say "reminders" to cancel both. "Call me" and "wake me up" can repeat too, set by key press, by text or on a call.
+  Other repeats, such as every two hours or once a month, are not supported. "Cancel my reminder to take pills" cancels just that one.
+  If it is set for two times, add the time ("at 9 pm"), or say "reminders" or "stop reminding me to take pills" to cancel both. "Call me" and "wake me up" can repeat too, set by key press, by text or on a call.
 - **This laptop:** ask "how much battery do I have", "how much RAM is free", "how much disk space is left",
   "how long has my laptop been on", "what are my laptop specs" or "how's my laptop doing". Windows answers at
   once, with no model and no internet. Deeper questions (installed programs, what is using memory) he looks up

@@ -345,10 +345,10 @@ The first version is a strict subset of the design above. Each limit below only 
   | `act.shell` | The exit code and the output, not the effect |
   | `act.open`, `act.focus`, `act.close`, `act.click`, `act.type` | Only that it was asked for, so core looks again |
 
-  If a click closed its window, core shows the open windows instead. The closing line says whether the job `worked`:
+  If a click closed its window, core shows the open windows instead; if the window could not be read for any other reason, that is no look. The closing line says whether the job `worked`:
   true, false, or null for "can't tell". Only core's own look at the window that was pressed, or at the list of windows, settles it,
   not something else the model read. It comes before another window is read or used. When core could not look after the last such step, it never counts as done and
-  Ahmad adds that you should check it. A closing line without `worked` counts as "can't tell" after a step on the screen
+  Ahmad adds that you should check it. A closing line without `worked` counts as "can't tell" after a step on the screen. Whenever he can't tell, Ahmad asks you to check, also when hands goes away after a step was begun,
   and as done otherwise, so a job that only looked and found nothing can still text "Done". A step that never answered
   may still have happened: the model is told to look before it does it again. Core repeats nothing by itself. The model
   still judges what it sees and can be wrong.

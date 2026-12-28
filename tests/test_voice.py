@@ -461,7 +461,10 @@ async def test_a_turn_groq_heard_nothing_in_is_nothing():
     assert not await v.turn() and v.core.asked == []
 
 
-@pytest.mark.parametrize("said", ["stop everything", "no", "yes", "go ahead", "turn off the wake word"])
+@pytest.mark.parametrize(
+    "said",
+    ["stop everything", "no", "yes", "go ahead", "turn off the wake word", "undo that", "call me at 7"],
+)
 async def test_a_stop_a_yes_or_no_and_the_wake_words_switch_are_as_the_laptop_heard_them(said):
     v, asked = listening(said, online="yes")
     async with asyncio.timeout(5):

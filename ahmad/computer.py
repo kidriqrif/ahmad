@@ -56,6 +56,8 @@ ENDS = {"refused", "send", "spend", "halted", "brake", "half_done"}  # the last 
 # steps whose own answer does not show what they did: the program was only asked to
 ON_SCREEN = ("act.open", "act.focus", "act.close", "act.click", "act.type")
 PRESSES = ("act.click", "act.type")
+UNSURE = "I can't be sure that worked, so please check it."
+LOST = "I lost touch with the laptop partway, so please check how far that got."
 UNSEEN = "I couldn't look at it afterwards, so please check it."
 
 PLAN_PROMPT = """You work the owner's Windows laptop for them. Reply with JSON objects and nothing else: \
@@ -543,6 +545,7 @@ class Computer:
         blind = (
             None  # such a step, until core has looked at what it left. What the planner reads does not count
         )
+        kind = ""  # of the step begun last
         missed = False  # one could not be looked at before the next
         try:
             async with asyncio.timeout(TASK_SECONDS), self._session():
@@ -575,7 +578,9 @@ class Computer:
                         worked = commands[0].get("worked", None if on_screen else True)
                         if (blind or missed) and worked is not False:  # it can't know
                             worked = None
-                            reply += f"{'' if reply.endswith(('.', '!', '?')) else '.'} {UNSEEN}"
+                        if worked is None:
+                            why = UNSEEN if blind or missed else UNSURE
+                            reply += f"{'' if reply.endswith(('.', '!', '?')) else '.'} {why}"
                         lesson = commands[0].get("lesson", "") if fixed and worked else ""
                         # checked whole: speakable cuts a long reply short
                         return Result(reply, worked, private or is_private(said), lesson)
@@ -640,6 +645,8 @@ class Computer:
                     msgs.append({"role": "user", "content": "\n".join(results)})
                 return Result(TOO_MANY, None if acted else False, private)
         except Stop as e:
+            if str(e) == NO_HANDS and (acted or kind.startswith("act.")):  # it may have been done
+                return Result(LOST, None, private)
             return Result(str(e), False, private)
         except TimeoutError:
             return Result(TOO_SLOW, None if acted else False, private)
@@ -650,9 +657,12 @@ class Computer:
         await asyncio.sleep(APPEAR if step["do"] == "act.open" else SETTLE)
         try:
             if step["do"] in PRESSES:
-                with contextlib.suppress(HandsError):  # it may have closed that window: the list shows that
+                try:
                     seen, hidden = await self._look("see.window", {"element": step["args"].get("element")})
                     return f"The window now:\n{_quoted(seen)}", hidden
+                except HandsError as e:
+                    if e.code != "unidentifiable":  # that one is a window that closed: the list shows it
+                        return None
             # not the front window: one that hands may not read would end a job that worked
             seen, hidden = await self._look("see.windows", {})
             return f"The open windows now:\n{_quoted(seen)}", hidden

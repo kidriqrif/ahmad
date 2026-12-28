@@ -201,7 +201,8 @@ class Server:
         for r in rows:
             # sending can wait on a slow frontend, so check again before each one
             still_due = self.conn.execute(
-                "SELECT 1 FROM reminders WHERE id=? AND delivered IS NULL AND cancelled IS NULL", (r["id"],)
+                "SELECT 1 FROM reminders WHERE id=? AND due=? AND delivered IS NULL AND cancelled IS NULL",
+                (r["id"], r["due"]),  # cancelled and brought back meanwhile: a repeat is due later now
             ).fetchone()
             if not still_due:
                 continue
@@ -279,7 +280,8 @@ class Server:
                 (r["due"], r["text"], r["created"], call, None if call else now()),  # a call has yet to ring
             ).lastrowid
             self.conn.execute(
-                "UPDATE reminders SET due=? WHERE id=?", (following.isoformat(timespec="seconds"), r["id"])
+                "UPDATE reminders SET due=? WHERE id=? AND due=?",  # not if it was brought back meanwhile
+                (following.isoformat(timespec="seconds"), r["id"], r["was"]),
             )
             self.conn.execute("COMMIT")
         except BaseException:
@@ -686,7 +688,7 @@ def _latest(r: sqlite3.Row) -> dict:
     if not r["repeat"]:
         return dict(r)
     last = turns(datetime.fromisoformat(r["due"]), r["repeat"], datetime.now(UTC))[0]
-    return dict(r) | {"due": last.isoformat(timespec="seconds")}
+    return dict(r) | {"due": last.isoformat(timespec="seconds"), "was": r["due"]}
 
 
 def _missed(r) -> tuple[str, str]:

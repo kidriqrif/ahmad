@@ -1348,15 +1348,19 @@ class Skills:
 
     @staticmethod
     def _item(r: sqlite3.Row) -> str:
-        due = datetime.fromisoformat(r["due"]).astimezone()
         what = r["text"].removeprefix("Reminder: ").rstrip(".")
         if r["call"]:
             about = what.removeprefix("Call: ")
             what = "a call" if about == NO_REASON else f"a call {about}"
         elif what.startswith("Your "):
             what = "a timer"
+        return f"{what} {Skills._comes(r)}"
+
+    @staticmethod
+    def _comes(r: sqlite3.Row) -> str:
+        due = datetime.fromisoformat(r["due"]).astimezone()
         often = repeat_words(r["repeat"])
-        return f"{what} {often} at {_spoken_clock(due)}" if often else f"{what} {spoken_when(due)}"
+        return f"{often} at {_spoken_clock(due)}" if often else spoken_when(due)
 
     async def cancel_reminders(self, a: Action) -> str:
         if a.target == "one":  # from "undo that"
@@ -1390,14 +1394,21 @@ class Skills:
         if a.target == "named":
             d, common = a.details, {"my", "your", "the", "a", "an"}
             which = "{} I haven't cancelled any. Tell me what the one to cancel is about."
-            words = set(_AM_PM.sub(r"\1m", _you(d["what"])).split())
-            when = {"today", "tomorrow", "tonight", "at", "on", "am", "pm", "noon", "midnight", *_WEEKDAYS}
-
-            def times(said: str) -> set[str]:
-                return {w for w in said.split() if w in when or w[0].isdigit()}
+            said = _AM_PM.sub(r"\1m", _you(d["what"])).split()
+            words = set(said)
 
             def about(r: sqlite3.Row) -> set[str]:
                 return set(normalise(r["text"].partition(": ")[2]).split())
+
+            def fits(r: sqlite3.Row) -> bool:
+                """Its text has the words, or those up to the time it comes at, said as he lists it."""
+                if words - common <= about(r):
+                    return True
+                comes = f" {_AM_PM.sub(r'\1m', normalise(self._comes(r)))} "
+                return any(
+                    f" {' '.join(said[i:])} " in comes and set() < set(said[:i]) - common <= about(r)
+                    for i in range(1, len(said))
+                )
 
             # the weekdays it must have. "every day" is said of weekdays too
             days = {"daily": "..+", "0123456": "..+", "weekly": ".", "repeating": ".+", "": ".*"}
@@ -1408,12 +1419,13 @@ class Skills:
                 for r in rows
                 if (r["call"] or (d["noun"] == "reminder" and not _TIMER_TEXT.fullmatch(r["text"])))
                 and re.fullmatch(days, r["repeat"])
-                and words - common <= about(r) | times(_AM_PM.sub(r"\1m", normalise(self._item(r))))
+                and fits(r)
             ]
             if not rows and words == {"wake"} and calls:  # "wake me at 6 to run" keeps only "to run"
                 return which.format(self._listed(calls))
             # "for tomorrow", "for 8" say when it comes, and the text of another can hold that word
-            if rows and (left := words - common) and left == times(" ".join(left)):
+            when = {"today", "tomorrow", "tonight", "am", "pm", *_WEEKDAYS}
+            if rows and (left := words - common) and all(w in when or w[0].isdigit() for w in left):
                 return which.format(self._listed(rows))
             if not rows or (words and not words - common):
                 return f"I couldn't find that {d['noun']}, so I haven't cancelled anything."

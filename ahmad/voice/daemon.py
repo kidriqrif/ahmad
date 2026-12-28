@@ -99,7 +99,7 @@ class Voice:
             asyncio.to_thread(self.mine, audio, verified),
             asyncio.to_thread(self.ears.transcribe, audio, verified),
         )
-        if self.online and mine and text and not self.fixed(text) and self.may_leave(audio, verified):
+        if self.online and mine and text and not self.kept(text) and self.may_leave(audio, verified):
             # after the voice check, so that nobody else's voice leaves the laptop
             better = await self.online(audio, verified)
             if better is not None and not self.loosens(better):
@@ -130,10 +130,9 @@ class Voice:
         return True
 
     @staticmethod
-    def fixed(text: str) -> bool:
-        """A stop, a yes or no, or the wake word's switch: acted on as the laptop heard it, with no wait."""
-        n = normalise(text)
-        return bool(is_kill(text) or match_reply(text) or _OFF.match(n) or _ON.match(n))
+    def kept(text: str) -> bool:
+        """Acted on as the laptop heard it, with no wait: a stop, and what Groq may not ask for by itself."""
+        return is_kill(text) or Voice.loosens(text)
 
     @staticmethod
     def loosens(text: str) -> bool:

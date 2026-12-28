@@ -548,8 +548,28 @@ async def test_a_repeat_said_slowly_does_not_skip_the_one_that_came_due_meanwhil
     srv = Server(settings, conn, assistant=object(), owner_sid="S-1-0-0")
     n = repeats(conn, ago=timedelta(days=1, minutes=1))
     yesterday = conn.execute("SELECT * FROM reminders").fetchone()
-    srv._this_time(dict(yesterday))  # picked before today's came due, taken by the laptop after
+    srv._this_time(
+        dict(yesterday) | {"was": yesterday["due"]}
+    )  # picked before today's came due, taken by the laptop after
     assert conn.execute("SELECT due FROM reminders WHERE id=?", (n,)).fetchone()["due"] <= store.now()
+
+
+async def test_a_repeat_brought_back_while_another_was_said_waits_for_its_next_time(
+    settings, conn, monkeypatch
+):
+    srv = Server(settings, conn, assistant=object(), owner_sid="S-1-0-0")
+    srv.clients.add(object())
+    repeats(conn, "Reminder: first.", timedelta(seconds=90), repeat="")
+    n, said = repeats(conn, "Reminder: second."), []
+
+    async def send(_writer, msg):
+        said.append(msg["text"])
+        later = store.now(timedelta(days=1))  # what cancelling it and "undo that" leave
+        conn.execute("UPDATE reminders SET due=? WHERE id=?", (later, n))
+        return True
+
+    monkeypatch.setattr(srv, "send", send)
+    assert await srv.deliver_due() == 1 and len(said) == 1 and "first" in said[0]
 
 
 async def test_a_repeat_said_just_before_a_crash_is_not_said_again(settings, conn, monkeypatch):
@@ -660,6 +680,7 @@ async def test_the_same_words_on_two_days_are_told_apart(settings, conn):
         ("cancel my reminder to take pills at 7 pm", 2),
         ("cancel my reminder to take pills at 9 p.m.", 1),
         ("cancel my reminder to take pills at 9 pm", 1),
+        ("cancel my reminder to take pills every day at 9 pm", 1),
         ("cancel my reminders to take pills", 0),
         ("stop reminding me to take pills", 0),
     ],
@@ -678,6 +699,18 @@ async def test_the_same_words_at_two_times_are_cancelled_together_only_if_asked(
     assert len(kept) == left and ("I haven't cancelled any" in out or "couldn't find" in out) == (left == 2)
     if left == 1:
         assert datetime.fromisoformat(kept[0]).astimezone().hour == 9
+
+
+async def test_a_number_in_what_to_do_is_not_the_time(settings, conn):
+    sk = skills.Skills(settings, conn, None)
+    at = datetime.now().astimezone().replace(hour=20, minute=0, second=0, microsecond=0) - timedelta(days=1)
+    repeats(conn, "Reminder: take 2 pills.", datetime.now().astimezone() - at)
+    for hour in ("2 pm", "8 am", "8:30 pm"):
+        assert "couldn't find" in await sk.cancel_reminders(
+            m(f"cancel my reminder to take 2 pills at {hour}")
+        )
+    assert "couldn't find" in await sk.cancel_reminders(m("cancel my reminder about the day"))
+    assert "Okay" in await sk.cancel_reminders(m("cancel my reminder to take 2 pills at 8 pm"))
 
 
 async def test_a_wake_up_call_with_a_reason_is_offered_and_not_missed(settings, conn):

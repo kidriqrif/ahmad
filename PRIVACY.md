@@ -32,7 +32,8 @@ on a call, it is spoken to the owner, and Telegram carries that audio.
 Speech becomes text on the owner's computer. If the owner adds a Groq key, recordings of what is said to Ahmad also go
 to Groq (groq.com), with a fixed list of names Ahmad knows, to be turned into text more accurately. Once Ahmad has
 learnt the owner's voice, only a recording that matches it is sent; before that, anyone who presses the key is
-sent. "Stop everything", a yes or no, and turning the wake word on or off are not sent. Groq says it does not
+sent. "Stop everything", a yes or no, "carry on", "undo that", a rule, a request to be called, and turning the wake word on or
+off are not sent if the laptop made them out. Groq says it does not
 keep recordings by default, but may log them for up to 30 days to look into faults or abuse, unless Zero Data Retention
 is switched on in its console. Ahmad keeps no recording.
 

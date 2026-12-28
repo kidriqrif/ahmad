@@ -407,7 +407,7 @@ async def test_paused_autonomy_means_ask_first_and_nothing_is_queued(settings, c
 
 async def test_the_planner_reads_then_clicks_then_says(settings, conn, brains, laptop):
     d, _ = laptop
-    brains["claude"] = Script(act("see.window"), act("act.click", element="e2"), '{"say": "Saved it."}')
+    brains["claude"] = Script(act("see.window"), act("act.click", element="e2"), closing())
     a = assistant(settings, conn, brains)
     assert await say(a, "click save in notepad") == ["Saved it."]
     assert d.log == [("click", "Save")]
@@ -460,7 +460,7 @@ async def test_several_steps_in_one_answer_run_in_order_and_the_window_is_shown_
 ):
     d, _ = laptop
     both = act("act.type", element="e1", text="milk") + "\n" + act("act.click", element="e2")
-    brains["claude"] = Script(act("see.window"), both, '{"say": "Saved it."}')
+    brains["claude"] = Script(act("see.window"), both, closing())
     a = assistant(settings, conn, brains)
     assert await say(a, "type milk in notepad and click save") == ["Saved it."]
     assert d.log == [("set_value", "Text editor", "milk"), ("click", "Save")]
@@ -581,6 +581,41 @@ async def test_a_press_is_looked_at_before_another_window_takes_its_place(
     assert out.done is (True if seen else None) and out.say.endswith(computer.UNSEEN) != seen
 
 
+@pytest.mark.parametrize(
+    ("code", "listed"), [("unidentifiable", True), ("no_answer", False), ("failed", False)]
+)
+async def test_the_list_of_windows_shows_only_that_one_closed(
+    settings, conn, brains, laptop, monkeypatch, code, listed
+):
+    real = computer.Computer._look
+
+    async def look(self, kind, args):
+        if kind == "see.window" and "element" in args:
+            raise computer.HandsError(code, "No.")
+        return await real(self, kind, args)
+
+    monkeypatch.setattr(computer.Computer, "_look", look)
+    out, shown = await job(settings, conn, brains, act("see.window"), PRESS, closing())
+    assert ("The open windows now" in shown) == listed and out.done is (True if listed else None)
+
+
+@pytest.mark.parametrize("step", ["see.windows", "act.open"])
+async def test_hands_going_away_after_a_step_leaves_it_unknown(
+    settings, conn, brains, laptop, monkeypatch, step
+):
+    real = computer.Hands.call
+
+    async def call(self, op, **fields):
+        if fields.get("kind") == "see.windows":
+            raise computer.Stop(NO_HANDS)
+        return await real(self, op, **fields)
+
+    monkeypatch.setattr(computer.Hands, "call", call)
+    brains["claude"] = Script(act(step, **({"target": "notepad"} if step == "act.open" else {})))
+    out = await assistant(settings, conn, brains).computer.plan("open notepad and tell me what it shows")
+    assert (out.done, out.say) == ((None, computer.LOST) if step == "act.open" else (False, NO_HANDS))
+
+
 async def test_a_press_that_never_answered_may_have_happened(settings, conn, brains, laptop, monkeypatch):
     real = computer.Hands.call
 
@@ -622,7 +657,7 @@ async def test_how_a_job_ended_is_what_the_closing_line_says(
 ):
     said = '{"say": "Okay."' + (f', "worked": {worked}' if worked else "") + "}"
     out, _ = await job(settings, conn, brains, *steps, said)
-    assert out.done is done and out.say == "Okay."
+    assert out.done is done and out.say == ("Okay." if done is not None else f"Okay. {computer.UNSURE}")
 
 
 async def test_a_file_step_that_failed_and_then_worked_keeps_its_lesson(
@@ -877,7 +912,7 @@ async def test_what_an_action_answers_is_checked_too(settings, conn, brains, lap
     d, _ = laptop
     key = "nvapi-" + "a1" * 20
     d.shown[0].title = f"{key} - Notepad"  # closing the front window answers with a title nobody has read
-    brains["claude"] = Script(act("act.close"), '{"say": "Closed."}')
+    brains["claude"] = Script(act("act.close"), '{"say": "Closed.", "worked": true}')
     out = await say(assistant(settings, conn, brains), "close it on my laptop, the front one")
     assert out == ["Closed."] and d.log == [("close", 1)]
     assert key not in json.dumps(brains["claude"].seen)
