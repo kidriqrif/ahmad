@@ -112,9 +112,10 @@ class Nim:
     async def _post(self, c: httpx.AsyncClient, body: dict, headers: dict[str, str]) -> str:
         url = f"{self.s.ahmad_nim_url}/chat/completions"
         r = await c.post(url, json=body, headers=headers, timeout=self.timeout)
-        if r.status_code in (429, 500, 502, 503, 504) and not self.bucket.try_take():
-            await asyncio.sleep(0.5)
-            r = await c.post(url, json=body, headers=headers, timeout=self.timeout)
+        if r.status_code in (429, 500, 502, 503, 504):
+            await asyncio.sleep(0.5)  # first, so that a try cancelled meanwhile has taken nothing
+            if not self.bucket.try_take():
+                r = await c.post(url, json=body, headers=headers, timeout=self.timeout)
         r.raise_for_status()
         content = r.json()["choices"][0]["message"].get("content")
         if not content:
