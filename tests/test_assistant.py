@@ -530,6 +530,44 @@ async def test_a_nim_429_reaches_the_audit_log_as_a_429(settings, monkeypatch):
         await brains.Nim(settings).ask("be brief", [{"role": "user", "content": "hi"}])
 
 
+def hangs(monkeypatch, *slow: bool) -> list[int]:
+    """NIM that never answers the requests marked True, and answers the others with their number."""
+    asked: list[int] = []
+
+    async def reply(request):
+        asked.append(len(asked) + 1)
+        n = asked[-1]
+        if slow[n - 1]:
+            await asyncio.sleep(60)
+        return httpx.Response(200, json={"choices": [{"message": {"content": f"answer {n}"}}]})
+
+    real = httpx.AsyncClient
+    monkeypatch.setattr(brains.httpx, "AsyncClient", lambda: real(transport=httpx.MockTransport(reply)))
+    monkeypatch.setattr(brains.Nim, "again", 0.05)
+    monkeypatch.setattr(brains.Nim, "timeout", 1.0)
+    return asked
+
+
+async def test_a_nim_request_that_hangs_is_sent_again(settings, monkeypatch):
+    hi = [{"role": "user", "content": "hi"}]
+    asked = hangs(monkeypatch, True, False, False)
+    nim = brains.Nim(settings)
+    assert await nim.ask("be brief", hi) == "answer 2"
+    assert await nim.ask("be brief", hi) == "answer 3"  # in time: asked once
+    assert asked == [1, 2, 3]
+
+
+async def test_a_hanging_nim_request_is_not_sent_again_past_the_limit_or_for_a_plan(settings, monkeypatch):
+    hi = [{"role": "user", "content": "hi"}]
+    asked = hangs(monkeypatch, True, True)
+    monkeypatch.setattr(NimPlanner, "timeout", 0.3)
+    with pytest.raises(brains.BrainError, match="TimeoutError"):
+        await brains.Nim(settings, brains.TokenBucket(per_minute=1)).ask("be brief", hi)
+    with pytest.raises(brains.BrainError, match="TimeoutError"):
+        await NimPlanner(settings).ask("plan", hi)
+    assert asked == [1, 2]
+
+
 def test_a_name_is_a_few_plain_words():  # what is kept goes into every system prompt
     assert match_name("Ahmad, please remember that my name is testa lim.") == "Testa Lim"
     assert match_name("my name's O'Brien lah") == "O'Brien"

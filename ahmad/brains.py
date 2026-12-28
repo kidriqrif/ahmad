@@ -8,6 +8,7 @@ import os
 import re
 import subprocess
 import time
+from collections.abc import Callable, Coroutine
 from pathlib import Path
 
 import httpx
@@ -52,6 +53,7 @@ class TokenBucket:
 class Nim:
     name = "nim"
     timeout = 6.0  # free tier is fast but not guaranteed; past this, fall back
+    again: float | None = 2.5  # no answer by then: ask once more, and take whichever comes first
     max_tokens = 400
     temperature = 0.5
 
@@ -75,21 +77,7 @@ class Nim:
         headers = {"Authorization": f"Bearer {self.s.nvidia_api_key.get_secret_value()}"}
         try:
             async with asyncio.timeout(self.timeout), httpx.AsyncClient() as c:
-                for attempt in range(2):
-                    r = await c.post(
-                        f"{self.s.ahmad_nim_url}/chat/completions",
-                        json=body,
-                        headers=headers,
-                        timeout=self.timeout,
-                    )
-                    if r.status_code in (429, 500, 502, 503, 504) and attempt == 0:
-                        await asyncio.sleep(0.5)
-                        continue
-                    r.raise_for_status()
-                    content = r.json()["choices"][0]["message"].get("content")
-                    if not content:
-                        raise BrainError("empty reply")
-                    return content
+                return await self._first(lambda: self._post(c, body, headers))
         # the last three: an answer of the wrong shape, e.g. "choices": [] or null
         except (
             httpx.HTTPError,
@@ -101,13 +89,44 @@ class Nim:
             AttributeError,
         ) as e:
             raise BrainError(_why(e)) from e
-        raise BrainError("no reply")
+
+    async def _first(self, post: Callable[[], Coroutine[None, None, str]]) -> str:
+        """The first answer of up to two requests. Now and then NVIDIA lets one hang while the next is
+        answered in a second (1 in 36, 2026-12-29), so a slow one gets company instead of a longer wait."""
+        tries = [asyncio.create_task(post())]
+        try:
+            done, _ = await asyncio.wait(tries, timeout=self.again)
+            if not done and not self.bucket.try_take():
+                tries.append(asyncio.create_task(post()))
+            for i, answer in enumerate(asyncio.as_completed(tries), 1):
+                try:
+                    return await answer
+                except Exception:
+                    if i == len(tries):
+                        raise
+        finally:
+            for t in tries:
+                t.cancel()
+            await asyncio.gather(*tries, return_exceptions=True)  # ended before their client closes
+
+    async def _post(self, c: httpx.AsyncClient, body: dict, headers: dict[str, str]) -> str:
+        url = f"{self.s.ahmad_nim_url}/chat/completions"
+        r = await c.post(url, json=body, headers=headers, timeout=self.timeout)
+        if r.status_code in (429, 500, 502, 503, 504):
+            await asyncio.sleep(0.5)
+            r = await c.post(url, json=body, headers=headers, timeout=self.timeout)
+        r.raise_for_status()
+        content = r.json()["choices"][0]["message"].get("content")
+        if not content:
+            raise BrainError("empty reply")
+        return content
 
 
 class NimPlanner(Nim):
     """Plans a simple laptop task. A step can be a whole story to type, and must come out as exact JSON."""
 
     timeout = 12.0
+    again = None  # a long plan takes that long by itself
     max_tokens = 2000
     temperature = 0.0
 
