@@ -445,7 +445,7 @@ def listening(*said, online="better", mine=True):
             await _hang()
         return online
 
-    v.online = ask
+    v.online, v.may_leave = ask, lambda verified: True
     return v, asked
 
 
@@ -472,9 +472,32 @@ async def test_a_voice_that_is_not_the_owners_never_leaves_the_laptop():
     v, asked = listening("what time is it", mine=False)
     assert not await v.turn() and asked == []
     v, asked = listening("what time is it", "what time is it")
-    v.wake_ready = lambda: False  # not learnt yet, so the check lets anybody pass
+    v.may_leave = lambda verified: verified
     assert await v.turn(verified=False) and asked == []
     assert await v.turn(verified=True) and asked == [True]
+
+
+def test_only_a_voice_that_matched_may_leave_the_laptop(tmp_path):
+    p = Voiceprint(tmp_path, lambda line: None)
+    long = np.zeros(MIC_RATE * 2, np.float32)
+    p.embed = lambda audio: np.array([1.0, 0.0])
+    assert p(long, True) and p.may_leave(True) and not p.may_leave(False)  # not learnt yet
+    np.save(tmp_path / PRINT, np.array([1.0, 0.0]))
+    assert p(long, True) and p.may_leave(True) and p.may_leave(False)
+
+    def broken(audio):
+        raise OSError("no model")
+
+    p.embed = broken
+    assert p(long, True) and not p.may_leave(True)  # the key still works, on the laptop
+
+
+@pytest.mark.parametrize(
+    "online", ["go ahead", "yes", "no", "carry on", "turn on the wake word", "just do messages"]
+)
+async def test_what_loosens_counts_only_if_the_laptop_heard_it(online):
+    v, _ = listening("what time is it", online=online)
+    assert await v.turn() and v.core.asked == [("what time is it", True)]
 
 
 async def test_silence_is_not_sent():
@@ -499,10 +522,11 @@ async def test_a_key_press_while_groq_listens_ends_the_wait():
 
 
 @pytest.mark.parametrize(("key", "on"), [("gsk_secret", True), (" ", False), (None, False)])
-def test_groq_is_used_only_with_a_key(monkeypatch, key, on):
-    monkeypatch.delenv("GROQ_API_KEY", raising=False)
+def test_groq_is_used_only_with_a_key_in_voice_env(monkeypatch, tmp_path, key, on):
+    monkeypatch.setenv("GROQ_API_KEY", "gsk_from_elsewhere")  # taking the line out must be enough
+    monkeypatch.setattr(voice_cli, "SETTINGS", tmp_path / "voice.env")
     if key is not None:
-        monkeypatch.setenv("GROQ_API_KEY", key)
+        voice_cli.SETTINGS.write_text(f"GROQ_API_KEY={key}\n", "utf-8")
     v = SimpleNamespace(online=None)
     voice_cli._online(v)
     assert (v.online is not None) == on

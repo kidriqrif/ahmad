@@ -1206,6 +1206,24 @@ async def test_a_call_that_repeats_rings_once_and_is_planned_again(timed, conn):
     assert conn.execute("SELECT count(*) FROM reminders WHERE delivered IS NOT NULL").fetchone()[0] == 1
 
 
+async def test_a_crash_right_after_a_repeating_call_is_claimed_leaves_nothing_to_ring(
+    timed, conn, monkeypatch
+):
+    n = repeating_call(conn)
+    claim = timed.srv._this_time
+
+    def crash(*args, **kw):
+        claim(*args, **kw)
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(timed.srv, "_this_time", crash)
+    with pytest.raises(KeyboardInterrupt):
+        timed.srv.ring_due()
+    monkeypatch.undo()
+    assert not conn.execute("SELECT 1 FROM reminders WHERE call=1 AND id != ?", (n,)).fetchall()
+    assert still_planned(conn, n)
+
+
 async def test_a_call_that_repeats_and_was_missed_for_days_is_one_line(timed, conn):
     n = repeating_call(conn, timedelta(days=3, hours=2))
     await rung(timed)

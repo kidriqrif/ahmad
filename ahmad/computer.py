@@ -611,7 +611,10 @@ class Computer:
                                 on_screen = on_screen or kind in ON_SCREEN
                             if unsure or (not failed and kind in ON_SCREEN):
                                 blind = command
-                            elif not bad and (kind.startswith("see.") or kind == "act.shell"):
+                            elif not failed and kind in (
+                                "see.window",
+                                "see.windows",
+                            ):  # not a clipboard or a file
                                 blind = None
                             results.append(f"Result of step {step}:\n{_quoted(seen)}")
                             if unsure:

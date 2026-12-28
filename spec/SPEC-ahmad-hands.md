@@ -346,7 +346,8 @@ The first version is a strict subset of the design above. Each limit below only 
   | `act.open`, `act.focus`, `act.close`, `act.click`, `act.type` | Only that it was asked for, so core looks again |
 
   If a click closed its window, core shows the open windows instead. The closing line says whether the job `worked`:
-  true, false, or null for "can't tell". When core could not look after the last such step, it never counts as done and
+  true, false, or null for "can't tell". Only a look at a window or the list of windows settles it, not a clipboard, a file or a
+  program that ran; without one core looks by itself. When core could not look after the last such step, it never counts as done and
   Ahmad adds that you should check it. A closing line without `worked` counts as "can't tell" after a step on the screen
   and as done otherwise, so a job that only looked and found nothing can still text "Done". A step that never answered
   may still have happened: the model is told to look before it does it again. Core repeats nothing by itself. The model

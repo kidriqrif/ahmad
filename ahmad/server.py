@@ -237,7 +237,7 @@ class Server:
             late = datetime.now(UTC) - due > CALL_LATE
             if busy and not late:
                 continue  # it rings when the call going on now is over
-            r["id"] = self._this_time(r)
+            r["id"] = self._this_time(r, call=2)
             self.conn.execute("UPDATE reminders SET call=2 WHERE id=?", (r["id"],))
             audit(self.conn, "core", "message.owner", "call due", 1, reminder=r["id"])
             reason, missed = _missed(r)
@@ -264,19 +264,18 @@ class Server:
                 task.add_done_callback(over)
                 self.a.track(task)  # a halt hangs up
 
-    def _this_time(self, r: dict) -> int:
+    def _this_time(self, r: dict, call: int = 0) -> int:
         """The row to mark for this one time. A repeat moves on to its next time and leaves a row that comes
         once for this one, so its own id stays good for a cancel or "undo that"."""
         if not r["repeat"]:
             return r["id"]
         following = turns(datetime.fromisoformat(r["due"]), r["repeat"], datetime.now(UTC))[1]
-        self.conn.execute(
-            "BEGIN IMMEDIATE"
-        )  # both or neither: else a crash could say it twice, or never again
+        # both or neither: else a crash could say it twice, or never again
+        self.conn.execute("BEGIN IMMEDIATE")
         try:
             i = self.conn.execute(
                 "INSERT INTO reminders(due, text, created, call) VALUES (?,?,?,?)",
-                (r["due"], r["text"], r["created"], r["call"]),
+                (r["due"], r["text"], r["created"], call),
             ).lastrowid
             self.conn.execute(
                 "UPDATE reminders SET due=? WHERE id=?", (following.isoformat(timespec="seconds"), r["id"])

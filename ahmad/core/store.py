@@ -122,6 +122,8 @@ def turns(due: datetime, repeat: str, at: datetime) -> tuple[datetime, datetime]
         day += timedelta(days=1)
         if str(day.weekday()) in repeat:
             t = day.astimezone(UTC)
+            if t.astimezone().replace(tzinfo=None) != day:
+                continue  # the clocks skip that time on that day: moving it would move every one after it
             if t > at:
                 return last, t
             last = t

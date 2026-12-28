@@ -76,14 +76,21 @@ class Watched(FakeBrain):
 async def test_the_answer_is_written_while_the_judge_decides_and_said_only_after(settings, conn, brains):
     brains |= {"nim": Watched("from nim"), "judge": Watched("no")}
     a = Assistant(settings, conn, brains)
-    turn = asyncio.create_task(say(a, "tell me a joke", True))
+    lines = []
+
+    async def hear():
+        async for line in a.hear("tell me a joke", True):
+            lines.append(line)
+
+    turn = asyncio.create_task(hear())
     async with asyncio.timeout(5):
         await asyncio.gather(brains["nim"].asked.wait(), brains["judge"].asked.wait())
         brains["nim"].go.set()
         await asyncio.sleep(0.05)
-        assert not turn.done() and not a.history
+        assert not turn.done() and not a.history and lines == []
         brains["judge"].go.set()
-        assert await turn == ["from nim"]
+        await turn
+    assert lines == ["from nim"]
     assert brains["nim"].calls == 1 and len(a.history) == 2
 
 
@@ -706,6 +713,12 @@ async def test_a_call_that_repeats_is_taken_only_from_the_owner(settings, conn, 
         "Okay, I'll remind you to run every day at 7 a.m."
     ]
     assert await say(a, "call me every day at 7", True) != [CALLS_UNVERIFIED]
+    sql = "INSERT INTO reminders(due, text, created, call, repeat) VALUES (?,'Call: to run.',?,1,'0123456')"
+    conn.execute(sql, ("2099-01-01T00:00:00+00:00", "2026-01-01T00:00:00+00:00"))
+    await say(a, "cancel my call")
+    assert await say(a, "undo that") == [CALLS_UNVERIFIED]  # the television could say it
+    assert conn.execute("SELECT 1 FROM reminders WHERE call=1 AND cancelled IS NULL").fetchone() is None
+    assert await say(a, "undo that", True) == ["Okay, I've brought back 1."]
 
 
 async def test_a_question_he_was_told_the_answer_to_is_no_laptop_task(settings, conn, brains):

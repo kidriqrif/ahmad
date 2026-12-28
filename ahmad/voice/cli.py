@@ -51,10 +51,11 @@ def main() -> None:
 
 
 def _online(v, log=lambda line: None) -> None:
-    """Better hearing from Groq, if voice.env has a key. Not an option of a command: --help would show it."""
+    """Better hearing from Groq, if voice.env has a key. Only there: taking the line out turns it off."""
     from ahmad.voice.speech import Groq
 
-    if key := os.environ.get("GROQ_API_KEY", "").strip():
+    lines = parse(SETTINGS.read_bytes(), str(SETTINGS)) if SETTINGS.exists() else {}
+    if key := lines.get("GROQ_API_KEY", "").strip():
         v.online = Groq(key, log=log)
 
 
@@ -87,6 +88,7 @@ def run(
     log(f"models loaded in {time.monotonic() - t:.1f}s (stt {stt}, voice {voice})")
     v = Voice(ears, mouth, Speaker(), CoreClient(), end_silence=end_silence, mine=Voiceprint(voice_dir, log))
     v.wake_ready = lambda: (voice_dir / PRINT).exists()  # no guest can start a turn before it knows you
+    v.may_leave = v.mine.may_leave
     _online(v, log)
     log(f"hearing: the laptop{', then Groq' if v.online else ' alone'}")
     if wake and wakeword.ready(voice_dir):
@@ -129,7 +131,6 @@ def file(
         await core.connect()
         sink = WavSink()
         v = Voice(ears, mouth, sink, core, source=lambda: wav_source(audio_in))
-        _online(v, typer.echo)
         v.on_heard = lambda text: typer.echo(f"heard: {text}")
         v.on_said = lambda text: typer.echo(f"ahmad: {text}")
         answered = await v.turn()

@@ -147,7 +147,7 @@ JUDGE_PAUSE = 60  # seconds without asking after a failure: NIM being down costs
 
 NOTES = {"self.note", "read.notes", "organise.notes"}  # what the owner's notes say is not sent to the phone
 CALLS_UNVERIFIED = (
-    "I only take calls that repeat from you, so press the key first, or text me. I haven't set anything."
+    "I only take calls that repeat from you, so press the key first, or text me. I haven't changed anything."
 )
 NO_LOCAL = "I don't have an offline brain any more, so I can't keep that on the laptop. I haven't sent it."
 KEY_SAID = "That has a key in it, so I haven't sent it anywhere."
@@ -1092,9 +1092,16 @@ class Assistant:
                 return self._recap()
             case "undo":
                 owner = verified or texted or call
-                out = await self.gate.undo(lambda a: owner or not skills.owners_word(a))
+                calls = []
+
+                def may(a: Action) -> bool:
+                    if self.skills.restores_calls(a):
+                        calls.append(a)
+                    return owner or not (calls or skills.owners_word(a))
+
+                out = await self.gate.undo(may)
                 if out.status == "unverified":
-                    return LAREE_UNVERIFIED
+                    return CALLS_UNVERIFIED if calls else LAREE_UNVERIFIED
                 if out.status == "needs_approval":
                     self._set_open(texted, ("approval", out.approval))
                     if call:

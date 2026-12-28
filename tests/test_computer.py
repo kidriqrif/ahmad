@@ -554,6 +554,13 @@ async def test_a_press_not_looked_at_yet_is_looked_at_after_a_later_step(
     assert looks == ["act.click"] * 2 and "The window now" in shown and out.done is True
 
 
+@pytest.mark.parametrize("other", [act("see.clipboard"), act("act.shell", argv=["ipconfig"])])
+async def test_a_press_is_looked_at_whatever_else_was_read_after_it(settings, conn, brains, laptop, other):
+    done = '{"say": "Saved it.", "worked": true}'
+    _, shown = await job(settings, conn, brains, act("see.window"), PRESS + other, done)
+    assert "The window now:" in shown
+
+
 async def test_a_press_that_never_answered_may_have_happened(settings, conn, brains, laptop, monkeypatch):
     real = computer.Hands.call
 

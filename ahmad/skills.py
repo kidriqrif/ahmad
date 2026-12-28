@@ -379,6 +379,8 @@ _EVERY = re.compile(
 )
 _BOUNDED = re.compile(  # a first or last day, an exception, or another moment: none can be set with a repeat
     r"\b(?:until|till|starting|beginning|except|excluding|unless|apart from|but not"
+    r"|fortnight(?:ly)?|bi ?weekly|alternate|(?:once|twice|(?:two|three|four|\d) times) an?"
+    r"|(?:weekly|monthly|yearly|annually)$"
     rf"|from (?:now|today|tomorrow|next|{_WEEKDAY}|{_MONTH})"
     rf"|(?:up to|through(?: to)?|during|as of|in|after|before|from) (?:the )?"
     rf"(?:{_WEEKDAY}|{_MONTH}|christmas|new year|ramadan|\d+{_ORD})"
@@ -614,7 +616,6 @@ def _clock_reminder(n: str, base: datetime, call: bool, wake: bool, repeat: str 
     elif _LEFT_OVER.search(rest):
         return _say(WHICH_DAYS)
     if repeat:
-        due = turns(due - timedelta(days=2), repeat, base)[1].astimezone()
         when = f"{repeat_words(repeat)} at {_spoken_clock(due)}"
     elif any(m["date"] for m in said) or not _timed(said):  # read the day back, so a misheard one is noticed
         when = f"on {_spoken_date(due)} at {_spoken_clock(due)}"
@@ -648,9 +649,14 @@ def _repeating(n: str, base: datetime, call: bool, wake: bool) -> Action | None:
     if len(found) != 1 or _SPLIT_FIRST.match(found[0][1]):
         return None
     m, once = found[0]
-    repeat = _days(m)
-    a = _clock_reminder(once, base, call, wake, repeat)
+    repeat, a = _days(m), None
+    for back in (2, 9):  # days ago: if the clocks skip that time on the first one, they don't on the other
+        then = (base.replace(tzinfo=None) - timedelta(days=back)).astimezone()
+        with contextlib.suppress(_Skipped):
+            a = _clock_reminder(once, then, call, wake, repeat)
+            break
     if a and a.kind == "self.reminder":
+        a.details |= {"due": turns(a.details["due"], repeat, base)[1].astimezone(), "made": base}
         if a.details["text"].count("tomorrow") != n.count("tomorrow"):
             return _say(WHICH_TIME)  # "at 5 to eat every day at 8": it was left in the task
         a.details["repeat"] = repeat
@@ -1419,6 +1425,15 @@ class Skills:
             )
         self._cancel(rows)
         return f"Okay, cancelled {len(rows)}."
+
+    def restores_calls(self, a: Action) -> bool:
+        """Whether this brings back a call that repeats: as much as setting one."""
+        return a.target == "back" and any(
+            self.conn.execute(
+                "SELECT 1 FROM reminders WHERE id=? AND call=1 AND repeat != ''", (i,)
+            ).fetchone()
+            for i in a.details["ids"]
+        )
 
     def _cancel(self, rows: list[sqlite3.Row]) -> None:
         for r in rows:

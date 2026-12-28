@@ -16,7 +16,7 @@ action passes one policy gate and lands in an append-only audit log. See
   `%LOCALAPPDATA%\Ahmad\voice.env`, and run step 7 of the setup again. The laptop still hears you first. If it was your
   voice, and not a stop, a yes or no, or the wake word's switch, the recording then goes to Groq, whose larger model
   hears better. If Groq takes over 2.5 seconds, fails, or the free 100 requests a day are used up, he uses what the
-  laptop heard. A stop that only Groq makes out comes that much later. In a
+  laptop heard. A yes, "carry on" or a rule counts only if the laptop itself heard it. A stop that only Groq makes out comes that much later. In a
   small test with made-up voices it was no more accurate than the laptop ([docs/benchmarks.md](docs/benchmarks.md)). Before Ahmad has learnt your voice, whoever
   presses the key is sent too. Remove the line to turn it off.
 - **Wake word (2026-12-19):** once Ahmad has learnt your voice, say "hey Jarvis", wait for the chime, and ask. It
@@ -50,7 +50,7 @@ action passes one policy gate and lands in an append-only audit log. See
 - **About you:** press the hotkey and say "remember that I …" or "remember my …". He keeps it across restarts, and it
   goes with every chat request at the laptop to whichever model answers, online ones included, but never with a
   text or a call. He starts on an answer while he works out whether you asked for a job on the laptop, so it goes with
-  some of those requests too. "What do you know about me" reads it
+  some of those requests too, and so does the conversation so far. "What do you know about me" reads it
   back, and "forget everything about me" clears it and starts a fresh chat. He won't keep passwords, PINs or long
   numbers.
 - **Stop:** say "stop everything". He only hears you during a turn or after "hey Jarvis", so if he isn't listening, press the hotkey
