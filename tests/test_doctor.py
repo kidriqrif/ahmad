@@ -6,7 +6,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from ahmad.core import doctor, win32
+from ahmad.core import doctor, store, win32
 from ahmad.core.config import Settings
 
 EVERYONE = "S-1-1-0"
@@ -84,6 +84,10 @@ def test_notes_dir_must_be_writable(tmp_path, monkeypatch):
 
 def test_store_must_be_private(tmp_path, monkeypatch):
     monkeypatch.setenv("AHMAD_HOME", str(tmp_path / "home"))
+    assert doctor._store().ok is True
+    conn = store.open_store(Settings().db_path)
+    conn.execute(f"PRAGMA user_version = {store.VERSION + 1}")  # after going back to an older release
+    conn.close()
     assert doctor._store().ok is True
 
 

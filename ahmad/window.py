@@ -31,9 +31,12 @@ TITLE = "AHMAD"
 NEXT = 3  # the most reminders Home lists
 DASH_EVERY = 5  # seconds between asks for the dashboard, while the window is open
 SEEN_FOR = 30  # seconds a message or video tab stays in front of the owner, or a list open, before it closes
+DOWN_FOR = 120  # seconds without core before the owner is told: a restart takes less
 KEPT = 5  # the most messages, or videos, one tab holds
+EVENTS = 8  # the most lines of activity Details lists: with more, a full page is taller than a small screen
 PLATFORMS = 3  # the most crossposting lines Details can show, for measuring the smallest window
 NOT_UNDERSTOOD = "Dashboard data not understood"  # core answered, but the window cannot draw it (amber)
+STOPPED = "Ahmad's background service has stopped. No reminders or calls until it runs again."
 WAITING = "Waiting for Ahmad..."  # shown until core has answered the dashboard for the first time
 ON, OFF = "\u25cf", "\u25cb"  # a filled dot for a service that is set up, an empty one for one that is not
 PAD = 10
@@ -292,10 +295,6 @@ class Dashboard:
         approvals = hud.Panel(left, "Approvals")
         approvals.pack(fill="x", pady=(6, 0))
         self.stats(approvals.body, ("Waiting", "Urgent", "Oldest waiting"), (18, 18, 18))
-        reminders = hud.Panel(left, "Reminders")
-        reminders.pack(fill="x", pady=(14, 0))
-        self.reminders = self.label(reminders.body, 10, wraplength=480)
-        self.reminders.pack(fill="x")
         videos = hud.Panel(left, "Videos")
         videos.pack(fill="x", pady=(14, 0))
         self.v["Uploaded today"] = self.label(videos.body, 16)
@@ -308,18 +307,30 @@ class Dashboard:
             self.v[caption].grid(row=i, column=1, sticky="w")
         self.posts = self.label(videos.body, 9, fg=hud.MUTED)  # shown only when there are any
         self.videos = self.table(
-            videos.body, ("id", "state", "title", "when"), (28, 62, 140, 84), 6, stretch=2
+            videos.body, ("id", "state", "title", "when"), (44, 62, 124, 84), 6, stretch=2
         )
         self.videos.hint = self.hint(self.videos, "No videos yet")
-        self.hint(self.videos, "Double-click a video to open it.").pack(anchor="w", pady=(2, 0))
-        self.videos.bind("<Double-1>", self.open_link)
+        self.hint(self.videos, "Double-click a video, or press Enter on it, to open it.").pack(
+            anchor="w", pady=(2, 0)
+        )
+        self.videos.bind("<Double-1>", lambda e: self.open_link(self.videos.identify_row(e.y)))
+        self.videos.bind("<Return>", lambda _e: self.open_link(self.videos.focus()))
+        self.videos.bind("<FocusIn>", self.pick_video)  # the arrow keys move only from a chosen row
         activity = hud.Panel(right, "Last 24 hours")
         activity.pack(fill="x", pady=(6, 0))
         self.stats(activity.body, ("Total", "Refused", "Failed"), (18, 18, 18))
         self.activity = self.table(
-            activity.body, ("time", "who", "kind", "decision"), (66, 48, 100, 110), 12, stretch=3
+            activity.body, ("time", "who", "kind", "decision"), (66, 60, 100, 98), EVENTS, stretch=3
         )
         self.activity.hint = self.hint(self.activity, "No activity in the last 24 hours")
+        reminders = hud.Panel(right, "Reminders")
+        reminders.pack(fill="x", pady=(14, 0))
+        self.reminders = self.label(reminders.body, 10)
+        self.reminders.pack(fill="x")
+        for event in ("<Configure>", "<Map>"):  # the size can be set before the page is ever shown
+            self.reminders.bind(
+                event, lambda _e: self.reminders.configure(wraplength=self.reminders.winfo_width())
+            )
         self.loading()
 
     @staticmethod
@@ -404,8 +415,13 @@ class Dashboard:
                 ],
             )
 
-    def open_link(self, event) -> None:
-        link = self.links.get(self.videos.identify_row(event.y), "")
+    def pick_video(self, _event=None) -> None:
+        if not self.videos.focus() and (rows := self.videos.get_children()):
+            self.videos.focus(rows[0])
+            self.videos.selection_set(rows[0])
+
+    def open_link(self, row: str) -> None:
+        link = self.links.get(row, "")
         if link.startswith("https://"):  # core builds these, but only ever open a secure web address
             webbrowser.open(link)
 
@@ -431,6 +447,7 @@ class Dashboard:
             on = bool(links.get(key))
             self.chips[key].configure(text=f"{ON if on else OFF} {name}", fg=hud.GREEN if on else hud.GREY)
         self.links.clear()
+        chosen = self.videos.full.get(self.videos.focus(), [None])[0]  # its rows are made anew below
         for tree in (self.videos, self.activity):
             tree.delete(*tree.get_children())
             tree.full.clear()
@@ -471,11 +488,14 @@ class Dashboard:
                 "bad" if v["state"] == "failed" else "",
             )
             self.links[row] = v.get("link", "")
+            if v["id"] == chosen:
+                self.videos.focus(row)
+                self.videos.selection_set(row)
         day = act["day"]
         self.count("Total", day["total"])
         self.count("Refused", day["refused"], hud.AMBER)
         self.count("Failed", day["failed"], hud.RED)
-        for a in act.get("recent", []):
+        for a in act.get("recent", [])[:EVENTS]:
             decision = str(a["decision"])  # core's own words: "refused..." or "...failed"
             tone = "warn" if decision.startswith("refused") else "bad" if decision.endswith("failed") else ""
             values = [WORDS.get(str(a[k]), clip(a[k])) for k in ("actor", "kind", "decision")]
@@ -936,7 +956,10 @@ class Chat:
             self.open_asked(self.about)
         elif what in ("reminders", "videos"):
             rows = list_for(what, self.last)
-            self.listing.show(title=f"Your {what}", lines=[] if rows else ["Nothing to show yet."], rows=rows)
+            none = "Nothing to show yet."
+            if self.last is None:  # not known, which is not the same as none
+                none = status_of(None)[1] if self.reached else WAITING
+            self.listing.show(title=f"Your {what}", lines=[] if rows else [none], rows=rows)
             self.listed_at = time.monotonic()
             self.open_asked(self.listing)
         else:
@@ -1002,10 +1025,11 @@ class Chat:
         """Stay subscribed to reminders for as long as the window lives, reconnecting if core restarts."""
         said = False  # one "not running" note per outage, not one every RETRY seconds
         first = True
+        down, told = time.monotonic(), False  # since when core is away, and whether the owner was told
         while True:
             try:
                 await self.core.connect(alerts=True)
-                said = False
+                said = told = False
                 self.inbox.put(("note", "Connected to Ahmad."))
                 if first:
                     first = False
@@ -1016,7 +1040,7 @@ class Chat:
                     except TimeoutError:
                         pass
                 self.inbox.put(("note", "Lost the connection to Ahmad's background service."))
-                said = True
+                said, down = True, time.monotonic()
             except OSError:  # core is not up yet, or the pipe was not made by its account
                 if not said:
                     self.inbox.put(
@@ -1026,6 +1050,9 @@ class Chat:
             if first:
                 first = False
                 self.inbox.put(("ready", ""))
+            if not told and time.monotonic() - down >= DOWN_FOR:
+                told = True
+                self.inbox.put(("alert", STOPPED))
             await asyncio.sleep(RETRY)
 
 

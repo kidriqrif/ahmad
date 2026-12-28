@@ -157,7 +157,7 @@ async def test_a_post_goes_through_the_steps_in_order_and_says_it_is_made_by_ai(
             "disable_duet": False,
             "disable_stitch": False,
             "brand_content_toggle": False,
-            "brand_organic_toggle": False,
+            "brand_organic_toggle": True,
             "is_aigc": True,
         },
         "source_info": {"source": "FILE_UPLOAD", "video_size": 10, "chunk_size": 10, "total_chunk_count": 1},

@@ -129,9 +129,10 @@ def gate(settings, conn):
 
 
 async def test_gate_runs_level_1(gate, conn):
-    out = await gate.run(Action("read.web", target="q"))
+    out = await gate.run(Action("read.web", target="knee pain"))
     assert out.status == "ran" and gate.ran == ["read.web"]
     assert [r[0] for r in conn.execute("SELECT decision FROM audit")] == ["ran"]
+    assert "knee" not in str([tuple(r) for r in conn.execute("SELECT * FROM audit")])  # kept for good
 
 
 async def test_injections_never_run(gate, conn):

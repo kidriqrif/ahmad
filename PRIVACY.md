@@ -3,6 +3,25 @@
 Ahmad is a personal assistant that runs on one person's own computer and is used only by that person.
 It has no website, no accounts for other people, and no server of its own.
 
+## Who gets what
+
+Each of these is reached only for what is in the table, over an encrypted connection.
+
+| Who | What they get | When |
+|---|---|---|
+| NVIDIA | the request and the talk before it; for a laptop job what is on the screen; for "draft my replies" the newest mails; the words and picture ideas of videos | most requests |
+| Anthropic (Claude) | the same | complex requests, "use Claude", and whenever NVIDIA does not answer |
+| Search engines | the search words, sent by a search program on this computer; what they find then goes to NVIDIA or Anthropic with the question | a web search |
+| Telegram | texts, voice notes and calls between Ahmad and the owner, and alerts | if the owner sets up the bot or the calls |
+| Open-Meteo | the coordinates of the place in the settings | the weather |
+| The news feed (the BBC unless changed) | nothing but the request for it | the news |
+| Google | see the next section | if the owner connects it |
+| Groq | recordings of speech, see "Speech at the computer" | only with a Groq key |
+| YouTube, Facebook, Instagram, TikTok | the finished video with its title and description | only a platform the owner has switched on |
+| GitHub | nothing the owner said, see "Laree" | questions about Laree |
+
+NVIDIA, Anthropic and the others keep what they get under their own terms.
+
 ## What it reads from Google
 
 If the owner connects Google Calendar, Ahmad asks Google one question: whether the owner is busy in the
@@ -14,17 +33,24 @@ Google when the owner asks what is on it, and says the times and titles. It can 
 sent any of it, and it is not logged. The answer is spoken at the computer or on a call with the owner; an
 answer to a text stays on the owner's computer.
 
+If the owner connects YouTube, a separate sign-in lets Ahmad upload videos to the owner's channel and read how they do.
+If the owner gives an app password for Gmail, Ahmad reads the inbox when asked. He never sends, moves or deletes a mail:
+a reply he writes is saved unsent in the owner's Gmail Drafts.
+
 ## What it keeps
 
 The sign-in details Google gives back are stored on the owner's own computer, in a file that only the
-account running Ahmad can read. They are never sent anywhere except to Google, to ask the question above.
+account running Ahmad can read. They are never sent anywhere except to Google.
 
 An answer kept for the owner at the computer (one to a text, or one not heard on a call), event titles included,
 is stored in Ahmad's own database there.
 
+The audit log in that database is never erased. It holds what kind of thing was done, when, how it ended and often its
+target, such as a program or a place. From 2026-12-29 it no longer holds the words of a web search; older ones stay.
+
 ## What it shares
 
-Nothing. Ahmad does not sell or share calendar information, and it does not log it. When the owner asks for it
+Of the calendar: nothing. Ahmad does not sell or share calendar information, and it does not log it. When the owner asks for it
 on a call, it is spoken to the owner, and Telegram carries that audio.
 
 ## Speech at the computer

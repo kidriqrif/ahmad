@@ -111,9 +111,11 @@ def _store() -> Check:
     finally:
         conn.close()
     others = win32.others_with_access(path)
-    ok = v == VERSION and not others
+    ok = v >= VERSION and not others  # a newer one is left by a newer release, and still works
     privacy = f"also open to {', '.join(others)}" if others else "private"
-    return Check("store", ok, f"{path} schema v{v}/{VERSION}, {privacy}", "" if ok else _private_fix(path))
+    return Check(
+        "store", ok, f"{path} schema v{v}/{VERSION}, {privacy}", _private_fix(path) if others else ""
+    )
 
 
 def _rules() -> Check:

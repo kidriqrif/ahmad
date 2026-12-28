@@ -121,6 +121,44 @@ async def test_the_first_failure_to_reach_core_is_reported_once(root, settings, 
     chat.close()
 
 
+async def test_the_owner_is_told_once_when_core_stays_away(root, settings, monkeypatch):
+    monkeypatch.setattr(window, "RETRY", 0.05)
+    monkeypatch.setattr(window, "DOWN_FOR", 0.3)
+    monkeypatch.setattr(Chat, "focused", lambda self: False)  # in the tray, where a note is not seen
+    chat = Chat(root, CoreClient(settings.ahmad_pipe))
+    await until(root, lambda: chat.pill.alerts, "the alert")
+    await settle(root, 0.4)
+    assert list(chat.pill.alerts) == [window.STOPPED]
+    chat.close()
+
+
+async def test_a_full_details_page_fits_the_default_window(root, monkeypatch):
+    monkeypatch.setattr(window, "RETRY", 60)
+    videos, recent = SAMPLE["videos"], SAMPLE["activity"]["recent"][0]
+    full = {
+        **SAMPLE,
+        "reminders": [{**SAMPLE["reminders"][0], "text": "word " * 20}] * 5,
+        "videos": {
+            **videos,
+            "recent": [{**videos["recent"][0], "id": 123 + i} for i in range(6)],
+            "posts": dict.fromkeys(("facebook", "instagram", "tiktok"), videos["posts"]["facebook"]),
+        },
+        "activity": {**SAMPLE["activity"], "recent": [{**recent, "actor": "core"}] * 12},
+    }
+    chat = Chat(root, FakeCore(full))
+    d = chat.dash
+    root.geometry("1180x630")  # what a laptop of 1920 by 1080 at 150% gets
+    root.deiconify()
+    chat.open_details()
+    await settle(root, 0.5)
+    assert len(d.videos.get_children()) == 6 and len(d.activity.get_children()) == window.EVENTS
+    assert d.details.winfo_reqheight() <= d.details.winfo_height()
+    assert d.reminders.winfo_reqwidth() <= d.reminders.winfo_width()  # no word lost at the edge
+    assert d.videos.item(d.videos.get_children()[0], "values")[0] == "123"
+    assert d.activity.item(d.activity.get_children()[0], "values")[1] == "Ahmad"
+    chat.close()
+
+
 async def test_a_line_longer_than_core_accepts_is_kept_in_the_entry(root, settings, monkeypatch):
     monkeypatch.setattr(window, "RETRY", 60)
     chat = Chat(root, CoreClient(settings.ahmad_pipe))
@@ -375,9 +413,13 @@ async def test_the_dashboard_tab_shows_what_core_sent(root, settings, monkeypatc
     first, second = d.videos.get_children()
     d.links[second] = "http://insecure.example"
     for row in (second, "none", first):  # only a row holding an https link opens anything
-        d.videos.identify_row = lambda y, row=row: row  # a withdrawn window has no layout to hit-test
-        d.open_link(types.SimpleNamespace(y=0))
+        d.open_link(row)
     assert opened == ["https://youtu.be/abc"]
+    d.pick_video()  # what the keyboard focus does, and a row chosen stays chosen when core answers again
+    assert d.videos.focus() == d.videos.get_children()[0]
+    d.videos.focus(d.videos.get_children()[1])
+    d.fill(SAMPLE)
+    assert (d.videos.focus(),) == d.videos.selection() == (d.videos.get_children()[1],)
     chat.close()
 
 
@@ -711,7 +753,7 @@ async def test_the_videos_table_always_says_how_to_open_a_video(root, monkeypatc
         (note,) = [
             w
             for w in d.videos.master.winfo_children()
-            if isinstance(w, tk.Label) and w.cget("text") == "Double-click a video to open it."
+            if isinstance(w, tk.Label) and w.cget("text").startswith("Double-click a video")
         ]
         assert note.winfo_manager() == "pack" and str(note.cget("fg")) == hud.MUTED
     chat.close()
@@ -1213,9 +1255,15 @@ async def test_asking_for_a_page_puts_it_in_front(root, monkeypatch):
         chat.pump()
         assert chat.tabs.select() == str(page), what
     assert [row[:2] for row in chat.listing.shown["rows"]] == [("Cats", "Uploaded"), ("Dogs", "Failed")]
-    chat.last = None  # core has not answered yet
+    chat.last, chat.reached = None, False  # core has not answered yet
     chat.show_page("reminders")
-    assert chat.listing.shown["lines"] == ["Nothing to show yet."] and not chat.listing.shown["rows"]
+    assert chat.listing.shown["lines"] == [window.WAITING] and not chat.listing.shown["rows"]
+    chat.reached = True  # he was tried and did not answer: that is not "no reminders"
+    chat.show_page("reminders")
+    assert "not reachable" in chat.listing.shown["lines"][0]
+    chat.last = {**SAMPLE, "reminders": []}
+    chat.show_page("reminders")
+    assert chat.listing.shown["lines"] == ["Nothing to show yet."]
     chat.close()
 
 

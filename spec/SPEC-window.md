@@ -135,7 +135,7 @@ brings it up: the icon, a click on the pill, or asking for a page.
   (tested).
 - **Tables.** A cell too long for its column ends in an ellipsis, and shows whole again when the column is wider.
 - **Keyboard.** Ctrl+Tab and Ctrl+Shift+Tab switch tabs; controls, tables and the transcript
-  take the focus and show a yellow edge. Enter in the entry sends.
+  take the focus and show a yellow edge. Enter in the entry sends, and Enter on a video opens it.
 - **Size.** Out of full screen the window is 1180 by 760, or smaller on a smaller screen, and cannot be made smaller than the
   Details page needs.
 
