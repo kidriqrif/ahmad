@@ -269,13 +269,14 @@ class Server:
         once for this one, so its own id stays good for a cancel or "undo that"."""
         if not r["repeat"]:
             return r["id"]
-        following = turns(datetime.fromisoformat(r["due"]), r["repeat"], datetime.now(UTC))[1]
+        due = datetime.fromisoformat(r["due"])
+        following = turns(due, r["repeat"], due)[1]  # not from now: one may have come due while this was said
         # both or neither: else a crash could say it twice, or never again
         self.conn.execute("BEGIN IMMEDIATE")
         try:
             i = self.conn.execute(
-                "INSERT INTO reminders(due, text, created, call) VALUES (?,?,?,?)",
-                (r["due"], r["text"], r["created"], call),
+                "INSERT INTO reminders(due, text, created, call, delivered) VALUES (?,?,?,?,?)",
+                (r["due"], r["text"], r["created"], call, None if call else now()),  # a call has yet to ring
             ).lastrowid
             self.conn.execute(
                 "UPDATE reminders SET due=? WHERE id=?", (following.isoformat(timespec="seconds"), r["id"])

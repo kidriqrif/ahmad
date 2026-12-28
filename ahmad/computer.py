@@ -55,6 +55,7 @@ ENDS = {"refused", "send", "spend", "halted", "brake", "half_done"}  # the last 
 
 # steps whose own answer does not show what they did: the program was only asked to
 ON_SCREEN = ("act.open", "act.focus", "act.close", "act.click", "act.type")
+PRESSES = ("act.click", "act.type")
 UNSEEN = "I couldn't look at it afterwards, so please check it."
 
 PLAN_PROMPT = """You work the owner's Windows laptop for them. Reply with JSON objects and nothing else: \
@@ -539,7 +540,10 @@ class Computer:
         retried, step = False, 0
         fixed = None  # False once a step has failed, True once an action has worked after that
         acted = on_screen = False  # something was done, or may have been; and by a step in ON_SCREEN
-        blind = None  # such a step, while nothing has been looked at since
+        blind = (
+            None  # such a step, until core has looked at what it left. What the planner reads does not count
+        )
+        missed = False  # one could not be looked at before the next
         try:
             async with asyncio.timeout(TASK_SECONDS), self._session():
                 for turn in range(1, MAX_STEPS + 1):
@@ -569,7 +573,7 @@ class Computer:
                         said = commands[0]["say"]
                         reply = speakable(said)
                         worked = commands[0].get("worked", None if on_screen else True)
-                        if blind and worked is not False:  # it can't know
+                        if (blind or missed) and worked is not False:  # it can't know
                             worked = None
                             reply += f"{'' if reply.endswith(('.', '!', '?')) else '.'} {UNSEEN}"
                         lesson = commands[0].get("lesson", "") if fixed and worked else ""
@@ -585,6 +589,14 @@ class Computer:
                             step += 1
                             kind, args = command["do"], command["args"]
                             unsure = False
+                            # presses in a row are in one window, as another has to be read before its first
+                            pressed = blind and blind["do"] in PRESSES
+                            leaves = kind in ON_SCREEN and not (pressed and kind in PRESSES)
+                            if blind and (leaves or (pressed and kind == "see.window")):
+                                if after := await self._after(blind):
+                                    results.append(after[0])
+                                    private = private or after[1]
+                                missed, blind = missed or not after, None
                             if kind == "see.window":
                                 if i and commands[i - 1]["do"] == "act.open":
                                     await asyncio.sleep(APPEAR)
@@ -611,11 +623,6 @@ class Computer:
                                 on_screen = on_screen or kind in ON_SCREEN
                             if unsure or (not failed and kind in ON_SCREEN):
                                 blind = command
-                            elif not failed and kind in (
-                                "see.window",
-                                "see.windows",
-                            ):  # not a clipboard or a file
-                                blind = None
                             results.append(f"Result of step {step}:\n{_quoted(seen)}")
                             if unsure:
                                 results.append("That may still have happened: look before you do it again.")
@@ -642,7 +649,7 @@ class Computer:
         None: it can't be read."""
         await asyncio.sleep(APPEAR if step["do"] == "act.open" else SETTLE)
         try:
-            if step["do"] in ("act.click", "act.type"):
+            if step["do"] in PRESSES:
                 with contextlib.suppress(HandsError):  # it may have closed that window: the list shows that
                     seen, hidden = await self._look("see.window", {"element": step["args"].get("element")})
                     return f"The window now:\n{_quoted(seen)}", hidden

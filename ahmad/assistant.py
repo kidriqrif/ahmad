@@ -476,8 +476,14 @@ class Assistant:
             and not self._was_told(rest)
         ):
             # NIM alone answers while the judge decides. Not Claude, nor Haiku for a NIM that is down: an
-            # answer that is thrown away would spend the plan
-            if chain[0] == "nim" and not for_laree and time.monotonic() >= self.judge_paused_until:
+            # answer that is thrown away would spend the plan. Nor after
+            # "use NIM": that sends it this request, not all that was said before one that is a job
+            if (
+                chain[0] == "nim"
+                and not override
+                and not for_laree
+                and time.monotonic() >= self.judge_paused_until
+            ):
                 early = asyncio.create_task(self.think(chain[:1], msgs, system=system))
             needed = True  # also when a halt ends the wait
             try:

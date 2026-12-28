@@ -171,7 +171,12 @@ async def test_a_halt_ends_both_the_judge_and_the_answer_begun(settings, conn, b
 
 @pytest.mark.parametrize(
     ("said", "nim_down"),
-    [("use claude, tell me a joke", False), ("tell me a joke", True), ("make it shorter", False)],
+    [
+        ("use claude, tell me a joke", False),
+        ("use nim, tell me a joke", False),
+        ("tell me a joke", True),
+        ("make it shorter", False),
+    ],
 )
 async def test_no_answer_that_would_spend_the_plan_is_begun_early(settings, conn, brains, said, nim_down):
     brains |= {"judge": Watched("no"), "haiku": Watched("no")}

@@ -521,11 +521,29 @@ async def test_the_check_of_an_interrupted_turn_does_not_speak_for_the_next_one(
 
 
 @pytest.mark.parametrize(
-    "online", ["go ahead", "yes", "no", "carry on", "turn on the wake word", "just do messages"]
+    "online",
+    [
+        "go ahead",
+        "yes",
+        "no",
+        "carry on",
+        "turn on the wake word",
+        "turn off the wake word",
+        "just do messages",
+        "undo that",
+        "call me every day at 8",
+        "can you wake me up at 6",
+    ],
 )
 async def test_what_loosens_counts_only_if_the_laptop_heard_it(online):
     v, _ = listening("what time is it", online=online)
     assert await v.turn() and v.core.asked == [("what time is it", True)]
+
+
+async def test_a_stop_counts_from_groq_too():
+    v, _ = listening("stop every thing", online="stop everything")
+    await v.turn()
+    assert v.halts == 1
 
 
 async def test_silence_is_not_sent():

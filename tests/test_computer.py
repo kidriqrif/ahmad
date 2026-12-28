@@ -561,6 +561,26 @@ async def test_a_press_is_looked_at_whatever_else_was_read_after_it(settings, co
     assert "The window now:" in shown
 
 
+@pytest.mark.parametrize("seen", [True, False])
+async def test_a_press_is_looked_at_before_another_window_takes_its_place(
+    settings, conn, brains, laptop, monkeypatch, seen
+):
+    real, order = computer.Computer._look, []
+
+    async def look(self, kind, args):
+        order.append((kind, *args))
+        if not seen and laptop[0].log and args != {"window": "w1"}:  # after the press
+            raise computer.HandsError("failed", "No.")
+        return await real(self, kind, args)
+
+    monkeypatch.setattr(computer.Computer, "_look", look)
+    steps = act("see.windows"), act("see.window"), PRESS + act("see.window", window="w1"), closing()
+    out, _ = await job(settings, conn, brains, *steps)
+    after = order[order.index(("act.click", "element")) + 1 :]
+    assert after[0] == ("see.window", "element") and ("see.window", "window") in after
+    assert out.done is (True if seen else None) and out.say.endswith(computer.UNSEEN) != seen
+
+
 async def test_a_press_that_never_answered_may_have_happened(settings, conn, brains, laptop, monkeypatch):
     real = computer.Hands.call
 

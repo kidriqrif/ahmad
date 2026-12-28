@@ -544,6 +544,33 @@ async def test_a_repeat_is_said_once_and_comes_again(settings, conn, monkeypatch
     assert copy["repeat"] == "" and copy["due"] > copy["created"]  # the recap counts it
 
 
+async def test_a_repeat_said_slowly_does_not_skip_the_one_that_came_due_meanwhile(settings, conn):
+    srv = Server(settings, conn, assistant=object(), owner_sid="S-1-0-0")
+    n = repeats(conn, ago=timedelta(days=1, minutes=1))
+    yesterday = conn.execute("SELECT * FROM reminders").fetchone()
+    srv._this_time(dict(yesterday))  # picked before today's came due, taken by the laptop after
+    assert conn.execute("SELECT due FROM reminders WHERE id=?", (n,)).fetchone()["due"] <= store.now()
+
+
+async def test_a_repeat_said_just_before_a_crash_is_not_said_again(settings, conn, monkeypatch):
+    srv = Server(settings, conn, assistant=object(), owner_sid="S-1-0-0")
+    srv.clients.add(object())
+    said = []
+
+    async def send(_writer, msg):
+        return not said.append(msg["text"])
+
+    def crash(_):
+        raise SystemExit
+
+    monkeypatch.setattr(srv, "send", send)
+    monkeypatch.setattr(srv, "_settled", crash)
+    repeats(conn)
+    with pytest.raises(SystemExit):
+        await srv.deliver_due()
+    assert await srv.deliver_due() == 0 and len(said) == 1
+
+
 @pytest.fixture
 def several(settings, conn):
     sk = skills.Skills(settings, conn, None)
@@ -622,6 +649,35 @@ async def test_the_same_words_on_two_days_are_told_apart(settings, conn):
         repeats(conn, "Reminder: pay rent.", -timedelta(hours=1), 0, day)
     assert "every Friday" in await sk.cancel_reminders(m("cancel my reminder to pay rent every friday"))
     assert [r["repeat"] for r in sk.pending()] == ["0"]
+
+
+@pytest.mark.parametrize(
+    ("said", "left"),
+    [
+        ("cancel my reminder to take pills", 2),
+        ("cancel my reminder to take pills at 9", 2),  # which 9?
+        ("stop reminding me to take pills at 9", 2),
+        ("cancel my reminder to take pills at 7 pm", 2),
+        ("cancel my reminder to take pills at 9 p.m.", 1),
+        ("cancel my reminder to take pills at 9 pm", 1),
+        ("cancel my reminders to take pills", 0),
+        ("stop reminding me to take pills", 0),
+    ],
+)
+async def test_the_same_words_at_two_times_are_cancelled_together_only_if_asked(settings, conn, said, left):
+    sk = skills.Skills(settings, conn, None)
+    for hour in (9, 21):
+        day = datetime.now().astimezone() + timedelta(days=1)
+        due = day.replace(hour=hour, minute=0, second=0, microsecond=0).astimezone(UTC)
+        conn.execute(
+            "INSERT INTO reminders(due, text, created, repeat) VALUES (?,?,?,?)",
+            (due.isoformat(timespec="seconds"), "Reminder: take pills.", store.now(), DAILY),
+        )
+    out = await sk.cancel_reminders(m(said))
+    kept = [r["due"] for r in sk.pending()]
+    assert len(kept) == left and ("I haven't cancelled any" in out or "couldn't find" in out) == (left == 2)
+    if left == 1:
+        assert datetime.fromisoformat(kept[0]).astimezone().hour == 9
 
 
 async def test_a_wake_up_call_with_a_reason_is_offered_and_not_missed(settings, conn):

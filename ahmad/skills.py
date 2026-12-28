@@ -423,12 +423,13 @@ _CANCEL = re.compile(
 _DROP = re.compile(  # one of several, by what it is about, or by that it repeats
     r"^(?:(?:please|can you|could you) )*(?:(?:cancel|delete|clear|remove|stop) (?:my |the |that )?"
     r"(?P<often>daily |weekly |repeating )?"
-    r"(?P<wake>wake up )?(?P<noun>reminder|call)s?(?! to action| for papers)"
+    r"(?P<wake>wake up )?(?P<noun>reminder|call)(?P<many>s)?(?! to action| for papers)"
     r"(?: (?:to|about|for) (?P<what>.+?))?"
     r"|(?:stop|quit) (?P<verb>reminding|calling|waking) me(?: up)?(?: (?:to|about) (?P<what2>.+?))?"
     r"|dont remind me (?:to|about) (?P<what3>.+?)(?= any ?more))"
     rf"(?P<every> {re.sub(r'[?]P<[a-z0-9]+>', '?:', _EVERY.pattern)})?(?: any ?more)?(?: please)?$"
 )
+_AM_PM = re.compile(r"\b([ap]) m\b")  # "8 p.m." comes out of normalise as "8 p m"
 # the stored texts; what Server.hold() keeps in the same table ("Your main drive is nearly full") is neither
 _TIMER_TEXT = re.compile(r"Your \d+ (?:second|minute|hour) timer is done\.")
 
@@ -897,6 +898,7 @@ def match(n: str, base: datetime | None = None, raw: str = "") -> Action | None:
             "noun": noun,
             "what": wake + (m["what"] or m["what2"] or m["what3"] or ""),
             "repeat": _days(often) if often else (m["often"] or "").strip(),
+            "many": bool(m["many"] or not m["noun"]),  # "stop reminding me to" means every one of them
         }
         return Action("organise.reminders", target="named", details=d, summary=f"cancel that {noun}")
     if m := _TODO_ADD.match(n):
@@ -1388,7 +1390,15 @@ class Skills:
         if a.target == "named":
             d, common = a.details, {"my", "your", "the", "a", "an"}
             which = "{} I haven't cancelled any. Tell me what the one to cancel is about."
-            words = set(_you(d["what"]).split())
+            words = set(_AM_PM.sub(r"\1m", _you(d["what"])).split())
+            when = {"today", "tomorrow", "tonight", "at", "on", "am", "pm", "noon", "midnight", *_WEEKDAYS}
+
+            def times(said: str) -> set[str]:
+                return {w for w in said.split() if w in when or w[0].isdigit()}
+
+            def about(r: sqlite3.Row) -> set[str]:
+                return set(normalise(r["text"].partition(": ")[2]).split())
+
             # the weekdays it must have. "every day" is said of weekdays too
             days = {"daily": "..+", "0123456": "..+", "weekly": ".", "repeating": ".+", "": ".*"}
             days = days.get(d["repeat"], d["repeat"])
@@ -1398,19 +1408,25 @@ class Skills:
                 for r in rows
                 if (r["call"] or (d["noun"] == "reminder" and not _TIMER_TEXT.fullmatch(r["text"])))
                 and re.fullmatch(days, r["repeat"])
-                and words - common <= set(normalise(r["text"].partition(": ")[2]).split())
+                and words - common <= about(r) | times(_AM_PM.sub(r"\1m", normalise(self._item(r))))
             ]
             if not rows and words == {"wake"} and calls:  # "wake me at 6 to run" keeps only "to run"
                 return which.format(self._listed(calls))
             # "for tomorrow", "for 8" say when it comes, and the text of another can hold that word
-            when = {"today", "tomorrow", "tonight", "am", "pm", *_WEEKDAYS}
-            if rows and (left := words - common) and all(w in when or w.isdigit() for w in left):
+            if rows and (left := words - common) and left == times(" ".join(left)):
                 return which.format(self._listed(rows))
             if not rows or (words and not words - common):
                 return f"I couldn't find that {d['noun']}, so I haven't cancelled anything."
             if len({r["text"] for r in rows}) > 1:
                 return which.format(self._listed(rows))
-            self._cancel(rows)  # those with the same words could never be told apart
+            # the same words at different times: all of them only if that was said, and with no time
+            many = d["many"] and words - common <= about(rows[0])
+            if len({self._item(r) for r in rows}) > 1 and not many:
+                return (
+                    f"{self._listed(rows)} I haven't cancelled any. Say it again with the time, or with "
+                    f"{d['noun']}s instead of {d['noun']} to cancel them all."
+                )
+            self._cancel(rows)
             return _dot(f"Okay, cancelled: {', then '.join(map(self._item, rows))}")
         noun = a.target.removesuffix("s")
         if noun == "call":

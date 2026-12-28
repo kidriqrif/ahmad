@@ -36,6 +36,7 @@ NOT_YOU = "Sorry, I only answer my owner."
 WAKE_OFF = "wake_off"  # in the voice folder: the wake word was turned off by voice, and stays off
 _OFF = re.compile(r"^(?:(?:turn|switch) off|stop listening for) (?:the )?wake ?word$")
 _ON = re.compile(r"^(?:(?:turn|switch) on|start listening for) (?:the )?wake ?word$")
+_CALLS = re.compile(r"\b(?:call|ring|phone|wake) me\b")
 
 
 def log(msg: str) -> None:
@@ -136,10 +137,16 @@ class Voice:
 
     @staticmethod
     def loosens(text: str) -> bool:
-        """What approves, resumes or allows something counts only if the laptop itself heard it."""
-        cmd = match_command(text)
+        """What approves, resumes or allows something, sets a call, undoes (that can bring a call back) or
+        switches the wake word counts only if the laptop itself heard it. A stop counts from either."""
+        cmd, n = match_command(text), normalise(text)
         return bool(
-            match_reply(text) or match_rule(text) or (cmd and cmd.loosens) or _ON.match(normalise(text))
+            match_reply(text)
+            or match_rule(text)
+            or (cmd and (cmd.loosens or cmd.name == "undo"))
+            or _CALLS.search(n)
+            or _OFF.match(n)
+            or _ON.match(n)
         )
 
     async def tell(self, text: str) -> None:

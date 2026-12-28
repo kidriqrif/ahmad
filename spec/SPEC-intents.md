@@ -89,7 +89,8 @@ answers in plain English.
   A call at a set time ("call me at 7", "wake me up at 6 30") is read the same way (SPEC-calls.md, section 3.3).
   "Cancel my timers" and "cancel my reminders" each cancel only their own kind; the
   singular cancels only when there is exactly one. "Cancel my reminder to X" and "stop reminding me to X"
-  cancel the one whose text has all those words, and that repeats on the days named, if any; if several differ they are listed and none is cancelled. "Undo that"
+  cancel the one whose text has all those words, and that repeats on the days named, if any; if several differ they are listed and none is cancelled.
+  The same words at two times count as several, unless the time was said too ("to X at 9 pm"), or "reminders", or "stop reminding me". "Undo that"
   brings back what was cancelled, if still to come; a repeat comes back at its next time.
   Answers held for the laptop are neither.
 - **Replies** are short plain-English sentences, such as "Okay, I've stopped everything."
