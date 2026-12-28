@@ -616,6 +616,19 @@ async def test_hands_going_away_after_a_step_leaves_it_unknown(
     assert (out.done, out.say) == ((None, computer.LOST) if step == "act.open" else (False, NO_HANDS))
 
 
+async def test_a_press_planned_before_the_window_was_read_again_is_not_run(settings, conn, brains, laptop):
+    d, _ = laptop
+    steps = (
+        PRESS
+        + act("act.focus", window="w1")
+        + act("act.focus", window="w2")
+        + act("act.type", element="e1", text="milk")
+    )
+    out, shown = await job(settings, conn, brains, act("see.windows"), act("see.window"), steps, closing())
+    assert "Not run, as the refs above are new: the last 1." in shown and "The window now" in shown
+    assert ("click", "Save") in d.log and not any(x[0] == "set_value" for x in d.log)
+
+
 async def test_a_press_that_never_answered_may_have_happened(settings, conn, brains, laptop, monkeypatch):
     real = computer.Hands.call
 

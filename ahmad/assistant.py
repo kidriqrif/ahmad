@@ -163,7 +163,6 @@ TOLD = {
     "read.news": "I read out the news headlines.",
     "read.calendar": "I looked at your calendar and told you the result.",
 }
-MAIL_KINDS = {"read.email", "draft"}  # read aloud or sent to a model only when it is surely the owner
 PLAIN_COMMANDS = {
     "resume", "pause_autonomy", "resume_autonomy", "start_fresh", "status", "text_control_on",
     "text_control_off", "forget_lessons",
@@ -251,7 +250,7 @@ class Assistant:
     def waiting(self, call: bool = False) -> list[int]:
         """The approvals to ask about, oldest first. On a call those about email come last: a yes to them
         needs the key, so asked first they would keep the owner from the others."""
-        return sorted(self.gate.waiting(), key=lambda i: call and self.gate.kind_of(i) in MAIL_KINDS)
+        return sorted(self.gate.waiting(), key=lambda i: call and self.gate.kind_of(i) in skills.MAIL_KINDS)
 
     def offer_waiting(self, texted: bool = False, call: bool = False) -> bool:
         """Ask about the oldest approval still waiting: the next yes or no answers it. False when nothing
@@ -385,7 +384,8 @@ class Assistant:
         action = skills.match(n, at, text)
         if action and not (refusal and action.kind == "read.web"):  # a search leaves the laptop
             epoch = self.epoch
-            if action.kind in MAIL_KINDS and not verified:  # a wake word or follow-up turn is not the key
+            # a wake word or follow-up turn is not the key
+            if action.kind in skills.MAIL_KINDS and not verified:
                 audit(self.conn, "owner", action.kind, "refused_unverified")
                 yield MAIL_UNVERIFIED
                 return
@@ -426,7 +426,7 @@ class Assistant:
                 # the reply counts too: reading back a reminder can say what the question didn't
                 private = is_private(text) or is_private(out.text) or action.kind in NOTES | STORED
                 # mail, and what goes into about.md, is for nobody but the owner
-                owner_only = action.kind in MAIL_KINDS or (action.kind, action.target) == (
+                owner_only = action.kind in skills.MAIL_KINDS or (action.kind, action.target) == (
                     "self.note",
                     "laree",
                 )
@@ -845,7 +845,7 @@ class Assistant:
     async def _reply(self, said: str, verified: bool, call: bool, trace: dict | None, texted: bool) -> str:
         what, ref = self.open_texted if texted else self.open
         # a yes on a call answers an approval only, never an offer to stop asking, and never one about email
-        by_call = call and what == "approval" and self.gate.kind_of(ref) not in MAIL_KINDS
+        by_call = call and what == "approval" and self.gate.kind_of(ref) not in skills.MAIL_KINDS
         if said == "yes" and not (verified or by_call):  # the question stays open
             audit(self.conn, "owner", f"{what}.reply", "refused_unverified")
             return YES_UNVERIFIED

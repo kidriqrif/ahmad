@@ -16,7 +16,7 @@ action passes one policy gate and lands in an append-only audit log. See
   `%LOCALAPPDATA%\Ahmad\voice.env`, and run step 7 of the setup again. The laptop still hears you first. If it was your
   voice, and not one of the things below that only the laptop may hear, the recording then goes to Groq, whose larger model
   hears better. If Groq takes over 2.5 seconds, fails, or the free 100 requests a day are used up, he uses what the
-  laptop heard. A yes, "carry on", a rule, your name, "remember that", a call, "undo that" or the wake word's switch counts only if the laptop itself heard it, and is then not sent, and nor is a stop. A job on the laptop can come from what Groq heard, with the same checks on every step. A stop that only Groq makes out comes that much later. In a
+  laptop heard. A yes, "carry on", a rule, your name, "remember that", a call, "undo that", your email or calendar, a decision for Laree or the wake word's switch counts only if the laptop itself heard it, and is then not sent, and nor is a stop. A job on the laptop can come from what Groq heard, with the same checks on every step. A stop that only Groq makes out comes that much later. In a
   small test with made-up voices it was no more accurate than the laptop ([docs/benchmarks.md](docs/benchmarks.md)). Before Ahmad has learnt your voice, whoever
   presses the key is sent too. Remove the line to turn it off.
 - **Wake word (2026-12-19):** once Ahmad has learnt your voice, say "hey Jarvis", wait for the chime, and ask. It

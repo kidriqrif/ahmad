@@ -588,7 +588,12 @@ class Computer:
                         results, failed = [], False
                         # what the model reads back as its own words is only what was really run
                         answer = "\n".join(json.dumps(c, ensure_ascii=False) for c in commands)
+                        renamed = False  # core read the pressed window: the refs have new meanings
                         for i, command in enumerate(commands):
+                            if renamed and command["do"] in PRESSES:
+                                left = len(commands) - i
+                                results.append(f"Not run, as the refs above are new: the last {left}.")
+                                break
                             if step == MAX_STEPS:
                                 return Result(TOO_MANY, None if acted else False, private)
                             step += 1
@@ -602,6 +607,7 @@ class Computer:
                                     results.append(after[0])
                                     private = private or after[1]
                                 missed, blind = missed or not after, None
+                                renamed = renamed or bool(pressed)
                             if kind == "see.window":
                                 if i and commands[i - 1]["do"] == "act.open":
                                     await asyncio.sleep(APPEAR)

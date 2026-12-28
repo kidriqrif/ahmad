@@ -834,6 +834,9 @@ def _spoken_dur(sec: int, adjective: bool = False) -> str:
     return f"{n} {u}{'' if n == 1 or adjective else 's'}"  # "5 minutes", but "a 5 minute timer"
 
 
+MAIL_KINDS = {"read.email", "draft"}  # read aloud or sent to a model only when it is surely the owner
+
+
 def owners_word(a: Action) -> bool:
     """Whether this needs the owner's own word: a decision for Laree kept or taken back, a video idea taken
     back, or the weekly plan turned on."""
@@ -843,6 +846,11 @@ def owners_word(a: Action) -> bool:
         or (a.kind, a.target) == ("organise.video", "remove")
         or (a.target == "plan" and a.details.get("on") is True)
     )
+
+
+def needs_key(a: Action) -> bool:
+    """Whether core does this, or a repeat of it, only for the owner, as far as can be told from the words."""
+    return a.kind in MAIL_KINDS or a.kind == "read.calendar" or bool(a.details.get("call")) or owners_word(a)
 
 
 def match(n: str, base: datetime | None = None, raw: str = "") -> Action | None:
