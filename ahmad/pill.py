@@ -12,6 +12,7 @@ from datetime import UTC, datetime
 from tkinter import font as tkfont
 
 from ahmad import gdip, hud
+from ahmad.hud import px
 
 SOON = 600  # seconds before a reminder is due that it shows; a timer shows for as long as it runs
 KEY = "#0a1227"  # cut out around the pill by Windows; almost the glass itself, so the round edge has no rim
@@ -47,24 +48,25 @@ def candidates(alerts: list[str], data: dict | None, at: datetime) -> list[tuple
 @functools.lru_cache(maxsize=2)
 def _art(h: int) -> bytes:
     """The pill itself: smoked glass over a strip of the painting, and the moon."""
-    p = gdip.Picture(WIDE, h, KEY)
-    p.glass(hud.scene.__wrapped__(WIDE, h)[1], (0, 0, WIDE, h), LINE / 2, hud.GLASS, hud.SMOKE, 0.3)
+    w = px(WIDE)
+    p = gdip.Picture(w, h, KEY)
+    p.glass(hud.scene.__wrapped__(w, h)[1], (0, 0, w, h), px(LINE) / 2, hud.GLASS, hud.SMOKE, 0.3)
     try:
-        p.photo(gdip.Photo(str(hud.ICON)), 12, 10, 24, 24)
+        p.photo(gdip.Photo(str(hud.ICON)), px(12), px(10), px(24), px(24))
     except OSError:
         pass
     return p.ppm()
 
 
-def _wrap(text: str, px: int, measure: tkfont.Font) -> list[str]:
+def _wrap(text: str, room: int, measure: tkfont.Font) -> list[str]:
     """`text` on one line, or on two with the second cut short; the window has it whole."""
-    if measure.measure(text) <= px:
+    if measure.measure(text) <= room:
         return [text]
     n = len(text)
-    while measure.measure(text[:n]) > px:
+    while measure.measure(text[:n]) > room:
         n -= 1
     n = text.rfind(" ", 0, n + 1) if " " in text[: n + 1] else n
-    return [text[:n], hud.fit(text[n:].strip(), px, measure)]
+    return [text[:n], hud.fit(text[n:].strip(), room, measure)]
 
 
 class Pill:
@@ -84,7 +86,9 @@ class Pill:
         ctypes.windll.user32.SetWindowLongW(
             window, -20, style | 0x08000000
         )  # a click does not take the focus
-        self.c = tk.Canvas(self.top, width=WIDE, height=LINE, bg=KEY, highlightthickness=0, cursor="hand2")
+        self.c = tk.Canvas(
+            self.top, width=px(WIDE), height=px(LINE), bg=KEY, highlightthickness=0, cursor="hand2"
+        )
         self.c.pack()
         self.c.bind("<Button-1>", self._click)
         self.c.bind("<Double-Button-1>", lambda _e: None)  # the second press must not reach the next thing
@@ -93,7 +97,7 @@ class Pill:
         if self.shown is None:  # it went away under the pointer
             return
         name = self.shown[0]
-        if event.x < WIDE - LINE:
+        if event.x < px(WIDE - LINE):
             self.alerts.clear()  # the window has them all
             self.on_open(name)
         elif name == "alert":
@@ -126,15 +130,15 @@ class Pill:
 
     def _draw(self, _name: str, text: str, extra: str) -> None:
         c, body, bold = self.c, hud.font(11), hud.font(11, bold=True)
-        right = WIDE - LINE
-        beside = tkfont.Font(root=c, font=bold).measure(extra) + 14 if extra else 0
-        lines = _wrap(" ".join(text[:300].split()), right - 48 - beside, tkfont.Font(root=c, font=body))
-        h = LINE + (len(lines) - 1) * 22
+        wide, right, left = px(WIDE), px(WIDE - LINE), px(48)
+        beside = tkfont.Font(root=c, font=bold).measure(extra) + px(14) if extra else 0
+        lines = _wrap(" ".join(text[:300].split()), right - left - beside, tkfont.Font(root=c, font=body))
+        h = px(LINE + (len(lines) - 1) * 22)
         self.art = tk.PhotoImage(master=c, data=_art(h), format="PPM")
         c.delete("all")
         c.configure(height=h)
         c.create_image(0, 0, image=self.art, anchor="nw")
-        c.create_text(48, h / 2, text="\n".join(lines), font=body, fill=hud.TEXT, anchor="w")
+        c.create_text(left, h / 2, text="\n".join(lines), font=body, fill=hud.TEXT, anchor="w")
         c.create_text(right, h / 2, text=extra, font=bold, fill=hud.ACCENT, anchor="e", tags="extra")
-        c.create_text(WIDE - LINE / 2, LINE / 2, text="\u2715", font=body, fill=hud.MUTED)
-        self.top.geometry(f"{WIDE}x{h}+{(self.top.winfo_screenwidth() - WIDE) // 2}+{TOP}")
+        c.create_text(px(WIDE - LINE / 2), px(LINE / 2), text="\u2715", font=body, fill=hud.MUTED)
+        self.top.geometry(f"{wide}x{h}+{(self.top.winfo_screenwidth() - wide) // 2}+{px(TOP)}")

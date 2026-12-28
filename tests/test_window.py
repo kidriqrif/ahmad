@@ -137,6 +137,7 @@ async def test_a_full_details_page_fits_the_default_window(root, monkeypatch):
     videos, recent = SAMPLE["videos"], SAMPLE["activity"]["recent"][0]
     full = {
         **SAMPLE,
+        "approvals": {"waiting": 0, "urgent": 0, "oldest_s": None},  # or that page opens in front of Details
         "reminders": [{**SAMPLE["reminders"][0], "text": "word " * 20}] * 5,
         "videos": {
             **videos,
@@ -150,12 +151,17 @@ async def test_a_full_details_page_fits_the_default_window(root, monkeypatch):
     root.geometry("1180x630")  # what a laptop of 1920 by 1080 at 150% gets
     root.deiconify()
     chat.open_details()
-    await settle(root, 0.5)
+    await until(root, lambda: d.reminders.winfo_width() > 1 and d.videos.get_children(), "the full page")
+    await settle(root, 0.3)
     assert len(d.videos.get_children()) == 6 and len(d.activity.get_children()) == window.EVENTS
     assert d.details.winfo_reqheight() <= d.details.winfo_height()
     assert d.reminders.winfo_reqwidth() <= d.reminders.winfo_width()  # no word lost at the edge
-    assert d.videos.item(d.videos.get_children()[0], "values")[0] == "123"
-    assert d.activity.item(d.activity.get_children()[0], "values")[1] == "Ahmad"
+    film, event = (t.item(t.get_children()[0], "values") for t in (d.videos, d.activity))
+    assert film[:2] == ("123", "uploaded") and event[1] == "Ahmad"  # whole, as is a day that is not today
+    assert (film[3], event[0]) == (
+        window.local_when(videos["recent"][0]["at"]),
+        window.local_when(recent["ts"]),
+    )
     chat.close()
 
 
@@ -859,6 +865,22 @@ async def test_home_greets_and_shows_what_is_next_and_a_few_figures(root, monkey
 def test_the_greeting_follows_the_clock():
     said = [window.greeting(h) for h in (4, 5, 11, 12, 17, 18, 23)]
     assert said == [f"Good {t}." for t in ("evening", *["morning"] * 2, *["afternoon"] * 2, *["evening"] * 2)]
+
+
+def test_every_size_follows_the_scaling_of_the_display(tk_root):
+    def sizes():
+        page, menu = hud.Page(top), hud.Menu(top, "Ahmad", None)
+        title = hud.Panel(top, "Videos").winfo_children()[0]
+        return int(page.cget("width")), int(menu.cget("width")), title.pack_info()["padx"]
+
+    top = tk.Toplevel(tk_root)
+    was = sizes()
+    try:
+        hud.rescale(1.5)
+        assert sizes() == tuple(n * 1.5 for n in was) and (hud.EDGE, hud.LEFT) == (27, 279)
+    finally:
+        hud.rescale(1)
+        top.destroy()
 
 
 def test_a_missing_painting_leaves_a_plain_page(tk_root, monkeypatch, tmp_path):

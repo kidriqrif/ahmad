@@ -7,6 +7,7 @@ domain (Google Art Project, from Wikimedia Commons). Nothing moves by itself. Se
 
 from __future__ import annotations
 
+import ctypes
 import functools
 import tkinter as tk
 from pathlib import Path
@@ -22,10 +23,30 @@ GREEN, AMBER, RED, GREY = "#86dfa8", "#ffa95c", "#ff9a96", "#b0b7c6"  # running,
 GLASS, SMOKE = "#0a1226", 0.82  # the tint of a pane and how much of it: text on it must stay readable
 PAINTING = Path(__file__).with_name("starry-night.jpg")
 ICON = Path(__file__).with_name("ahmad.ico")  # the moon of the painting
+SCALE = 1.0  # real pixels to each one written in the code: the display's own scaling, once `sharp` has asked
 EDGE = 18  # between the window's edge and what is on it
 LEFT = 186  # where a page starts when the menu is beside it
 
 _text = _semi = _serif = "Segoe UI"
+
+
+def px(n: float) -> int:
+    """A size written for a display at 100%, in real pixels. Font sizes are points, which Tk scales itself."""
+    return round(n * SCALE)
+
+
+def rescale(scale: float) -> None:
+    global SCALE, EDGE, LEFT
+    SCALE = scale
+    EDGE, LEFT = px(18), px(186)
+
+
+def sharp() -> None:
+    """Draw in the display's real pixels. Without this Windows draws the window small and stretches it, which
+    blurs all of it on a display at 125% or 150%. Before the first window: it cannot be changed later."""
+    # shortcut: one scale, the main display's at sign-in; ask each display once he has two that differ
+    if ctypes.windll.shcore.SetProcessDpiAwareness(1) == 0:
+        rescale(ctypes.windll.user32.GetDpiForSystem() / 96)
 
 
 def setup(root: tk.Misc) -> None:
@@ -55,7 +76,7 @@ def setup(root: tk.Misc) -> None:
         fieldbackground=PANEL,
         foreground=TEXT,
         font=font(9),
-        rowheight=tkfont.Font(root=root, font=font(9)).metrics("linespace") + 5,
+        rowheight=tkfont.Font(root=root, font=font(9)).metrics("linespace") + px(5),
         borderwidth=1,
         **edges,
     )
@@ -71,7 +92,7 @@ def setup(root: tk.Misc) -> None:
         foreground=MUTED,
         font=font(8),
         relief="flat",
-        padding=(4, 3),
+        padding=(px(4), px(3)),
         **edges,
     )
     st.map("HUD.Treeview.Heading", background=[("active", SELECT)], foreground=[("active", BRIGHT)])
@@ -80,7 +101,7 @@ def setup(root: tk.Misc) -> None:
         background=BORDER,
         troughcolor=PANEL,
         gripcount=0,
-        arrowsize=8,
+        arrowsize=px(8),
         **{**edges, "lightcolor": BORDER, "darkcolor": BORDER},
     )
     st.layout(  # a bare thumb in a trough: no arrow buttons
@@ -99,13 +120,13 @@ def font(size: int, bold: bool = False, serif: bool = False) -> tuple:
     return (_serif if serif else _semi if bold else _text, size)
 
 
-def fit(text: str, px: int, measure: tkfont.Font) -> str:
-    """`text` as it is when it fits in `px` pixels; otherwise cut short and ended with an ellipsis, so a long
-    table cell shows that it goes on instead of stopping in the middle of a letter."""
-    if measure.measure(text) <= px:
+def fit(text: str, room: int, measure: tkfont.Font) -> str:
+    """`text` as it is when it fits in `room` pixels; otherwise cut short and ended with an ellipsis, so a
+    long table cell shows that it goes on instead of stopping in the middle of a letter."""
+    if measure.measure(text) <= room:
         return text
     n = len(text)
-    while n and measure.measure(text[:n].rstrip() + "\u2026") > px:
+    while n and measure.measure(text[:n].rstrip() + "\u2026") > room:
         n -= 1
     return text[:n].rstrip() + "\u2026"
 
@@ -134,7 +155,7 @@ def piece(master, page: tuple[int, int], box: tuple | None = None, soft=False, p
     p = gdip.Picture(x2 - x1, y2 - y1, BG, x1, y1)
     p.photo(softened if soft else sharp, 0, 0, *page)
     for pane in panes:
-        p.glass(softened, pane, 14, GLASS, SMOKE, 0.22)
+        p.glass(softened, pane, px(14), GLASS, SMOKE, 0.22)
     return tk.PhotoImage(master=master, data=p.ppm(), format="PPM")
 
 
@@ -145,17 +166,17 @@ class Panel(tk.Frame):
         super().__init__(parent, bg=bg, highlightthickness=1, highlightbackground=BORDER)
         if title:
             tk.Label(self, text=title, bg=bg, fg=ACCENT, font=font(11, True)).pack(
-                anchor="w", padx=10, pady=(4, 0)
+                anchor="w", padx=px(10), pady=(px(4), 0)
             )
         self.body = tk.Frame(self, bg=bg)
-        self.body.pack(fill="both", expand=True, padx=10, pady=(0, 6))
+        self.body.pack(fill="both", expand=True, padx=px(10), pady=(0, px(6)))
 
 
 class Page(tk.Canvas):
     """A canvas that draws itself again, once, when Tk is idle after a change or a new size: `paint`."""
 
     def __init__(self, parent):
-        super().__init__(parent, bg=BG, width=360, height=340, highlightthickness=0, bd=0)
+        super().__init__(parent, bg=BG, width=px(360), height=px(340), highlightthickness=0, bd=0)
         self.draw_id = None
         self.pictures: list[tk.PhotoImage] = []  # Tk drops a picture nobody holds
         self.bind("<Configure>", lambda _e: self.redraw_soon())
@@ -174,7 +195,7 @@ class Page(tk.Canvas):
         self.draw_id = None
         self.delete("all")
         self.pictures.clear()
-        self.paint(max(self.winfo_width(), 360), max(self.winfo_height(), 340))
+        self.paint(max(self.winfo_width(), px(360)), max(self.winfo_height(), px(340)))
 
     def ground(self, w: int, h: int, soft: bool = False, panes=()) -> None:
         """The page behind everything drawn so far."""
@@ -193,7 +214,8 @@ class Sheet(Page):
         super().__init__(parent)
         self.place(relwidth=1, relheight=1)
         self.body = tk.Frame(parent, bg=PANEL)
-        self.body.pack(fill="both", expand=True, padx=(LEFT + 12, EDGE + 12), pady=EDGE + 12)
+        gap = px(12)
+        self.body.pack(fill="both", expand=True, padx=(LEFT + gap, EDGE + gap), pady=EDGE + gap)
 
     def paint(self, w: int, h: int) -> None:
         self.ground(w, h, panes=[(LEFT, EDGE, w - EDGE, h - EDGE)])
@@ -219,7 +241,7 @@ class Home(Page):
             self.redraw_soon()
 
     def paint(self, w: int, h: int) -> None:
-        s, left, right, bottom, gap = self.state, LEFT, w - EDGE, h - EDGE, 12
+        s, left, right, bottom, gap = self.state, LEFT, w - EDGE, h - EDGE, px(12)
         faces = {n: tkfont.Font(root=self, font=font(n)) for n in (9, 11)}
 
         def text(x, y, words, size, colour, room=0, **kw):
@@ -231,32 +253,33 @@ class Home(Page):
         panes, cards = [], s["cards"]
         if cards:
             wide = (right - left - gap * (len(cards) - 1)) / len(cards)
-            top = bottom - 108
+            top = bottom - px(108)
             for i, (name, figure, words, colour) in enumerate(cards):
                 x = left + i * (wide + gap)
                 panes.append((round(x), top, round(x + wide), bottom))
-                text(x + 16, top + 12, name, 9, MUTED, wide - 32)
-                text(x + 16, top + 30, figure, 20, colour)
-                text(x + 16, top + 78, words, 9, TEXT, wide - 32)
+                text(x + px(16), top + px(12), name, 9, MUTED, wide - px(32))
+                text(x + px(16), top + px(30), figure, 20, colour)
+                text(x + px(16), top + px(78), words, 9, TEXT, wide - px(32))
             bottom = top - gap
         rows = s["rows"]
-        tall = 104 + (14 + 28 * len(rows) if rows else 0)
-        top, end = bottom - tall, left + min(round((right - left) * 0.62), 720)
+        tall = px(104 + (14 + 28 * len(rows) if rows else 0))
+        top, end = bottom - tall, left + min(round((right - left) * 0.62), px(720))
+        inner, last = left + px(22), end - px(22)
         panes.append((left, top, end, bottom))
-        text(left + 22, top + 14, s["greeting"], 26, BRIGHT, font=font(26, serif=True))
-        dot = text(left + 22, top + 70, "\u25cf", 9, s["colour"])
-        text(self.bbox(dot)[2] + 6, top + 67, s["words"], 11, TEXT, end - left - 70)
+        text(inner, top + px(14), s["greeting"], 26, BRIGHT, font=font(26, serif=True))
+        dot = text(inner, top + px(70), "\u25cf", 9, s["colour"])
+        text(self.bbox(dot)[2] + px(6), top + px(67), s["words"], 11, TEXT, end - left - px(70))
         if rows:
-            self.create_line(left + 22, top + 102, end - 22, top + 102, fill=BORDER)
+            self.create_line(inner, top + px(102), last, top + px(102), fill=BORDER)
         for i, (what, when) in enumerate(rows):
-            y = top + 112 + 28 * i
-            due = text(end - 22, y, when, 11, ACCENT, anchor="ne")
-            text(left + 22, y, what, 11, TEXT, self.bbox(due)[0] - left - 40)
-        if right - end > 190:  # beside the greeting, where there is room
-            bar = (right - 190, bottom - 46, right, bottom)
+            y = top + px(112 + 28 * i)
+            due = text(last, y, when, 11, ACCENT, anchor="ne")
+            text(inner, y, what, 11, TEXT, self.bbox(due)[0] - left - px(40))
+        if right - end > px(190):  # beside the greeting, where there is room
+            bar = (right - px(190), bottom - px(46), right, bottom)
             panes.append(bar)
-            text(bar[0] + 20, bar[1] + 13, "\u25cf", 9, ACCENT, tags="talk")
-            text(bar[0] + 40, bar[1] + 11, "Talk to Ahmad", 11, BRIGHT, tags="talk")
+            text(bar[0] + px(20), bar[1] + px(13), "\u25cf", 9, ACCENT, tags="talk")
+            text(bar[0] + px(40), bar[1] + px(11), "Talk to Ahmad", 11, BRIGHT, tags="talk")
             hit = self.create_rectangle(*bar, fill="", outline="", tags="talk")  # all of it takes the click
             self.tag_raise(hit)
         self.ground(w, h, panes=panes)
@@ -288,7 +311,7 @@ class Stage(Page):
             if text:
                 item = self.create_text(x, y, text=text, anchor="nw", width=wide, fill=colour, tags="words")
                 self.itemconfigure(item, font=font(max(9, round(size * scale)), serif=size > 20))
-                y = self.bbox(item)[3] + round(gap * scale)
+                y = self.bbox(item)[3] + px(gap * scale)
 
         def short(text):
             return text if cut is None or len(text) <= cut else text[:cut].rstrip() + "\u2026"
@@ -296,13 +319,13 @@ class Stage(Page):
         put(short(s["title"]), 32, s["colour"], 14)
         for line in s["lines"][:most]:
             put(short(line), 16, TEXT, 8)
-        face, tall = font(max(9, round(13 * scale))), round(42 * scale)
+        face, tall = font(max(9, round(13 * scale))), px(42 * scale)
         measure = tkfont.Font(root=self, font=face)
         for left, right, colour in s["rows"]:
             self.create_line(x, y, x + wide, y, fill=BORDER, tags="words")
             end = self.create_text(x + wide, y + tall // 2, text=right, anchor="e", fill=colour, font=face,
                                    tags="words")  # fmt: skip
-            room = self.bbox(end)[0] - x - 16
+            room = self.bbox(end)[0] - x - px(16)
             self.create_text(x, y + tall // 2, text=fit(left, room, measure), anchor="w", fill=BRIGHT,
                              font=face, tags="words")  # fmt: skip
             y += tall
@@ -310,8 +333,8 @@ class Stage(Page):
 
     def paint(self, w: int, h: int) -> None:
         left = 0 if self.whole else LEFT - EDGE
-        pad = 36 if w > 700 else 14
-        wide = min(w - left - 2 * (EDGE + pad), 760)
+        pad = px(36 if w > px(700) else 14)
+        wide = min(w - left - 2 * (EDGE + pad), px(760))
         x = left + (w - left - wide) // 2
         room, cut = int(h * 0.62), None
         for scale in self.SCALES:
@@ -330,7 +353,7 @@ class Stage(Page):
             tall = self.words(x, wide, scale, cut, most)
         top = (h - tall) // 2
         self.move("words", 0, top)
-        panes = [(x - pad, top - 28, x + wide + pad, top + tall + 34)]
+        panes = [(x - pad, top - px(28), x + wide + pad, top + tall + px(34))]
         self.ground(w, h, soft=self.whole, panes=panes)
 
 
@@ -338,10 +361,11 @@ class Menu(tk.Canvas):
     """The pages, on a pane down the left side: a piece of the page it lies on. A click picks one; with the
     keyboard, Up and Down move and Return picks."""
 
-    WIDE, TOP, STEP = LEFT - 12 - EDGE, 62, 34
-
     def __init__(self, parent, name: str, on_pick):
-        super().__init__(parent, bg=BG, width=self.WIDE, highlightthickness=0, bd=0, takefocus=True)
+        self.TOP, self.STEP = px(62), px(34)
+        super().__init__(
+            parent, bg=BG, width=LEFT - px(12) - EDGE, highlightthickness=0, bd=0, takefocus=True
+        )
         self.name, self.on_pick = name, on_pick
         self.items: list[tuple[str, str]] = []  # (key, label)
         self.last = ("", "")  # the item at the foot
@@ -365,13 +389,13 @@ class Menu(tk.Canvas):
 
     def step(self) -> int:
         """The height of an item: less in a low window, so that they stay apart."""
-        return max(min(self.STEP, (self.winfo_height() - self.TOP - 12) // (len(self.items) + 1)), 1)
+        return max(min(self.STEP, (self.winfo_height() - self.TOP - px(12)) // (len(self.items) + 1)), 1)
 
     def spots(self) -> list[tuple[int, str, str]]:
         """(top, key, label) of each item."""
         step = self.step()
         spots = [(self.TOP + i * step, *item) for i, item in enumerate(self.items)]
-        return [*spots, (max(self.winfo_height() - step - 12, 0), *self.last)]
+        return [*spots, (max(self.winfo_height() - step - px(12), 0), *self.last)]
 
     def under(self, y: int) -> str:
         step = self.step()
@@ -393,12 +417,12 @@ class Menu(tk.Canvas):
         box = (EDGE, EDGE, EDGE + w, EDGE + h)
         self.picture = piece(self, (self.master.winfo_width(), self.master.winfo_height()), box, panes=[box])
         self.create_image(0, 0, image=self.picture, anchor="nw")
-        self.create_text(18, 16, text=self.name, anchor="nw", fill=BRIGHT, font=font(17, serif=True))
+        self.create_text(px(18), px(16), text=self.name, anchor="nw", fill=BRIGHT, font=font(17, serif=True))
         focused, step = self.focus_get() is self, self.step()
         for i, (top, key, label) in enumerate(self.spots()):
             on, here = key == self.chosen, focused and i == self.at
             if on or here:
-                self.create_rectangle(8, top, w - 9, top + step - 4, fill=SELECT if on else "",
+                self.create_rectangle(px(8), top, w - px(9), top + step - px(4), fill=SELECT if on else "",
                                       outline=ACCENT if here else SELECT)  # fmt: skip
-            self.create_text(18, top + step // 2 - 2, text=label, anchor="w", font=font(11),
+            self.create_text(px(18), top + step // 2 - px(2), text=label, anchor="w", font=font(11),
                              fill=ACCENT if on else TEXT)  # fmt: skip

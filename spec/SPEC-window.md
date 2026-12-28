@@ -136,7 +136,10 @@ brings it up: the icon, a click on the pill, or asking for a page.
 - **Tables.** A cell too long for its column ends in an ellipsis, and shows whole again when the column is wider.
 - **Keyboard.** Ctrl+Tab and Ctrl+Shift+Tab switch tabs; controls, tables and the transcript
   take the focus and show a yellow edge. Enter in the entry sends, and Enter on a video opens it.
-- **Size.** Out of full screen the window is 1180 by 760, or smaller on a smaller screen, and cannot be made smaller than the
+- **Sharpness.** The window and the pill draw in the display's real pixels (`hud.sharp`), so nothing is blurred at 125% or
+  150%. Sizes in the code are for 100% and go through `hud.px`; fonts are in points. A second display with other scaling is
+  still stretched by Windows.
+- **Size.** Out of full screen the window is 1180 by 760 (at 100%), or smaller on a smaller screen, and cannot be made smaller than the
   Details page needs.
 
 ## What the window does when core says "show the dashboard" (added 2026-12-21)
