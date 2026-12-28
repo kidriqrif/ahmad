@@ -565,6 +565,14 @@ async def test_a_stop_counts_from_groq_too():
     assert v.halts == 1
 
 
+@pytest.mark.parametrize(
+    "said", ["how tall is mount everest, keep it local", "do it locally, what is my iban"]
+)
+async def test_what_must_stay_local_is_not_sent_to_groq(said):
+    v, asked = listening(said, online="how tall is mount everest")
+    assert await v.turn() and v.core.asked == [(said, True)] and asked == []
+
+
 async def test_silence_is_not_sent():
     v, asked = listening("")
     assert not await v.turn() and asked == []
