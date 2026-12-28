@@ -21,7 +21,16 @@ from pathlib import Path
 import numpy as np
 
 from ahmad import skills
-from ahmad.intents import is_kill, match_command, match_fact, match_name, match_reply, match_rule, normalise
+from ahmad.intents import (
+    is_kill,
+    match_command,
+    match_fact,
+    match_name,
+    match_reply,
+    match_rule,
+    normalise,
+    split_override,
+)
 from ahmad.speakable import chunks
 from ahmad.voice.audio import EARCONS, OUT_RATE, mic_source
 from ahmad.voice.client import CoreClient
@@ -132,8 +141,9 @@ class Voice:
 
     @staticmethod
     def kept(text: str) -> bool:
-        """Acted on as the laptop heard it, with no wait: a stop, and what Groq may not ask for by itself."""
-        return is_kill(text) or Voice.loosens(text)
+        """Acted on as the laptop heard it, with no wait: a stop, "keep it local", and what Groq may
+        not ask for by itself."""
+        return is_kill(text) or split_override(text)[0] == "local" or Voice.loosens(text)
 
     @staticmethod
     def loosens(text: str) -> bool:
