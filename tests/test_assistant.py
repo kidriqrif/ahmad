@@ -530,6 +530,18 @@ async def test_a_nim_429_reaches_the_audit_log_as_a_429(settings, monkeypatch):
         await brains.Nim(settings).ask("be brief", [{"role": "user", "content": "hi"}])
 
 
+async def test_a_retry_after_an_error_counts_towards_the_nim_limit(settings, monkeypatch):
+    real, asked = httpx.AsyncClient, []
+    down = httpx.MockTransport(lambda request: asked.append(1) or httpx.Response(503))
+    monkeypatch.setattr(brains.httpx, "AsyncClient", lambda: real(transport=down))
+    for per_minute, sent in ((1, 1), (2, 2)):
+        asked.clear()
+        with pytest.raises(brains.BrainError, match="503"):
+            nim = brains.Nim(settings, brains.TokenBucket(per_minute))
+            await nim.ask("be brief", [{"role": "user", "content": "hi"}])
+        assert len(asked) == sent
+
+
 def hangs(monkeypatch, *slow: bool) -> list[int]:
     """NIM that never answers the requests marked True, and answers the others with their number."""
     asked: list[int] = []
