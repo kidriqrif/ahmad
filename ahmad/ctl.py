@@ -76,6 +76,9 @@ async def submit(a: Assistant, kind: str, text: str) -> tuple[int, str]:
     if action.details.get("call"):  # the caller may be a remote brain: it does not get to ring the owner
         audit(a.conn, "ahmadctl", kind, "refused_private")
         return EX_NOPERM, "ahmadctl doesn't make the phone ring."
+    if action.details.get("repeat"):  # it could not cancel what it planted
+        audit(a.conn, "ahmadctl", kind, "refused_private")
+        return EX_NOPERM, "ahmadctl doesn't set reminders that repeat."
     action.provenance = "untrusted"
     out = await a.gate.run(action, actor="ahmadctl")
     if out.status == "needs_approval":

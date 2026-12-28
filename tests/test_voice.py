@@ -2,8 +2,12 @@
 needs the Kokoro files in %LOCALAPPDATA%\\Ahmad\\voice. Nothing here touches a real mic or speaker."""
 
 import asyncio
+import io
+import threading
+import wave
 from types import SimpleNamespace
 
+import httpx
 import pytest
 from typer.testing import CliRunner
 
@@ -13,7 +17,7 @@ pytest.importorskip("faster_whisper")
 from ahmad.voice import audio, daemon, speech, wake  # noqa: E402
 from ahmad.voice import cli as voice_cli  # noqa: E402
 from ahmad.voice.audio import MIC_RATE, WavSink, read_wav, resample, write_wav  # noqa: E402
-from ahmad.voice.speech import HINT, Ears  # noqa: E402
+from ahmad.voice.speech import HINT, Ears, Groq  # noqa: E402
 from ahmad.voice.voiceprint import PRINT, Voiceprint  # noqa: E402
 from tests.conftest import until  # noqa: E402
 
@@ -328,6 +332,269 @@ def test_one_word_over_and_over_is_noise_and_is_cut_short():
     ears.phantoms = set()
     assert ears.transcribe(np.zeros(10, np.float32)) == "Read my screen."
     assert seen[0]["max_new_tokens"] == 200
+
+
+# --- better hearing from Groq --------------------------------------------------------------------------
+
+CLIP = np.zeros(1600, np.float32)
+
+
+def segment(text, avg_logprob=-0.2, no_speech_prob=0.01, compression_ratio=1.1):
+    return {
+        "text": text,
+        "avg_logprob": avg_logprob,
+        "no_speech_prob": no_speech_prob,
+        "compression_ratio": compression_ratio,
+        "start": 0.0,
+    }
+
+
+def groq(answer, **kw):
+    """A Groq whose server is `answer`, what it was sent, and what was logged."""
+    sent, logged = [], []
+
+    async def handle(request):
+        sent.append(await request.aread())
+        assert request.headers["authorization"] == "Bearer gsk_secret"
+        return await answer() if callable(answer) else answer
+
+    g = Groq("gsk_secret", log=logged.append, transport=httpx.MockTransport(handle), **kw)
+    return g, sent, logged
+
+
+def heard(*segments):
+    return httpx.Response(200, json={"segments": list(segments)})
+
+
+@pytest.mark.parametrize(
+    ("hint", "primed"), [(True, HINT), (False, None), ("Open my notes.", "Open my notes.")]
+)
+async def test_groq_is_sent_a_wav_and_the_same_words_to_expect(hint, primed):
+    g, sent, _ = groq(heard(segment(" Read my"), segment(" screen.")))
+    assert await g(CLIP, hint) == "Read my screen."
+    (body,) = sent
+    with wave.open(io.BytesIO(body[body.index(b"RIFF") :])) as w:
+        assert (w.getframerate(), w.getnchannels(), w.getsampwidth()) == (MIC_RATE, 1, 2)
+    assert (b'name="prompt"' in body) == (primed is not None) and (primed or "").encode() in body
+
+
+@pytest.mark.parametrize(
+    ("segments", "text"),
+    [
+        ([segment(" Thank you.")], ""),
+        ([segment(HINT)], ""),  # as measured, out of hiss, a cough and clicks
+        ([], ""),
+        ([segment("Do it."), segment("Not.", avg_logprob=-1.4)], None),
+        ([segment("No, no, no.", compression_ratio=9.0)], None),
+        ([segment("Hello.", no_speech_prob=0.9, avg_logprob=-0.7)], None),
+    ],
+)
+async def test_what_groq_may_have_made_up_is_not_used_and_pauses_nothing(segments, text):
+    g, sent, logged = groq(heard(*segments))
+    assert await g(CLIP) == text == await g(CLIP)
+    assert len(sent) == 2 and logged == []
+
+
+def limited(wait=None):
+    return httpx.Response(429, headers={"retry-after": wait} if wait else {}, text="secret words")
+
+
+async def _dead():
+    raise httpx.ConnectError("secret words")
+
+
+async def _hang():
+    await asyncio.Event().wait()
+
+
+@pytest.mark.parametrize(
+    ("answer", "pause"),
+    [
+        (limited("7"), 7),
+        (limited("999999"), 3600),
+        (limited("soon"), 60),
+        (limited(), 60),
+        (httpx.Response(401, text="secret words"), 60),
+        (httpx.Response(500), 60),
+        (httpx.Response(200, text="secret words"), 60),
+        (httpx.Response(200, json={"text": "secret words"}), 60),
+        (_dead, 60),
+        (_hang, 60),
+    ],
+)
+async def test_groq_failing_is_left_alone_for_a_while(monkeypatch, answer, pause):
+    monkeypatch.setattr(speech, "GROQ_SECONDS", 0.05)
+    g, sent, logged = groq(answer)
+    now = [1000.0]
+    monkeypatch.setattr(speech, "time", SimpleNamespace(monotonic=lambda: now[0]))
+    assert await g(CLIP) is None and await g(CLIP) is None and len(sent) == 1
+    now[0] += pause - 0.5
+    assert await g(CLIP) is None and len(sent) == 1
+    now[0] += 1
+    assert await g(CLIP) is None and len(sent) == 2
+    assert len(logged) == 2 and "secret" not in str(logged)
+
+
+def listening(*said, online="better", mine=True):
+    v = daemon.Voice(FakeEars(*said), FakeMouth(), WavSink(), FakeCore(), source=lambda: chunks(CLIP))
+    v.mine = lambda audio, verified: mine
+    asked = []
+
+    async def ask(audio, hint):
+        asked.append(hint)
+        if online is _hang:
+            await _hang()
+        return online
+
+    v.online, v.may_leave = ask, lambda audio, verified: True
+    return v, asked
+
+
+@pytest.mark.parametrize(("online", "used"), [("better", "better"), (None, "wort time is it")])
+async def test_what_groq_heard_replaces_what_the_laptop_heard(online, used):
+    v, asked = listening("wort time is it", online=online)
+    assert await v.turn() and v.core.asked == [(used, True)] and asked == [True]
+
+
+async def test_a_turn_groq_heard_nothing_in_is_nothing():
+    v, _ = listening("bzz bzz", online="")
+    assert not await v.turn() and v.core.asked == []
+
+
+@pytest.mark.parametrize(
+    "said",
+    [
+        "stop everything",
+        "no",
+        "yes",
+        "go ahead",
+        "turn off the wake word",
+        "undo that",
+        "call me at 7",
+        "remember that I like tea",
+    ],
+)
+async def test_a_stop_a_yes_or_no_and_the_wake_words_switch_are_as_the_laptop_heard_them(said):
+    v, asked = listening(said, online="yes")
+    async with asyncio.timeout(5):
+        await v.turn()
+    assert asked == [] and all(text == said for text, _ in v.core.asked)
+
+
+async def test_a_voice_that_is_not_the_owners_never_leaves_the_laptop():
+    v, asked = listening("what time is it", mine=False)
+    assert not await v.turn() and asked == []
+    v, asked = listening("what time is it", "what time is it")
+    v.may_leave = lambda audio, verified: verified
+    assert await v.turn(verified=False) and asked == []
+    assert await v.turn(verified=True) and asked == [True]
+
+
+def test_only_a_voice_that_matched_may_leave_the_laptop(tmp_path):
+    p = Voiceprint(tmp_path, lambda line: None)
+    long = np.zeros(MIC_RATE * 2, np.float32)
+    p.embed = lambda audio: np.array([1.0, 0.0])
+    assert p(long, True) and p.may_leave(long, True) and not p.may_leave(long, False)  # not learnt yet
+    np.save(tmp_path / PRINT, np.array([1.0, 0.0]))
+    assert p(long, True) and p.may_leave(long, True) and p.may_leave(long, False)
+
+    def broken(audio):
+        raise OSError("no model")
+
+    p.embed, after = broken, long.copy()
+    assert p(after, True) and not p.may_leave(after, True)  # the key still works, on the laptop
+
+
+async def test_the_check_of_an_interrupted_turn_does_not_speak_for_the_next_one(tmp_path):
+    p = Voiceprint(tmp_path, lambda line: None)
+    np.save(tmp_path / PRINT, np.array([1.0, 0.0]))
+    first, second = (np.full(MIC_RATE * 2, x, np.float32) for x in (0.1, 0.2))
+    started, go, ended = threading.Event(), threading.Event(), threading.Event()
+
+    def embed(audio):
+        if audio is second:
+            raise OSError("no model")
+        started.set()
+        go.wait(5)
+        return np.array([1.0, 0.0])
+
+    def check(audio):
+        p(audio, True)
+        ended.set()
+
+    p.embed = embed
+    turn = asyncio.create_task(asyncio.to_thread(check, first))
+    assert await asyncio.to_thread(started.wait, 5)
+    turn.cancel()  # the thread runs on
+    assert p(second, True)
+    go.set()
+    assert await asyncio.to_thread(ended.wait, 5)
+    assert p.may_leave(first, True) and not p.may_leave(second, True)
+
+
+@pytest.mark.parametrize(
+    "online",
+    [
+        "go ahead",
+        "yes",
+        "no",
+        "carry on",
+        "turn on the wake word",
+        "turn off the wake word",
+        "just do messages",
+        "undo that",
+        "my name is Sam",
+        "remember that I like tea",
+        "read my emails",
+        "draft replies to my emails",
+        "what's on my calendar today",
+        "remember for Laree that we launch in May",
+        "forget everything about me",
+        "call me every day at 8",
+        "can you wake me up at 6",
+    ],
+)
+async def test_what_loosens_counts_only_if_the_laptop_heard_it(online):
+    v, _ = listening("what time is it", online=online)
+    assert await v.turn() and v.core.asked == [("what time is it", True)]
+
+
+async def test_a_stop_counts_from_groq_too():
+    v, _ = listening("stop every thing", online="stop everything")
+    await v.turn()
+    assert v.halts == 1
+
+
+async def test_silence_is_not_sent():
+    v, asked = listening("")
+    assert not await v.turn() and asked == []
+
+
+async def test_a_key_press_while_groq_listens_ends_the_wait():
+    v, asked = listening("what time is it", online=_hang)
+    turn = asyncio.create_task(v.turn())
+    async with asyncio.timeout(5):
+        await until(lambda: asked)
+        turn.cancel()
+        await asyncio.gather(turn, return_exceptions=True)
+    assert turn.cancelled() and v.core.asked == []
+    g, sent, _ = groq(_hang)
+    turn = asyncio.create_task(g(CLIP))
+    await until(lambda: sent)
+    turn.cancel()
+    await asyncio.gather(turn, return_exceptions=True)
+    assert g.paused_until == 0  # it did not fail
+
+
+@pytest.mark.parametrize(("key", "on"), [("gsk_secret", True), (" ", False), (None, False)])
+def test_groq_is_used_only_with_a_key_in_voice_env(monkeypatch, tmp_path, key, on):
+    monkeypatch.setenv("GROQ_API_KEY", "gsk_from_elsewhere")  # taking the line out must be enough
+    monkeypatch.setattr(voice_cli, "SETTINGS", tmp_path / "voice.env")
+    if key is not None:
+        voice_cli.SETTINGS.write_text(f"GROQ_API_KEY={key}\n", "utf-8")
+    v = SimpleNamespace(online=None)
+    voice_cli._online(v)
+    assert (v.online is not None) == on
 
 
 @pytest.mark.skipif(not (VOICE_DIR / "voices-v1.0.bin").exists(), reason="Kokoro files not downloaded")

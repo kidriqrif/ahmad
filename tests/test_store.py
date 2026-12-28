@@ -1,6 +1,8 @@
+import os
 import sqlite3
 import subprocess
 import sys
+from datetime import datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
@@ -121,6 +123,76 @@ def test_a_log_folder_it_makes_is_private(tmp_path):
     script = "import sys, pathlib; from ahmad.core.logfile import log_to; log_to(pathlib.Path(sys.argv[1]))"
     subprocess.run([sys.executable, "-c", script, str(log)], check=True, capture_output=True)  # noqa: S603
     open_store(log.parent / "ahmad.db").close()  # the log usually comes first
+
+
+def test_reminders_set_before_version_10_come_once(tmp_path):
+    c = sqlite3.connect(tmp_path / "v9.db", isolation_level=None)
+    for m in store.MIGRATIONS[:9]:
+        for stmt in store._split(m):
+            c.execute(stmt)
+    c.execute("PRAGMA user_version=9")
+    c.execute(
+        "INSERT INTO reminders(due, text, created) VALUES ('2026-12-01', 'Reminder: eat.', '2026-11-01')"
+    )
+    store._migrate(c)
+    assert c.execute("SELECT due, text, call, repeat FROM reminders").fetchone() == (
+        "2026-12-01",
+        "Reminder: eat.",
+        0,
+        "",
+    )
+
+
+def _local(day, hour):
+    return datetime(2026, 11, day, hour).astimezone()
+
+
+@pytest.mark.parametrize(
+    ("due", "repeat", "at", "last", "following"),
+    [
+        (_local(27, 8), "01234", _local(27, 9), _local(27, 8), _local(30, 8)),  # Friday to Monday
+        (_local(23, 8), "0123456", _local(27, 9), _local(27, 8), _local(28, 8)),  # five days asleep
+        (_local(23, 8), "0123456", _local(27, 7), _local(26, 8), _local(27, 8)),
+        (_local(27, 8), "4", _local(27, 8), _local(27, 8), _local(30, 8) + timedelta(days=4)),
+        (_local(27, 8), "4", _local(20, 8), _local(27, 8), _local(30, 8) + timedelta(days=4)),  # not due yet
+    ],
+)
+def test_a_repeat_knows_its_last_and_next_time(due, repeat, at, last, following):
+    assert store.turns(due, repeat, at) == (last, following)
+
+
+def _in_new_york(code):
+    env = {**os.environ, "TZ": "EST5EDT"}  # summer time begins on 14 March 2027, at 2 in the morning
+    code = f"from datetime import datetime\nfrom ahmad import skills\nfrom ahmad.core import store\n{code}"
+    argv = [sys.executable, "-c", code]
+    run = subprocess.run(argv, env=env, capture_output=True, text=True, check=True)  # noqa: S603
+    return run.stdout.split()
+
+
+def test_a_time_the_clocks_skip_is_left_out_and_does_not_move_the_others():
+    code = """
+due = datetime(2027, 3, 12, 2, 30).astimezone()
+for _ in range(3):
+    due = store.turns(due, "0123456", due)[1].astimezone()
+    print(f"{due:%d-%H:%M}")
+"""
+    assert _in_new_york(code) == ["13-02:30", "15-02:30", "16-02:30"]
+
+
+def test_a_repeat_asked_for_the_day_before_the_clocks_change_has_the_time_asked_for():
+    code = """
+base = datetime(2027, 3, 13, 1, 0).astimezone()
+for said in ("remind me every monday at 9 am to run", "remind me every monday at 2 30 am to run"):
+    a = skills.match(said, base, said)
+    print(f"{a.details['due']:%d-%H:%M}", a.details["made"] == base)
+"""
+    assert _in_new_york(code) == ["15-09:00", "True", "15-02:30", "True"]
+
+
+@pytest.mark.parametrize("repeat", ["", "7", "x"])
+def test_what_is_no_repeat_is_not_searched_for_ever(repeat):
+    with pytest.raises(ValueError, match="not a repeat"):
+        store.turns(_local(27, 8), repeat, _local(27, 9))
 
 
 def test_videos_made_before_version_8_are_kept_and_never_scored(tmp_path):

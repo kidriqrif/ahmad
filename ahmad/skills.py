@@ -25,7 +25,7 @@ from ahmad import agenda, laptop, laree, small
 from ahmad.agenda import CONTROL as _CONTROL
 from ahmad.core import studio, videos
 from ahmad.core.config import Settings
-from ahmad.core.store import get_state, is_halted, now, set_state
+from ahmad.core.store import get_state, is_halted, now, repeat_words, set_state, turns
 from ahmad.intents import normalise
 from ahmad.mail import Letter, Mail, MailError
 from ahmad.policy import Action, Failed, Gate, journal
@@ -131,8 +131,9 @@ _WEATHER_IN = re.compile(
     r"|an? |\d))(.+?)"
     r"(?: (?:like|today|tonight|now|right now|please))*$"
 )
-_WEATHER_LATER = re.compile(
-    r"\b(?:tomorrow|week|weekend|month|yesterday|(?:mon|tues|wednes|thurs|fri|satur|sun)day)\b"
+_WEATHER_DAY = re.compile(
+    r"\b(?:day after (?:tomorrow|tmrw?)|(tomorrow|tmrw?)"
+    r"|days|week|weekend|month|yesterday|(?:mon|tues|wednes|thurs|fri|satur|sun)day)s?\b"
 )
 _HARDWARE = re.compile(r"\b(cpu|processor|gpu|laptop|computer|pc|battery)\b")  # their heat is no weather
 _MY = r"my (?:(?:google|one|hard|usb|work|text|whatsapp|personal|old|new) )?"
@@ -305,7 +306,7 @@ _HEARD = {
     "sun day": "sunday",
 }
 _MISHEARD = re.compile(
-    rf"(?:(?<=\bon )|(?<=\bnext )|(?<=\bthis )|(?<= me ))(?:{'|'.join(_HEARD)})\b"
+    rf"(?:(?<=\bon )|(?<=\bnext )|(?<=\bthis )|(?<=\bevery )|(?<= me ))(?:{'|'.join(_HEARD)})\b"
     rf"|\b(?:{'|'.join(_HEARD)})(?= at \d|$)"
 )
 # "jan 5", "on fri", "5/1", "tmr": days these rules don't read
@@ -337,13 +338,13 @@ _PLEASE = re.compile(
 # "call me a taxi" is no call: what follows has to say when, or what about
 _CALL = re.compile(r"^(?:(?:call|ring|phone) me(?: back| again)?|(?P<wake>wake me(?: up)?)) (?P<rest>.+)$")
 _QUESTION = r"(?:of )?(?:what|whats|who|whos|how|hows|why|where|when|which)\b"
-# Repeats, and the days no reminder can be set on. Refused only where they say when: next to the time, or
-# ending the sentence. "buy the friday paper" is a task.
+# Repeats, and the days no reminder can be set on. They count only where they say when: next to the time, or
+# ending the sentence. "buy the friday paper" is a task. What _repeating can't read of them is refused.
 _REPEAT = (
     r"(?:every ?day|daily|weekly|monthly|(?:on )?(?:weekdays|weekends)"
     rf"|(?:every|each) (?:single |other )?(?:{_N} )?"
     r"(?:day|weekday|morning|afternoon|evening|night|week|weekend|month|year|hour|minute)s?"
-    rf"|(?:every|each) {_WEEKDAY}s?)"
+    rf"(?: {_PARTS})?|(?:every|each) (?:single )?{_WEEKDAY}s?(?: {_PARTS})?)"
 )
 _SPAN = rf"{_N} (?:month|year)s?"
 _LATER = (
@@ -368,7 +369,33 @@ _NOT_NOW = re.compile(
     # after "in 20 minutes", a day at the very end belongs to the task
     rf"|(?!{_AFTER} ).*\b{_MERELY}{_LATER}$)"
 )
-ONCE_ONLY = "I can only set a reminder once, for a day or a date, so I haven't set anything."
+# the repeats a reminder can have
+_EVERY = re.compile(
+    r"\b(?:(?P<all>every ?day|daily|each day|(?:every|each) single day)"
+    r"|(?P<work>(?:every|each) (?:single )?weekday|(?:on )?weekdays)"
+    rf"|(?:every|each) (?:single )?(?P<part>{_PARTS})"
+    rf"|(?:every|each) (?:single )?(?P<wday>{_WEEKDAY})s?|(?:on )?(?P<wdays>{_WEEKDAY})s)"
+    rf"(?: (?P<part2>{_PARTS}))?(?= |$)"
+)
+_BOUNDED = re.compile(  # a first or last day, an exception, or another moment: none can be set with a repeat
+    r"\b(?:until|till|starting|beginning|except|excluding|unless|apart from|but not"
+    r"|fortnight(?:ly)?|bi ?weekly|alternate|(?:once|twice|(?:two|three|four|\d) times) an?"
+    r"|(?:weekly|monthly|yearly|annually)$"
+    rf"|from (?:now|today|tomorrow|next|{_WEEKDAY}|{_MONTH})"
+    rf"|(?:up to|through(?: to)?|during|as of|in|after|before|from) (?:the )?"
+    rf"(?:{_WEEKDAY}|{_MONTH}|christmas|new year|ramadan|\d+{_ORD})"
+    rf"|for (?:the )?(?:(?:next|whole|whole of the|rest of the) )?(?:(?:{_N}|few) )?(?:day|week|month|year)s?"
+    rf"|(?<!for )(?<!about )(?<!of )(?:today|tonight|tomorrow|tmrw?|this {_PARTS})|{_AFTER})\b"
+)
+_AND_DAY = re.compile(rf" (?:to|through|and|or) (?:(?:every|each|on) )?(?:{_WEEKDAY}|{'|'.join(_HEARD)})")
+WHICH_DAYS = (
+    "I can set that for one day or date, or for every day, every weekday or one day of the week, "
+    "so I haven't set anything."
+)
+SAY_FIRST = (
+    "I'm not sure what should repeat, so I haven't set anything. "
+    "Say the day and the time first, such as remind me every day at 8 to stretch."
+)
 NO_DATE = "There's no such date, so I haven't set anything."
 TOO_FAR = "That's more than a year away, so I haven't set anything."
 GONE = "That date has already passed, so I haven't set anything."
@@ -393,6 +420,16 @@ _LIST = re.compile(
 _CANCEL = re.compile(
     r"^(?:cancel|delete|clear|remove) (all )?(?:of )?(?:my |the )?(?:wake up )?((?:reminder|timer|call)s?)$"
 )
+_DROP = re.compile(  # one of several, by what it is about, or by that it repeats
+    r"^(?:(?:please|can you|could you) )*(?:(?:cancel|delete|clear|remove|stop) (?:my |the |that )?"
+    r"(?P<often>daily |weekly |repeating )?"
+    r"(?P<wake>wake up )?(?P<noun>reminder|call)(?P<many>s)?(?! to action| for papers)"
+    r"(?: (?:to|about|for) (?P<what>.+?))?"
+    r"|(?:stop|quit) (?P<verb>reminding|calling|waking) me(?: up)?(?: (?:to|about) (?P<what2>.+?))?"
+    r"|dont remind me (?:to|about) (?P<what3>.+?)(?= any ?more))"
+    rf"(?P<every> {re.sub(r'[?]P<[a-z0-9]+>', '?:', _EVERY.pattern)})?(?: any ?more)?(?: please)?$"
+)
+_AM_PM = re.compile(r"\b([ap]) m\b")  # "8 p.m." comes out of normalise as "8 p m"
 # the stored texts; what Server.hold() keeps in the same table ("Your main drive is nearly full") is neither
 _TIMER_TEXT = re.compile(r"Your \d+ (?:second|minute|hour) timer is done\.")
 
@@ -476,10 +513,26 @@ def _timed(ms: list[re.Match]) -> bool:
     return any(m["clock"] or m["name"] for m in ms)
 
 
-def _clock_reminder(n: str, base: datetime, call: bool, wake: bool) -> Action | None:
+# words that open a clause: "tell sam we meet every monday" is about the meeting, not when to be reminded
+_CLAUSE = re.compile(
+    r"\b(?:if|that|who|which|what|when|where|why|how|whether|because|as|like|not|we|i|he|she|they|tell|ask|say)\b"
+)
+_ANY_CLOCK = re.compile(
+    rf"\b(?:at|by|around|about|past|half|before|after|until|till|from|and|or) "
+    rf"(?:at )?(?:{_HOUR}|noon|midday|midnight)(?= |$)"
+)
+# a repeat that _NOT_NOW missed, left in the task of what would come once: "every day except (sunday at 8)"
+_LEFT_OVER = re.compile(
+    rf"\b(?:every(?: (?:other|first|second|third|last))?"
+    rf"|(?:every|each) (?:working )?(?:day|weekday|morning|afternoon|evening|night|week|{_WEEKDAY})s?"
+    rf"(?: (?:except|but|other than|apart from|for {_N} \w+))?)$"
+)
+
+
+def _clock_reminder(n: str, base: datetime, call: bool, wake: bool, repeat: str = "") -> Action | None:
     """ "remind me [when] to [task] [when]". What says when is read off the two ends, never from inside the
     task. When it can be read two ways nothing is set, because a reminder at the wrong time is worse."""
-    rest = re.sub(r"\bhalf past (\d{1,2})\b", r"\1:30", n.removeprefix("remind me "))
+    rest = n.removeprefix("remind me ")
     dated = lambda ms: any(m["date"] or m["word"] or m["day"] in ("tomorrow", "this") for m in ms)  # noqa: E731
     parted = lambda ms: any(m["part"] or m["wpart"] or m["word"] == "tonight" for m in ms)  # noqa: E731
     head, tail = [], []
@@ -498,6 +551,7 @@ def _clock_reminder(n: str, base: datetime, call: bool, wake: bool) -> Action | 
         return _say(WHICH_TIME)
     # "3 people are coming at 6": without "at" or "to", the first number may be the task
     loose = _timed(head) and not rest.startswith("to ") and not any(m[0].startswith("at ") for m in head)
+    opened = not rest or rest.startswith(("to ", "about "))
     # a call keeps its "to", to say "I'll call you to wake you up"
     whole = rest = rest if call else rest.removeprefix("to ")
     while m := _WHEN_LAST.search(rest):
@@ -551,11 +605,63 @@ def _clock_reminder(n: str, base: datetime, call: bool, wake: bool) -> Action | 
             rest = whole
     if not isinstance(due, datetime):
         return due and _say(due)
-    if any(m["date"] for m in said) or not _timed(said):  # read the day back, so a misheard one is noticed
+    if repeat:  # `n` says "tomorrow" in its place
+        first = any("tomorrow" in m[0] for m in head)
+        # "every day but friday to run", "every friday at 8 through december to run"; "at 6 to tell them to
+        # wash every day". A wrong repeat comes back day after day, so it takes only the clear wordings
+        if (head and not (first and opened)) or (not first and _CLAUSE.search(rest)):
+            return _say(SAY_FIRST)
+        # "at 8 and 9", "by 5", "at eight", "call mum 8"
+        if _ANY_CLOCK.search(rest) or (not _timed(said) and re.search(r"\d$", rest)):
+            return _say(WHICH_TIME)
+    elif _LEFT_OVER.search(rest):
+        return _say(WHICH_DAYS)
+    if repeat:
+        when = f"{repeat_words(repeat)} at {_spoken_clock(due)}"
+    elif any(m["date"] for m in said) or not _timed(said):  # read the day back, so a misheard one is noticed
         when = f"on {_spoken_date(due)} at {_spoken_clock(due)}"
     else:
         when = ("tomorrow at " if due.date() > base.date() else "at ") + _spoken_clock(due)
     return _reminder(due, rest, when, base, call, "" if _timed(said) else ", as you gave no time")
+
+
+def _days(m: re.Match) -> str:
+    """The weekdays an _EVERY names, as `reminders.repeat` keeps them."""
+    if m["all"] or m["part"]:
+        return "0123456"
+    return "01234" if m["work"] else str(_WEEKDAYS.index(m["wday"] or m["wdays"]))
+
+
+def _repeating(n: str, base: datetime, call: bool, wake: bool) -> Action | None:
+    """ "remind me every friday at 8 to ...": read as if it said tomorrow, so that the time means what it does
+    for any one day. None if it is not a repeat that can be set."""
+    if _BOUNDED.search(n):
+        return None
+    found = []
+    if sum(m[0] != "daily" for m in _EVERY.finditer(n)) > 1:
+        return None  # "to swim every monday and run every friday"
+    for m in _EVERY.finditer(n):
+        if _AND_DAY.match(n, m.end()):
+            return None
+        part = m["part"] or m["part2"]
+        once = f"{n[: m.start()]}tomorrow{f' {part}' if part else ''}{n[m.end() :]}"
+        if not _NOT_NOW.match(once):  # "my daily report every weekday at 5": only one of them says when
+            found.append((m, once))
+    if len(found) != 1 or _SPLIT_FIRST.match(found[0][1]):
+        return None
+    m, once = found[0]
+    repeat, a = _days(m), None
+    for back in (2, 9):  # days ago: if the clocks skip that time on the first one, they don't on the other
+        then = (base.replace(tzinfo=None) - timedelta(days=back)).astimezone()
+        with contextlib.suppress(_Skipped):
+            a = _clock_reminder(once, then, call, wake, repeat)
+            break
+    if a and a.kind == "self.reminder":
+        a.details |= {"due": turns(a.details["due"], repeat, base)[1].astimezone(), "made": base}
+        if a.details["text"].count("tomorrow") != n.count("tomorrow"):
+            return _say(WHICH_TIME)  # "at 5 to eat every day at 8": it was left in the task
+        a.details["repeat"] = repeat
+    return a
 
 
 _PART_24 = {"morning": (), "afternoon": range(13, 19), "evening": range(16, 24), "night": range(18, 24)}
@@ -728,6 +834,9 @@ def _spoken_dur(sec: int, adjective: bool = False) -> str:
     return f"{n} {u}{'' if n == 1 or adjective else 's'}"  # "5 minutes", but "a 5 minute timer"
 
 
+MAIL_KINDS = {"read.email", "draft"}  # read aloud or sent to a model only when it is surely the owner
+
+
 def owners_word(a: Action) -> bool:
     """Whether this needs the owner's own word: a decision for Laree kept or taken back, a video idea taken
     back, or the weekly plan turned on."""
@@ -737,6 +846,11 @@ def owners_word(a: Action) -> bool:
         or (a.kind, a.target) == ("organise.video", "remove")
         or (a.target == "plan" and a.details.get("on") is True)
     )
+
+
+def needs_key(a: Action) -> bool:
+    """Whether core does this, or a repeat of it, only for the owner, as far as can be told from the words."""
+    return a.kind in MAIL_KINDS or a.kind == "read.calendar" or bool(a.details.get("call")) or owners_word(a)
 
 
 def match(n: str, base: datetime | None = None, raw: str = "") -> Action | None:
@@ -784,6 +898,17 @@ def match(n: str, base: datetime | None = None, raw: str = "") -> Action | None:
     if m := _CANCEL.match(n):
         which = m[2] if not m[1] or m[2].endswith("s") else m[2] + "s"  # singular means just the one
         return Action("organise.reminders", target=which, summary=f"cancel your {which}")
+    if m := _DROP.match(n):
+        noun = m["noun"] or ("call" if m["verb"] in ("calling", "waking") else "reminder")
+        wake = "wake " if m["wake"] or m["verb"] == "waking" else ""
+        often = _EVERY.search(m["every"] or "")
+        d = {
+            "noun": noun,
+            "what": wake + (m["what"] or m["what2"] or m["what3"] or ""),
+            "repeat": _days(often) if often else (m["often"] or "").strip(),
+            "many": bool(m["many"] or not m["noun"]),  # "stop reminding me to" means every one of them
+        }
+        return Action("organise.reminders", target="named", details=d, summary=f"cancel that {noun}")
     if m := _TODO_ADD.match(n):
         what = _original(raw, m[1], n[m.end(1) :])
         return Action(
@@ -806,7 +931,9 @@ def match(n: str, base: datetime | None = None, raw: str = "") -> Action | None:
         return Action("read.web", target=m[1], summary=f"search the web for {m[1]}")
     if _WEATHER.search(n) and not _HARDWARE.search(n) and len(n.split()) <= 12:
         place = _WEATHER_IN.search(n)
-        asked = {"place": place[1] if place else "", "later": bool(_WEATHER_LATER.search(n))}
+        days = _WEATHER_DAY.findall(n)  # "" for one the forecast does not cover
+        day = "" if not days else "tomorrow" if all(days) else "later"
+        asked = {"place": place[1] if place else "", "day": day}
         return Action("read.weather", details=asked, summary="check the weather")
     if (answer := small.calc(raw or n)) is not None:
         return Action("read.calc", details={"answer": answer}, summary="work out a sum")
@@ -847,7 +974,7 @@ def match(n: str, base: datetime | None = None, raw: str = "") -> Action | None:
 
 def _call(m: re.Match, base: datetime) -> Action | None:
     """ "call me at 7", "wake me up at 6 30": the words after "call me" are read as a reminder's are."""
-    rest = re.sub(r"\bhalf past (\d{1,2})\b", r"\1:30", m["rest"].removesuffix(" please"))
+    rest = re.sub(r"\bhalf past (\d{1,2})\b", r"\1:30", m["rest"].removesuffix(" please"))  # for _WHEN below
     if not (_WHEN.match(rest) or re.match(rf"{_AFTER}|{_LATER}|(?:to|about) ", rest)):
         return None
     wake = bool(m["wake"])
@@ -858,8 +985,9 @@ def _call(m: re.Match, base: datetime) -> Action | None:
 
 
 def _remind(n: str, base: datetime, call: bool = False, wake: bool = False) -> Action | None:
+    n = re.sub(r"\bhalf past (\d{1,2})\b", r"\1:30", n)
     if _NOT_NOW.match(n):
-        return _say(ONCE_ONLY)
+        return _repeating(n, base, call, wake) or _say(WHICH_DAYS)
     if _SPLIT_FIRST.match(n):
         return _say(WHICH_TIME)
     if (m := _IN.match(n)) or (m := _IN_END.match(n)):
@@ -978,13 +1106,14 @@ class Skills:
 
     async def weather(self, a: Action) -> str:
         place, home = a.details.get("place", ""), normalise(self.s.ahmad_place)
-        if a.details.get("later") or (place not in home and home not in place):
-            return f"I only have today's weather in {self.s.ahmad_place}."
+        tomorrow = a.details.get("day") == "tomorrow"
+        if a.details.get("day") == "later" or (place not in home and home not in place):
+            return f"I only have today's and tomorrow's weather in {self.s.ahmad_place}."
         params = {
             "latitude": self.s.ahmad_lat,
             "longitude": self.s.ahmad_lon,
             "timezone": "auto",
-            "forecast_days": 1,
+            "forecast_days": 2,
             "current": "temperature_2m,weather_code",
             "daily": "temperature_2m_max,temperature_2m_min,precipitation_probability_max",
         }
@@ -994,12 +1123,15 @@ class Skills:
                 r.raise_for_status()
                 d = r.json()
             cur, day = d["current"], d["daily"]
+            high = round(day["temperature_2m_max"][tomorrow])
+            rain = day["precipitation_probability_max"][tomorrow]
+            if tomorrow:
+                where = self.s.ahmad_place
+                return f"Tomorrow's high in {where} is {high}, with a {rain} percent chance of rain."
             desc = _WMO.get(int(cur["weather_code"]), "a bit mixed")
-            rain = day["precipitation_probability_max"][0]
             return (
                 f"It's {round(cur['temperature_2m'])} degrees and {desc} in {self.s.ahmad_place}. "
-                f"Today's high is {round(day['temperature_2m_max'][0])}, with a {rain} percent chance "
-                f"of rain."
+                f"Today's high is {high}, with a {rain} percent chance of rain."
             )
         except (httpx.HTTPError, KeyError, IndexError, TypeError, ValueError):
             return NO_WEATHER
@@ -1173,6 +1305,9 @@ class Skills:
 
     async def add_reminder(self, a: Action) -> str:
         due: datetime = a.details["due"]
+        repeat = a.details.get("repeat", "")
+        if repeat and due <= datetime.now(UTC):
+            due = turns(due, repeat, datetime.now(UTC))[1]
         if due <= datetime.now(UTC):  # an approval that sat past the time asked for
             raise Failed(
                 f"That was due {spoken_when(due.astimezone())}, which has passed, so I haven't set it."
@@ -1186,13 +1321,13 @@ class Skills:
                 raise Failed(f"{CANT_CALL} I haven't set anything.")
         said = a.details["confirm"]
         # approved a while after it was asked for: "in 5 minutes" would be wrong now
-        if datetime.now(UTC) - a.details.get("made", due) > timedelta(minutes=1):
+        if not repeat and datetime.now(UTC) - a.details.get("made", due) > timedelta(minutes=1):
             t = due.astimezone()
             day = "" if t.date() == datetime.now().astimezone().date() else f" on {_spoken_date(t)}"
             said = _dot(f"Okay, it's set for {_spoken_clock(t)}{day}")
         cur = self.conn.execute(
-            "INSERT INTO reminders(due, text, created, call) VALUES (?,?,?,?)",
-            (due.astimezone(UTC).isoformat(timespec="seconds"), a.details["text"], now(), call),
+            "INSERT INTO reminders(due, text, created, call, repeat) VALUES (?,?,?,?,?)",
+            (due.astimezone(UTC).isoformat(timespec="seconds"), a.details["text"], now(), call, repeat),
         )
         undo = Action(
             "organise.reminders", target="one", details={"id": cur.lastrowid}, summary="cancel that reminder"
@@ -1215,18 +1350,25 @@ class Skills:
         return self._listed(rows)
 
     def _listed(self, rows: list[sqlite3.Row]) -> str:
-        items = []
-        for r in rows[:5]:
-            due = datetime.fromisoformat(r["due"]).astimezone()
-            what = r["text"].removeprefix("Reminder: ").rstrip(".")
-            if r["call"]:
-                about = what.removeprefix("Call: ")
-                what = "a call" if about == NO_REASON else f"a call {about}"
-            elif what.startswith("Your "):
-                what = "a timer"
-            items.append(f"{what} {spoken_when(due)}")
+        items = [self._item(r) for r in rows[:5]]
         head = f"You've got {len(rows)}: " if len(rows) > 1 else "You've got one: "
         return _dot(head + ", then ".join(items))
+
+    @staticmethod
+    def _item(r: sqlite3.Row) -> str:
+        what = r["text"].removeprefix("Reminder: ").rstrip(".")
+        if r["call"]:
+            about = what.removeprefix("Call: ")
+            what = "a call" if about == NO_REASON else f"a call {about}"
+        elif what.startswith("Your "):
+            what = "a timer"
+        return f"{what} {Skills._comes(r)}"
+
+    @staticmethod
+    def _comes(r: sqlite3.Row) -> str:
+        due = datetime.fromisoformat(r["due"]).astimezone()
+        often = repeat_words(r["repeat"])
+        return f"{often} at {_spoken_clock(due)}" if often else spoken_when(due)
 
     async def cancel_reminders(self, a: Action) -> str:
         if a.target == "one":  # from "undo that"
@@ -1241,19 +1383,72 @@ class Skills:
                 else "That one's already gone off, so I can't undo it."
             )
         if a.target == "back":  # undoing a cancel: only those rows, and only while still to come
-            n = sum(
-                self.conn.execute(
-                    "UPDATE reminders SET cancelled=NULL WHERE id=? AND cancelled IS NOT NULL"
-                    " AND delivered IS NULL AND due > ?",
-                    (i, now()),
+            n = 0
+            for i in a.details["ids"]:
+                r = self.conn.execute("SELECT due, repeat FROM reminders WHERE id=?", (i,)).fetchone()
+                due = r["due"]
+                if r["repeat"] and due <= now():  # its time passed meanwhile: it is back from the next one
+                    due = turns(datetime.fromisoformat(due), r["repeat"], datetime.now(UTC))[1]
+                    due = due.isoformat(timespec="seconds")
+                n += self.conn.execute(
+                    "UPDATE reminders SET cancelled=NULL, due=? WHERE id=? AND cancelled IS NOT NULL"
+                    " AND delivered IS NULL AND ? > ?",
+                    (due, i, due, now()),
                 ).rowcount
-                for i in a.details["ids"]
-            )
             return (
                 f"Okay, I've brought back {n}." if n else "Their time has passed, so I can't bring them back."
             )
-        noun = a.target.removesuffix("s")
         rows = self.pending()
+        if a.target == "named":
+            d, common = a.details, {"my", "your", "the", "a", "an"}
+            which = "{} I haven't cancelled any. Tell me what the one to cancel is about."
+            said = _AM_PM.sub(r"\1m", _you(d["what"])).split()
+            words = set(said)
+
+            def about(r: sqlite3.Row) -> set[str]:
+                return set(normalise(r["text"].partition(": ")[2]).split())
+
+            def fits(r: sqlite3.Row) -> bool:
+                """Its text has the words, or those up to the time it comes at, said as he lists it."""
+                if words - common <= about(r):
+                    return True
+                comes = f" {_AM_PM.sub(r'\1m', normalise(self._comes(r)))} "
+                return any(
+                    f" {' '.join(said[i:])} " in comes and set() < set(said[:i]) - common <= about(r)
+                    for i in range(1, len(said))
+                )
+
+            # the weekdays it must have. "every day" is said of weekdays too
+            days = {"daily": "..+", "0123456": "..+", "weekly": ".", "repeating": ".+", "": ".*"}
+            days = days.get(d["repeat"], d["repeat"])
+            calls = [r for r in rows if r["call"]]
+            rows = [
+                r
+                for r in rows
+                if (r["call"] or (d["noun"] == "reminder" and not _TIMER_TEXT.fullmatch(r["text"])))
+                and re.fullmatch(days, r["repeat"])
+                and fits(r)
+            ]
+            if not rows and words == {"wake"} and calls:  # "wake me at 6 to run" keeps only "to run"
+                return which.format(self._listed(calls))
+            # "for tomorrow", "for 8" say when it comes, and the text of another can hold that word
+            when = {"today", "tomorrow", "tonight", "am", "pm", "noon", "midnight", *_WEEKDAYS}
+            if rows and (left := words - common) and all(w in when or w[0].isdigit() for w in left):
+                return which.format(self._listed(rows))
+            if not rows or (words and not words - common):
+                return f"I couldn't find that {d['noun']}, so I haven't cancelled anything."
+            if len({r["text"] for r in rows}) > 1:
+                return which.format(self._listed(rows))
+            # the same words at different times: all of them only if that was said, and with no time
+            many = d["many"] and words - common <= about(rows[0])
+            if len({self._item(r) for r in rows}) > 1 and not many:
+                return (
+                    f"{self._listed(rows)} I haven't cancelled any. Say it again with the time, or with "
+                    f"{d['noun']}s instead of {d['noun']} to cancel them all."
+                )
+            self._cancel(rows)
+            return _dot(f"Okay, cancelled: {', then '.join(map(self._item, rows))}")
+        noun = a.target.removesuffix("s")
         if noun == "call":
             rows = [r for r in rows if r["call"]]
         else:  # "cancel all my reminders" takes the calls too: they are listed as such
@@ -1264,13 +1459,25 @@ class Skills:
             return (
                 f"{self._listed(rows)} I haven't cancelled any. Say cancel all my {noun}s to cancel them all."
             )
+        self._cancel(rows)
+        return f"Okay, cancelled {len(rows)}."
+
+    def restores_calls(self, a: Action) -> bool:
+        """Whether this brings back a call that repeats: as much as setting one."""
+        return a.target == "back" and any(
+            self.conn.execute(
+                "SELECT 1 FROM reminders WHERE id=? AND call=1 AND repeat != ''", (i,)
+            ).fetchone()
+            for i in a.details["ids"]
+        )
+
+    def _cancel(self, rows: list[sqlite3.Row]) -> None:
         for r in rows:
             self.conn.execute("UPDATE reminders SET cancelled=? WHERE id=?", (now(), r["id"]))
         ids = {"ids": [r["id"] for r in rows]}
         journal(
             self.conn, Action("organise.reminders", target="back", details=ids, summary="bring them back")
         )
-        return f"Okay, cancelled {len(rows)}."
 
     # Notes and to-dos: Markdown in the work folder, where the owner can open and edit them too.
 

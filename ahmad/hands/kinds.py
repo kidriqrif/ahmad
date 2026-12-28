@@ -175,6 +175,8 @@ class Kinds:
             known = self.element_refs.get(args["element"])
             if known is None:
                 raise Refused("unidentifiable", "I don't know that control. Read the window again.")
+            if all(w.handle != known[0] for w in self.desktop.windows()):
+                raise Refused("gone", "That window has gone.")  # core counts only this as closed
             ref = self._ref(known[0])
         window = self._window(ref)
 

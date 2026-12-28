@@ -7,6 +7,7 @@ import threading
 import time
 from datetime import UTC, datetime, timedelta
 
+import httpx
 import pytest
 from pydantic import SecretStr
 
@@ -298,21 +299,455 @@ def test_time_words_set_the_time_and_leave_the_task(said, due, task):
 @pytest.mark.parametrize(
     "said",
     [
-        "remind me at noon every day to eat",
         "remind me tonight at 8 every day to take my pills",
         "remind me this evening at 7 every day to eat",
         "remind me to take my pills every day tonight at 8",
         "remind me to go on tuesday week at 9 pm",
         "remind me to eat on christmas day at 5",
-        "remind me to take pills every day at 8",
-        "remind me daily to take pills",
         "remind me to call mum at 5 next week",
-        "remind me to take pills every weekday at 8",
+        "remind me every other day at 8 to run",
+        "remind me every 2 hours to drink water",
+        "remind me every weekend at 8 to run",
+        "remind me every month to pay rent",
+        "remind me every monday and wednesday at 8 to run",
+        "remind me to run at 8 every monday and every friday",
+        "remind me every monday to friday at 8 to run",
+        "remind me every monday morning to friday at 8 to run",
+        "remind me every monday at 8 and every tuesday at 9 to run",
+        "remind me every day at 8 until friday to run",
+        "remind me every day at 8 for two weeks to run",
+        "remind me to run every day at 8 except sunday",
+        "remind me every day at 8 starting tomorrow to run",
+        "remind me every day from monday at 8 to run",
+        "remind me in 10 minutes to run every day",
+        "remind me every day next week at 8 to run",
+        "call me every other day at 8",
     ],
 )
-def test_days_and_repeats_are_refused_not_guessed(said):
+def test_days_and_repeats_that_cannot_be_set_are_refused_not_guessed(said):
     a = m(said)
-    assert (a.kind, a.details["answer"]) == ("read.calc", skills.ONCE_ONLY)
+    assert (a.kind, a.details["answer"]) == ("read.calc", skills.WHICH_DAYS)
+
+
+@pytest.mark.parametrize(
+    "said",
+    [
+        "remind me at 5 to eat every day at 8",
+        "remind me every day at 8 and 9 to eat",
+        "remind me to take pills every day at 8 am and 8 pm",
+        "remind me every day on friday at 8 to eat",
+        "remind me at 9 to call about dinner every evening",
+        "remind me every day at midnight to sleep",
+        "remind me every night at 12 to sleep",
+    ],
+)
+def test_a_repeat_whose_time_can_be_read_two_ways_is_not_guessed(said):
+    assert m(said).details["answer"] in (skills.WHICH_TIME, skills.SAY_FIRST)
+
+
+@pytest.mark.parametrize(
+    "said",
+    [
+        # found by review: each of these was set, at a wrong time, on wrong days or for no one's request
+        "remind me every day of the week at 8 to stretch",
+        "remind me every friday at eight to stretch",
+        "remind me every friday at quarter past 8 to stretch",
+        "remind me every friday by 5 to pay rent",
+        "remind me every day at half 8 to stretch",
+        "remind me every day around 8 to stretch",
+        "remind me every friday in december at 8 to stretch",
+        "remind me every day to take pills at 8 and 9",
+        "remind me every day to stretch at 8 and eat at 9",
+        "remind me every day but friday at 8 to stretch",
+        "remind me every weekday at 8 not friday to stretch",
+        "remind me every weekday at 8 other than friday to stretch",
+        "remind me every friday at 8 fortnightly to pay",
+        "remind me every friday once a month at 8 to pay",
+        "remind me every friday of the month at 8 to pay",
+        "remind me every friday at 8 through december to run",
+        "remind me every friday at 8 up to christmas to run",
+        "remind me every day at 8 am 1 pm and 8 pm to take pills",
+        "remind me every day at 8 also at 10 to pray",
+        "remind me every day three times a day to drink",
+        "remind me at 6 pm to tell the kids to brush their teeth every day",
+        "remind me at 5 to ask if the bus runs on sundays",
+        "remind me to tell sam we meet every monday at 8",
+        "remind me at 6 pm to subscribe to the new york times daily",
+        "remind me at 6 to call mum not every day",
+        "remind me to call mum at 6 as i do every day",
+        "call me at 6 about the bus that runs every day",
+        "remind me to run every friday at 8 fortnightly",
+        "remind me to take pills every day at 8 am and 1 pm",
+        "remind me every friday at 8 to pay rent fortnightly",
+        "remind me every day at 8 to take pills for a fortnight",
+        "remind me every friday at 8 to pay rent monthly",
+        "remind me every day at 8 to take pills twice a day",
+        "remind me every monday at 8 on alternate weeks to run",
+        "remind me to swim every monday and run every friday at 7 am",
+        "remind me to take the bins out on mondays and the recycling on thursdays at 8 pm",
+        "remind me every friday to pay rent and every monday to run",
+        "call me every monday about rent and every friday about pay at 9",
+        "remind me to call mum 8 every day",
+        "remind me every day to call mum 7 30",
+        "remind me to take pills at noon and midnight every day",
+        "remind me to stretch 8 and 9 every day",
+        "remind me every day at 8 am to take pills and 8 pm",
+        "remind me every day at 8 am to take pills and noon",
+        "remind me every day at noon to take pills and at midnight",
+        "remind me every day at 8 to run and 9 to eat",
+        "remind me every day at 8 to stretch up to friday",
+        "remind me every day at 8 to stretch for the next few days",
+        "remind me every day at 8 to stretch in january",
+        "remind me every day at 8 to stretch during ramadan",
+        "remind me every day at 8 to stretch as of monday",
+        "remind me every day at 8 to stretch from the 5th",
+        # these came once, on the wrong day, before there were repeats
+        "remind me to run every day except sunday at 8",
+        "remind me to run every day but sunday at 8",
+        "remind me to run every day other than sunday at 8",
+        "remind me to pay every other friday at 8",
+        "remind me to pay every first friday at 8",
+        "remind me to run every working day at 8",
+        "remind me to run every day for 2 weeks at 8",
+    ],
+)
+def test_a_repeat_that_is_not_clear_sets_nothing(said):
+    a = m(said)
+    assert a is None or a.kind == "read.calc", a.details
+
+
+DAILY, WEEKDAYS = "0123456", "01234"
+
+
+@pytest.mark.parametrize(
+    ("said", "repeat", "due", "confirm"),
+    [  # it is Sunday, 3 pm
+        ("remind me every weekday at 8 to stretch", WEEKDAYS, (30, 8), "stretch every weekday at 8 a.m."),
+        (
+            "remind me to stretch every weekday morning at 8",
+            WEEKDAYS,
+            (30, 8),
+            "stretch every weekday at 8 a.m.",
+        ),
+        ("remind me every day at 5 to eat", DAILY, (29, 17), "eat every day at 5 p.m."),
+        ("remind me at noon every day to eat", DAILY, (30, 12), "eat every day at noon."),
+        ("remind me to take pills every day at 8", DAILY, (30, 8), "take pills every day at 8 a.m."),
+        (
+            "remind me daily to take pills",
+            DAILY,
+            (30, 9),
+            "take pills every day at 9 a.m., as you gave no time.",
+        ),
+        ("remind me to take pills every night at 9", DAILY, (29, 21), "take pills every day at 9 p.m."),
+        ("remind me every single day at 7 pm to eat", DAILY, (29, 19), "eat every day at 7 p.m."),
+        ("remind me to pay every monday morning at 9", "0", (30, 9), "pay every Monday at 9 a.m."),
+        ("remind me every fry day at 6 pm to pay", "4", (34, 18), "pay every Friday at 6 p.m."),
+        (
+            "remind me to put out the bins on mondays at 8 pm",
+            "0",
+            (30, 20),
+            "put out the bins every Monday at 8 p.m.",
+        ),
+        ("remind me mondays at 8 to pay", "0", (30, 8), "pay every Monday at 8 a.m."),
+        ("remind me weekdays at 8 to run", WEEKDAYS, (30, 8), "run every weekday at 8 a.m."),
+        (
+            "remind me to run every weekday at half past 6",
+            WEEKDAYS,
+            (30, 6),
+            "run every weekday at 6:30 a.m.",
+        ),
+        ("remind me at half past 8 on mondays to run", "0", (30, 8), "run every Monday at 8:30 a.m."),
+        ("remind me every sunday at 2 pm to rest", "6", (36, 14), "rest every Sunday at 2 p.m."),
+        ("remind me every sunday at 4 pm to rest", "6", (29, 16), "rest every Sunday at 4 p.m."),
+        (
+            "remind me to write my daily report every weekday at 5",
+            WEEKDAYS,
+            (30, 17),
+            "write your daily report every weekday at 5 p.m.",
+        ),
+        (
+            "remind me to go to friday prayers every friday at 12 45",
+            "4",
+            (34, 12),
+            "go to friday prayers every Friday at 12:45 p.m.",
+        ),
+    ],
+)
+def test_a_repeat_is_set_for_its_first_time_to_come(said, repeat, due, confirm):
+    a = m(said)
+    first = a.details["due"].replace(tzinfo=None, minute=0) - datetime(2026, 11, 1)
+    assert (first.days + 1, first.seconds // 3600) == due and a.details["repeat"] == repeat
+    assert a.details["confirm"] == f"Okay, I'll remind you to {confirm}"
+
+
+@pytest.mark.parametrize(
+    ("said", "text", "when"),
+    [
+        ("wake me up every weekday at 6 30", "Call: to wake you up.", "every weekday at 6:30 a.m."),
+        ("call me every friday at 9 about the dentist", "Call: about the dentist.", "every Friday at 9 a.m."),
+        ("call me every day at 7 pm", "Call: as you asked.", "every day at 7 p.m."),
+    ],
+)
+def test_a_call_can_repeat(said, text, when):
+    a = m(said)
+    assert a.details["call"] and a.details["repeat"] and a.details["text"] == text
+    assert when in a.details["confirm"]
+
+
+async def test_a_repeat_that_waited_past_its_time_is_set_for_the_next(settings, conn):
+    sk = skills.Skills(settings, conn, None)
+    a = skills.match("remind me every day at 8 to run")
+    a.details |= {
+        "due": datetime.now(UTC) - timedelta(minutes=2),
+        "made": datetime.now(UTC) - timedelta(hours=1),
+    }
+    assert await sk.add_reminder(a) == "Okay, I'll remind you to run every day at 8 a.m."
+    (r,) = sk.pending()
+    assert r["repeat"] == DAILY and store.now() < r["due"] < store.now(timedelta(days=1))
+
+
+def repeats(conn, text="Reminder: run.", ago=timedelta(minutes=1), call=0, repeat=DAILY):
+    at, made = store.now(-ago), store.now(-ago - timedelta(days=1))
+    sql = "INSERT INTO reminders(due, text, created, call, repeat) VALUES (?,?,?,?,?)"
+    return conn.execute(sql, (at, text, made, call, repeat)).lastrowid
+
+
+@pytest.mark.parametrize(
+    ("ago", "spoken"),
+    [
+        (timedelta(minutes=1), "Reminder: run."),
+        (timedelta(days=1, minutes=1), "Reminder: run."),  # yesterday's was missed, but today's is now
+        (timedelta(days=5, hours=3), "I missed this one earlier. Reminder: run."),  # once, not five times
+    ],
+)
+async def test_a_repeat_is_said_once_and_comes_again(settings, conn, monkeypatch, ago, spoken):
+    srv = Server(settings, conn, assistant=object(), owner_sid="S-1-0-0")
+    lines = []
+
+    async def send(_writer, msg):
+        lines.append(msg["text"])
+        return took[0]
+
+    monkeypatch.setattr(srv, "send", send)
+    n, took = repeats(conn, ago=ago), [True]
+    assert await srv.deliver_due() == 0  # nobody is there: held, and still one row
+    srv.clients.add(object())
+    took[0] = False
+    assert await srv.deliver_due() == 0 and lines == [spoken]
+    assert conn.execute("SELECT count(*) FROM reminders").fetchone()[0] == 1
+    took[0] = True
+    assert await srv.deliver_due() == 1 and lines == [spoken] * 2
+    assert await srv.deliver_due() == 0
+    (r,) = skills.Skills(settings, conn, None).pending()
+    assert r["id"] == n and store.now() < r["due"] < store.now(timedelta(days=1))
+    (copy,) = conn.execute("SELECT * FROM reminders WHERE delivered IS NOT NULL").fetchall()
+    assert copy["repeat"] == "" and copy["due"] > copy["created"]  # the recap counts it
+
+
+async def test_a_repeat_said_slowly_does_not_skip_the_one_that_came_due_meanwhile(settings, conn):
+    srv = Server(settings, conn, assistant=object(), owner_sid="S-1-0-0")
+    n = repeats(conn, ago=timedelta(days=1, minutes=1))
+    yesterday = conn.execute("SELECT * FROM reminders").fetchone()
+    srv._this_time(
+        dict(yesterday) | {"was": yesterday["due"]}
+    )  # picked before today's came due, taken by the laptop after
+    assert conn.execute("SELECT due FROM reminders WHERE id=?", (n,)).fetchone()["due"] <= store.now()
+
+
+async def test_a_repeat_brought_back_while_another_was_said_waits_for_its_next_time(
+    settings, conn, monkeypatch
+):
+    srv = Server(settings, conn, assistant=object(), owner_sid="S-1-0-0")
+    srv.clients.add(object())
+    repeats(conn, "Reminder: first.", timedelta(seconds=90), repeat="")
+    n, said = repeats(conn, "Reminder: second."), []
+
+    async def send(_writer, msg):
+        said.append(msg["text"])
+        later = store.now(timedelta(days=1))  # what cancelling it and "undo that" leave
+        conn.execute("UPDATE reminders SET due=? WHERE id=?", (later, n))
+        return True
+
+    monkeypatch.setattr(srv, "send", send)
+    assert await srv.deliver_due() == 1 and len(said) == 1 and "first" in said[0]
+    conn.execute("UPDATE reminders SET due=? WHERE id=?", (store.now(-timedelta(minutes=1)), n))
+    srv.clients.add(object())
+    assert await srv.deliver_due() == 1 and len(said) == 2  # brought back between two frontends
+    due = conn.execute("SELECT due FROM reminders WHERE id=?", (n,)).fetchone()[0]
+    assert due > store.now(timedelta(hours=23))
+
+
+async def test_a_repeat_said_just_before_a_crash_is_not_said_again(settings, conn, monkeypatch):
+    srv = Server(settings, conn, assistant=object(), owner_sid="S-1-0-0")
+    srv.clients.add(object())
+    said = []
+
+    async def send(_writer, msg):
+        return not said.append(msg["text"])
+
+    def crash(_):
+        raise SystemExit
+
+    monkeypatch.setattr(srv, "send", send)
+    monkeypatch.setattr(srv, "_settled", crash)
+    repeats(conn)
+    with pytest.raises(SystemExit):
+        await srv.deliver_due()
+    assert await srv.deliver_due() == 0 and len(said) == 1
+
+
+@pytest.fixture
+def several(settings, conn):
+    sk = skills.Skills(settings, conn, None)
+    soon = -timedelta(hours=1)
+    for text, call, repeat in (
+        ("Reminder: take your pills.", 0, DAILY),
+        ("Reminder: call mum.", 0, ""),
+        ("Call: to wake you up.", 1, WEEKDAYS),
+        ("Call: about the dentist.", 1, ""),
+        ("Your 5 minute timer is done.", 0, ""),
+    ):
+        repeats(conn, text, soon, call, repeat)
+    return sk
+
+
+@pytest.mark.parametrize(
+    ("said", "gone"),
+    [
+        ("cancel my reminder to take pills", "Reminder: take your pills."),
+        ("Cancel my reminder to take my pills, please.", "Reminder: take your pills."),
+        ("stop reminding me to take my pills", "Reminder: take your pills."),
+        ("don't remind me to take my pills any more", "Reminder: take your pills."),
+        ("can you cancel my reminder to take pills", "Reminder: take your pills."),
+        ("stop reminding me to take my pills every day", "Reminder: take your pills."),
+        ("cancel the reminder about mum", "Reminder: call mum."),
+        ("stop calling me every day", "Call: to wake you up."),  # said of weekdays too
+        ("stop calling me every weekday", "Call: to wake you up."),
+        ("cancel my repeating call", "Call: to wake you up."),
+        ("stop waking me up", "Call: to wake you up."),
+        ("cancel my daily wake up call", "Call: to wake you up."),
+        ("cancel my call about the dentist", "Call: about the dentist."),
+    ],
+)
+async def test_one_of_several_is_cancelled_by_what_it_is_about(several, conn, said, gone):
+    out = await several.cancel_reminders(m(said))
+    assert out.startswith("Okay, cancelled: ")
+    assert [r["text"] for r in conn.execute("SELECT text FROM reminders WHERE cancelled IS NOT NULL")] == [
+        gone
+    ]
+
+
+@pytest.mark.parametrize(
+    ("said", "answer"),
+    [
+        ("cancel my reminder to feed the cat", "I couldn't find that reminder"),
+        ("cancel my reminder about the", "I couldn't find that reminder"),
+        ("cancel my call to mum", "I couldn't find that call"),
+        ("cancel my weekly reminder", "I couldn't find that reminder"),
+        ("stop reminding me to take my pills every sunday", "I couldn't find that reminder"),
+        ("cancel my reminder about the reminder", "I couldn't find that reminder"),
+        ("cancel my wake up call about the dentist", "I couldn't find that call"),
+        ("stop reminding me", "I haven't cancelled any."),
+        ("cancel my daily reminder", "I haven't cancelled any."),  # the pills, or the call on weekdays
+        ("stop calling me", "I haven't cancelled any."),
+        ("cancel my reminder to call", "I haven't cancelled any."),
+    ],
+)
+async def test_nothing_is_cancelled_when_it_is_not_clear_which(several, conn, said, answer):
+    if said.endswith("to call"):
+        repeats(conn, "Reminder: call dad.", -timedelta(hours=1), 0, "")
+    assert answer in await several.cancel_reminders(m(said))
+    assert not conn.execute("SELECT 1 FROM reminders WHERE cancelled IS NOT NULL").fetchall()
+
+
+@pytest.mark.parametrize("when", ["tomorrow", "8", "friday", "noon", "midnight"])
+async def test_a_time_after_for_cancels_nothing_that_only_mentions_it(settings, conn, when):
+    sk = skills.Skills(settings, conn, None)
+    repeats(conn, f"Reminder: get ready for {when}.", -timedelta(hours=1))
+    assert "I haven't cancelled any" in await sk.cancel_reminders(m(f"cancel my reminder for {when}"))
+    assert len(sk.pending()) == 1
+
+
+async def test_the_same_words_on_two_days_are_told_apart(settings, conn):
+    sk = skills.Skills(settings, conn, None)
+    for day in ("0", "4"):
+        repeats(conn, "Reminder: pay rent.", -timedelta(hours=1), 0, day)
+    assert "every Friday" in await sk.cancel_reminders(m("cancel my reminder to pay rent every friday"))
+    assert [r["repeat"] for r in sk.pending()] == ["0"]
+
+
+@pytest.mark.parametrize(
+    ("said", "left"),
+    [
+        ("cancel my reminder to take pills", 2),
+        ("cancel my reminder to take pills at 9", 2),  # which 9?
+        ("stop reminding me to take pills at 9", 2),
+        ("cancel my reminder to take pills at 7 pm", 2),
+        ("cancel my reminder to take pills at 9 p.m.", 1),
+        ("cancel my reminder to take pills at 9 pm", 1),
+        ("cancel my reminder to take pills every day at 9 pm", 1),
+        ("cancel my reminders to take pills", 0),
+        ("stop reminding me to take pills", 0),
+    ],
+)
+async def test_the_same_words_at_two_times_are_cancelled_together_only_if_asked(settings, conn, said, left):
+    sk = skills.Skills(settings, conn, None)
+    for hour in (9, 21):
+        day = datetime.now().astimezone() + timedelta(days=1)
+        due = day.replace(hour=hour, minute=0, second=0, microsecond=0).astimezone(UTC)
+        conn.execute(
+            "INSERT INTO reminders(due, text, created, repeat) VALUES (?,?,?,?)",
+            (due.isoformat(timespec="seconds"), "Reminder: take pills.", store.now(), DAILY),
+        )
+    out = await sk.cancel_reminders(m(said))
+    kept = [r["due"] for r in sk.pending()]
+    assert len(kept) == left and ("I haven't cancelled any" in out or "couldn't find" in out) == (left == 2)
+    if left == 1:
+        assert datetime.fromisoformat(kept[0]).astimezone().hour == 9
+
+
+async def test_a_number_in_what_to_do_is_not_the_time(settings, conn):
+    sk = skills.Skills(settings, conn, None)
+    at = datetime.now().astimezone().replace(hour=20, minute=0, second=0, microsecond=0) - timedelta(days=1)
+    repeats(conn, "Reminder: take 2 pills.", datetime.now().astimezone() - at)
+    for hour in ("2 pm", "8 am", "8:30 pm"):
+        assert "couldn't find" in await sk.cancel_reminders(
+            m(f"cancel my reminder to take 2 pills at {hour}")
+        )
+    assert "couldn't find" in await sk.cancel_reminders(m("cancel my reminder about the day"))
+    assert "Okay" in await sk.cancel_reminders(m("cancel my reminder to take 2 pills at 8 pm"))
+
+
+async def test_a_wake_up_call_with_a_reason_is_offered_and_not_missed(settings, conn):
+    sk = skills.Skills(settings, conn, None)
+    repeats(conn, "Call: to run.", -timedelta(hours=1), 1)
+    assert "a call to run every day at" in await sk.cancel_reminders(m("stop waking me up"))
+    assert len(sk.pending()) == 1
+
+
+@pytest.mark.parametrize(
+    "said",
+    [
+        "stop calling me boss",
+        "stop reminding me of my ex",
+        "stop the call centre",
+        "clear the call for papers",
+    ],
+)
+def test_talk_about_calling_cancels_nothing(said):
+    a = m(said)
+    assert a is None or a.kind != "organise.reminders"
+
+
+async def test_a_repeat_is_listed_as_one_and_an_undone_cancel_brings_back_its_next_time(several, conn):
+    assert "take your pills every day at" in await several.list_reminders(None)
+    await several.cancel_reminders(m("cancel my reminder to take pills"))
+    n = conn.execute("SELECT id FROM reminders WHERE cancelled IS NOT NULL").fetchone()[0]
+    conn.execute("UPDATE reminders SET due=? WHERE id=?", (store.now(-timedelta(days=2, hours=1)), n))
+    back = skills.Action("organise.reminders", target="back", details={"ids": [n]}, summary="")
+    assert await several.cancel_reminders(back) == "Okay, I've brought back 1."
+    r = conn.execute("SELECT * FROM reminders WHERE id=?", (n,)).fetchone()
+    assert r["cancelled"] is None and store.now() < r["due"] < store.now(timedelta(days=1))
 
 
 @pytest.mark.parametrize("said", ["set a timer for 99999999999 hours", "remind me in 999999999 hours to x"])
@@ -609,11 +1044,53 @@ def test_a_time_already_past_today_is_said_so():
 
 
 @pytest.mark.parametrize(
-    "said", ["will it rain tomorrow", "what's the weather in Tokyo", "how hot is it in the oven"]
+    "said",
+    [
+        "what's the weather in Tokyo",
+        "what's the weather in Tokyo tomorrow",
+        "how hot is it in the oven",
+        "will it rain the day after tomorrow",
+        "will it rain tomorrow and the day after tomorrow",
+        "will it rain tomorrow or on friday",
+        "what's friday's weather",
+        "what's the weather for the next 3 days",
+    ],
 )
 async def test_weather_for_another_day_or_place_is_not_answered_with_todays(settings, conn, said):
     sk = skills.Skills(settings.model_copy(update={"ahmad_place": "Penang"}), conn, None)
-    assert await sk.weather(m(said)) == "I only have today's weather in Penang."
+    assert await sk.weather(m(said)) == "I only have today's and tomorrow's weather in Penang."
+
+
+@pytest.mark.parametrize(
+    ("said", "answer"),
+    [
+        (
+            "what's the weather",
+            "It's 27 degrees and mostly clear in Singapore. "
+            "Today's high is 31, with a 40 percent chance of rain.",
+        ),
+        *(
+            (said, "Tomorrow's high in Singapore is 28, with a 92 percent chance of rain.")
+            for said in (
+                "will it rain tomorrow",
+                "will it rain tmr",
+                "what's tomorrow's weather",
+                "what's the weather in Singapore tomorrow",
+            )
+        ),
+    ],
+)
+async def test_the_weather_is_that_of_the_day_asked_about(settings, conn, monkeypatch, said, answer):
+    def forecast(request):
+        assert request.url.params["forecast_days"] == "2"
+        days = {"temperature_2m_max": [31.2, 28.4], "precipitation_probability_max": [40, 92]}
+        return httpx.Response(
+            200, json={"current": {"temperature_2m": 27.1, "weather_code": 1}, "daily": days}
+        )
+
+    client = httpx.AsyncClient
+    monkeypatch.setattr(httpx, "AsyncClient", lambda: client(transport=httpx.MockTransport(forecast)))
+    assert await skills.Skills(settings, conn, None).weather(m(said)) == answer
 
 
 def test_a_weather_question_about_here_and_today_names_no_other_place():
@@ -623,7 +1100,7 @@ def test_a_weather_question_about_here_and_today_names_no_other_place():
         "weather in celsius",
         "will it rain in the next hour",
     ):
-        assert m(said).details == {"place": "", "later": False}
+        assert m(said).details == {"place": "", "day": ""}
 
 
 @pytest.mark.parametrize(

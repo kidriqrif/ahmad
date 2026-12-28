@@ -190,7 +190,7 @@ def home_of(data: dict | None, odd: bool = False) -> dict:
     off = [name for key, name in LINKS if not data["links"].get(key)]
     bad = [f"{day[k]} {k}" for k in ("refused", "failed") if day[k]]
     failed = videos["counts"].get("failed", 0)
-    home["rows"] = [(clip(r["text"]), local_when(r["due"])) for r in data["reminders"][:NEXT]]
+    home["rows"] = [(reminder_text(r), local_when(r["due"])) for r in data["reminders"][:NEXT]]
     home["cards"] = [
         (
             "Your okay",
@@ -235,12 +235,17 @@ def about_of(data: dict | None, odd: bool = False) -> dict:
     }
 
 
+def reminder_text(r: dict) -> str:
+    often = r.get("repeat")  # an older core doesn't say
+    return clip(r["text"]) + (f" ({often})" if often else "")
+
+
 def list_for(what: str, data: dict | None) -> list[tuple[str, str, str]]:
     """The rows (left, right, colour) of the owner's "reminders" or "videos"."""
     if data is None:
         return []
     if what == "reminders":
-        return [(clip(r["text"]), local_when(r["due"]), hud.ACCENT) for r in data["reminders"]]
+        return [(reminder_text(r), local_when(r["due"]), hud.ACCENT) for r in data["reminders"]]
     tones = {"failed": hud.RED, "uploaded": hud.GREEN}
     return [
         (clip(v["title"]), clip(v["state"]).capitalize(), tones.get(v["state"], hud.ACCENT))
@@ -444,7 +449,7 @@ class Dashboard:
         self.count("Urgent", ap["urgent"], hud.AMBER)
         self.show("Oldest waiting", fmt_age(ap["oldest_s"]), hud.TEXT if ap["waiting"] else hud.MUTED)
         self.reminders.configure(
-            text="\n".join(f"{local_when(r['due'])}  {clip(r['text'])}" for r in data["reminders"])
+            text="\n".join(f"{local_when(r['due'])}  {reminder_text(r)}" for r in data["reminders"])
             or "Nothing scheduled",
             fg=hud.TEXT,
         )

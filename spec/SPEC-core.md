@@ -22,7 +22,11 @@ one halt switch. Nothing here talks to a brain, a mic or the network.
 - **Halt state.** A persisted flag. Setting it cancels every task in core's task registry and makes the gate refuse
   all actions. It survives a restart, so a crash never quietly resumes work. Only an explicit, verified resume
   clears it.
-- **Reminders.** A table of due time (UTC), text, and delivered or cancelled times.
+- **Reminders.** A table of due time (UTC), text, and delivered or cancelled times. `repeat` holds the
+  weekdays of one that comes again (Monday 0), and `due` its next time. When it is said or rung, a row that comes once
+  is left for that time and the repeat moves on. After a gap only the latest missed time is said.
+  A day on which the clocks skip that time is left out. A release from before `repeat` would say such a row once and
+  mark it done, so after going back to one, set the repeats again.
 - **Approvals and undo** (schema v2). Tables for queued Level 3 actions and for undo entries; see `SPEC-policy.md`.
 - **Recap, on demand.** "What did you do today" counts today's audit rows in code (questions, searches, reminders
   set and said, requests turned down for an unverified speaker) and the approvals waiting. No brain sees the log.

@@ -205,3 +205,19 @@ and "who painted the Mona Lisa?", which should only be talked about). Warm it ta
 with this prompt took about 8 s once, past the 4 s limit, which means talk. It is asked only when Ahmad's last line
 had a question, before the question above. The examples were chosen after seeing the misses: not a blind test.
 
+## Groq against the laptop (2026-12-27)
+Ten requests in five Kokoro voices with noise at 10 dB, primed with the names, and seven sounds with no speech in them.
+
+| | Words wrong, of 67 | Time for one |
+|---|---|---|
+| `base.en` | 7 | 0.59 s |
+| `small.en` | 7 | 1.99 s |
+| Groq `whisper-large-v3-turbo` | 8 (one is "15" for "fifteen") | 0.31 s, slowest 0.53 s |
+
+- Far too few to rank them, and none is the owner's voice. What it does show is the time: `base.en` and then Groq takes
+  half of what `small.en` takes alone.
+- **Out of junk Groq invents.** Hiss, a cough and clicks gave back the names it was told to expect, so an answer equal
+  to those is dropped. Primed for a call, hum, clicks and silence gave "Rewind me to call home." None was a yes, a no or
+  a stop.
+- **So calls stay on the laptop:** there nothing else has heard the sound first, and an invented request would be acted
+  on. At the laptop a sound goes to Groq only after the voice check, and only if the laptop heard words in it.

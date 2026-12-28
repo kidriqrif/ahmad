@@ -60,6 +60,7 @@ async def say(a, text, verified=True, **kw):
 async def laptop(settings, monkeypatch):
     monkeypatch.setattr("shutil.which", lambda name: rf"C:\tools\{name}.exe")
     monkeypatch.setattr(computer, "SETTLE", 0)
+    monkeypatch.setattr(computer, "APPEAR", 0)
     d = FakeDesktop()
     d.screen[1] = [e for e in d.screen[1] if not e.password]  # a screen with nothing private on it
     service = Hands(d, {ME})
@@ -406,7 +407,7 @@ async def test_paused_autonomy_means_ask_first_and_nothing_is_queued(settings, c
 
 async def test_the_planner_reads_then_clicks_then_says(settings, conn, brains, laptop):
     d, _ = laptop
-    brains["claude"] = Script(act("see.window"), act("act.click", element="e2"), '{"say": "Saved it."}')
+    brains["claude"] = Script(act("see.window"), act("act.click", element="e2"), closing())
     a = assistant(settings, conn, brains)
     assert await say(a, "click save in notepad") == ["Saved it."]
     assert d.log == [("click", "Save")]
@@ -459,7 +460,7 @@ async def test_several_steps_in_one_answer_run_in_order_and_the_window_is_shown_
 ):
     d, _ = laptop
     both = act("act.type", element="e1", text="milk") + "\n" + act("act.click", element="e2")
-    brains["claude"] = Script(act("see.window"), both, '{"say": "Saved it."}')
+    brains["claude"] = Script(act("see.window"), both, closing())
     a = assistant(settings, conn, brains)
     assert await say(a, "type milk in notepad and click save") == ["Saved it."]
     assert d.log == [("set_value", "Text editor", "milk"), ("click", "Save")]
@@ -480,6 +481,223 @@ async def test_the_window_shown_again_is_the_one_that_was_clicked(
     brains["claude"] = Script(act("see.window"), act("act.click", element="e2"), '{"say": "Saved it."}')
     await say(assistant(settings, conn, brains), "click save on my screen")
     assert "The window now:\n| Window: Untitled - Notepad" in brains["claude"].seen[2][-1]["content"]
+
+
+PRESS = act("act.click", element="e2")
+
+
+async def job(settings, conn, brains, *replies):
+    """A planned job, and what the planner was shown before its closing line."""
+    brains["claude"] = Script(*replies)
+    out = await assistant(settings, conn, brains).computer.plan("click save on my screen")
+    assert brains["claude"].calls == len(replies)  # looking again asks no brain
+    return out, brains["claude"].seen[-1][-1]["content"]
+
+
+@pytest.mark.parametrize(
+    "step", [act("act.open", target="notepad"), act("act.focus", window="w1"), act("act.close", window="w1")]
+)
+async def test_the_windows_are_shown_after_one_is_opened_focused_or_closed(
+    settings, conn, brains, laptop, step
+):
+    first = act("see.windows")
+    out, shown = await job(settings, conn, brains, first, step, '{"say": "Okay.", "worked": true}')
+    assert "The open windows now:\n| " in shown and "Untitled - Notepad" in shown
+    assert out.done is True and out.say == "Okay."
+
+
+async def test_a_click_that_closes_its_window_shows_the_ones_left(
+    settings, conn, brains, laptop, monkeypatch
+):
+    d, _ = laptop
+    monkeypatch.setattr(d, "click", lambda e: d.shown.pop(0))
+    out, shown = await job(
+        settings, conn, brains, act("see.window"), PRESS, '{"say": "Saved it.", "worked": true}'
+    )
+    assert "The open windows now:\n| " in shown and "Untitled - Notepad" not in shown and out.done is True
+
+
+@pytest.mark.parametrize("error", [computer.HandsError("failed", "No."), computer.Stop(ASK_FIRST)])
+async def test_what_could_not_be_looked_at_is_never_called_done(
+    settings, conn, brains, laptop, monkeypatch, error
+):
+    real = computer.Computer._look
+
+    async def look(self, kind, args):
+        if kind.startswith("see.") and laptop[0].log:  # after the press
+            raise error
+        return await real(self, kind, args)
+
+    monkeypatch.setattr(computer.Computer, "_look", look)
+    steps = act("see.clipboard"), act("act.click", element="e9"), act("see.window"), PRESS
+    out, shown = await job(settings, conn, brains, *steps, closing())
+    assert "It could not be looked at after that." in shown
+    assert out.done is None and out.say == f"Saved it. {computer.UNSEEN}" and not out.lesson
+
+
+@pytest.mark.parametrize("then", [act("act.clipboard", text="x"), act("act.shell", argv=["bad"])])
+async def test_a_press_not_looked_at_yet_is_looked_at_after_a_later_step(
+    settings, conn, brains, laptop, monkeypatch, then
+):
+    d, _ = laptop
+    d.output = (1, "no")
+    real = computer.Computer._after
+    looks = []
+
+    async def after(self, step):
+        looks.append(step["do"])
+        return None if len(looks) == 1 else await real(self, step)
+
+    monkeypatch.setattr(computer.Computer, "_after", after)
+    done = '{"say": "Saved it.", "worked": true}'
+    out, shown = await job(settings, conn, brains, act("see.window"), PRESS, then, done)
+    assert looks == ["act.click"] * 2 and "The window now" in shown and out.done is True
+
+
+@pytest.mark.parametrize("other", [act("see.clipboard"), act("act.shell", argv=["ipconfig"])])
+async def test_a_press_is_looked_at_whatever_else_was_read_after_it(settings, conn, brains, laptop, other):
+    done = '{"say": "Saved it.", "worked": true}'
+    _, shown = await job(settings, conn, brains, act("see.window"), PRESS + other, done)
+    assert "The window now:" in shown
+
+
+@pytest.mark.parametrize("seen", [True, False])
+async def test_a_press_is_looked_at_before_another_window_takes_its_place(
+    settings, conn, brains, laptop, monkeypatch, seen
+):
+    real, order = computer.Computer._look, []
+
+    async def look(self, kind, args):
+        order.append((kind, *args))
+        if not seen and laptop[0].log and args != {"window": "w1"}:  # after the press
+            raise computer.HandsError("failed", "No.")
+        return await real(self, kind, args)
+
+    monkeypatch.setattr(computer.Computer, "_look", look)
+    steps = act("see.windows"), act("see.window"), PRESS + act("see.window", window="w1"), closing()
+    out, _ = await job(settings, conn, brains, *steps)
+    after = order[order.index(("act.click", "element")) + 1 :]
+    assert after[0] == ("see.window", "element") and ("see.window", "window") in after
+    assert out.done is (True if seen else None) and out.say.endswith(computer.UNSEEN) != seen
+
+
+@pytest.mark.parametrize(
+    ("code", "listed"), [("gone", True), ("unidentifiable", False), ("no_answer", False), ("failed", False)]
+)
+async def test_the_list_of_windows_shows_only_that_one_closed(
+    settings, conn, brains, laptop, monkeypatch, code, listed
+):
+    real = computer.Computer._look
+
+    async def look(self, kind, args):
+        if kind == "see.window" and "element" in args:
+            raise computer.HandsError(code, "No.")
+        return await real(self, kind, args)
+
+    monkeypatch.setattr(computer.Computer, "_look", look)
+    out, shown = await job(settings, conn, brains, act("see.window"), PRESS, closing())
+    assert ("The open windows now" in shown) == listed and out.done is (True if listed else None)
+
+
+@pytest.mark.parametrize("step", ["see.windows", "act.open"])
+async def test_hands_going_away_after_a_step_leaves_it_unknown(
+    settings, conn, brains, laptop, monkeypatch, step
+):
+    real = computer.Hands.call
+
+    async def call(self, op, **fields):
+        if fields.get("kind") == "see.windows":
+            raise computer.Stop(NO_HANDS)
+        return await real(self, op, **fields)
+
+    monkeypatch.setattr(computer.Hands, "call", call)
+    brains["claude"] = Script(act(step, **({"target": "notepad"} if step == "act.open" else {})))
+    out = await assistant(settings, conn, brains).computer.plan("open notepad and tell me what it shows")
+    assert (out.done, out.say) == ((None, computer.LOST) if step == "act.open" else (False, NO_HANDS))
+
+
+async def test_a_press_planned_before_the_window_was_read_again_is_not_run(settings, conn, brains, laptop):
+    d, _ = laptop
+    steps = (
+        PRESS
+        + act("act.focus", window="w1")
+        + act("act.focus", window="w2")
+        + act("act.type", element="e1", text="milk")
+    )
+    out, shown = await job(settings, conn, brains, act("see.windows"), act("see.window"), steps, closing())
+    assert "Not run, as the refs above are new: the last 1." in shown and "The window now" in shown
+    assert ("click", "Save") in d.log and not any(x[0] == "set_value" for x in d.log)
+
+
+async def test_a_press_that_never_answered_may_have_happened(settings, conn, brains, laptop, monkeypatch):
+    real = computer.Hands.call
+
+    async def call(self, op, **fields):
+        reply = await real(self, op, **fields)
+        if op == "perform" and fields["kind"] == "act.click":
+            raise computer.HandsError("no_answer", "That program isn't answering.")
+        return reply
+
+    monkeypatch.setattr(computer.Hands, "call", call)
+    done = '{"say": "Saved it.", "worked": true}'
+    out, shown = await job(settings, conn, brains, act("see.window"), PRESS, done)
+    assert "That may still have happened: look before you do it again." in shown
+    assert out.done is None and out.say.endswith(computer.UNSEEN)
+    out, _ = await job(settings, conn, brains, act("see.window"), PRESS, act("see.window"), done)
+    assert out.done is True and out.say == "Saved it."
+    assert laptop[0].log == [("click", "Save")] * 2  # one each: core repeats nothing
+
+
+@pytest.mark.parametrize(
+    ("steps", "worked", "done"),
+    [
+        ([act("see.window"), PRESS], "true", True),
+        ([act("see.window"), PRESS], "false", False),
+        ([act("see.window"), PRESS], "null", None),
+        ([act("see.window"), PRESS], '"yes"', None),
+        ([act("see.window"), PRESS], None, None),
+        ([act("see.window")], None, True),
+        ([act("act.shell", argv=["ipconfig"])], None, True),  # a question: nothing on the screen was changed
+        (
+            [act("see.window"), act("act.click", element="e9")],
+            "true",
+            True,
+        ),  # turned down: nothing to look at
+    ],
+)
+async def test_how_a_job_ended_is_what_the_closing_line_says(
+    settings, conn, brains, laptop, steps, worked, done
+):
+    said = '{"say": "Okay."' + (f', "worked": {worked}' if worked else "") + "}"
+    out, _ = await job(settings, conn, brains, *steps, said)
+    assert out.done is done and out.say == ("Okay." if done is not None else f"Okay. {computer.UNSURE}")
+
+
+async def test_a_file_step_that_failed_and_then_worked_keeps_its_lesson(
+    settings, conn, brains, laptop, tmp_path
+):
+    (tmp_path / "a.txt").write_text("a", "utf-8")
+    move = [
+        act("act.file", op="move", path=str(tmp_path / n), to=str(tmp_path / "b.txt"))
+        for n in ("x.txt", "a.txt")
+    ]
+    out, _ = await job(settings, conn, brains, *move, closing())
+    assert out.done is True and out.say == "Saved it." and out.lesson == LESSON
+
+
+@pytest.mark.parametrize(
+    ("step", "done"), [(act("see.windows"), False), (act("act.clipboard", text="x"), None)]
+)
+async def test_a_job_cut_short_is_not_done_or_cannot_be_told(settings, conn, brains, laptop, step, done):
+    brains["claude"] = Script(*[step] * 30)
+    out = await assistant(settings, conn, brains).computer.plan("click save on my screen")
+    assert out.say == computer.TOO_MANY and out.done is done
+
+
+async def test_a_private_title_among_the_windows_shown_makes_the_job_private(settings, conn, brains, laptop):
+    laptop[0].shown.append(Window(3, "My bank", r"C:\apps\x.exe"))
+    out, _ = await job(settings, conn, brains, act("act.open", target="notepad"), '{"say": "Okay."}')
+    assert out.private
 
 
 async def test_a_failure_that_names_a_private_file_is_private(settings, conn, brains, laptop):
@@ -503,7 +721,7 @@ async def test_a_step_that_fails_stops_the_ones_after_it(settings, conn, brains,
     assert d.log == [("click", "Save")]
     result = brains["claude"].seen[2][-1]["content"]
     assert "Failed:" in result and "Not run because of that: the 1 after it." in result
-    assert "The window now" not in result
+    assert "The window now" in result  # what the one that worked left
 
 
 async def test_a_sending_press_among_several_steps_still_ends_the_task(settings, conn, brains, laptop):
@@ -707,7 +925,7 @@ async def test_what_an_action_answers_is_checked_too(settings, conn, brains, lap
     d, _ = laptop
     key = "nvapi-" + "a1" * 20
     d.shown[0].title = f"{key} - Notepad"  # closing the front window answers with a title nobody has read
-    brains["claude"] = Script(act("act.close"), '{"say": "Closed."}')
+    brains["claude"] = Script(act("act.close"), '{"say": "Closed.", "worked": true}')
     out = await say(assistant(settings, conn, brains), "close it on my laptop, the front one")
     assert out == ["Closed."] and d.log == [("close", 1)]
     assert key not in json.dumps(brains["claude"].seen)
@@ -839,6 +1057,10 @@ async def test_nothing_counts_as_the_owner_while_the_laptop_is_being_worked(sett
         ('{"do": "say", "args": "Sent."}', {"say": "Sent."}),
         ('{"do": "say", "args": {"text": "Sent."}}', {"say": "Sent."}),
         ('{"do": "say", "args": {}}', None),
+        ('{"say": "ok", "worked": true}', {"say": "ok", "worked": True}),
+        ('{"say": "ok", "worked": "yes"}', {"say": "ok", "worked": None}),
+        ('{"do": "say", "args": {"text": "ok", "worked": false}}', {"say": "ok", "worked": False}),
+        ('{"do": "say", "args": {"text": "ok"}, "worked": false}', {"say": "ok", "worked": False}),
         ("no json here", None),
         ('{"do": 5}', None),
         ('{"say": 5}', None),
@@ -1100,7 +1322,7 @@ WRONG = act("act.click", element="e9")  # no such control
 
 
 def closing(lesson=LESSON):
-    return json.dumps({"say": "Saved it.", "lesson": lesson})
+    return json.dumps({"say": "Saved it.", "worked": True, "lesson": lesson})
 
 
 def rescued(lesson=LESSON):
@@ -1144,7 +1366,7 @@ async def test_no_lesson_unless_an_action_worked_after_a_failure(settings, conn,
 async def test_a_lesson_is_kept_once_however_the_closing_line_is_written(
     settings, conn, brains, laptop, where
 ):
-    args = {"text": "Saved it"} | ({"lesson": LESSON} if where == "args" else {})
+    args = {"text": "Saved it", "worked": True} | ({"lesson": LESSON} if where == "args" else {})
     line = json.dumps({"do": "say", "args": args} | ({"lesson": LESSON} if where == "beside" else {}))
     brains["claude"] = Script(*rescued().replies[:-1], line)
     a = assistant(settings, conn, brains)
@@ -1175,7 +1397,9 @@ async def test_a_job_that_was_given_something_private_is_private(settings, conn,
 
 
 async def test_a_private_word_in_the_part_of_a_reply_that_is_not_said_counts(settings, conn, brains, laptop):
-    line = json.dumps({"say": "One. Two. Three. Four. Your bank page is open.", "lesson": LESSON})
+    line = json.dumps(
+        {"say": "One. Two. Three. Four. Your bank page is open.", "worked": True, "lesson": LESSON}
+    )
     brains["claude"] = Script(*rescued().replies[:-1], line)
     a = assistant(settings, conn, brains)
     assert "bank" not in (await say(a, "click save on my screen"))[0] and a.lessons() == []
@@ -1194,7 +1418,7 @@ def test_no_lesson_is_kept_without_its_audit_row(settings, conn, brains, monkeyp
 
 async def test_a_private_job_leaves_no_lesson(settings, conn, brains, laptop):
     brains["claude"] = Script(
-        *rescued().replies[:-1], '{"say": "Your bank page is saved.", "lesson": "Try twice"}'
+        *rescued().replies[:-1], '{"say": "Your bank page is saved.", "worked": true, "lesson": "Try twice"}'
     )
     a = assistant(settings, conn, brains)
     assert await say(a, "click save on my screen") == ["Your bank page is saved."]

@@ -20,12 +20,13 @@ from pathlib import Path
 
 import numpy as np
 
-from ahmad.intents import is_kill, normalise
+from ahmad import skills
+from ahmad.intents import is_kill, match_command, match_fact, match_name, match_reply, match_rule, normalise
 from ahmad.speakable import chunks
 from ahmad.voice.audio import EARCONS, OUT_RATE, mic_source
 from ahmad.voice.client import CoreClient
 from ahmad.voice.hotkey import TALK_KEY, Hotkey, HotkeyTaken
-from ahmad.voice.speech import Ears, Mouth
+from ahmad.voice.speech import Ears, Groq, Mouth
 from ahmad.voice.wake import Detector
 
 FIRST_WORDS = 6.0  # after a key press, how long to wait for you to start talking
@@ -36,6 +37,7 @@ NOT_YOU = "Sorry, I only answer my owner."
 WAKE_OFF = "wake_off"  # in the voice folder: the wake word was turned off by voice, and stays off
 _OFF = re.compile(r"^(?:(?:turn|switch) off|stop listening for) (?:the )?wake ?word$")
 _ON = re.compile(r"^(?:(?:turn|switch) on|start listening for) (?:the )?wake ?word$")
+_CALLS = re.compile(r"\b(?:call|ring|phone|wake) me\b")
 
 
 def log(msg: str) -> None:
@@ -69,6 +71,9 @@ class Voice:
         self.wake: Detector | None = None
         self.wake_ready: Callable[[], bool] = lambda: True
         self.wake_dir: Path | None = None
+        self.online: Groq | None = None  # hears better than the laptop, once the laptop has heard something
+        # whether this turn may be sent to it
+        self.may_leave: Callable[[np.ndarray, bool], bool] = lambda audio, verified: False
 
     async def earcon(self, name: str, wait: bool = False) -> None:
         await self.sink.play(EARCONS[name])
@@ -95,6 +100,11 @@ class Voice:
             asyncio.to_thread(self.mine, audio, verified),
             asyncio.to_thread(self.ears.transcribe, audio, verified),
         )
+        if self.online and mine and text and not self.kept(text) and self.may_leave(audio, verified):
+            # after the voice check, so that nobody else's voice leaves the laptop
+            better = await self.online(audio, verified)
+            if better is not None and not self.loosens(better):
+                text = better
         self.marks["transcribed"] = time.monotonic()
         if not text:
             if verified:
@@ -119,6 +129,29 @@ class Voice:
                 self.core.alerts.get_nowait()
         await self.reply(text, verified)
         return True
+
+    @staticmethod
+    def kept(text: str) -> bool:
+        """Acted on as the laptop heard it, with no wait: a stop, and what Groq may not ask for by itself."""
+        return is_kill(text) or Voice.loosens(text)
+
+    @staticmethod
+    def loosens(text: str) -> bool:
+        """What counts only if the laptop itself heard it: what approves, resumes or allows something, tells
+        him about the owner, sets a call, undoes (it may bring a call back), switches the wake word, or needs
+        the key in core. Not so a laptop job, which core and hands check at every step, or a stop."""
+        cmd, n = match_command(text), normalise(text)
+        return bool(
+            match_reply(text)
+            or match_rule(text)
+            or match_name(text) is not None
+            or match_fact(text)
+            or (cmd and (cmd.loosens or cmd.name == "undo"))
+            or _CALLS.search(n)
+            or ((a := skills.match(n, raw=text)) and skills.needs_key(a))
+            or _OFF.match(n)
+            or _ON.match(n)
+        )
 
     async def tell(self, text: str) -> None:
         await self.sink.play(await self.speak(text))

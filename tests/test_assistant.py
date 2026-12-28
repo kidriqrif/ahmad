@@ -12,6 +12,7 @@ from pydantic import SecretStr
 
 from ahmad import brains, intents, laptop, laree, quick, skills
 from ahmad.assistant import (
+    CALLS_UNVERIFIED,
     FACT_FULL,
     FACT_IS_TASK,
     FACT_SAVED,
@@ -53,6 +54,144 @@ async def test_kill_switch_never_waits_on_a_brain(settings, conn, names):
     assert busy.cancelled() and time.monotonic() - t < 2  # a hanging brain never answers
     assert is_halted(conn)
     assert await say(a, "what time is it") == ["I'm stopped right now. Say carry on when you want me back."]
+
+
+class Watched(FakeBrain):
+    """A brain that waits to be let go, and notes when it was asked and whether it was cut off."""
+
+    def __init__(self, reply="fine"):
+        super().__init__(reply)
+        self.asked, self.go, self.cut = asyncio.Event(), asyncio.Event(), False
+
+    async def ask(self, system, messages):
+        self.asked.set()
+        try:
+            await self.go.wait()
+        except asyncio.CancelledError:
+            self.cut = True
+            raise
+        return await super().ask(system, messages)
+
+
+async def test_the_answer_is_written_while_the_judge_decides_and_said_only_after(settings, conn, brains):
+    brains |= {"nim": Watched("from nim"), "judge": Watched("no")}
+    a = Assistant(settings, conn, brains)
+    lines = []
+
+    async def hear():
+        async for line in a.hear("tell me a joke", True):
+            lines.append(line)
+
+    turn = asyncio.create_task(hear())
+    async with asyncio.timeout(5):
+        await asyncio.gather(brains["nim"].asked.wait(), brains["judge"].asked.wait())
+        brains["nim"].go.set()
+        await asyncio.sleep(0.05)
+        assert not turn.done() and not a.history and lines == []
+        brains["judge"].go.set()
+        await turn
+    assert lines == ["from nim"]
+    assert brains["nim"].calls == 1 and len(a.history) == 2
+
+
+async def test_a_laptop_job_drops_the_answer_already_begun(settings, conn, brains, monkeypatch):
+    brains |= {"nim": Watched("from nim"), "judge": Watched("yes")}
+    a = Assistant(settings, conn, brains)
+
+    async def job(*_):
+        await asyncio.sleep(0.05)
+        assert brains["nim"].cut  # before the job, not after it
+        yield "Did it."
+
+    monkeypatch.setattr(a, "_laptop", job)
+    turn = asyncio.create_task(say(a, "tell me a joke", True))
+    async with asyncio.timeout(5):
+        await asyncio.gather(brains["nim"].asked.wait(), brains["judge"].asked.wait())
+        brains["judge"].go.set()
+        assert await turn == ["Did it."]
+    # the recap counts these rows as questions
+    assert not conn.execute("SELECT 1 FROM audit WHERE kind='brain.route'").fetchall() and not a.history
+
+
+@pytest.mark.parametrize("judged", ["yes", "no"])
+async def test_haiku_is_not_asked_before_the_judge_has_answered(settings, conn, brains, monkeypatch, judged):
+    brains |= {"nim": FakeBrain(fail=True), "judge": Watched(judged)}
+    a = Assistant(settings, conn, brains)
+
+    async def job(*_):
+        yield "Did it."
+
+    monkeypatch.setattr(a, "_laptop", job)
+    turn = asyncio.create_task(say(a, "tell me a joke", True))
+    async with asyncio.timeout(5):
+        while not brains["nim"].calls:
+            await asyncio.sleep(0.01)
+        await asyncio.sleep(0.05)
+        assert brains["haiku"].calls == 0
+        brains["judge"].go.set()
+        said = await turn
+    assert said == (["Did it."] if judged == "yes" else ["from haiku NIM didn't answer, so Haiku did."])
+    assert brains["nim"].calls == 1 and brains["haiku"].calls == (judged == "no")
+
+
+async def test_facts_forgotten_while_the_judge_decides_are_not_in_the_answer(settings, conn, brains):
+    brains |= {"nim": Watched("from nim"), "judge": Watched("no")}
+    a = Assistant(settings, conn, brains)
+    await say(a, "remember that I like peanuts", True)
+    seen = []
+    real = brains["nim"].ask
+
+    async def ask(system, messages):
+        seen.append(system)
+        return await real(system, messages)
+
+    brains["nim"].ask = ask
+    turn = asyncio.create_task(say(a, "tell me a joke", True))
+    async with asyncio.timeout(5):
+        await brains["nim"].asked.wait()
+        await say(a, "forget everything about me", True)
+        brains["nim"].go.set()
+        brains["judge"].go.set()
+        assert await turn == ["from nim"]
+    assert "peanuts" in seen[0] and "peanuts" not in seen[-1] and len(seen) == 2
+
+
+async def test_a_halt_ends_both_the_judge_and_the_answer_begun(settings, conn, brains):
+    brains |= {"nim": Watched(), "judge": Watched()}
+    a = Assistant(settings, conn, brains)
+    turn = asyncio.create_task(say(a, "tell me a joke", True))
+    a.track(turn)
+    async with asyncio.timeout(5):
+        await asyncio.gather(brains["nim"].asked.wait(), brains["judge"].asked.wait())
+        await say(a, "stop everything")
+        await asyncio.gather(turn, return_exceptions=True)
+        await asyncio.sleep(0)
+    assert turn.cancelled() and brains["nim"].cut and brains["judge"].cut
+
+
+@pytest.mark.parametrize(
+    ("said", "nim_down"),
+    [
+        ("use claude, tell me a joke", False),
+        ("use nim, tell me a joke", False),
+        ("tell me a joke", True),
+        ("make it shorter", False),
+    ],
+)
+async def test_no_answer_that_would_spend_the_plan_is_begun_early(settings, conn, brains, said, nim_down):
+    brains |= {"judge": Watched("no"), "haiku": Watched("no")}
+    a = Assistant(settings, conn, brains)
+    a.judge_paused_until = time.monotonic() + 60 if nim_down else 0
+    if said == "make it shorter":  # of an answer about Laree, which is another brain's work
+        a._remember(a.epoch, "write a caption for Laree", "Here it is.", False)
+        a.history[-1]["laree"] = time.monotonic()
+    turn = asyncio.create_task(say(a, said, True))
+    async with asyncio.timeout(5):
+        await brains["haiku" if nim_down else "judge"].asked.wait()
+        await asyncio.sleep(0.05)
+    assert brains["claude"].calls == brains["nim"].calls == 0
+    turn.cancel()
+    await asyncio.gather(turn, return_exceptions=True)
 
 
 async def test_kill_switch_works_with_failing_brains(settings, conn):
@@ -202,6 +341,7 @@ async def test_no_brain_is_shown_a_key_from_an_earlier_turn(settings, conn, brai
 
 def test_keys_are_hidden_and_the_rest_is_not():
     assert hide_keys("TOKEN=abcdefghijklmnop ok") == "[key hidden] ok"
+    assert hide_keys(f"it is gsk_{'a1B2' * 13} ok") == "it is [key hidden] ok"
     assert hide_keys("-----BEGIN RSA " + "PRIVATE KEY-----\nMIIEow") == "[private key hidden]"
     assert hide_keys(f"a eyJ{'A' * 3000}.BBBBBBBB.CCCCCCCC b") == "a [key hidden] b"
     assert hide_keys("eyJhbGciOiJI is how one starts") == "eyJhbGciOiJI is how one starts"
@@ -465,7 +605,7 @@ async def test_chat_is_told_what_he_can_do_here_whatever_the_persona(settings, c
 
 def test_the_words_chat_tells_the_owner_to_say_do_work(settings, conn, brains):
     said = re.findall(r'"([^"]+)"', Assistant(settings, conn, brains).abilities())
-    assert len(said) == 21
+    assert len(said) == 22
     for words in said:
         whole = f"{words} cats" if words in ("search for", "note that", "remember for Laree") else words
         n = intents.normalise(whole)
@@ -569,6 +709,21 @@ async def test_facts_are_kept_read_back_and_forgotten(settings, conn, brains):
     a.history.append({"role": "user", "content": "x", "private": True})
     assert await say(a, "forget everything about me") == [FACTS_FORGOTTEN]
     assert not a.told() and not a.history
+
+
+async def test_a_call_that_repeats_is_taken_only_from_the_owner(settings, conn, brains):
+    a = Assistant(settings, conn, brains)
+    assert await say(a, "call me every day at 7") == [CALLS_UNVERIFIED]
+    assert await say(a, "remind me every day at 7 to run") == [
+        "Okay, I'll remind you to run every day at 7 a.m."
+    ]
+    assert await say(a, "call me every day at 7", True) != [CALLS_UNVERIFIED]
+    sql = "INSERT INTO reminders(due, text, created, call, repeat) VALUES (?,'Call: to run.',?,1,'0123456')"
+    conn.execute(sql, ("2099-01-01T00:00:00+00:00", "2026-01-01T00:00:00+00:00"))
+    await say(a, "cancel my call")
+    assert await say(a, "undo that") == [CALLS_UNVERIFIED]  # the television could say it
+    assert conn.execute("SELECT 1 FROM reminders WHERE call=1 AND cancelled IS NULL").fetchone() is None
+    assert await say(a, "undo that", True) == ["Okay, I've brought back 1."]
 
 
 async def test_a_question_he_was_told_the_answer_to_is_no_laptop_task(settings, conn, brains):

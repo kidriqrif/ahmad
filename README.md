@@ -4,7 +4,7 @@ Always-on, voice-first personal assistant that runs on this laptop, on Windows 1
 `agent-staging`. The owner reviews and merges into `main`.
 
 Status: **Phase 1 walking skeleton.** Press a hotkey, ask in English, and Ahmad answers out loud: time, date,
-Singapore weather, web search, reminders and timers, or a chat with Claude or NVIDIA NIM. Every
+Singapore weather for today and tomorrow, web search, reminders and timers, or a chat with Claude or NVIDIA NIM. Every
 action passes one policy gate and lands in an append-only audit log. See
 [spec/phase1-capability-map.md](spec/phase1-capability-map.md), [docs/models.md](docs/models.md) and
 [docs/voices.md](docs/voices.md).
@@ -12,6 +12,13 @@ action passes one policy gate and lands in an append-only audit log. See
 ## Use it
 - **Talk:** press <kbd>Win</kbd>+<kbd>Alt</kbd>+<kbd>A</kbd>, wait for the two-note chime, and speak. Ahmad
   answers, then listens for 8 more seconds for a follow-up. Press the hotkey while he's talking to cut him off.
+- **Better hearing (optional, off):** put `GROQ_API_KEY=` and a free key from console.groq.com in
+  `%LOCALAPPDATA%\Ahmad\voice.env`, and run step 7 of the setup again. The laptop still hears you first. If it was your
+  voice, and not one of the things below that only the laptop may hear, the recording then goes to Groq, whose larger model
+  hears better. If Groq takes over 2.5 seconds, fails, or the free 100 requests a day are used up, he uses what the
+  laptop heard. A yes, "carry on", a rule, your name, "remember that", a call, "undo that", your email or calendar, a decision for Laree or the wake word's switch counts only if the laptop itself heard it, and is then not sent, and nor is a stop. A job on the laptop can come from what Groq heard, with the same checks on every step. A stop that only Groq makes out comes that much later. In a
+  small test with made-up voices it was no more accurate than the laptop ([docs/benchmarks.md](docs/benchmarks.md)). Before Ahmad has learnt your voice, whoever
+  presses the key is sent too. Remove the line to turn it off.
 - **Wake word (2026-12-19):** once Ahmad has learnt your voice, say "hey Jarvis", wait for the chime, and ask. It
   runs on the laptop (three small openWakeWord files, fetched by `ops\install-voice.ps1`; no audio is kept and no
   score is logged), so the mic stays open while he is idle, the same as any wake word. Anyone's "hey Jarvis" before
@@ -28,7 +35,10 @@ action passes one policy gate and lands in an append-only audit log. See
 - **Reminders:** "remind me at 5 to leave", "remind me in 20 minutes to check the oven", or for a day or a date:
   "remind me on Friday to pay rent", "next Monday at 9", "on 3 January", "on the 5th", "the day after tomorrow",
   "in two weeks". With no time he takes 9 in the morning, and he reads back the day, date and time, so listen for a
-  wrong one. When the words can mean two times he says so and sets nothing: say it again with the date. Repeating reminders are not supported.
+  wrong one. When the words can mean two times he says so and sets nothing: say it again with the date.
+  "Every day at 8", "every weekday morning" and "every Friday at 6" repeat until you cancel them; say them before what to do.
+  Other repeats, such as every two hours or once a month, are not supported. "Cancel my reminder to take pills" cancels just that one.
+  If it is set for two times, add the time ("at 9 pm"), or say "reminders" or "stop reminding me to take pills" to cancel both. "Call me" and "wake me up" can repeat too, set by key press, by text or on a call.
 - **This laptop:** ask "how much battery do I have", "how much RAM is free", "how much disk space is left",
   "how long has my laptop been on", "what are my laptop specs" or "how's my laptop doing". Windows answers at
   once, with no model and no internet. Deeper questions (installed programs, what is using memory) he looks up
@@ -39,7 +49,8 @@ action passes one policy gate and lands in an append-only audit log. See
   "Forget my name" removes it and starts a fresh chat.
 - **About you:** press the hotkey and say "remember that I …" or "remember my …". He keeps it across restarts, and it
   goes with every chat request at the laptop to whichever model answers, online ones included, but never with a
-  text or a call. "What do you know about me" reads it
+  text or a call. He starts on an answer while he works out whether you asked for a job on the laptop, so it goes with
+  some of those requests too, and so does the conversation so far. After "use NIM" he works that out first. "What do you know about me" reads it
   back, and "forget everything about me" clears it and starts a fresh chat. He won't keep passwords, PINs or long
   numbers.
 - **Stop:** say "stop everything". He only hears you during a turn or after "hey Jarvis", so if he isn't listening, press the hotkey
@@ -50,7 +61,8 @@ action passes one policy gate and lands in an append-only audit log. See
   2026-12-14 at the owner's word, to free memory and disk), so what you ask goes to NVIDIA or Claude, including what
   sounds private (passwords, bank, medical). "Do it locally" is refused and nothing is sent. Anything shaped like an
   API key or a private key is never sent: a request holding one is refused, and one Ahmad reads on screen or in a file
-  is hidden first. A key of a shape he does not know goes through. A question that counts as simple goes to NIM, and to
+  is hidden first. A key of a shape he does not know goes through, and with Groq on, so
+  does the recording of one you say out loud. A question that counts as simple goes to NIM, and to
   Claude's small Haiku model while NIM is down (decided 2026-12-14). Haiku also stands in for the "does this need the
   laptop?" check. It is slower, by several seconds, and counts against your Claude plan.
 
@@ -69,7 +81,9 @@ action passes one policy gate and lands in an append-only audit log. See
   time (up to 5 in one answer, stopping at the first that fails), at most 15 steps and 5 minutes: a simple one by
   NVIDIA NIM (Claude takes over if NIM fails) and a complex one by Claude. NIM's planning is not measured yet:
   watch it, and check what it did. You can use the mouse and keyboard while he works, but he brings
-  windows to the front, so what you type can land in one of them. "Stop everything" is what stops him. The details are in
+  windows to the front, so what you type can land in one of them. "Stop everything" is what stops him. He looks at
+  the result before he says a longer job is done, and says so if he can't tell. For that the titles of your open windows
+  go to the same models more often. The details are in
   [spec/SPEC-ahmad-hands.md](spec/SPEC-ahmad-hands.md).
 - **Lessons from laptop jobs:** when a step of a longer job fails and another way then works, Ahmad may keep a one-line
   note, such as "In Notepad, Save is under the File menu", and he says it when he keeps it ("Noted for next time").
@@ -139,8 +153,8 @@ action passes one policy gate and lands in an append-only audit log. See
 - **What you say aloud is not written out:** the window shows only what you type, what he answers to that, and what he
   has to tell you, such as a reminder. Nothing of a voice turn appears in it.
 - **Work the laptop by text:** off until you say, at the laptop, "let me control the laptop by text" (turn it off
-  with "stop controlling the laptop by text"). Then a text can do the same, and Telegram only hears "Done." or "I
-  couldn't do that."; what Ahmad saw is not sent to Telegram. Turn on Telegram's two-step verification first.
+  with "stop controlling the laptop by text"). Then a text can do the same, and Telegram only hears "Done.", "I
+  couldn't do that." or "I can't tell if that worked."; what Ahmad saw is not sent to Telegram. Turn on Telegram's two-step verification first.
 
 ## Where things run
 | Piece | Runs as | Started by | Log |
@@ -361,7 +375,8 @@ The speaker model is [WeSpeaker ResNet34](https://huggingface.co/Wespeaker/wespe
   speech model changes (last on 2026-12-26, to `small.en`), run `calls` between the two, or calls and voice notes
   stop working. If `calls` says the model is not in the cache, first run
   `& "$env:LOCALAPPDATA\Ahmad\venv\Scripts\ahmad-voice.exe" fetch --stt small.en`.
-- **Back to an older core:** let a video that is being made finish first; an older version starts it again.
+- **Back to an older core:** let a video that is being made finish first; an older version starts it again. Write down your
+  repeating reminders and calls too ("what are my reminders"): one from before 2026-12-27 says each once and ends it, so set them again.
 - **Voice:** run `powershell -NoProfile -ExecutionPolicy RemoteSigned -File ops\install-voice.ps1` again.
   It restarts a running frontend.
 - **The elevated copy**, when `ops/ahmad-setup.ps1` changes: copy it next to the old one, review what changed,

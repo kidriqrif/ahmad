@@ -27,7 +27,7 @@ from ahmad.assistant import (
     YES_UNVERIFIED,
     Assistant,
 )
-from ahmad.computer import HALTED
+from ahmad.computer import HALTED, Result
 from ahmad.core import callmodels, noteproc, notify, pipes, win32
 from ahmad.core.store import get_state, is_halted, set_state
 from ahmad.hands.service import Hands
@@ -377,6 +377,19 @@ async def test_a_texted_laptop_task_that_fails_says_only_that_it_failed(tx, conn
     assert tx.sent == [texting.NOT_DONE]
 
 
+@pytest.mark.parametrize(
+    ("done", "text"), [(True, texting.DONE), (False, texting.NOT_DONE), (None, texting.UNSURE)]
+)
+async def test_a_texted_laptop_task_says_how_it_ended(tx, conn, monkeypatch, done, text):
+    async def run(*args, **kwargs):
+        return Result("Saved it.", done, True)
+
+    set_state(conn, "computer.by_text", "1")
+    monkeypatch.setattr(tx.a.computer, "direct", run)
+    await feed(tx, msg("click the save button"))
+    assert tx.sent[-1] == text
+
+
 async def test_facts_by_text_are_not_taken_but_can_be_dropped(tx):
     await feed(tx, msg("remember that I like tea"))
     await feed(tx, msg("forget everything about me"))
@@ -491,7 +504,7 @@ async def test_a_wording_that_is_missed_is_answered_with_what_to_type(tx, monkey
 
     async def think(_chain, _msgs, system=None):
         prompts.append(system)
-        return "ok", None
+        return "ok", "nim"
 
     monkeypatch.setattr(tx.a, "think", think)
     await feed(tx, msg("i would love to hear your voice on the phone"))

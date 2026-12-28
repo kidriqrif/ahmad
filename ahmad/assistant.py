@@ -52,7 +52,8 @@ reply here says was done, was done.
 - Search the web: "search for" and the thing
 - Set timers and reminders, keep notes and to-dos: "remind me in ten minutes to stretch", "note that" and \
 the note, "add milk to my to-do list"
-- Set a reminder for a day, or phone them at a set time: "remind me on friday to stretch", "call me friday"
+- Set a reminder for a day, or one that repeats, or phone them at a set time: "remind me on friday to \
+stretch", "remind me every weekday to stretch", "call me friday"
 - Give a brief of the day, and say how the laptop is doing: "brief me", "battery level"
 - Say what is on their calendar: "what's on today", "my next meeting"
 - Be the marketing, HR and operations team of Laree, their product: know its documents, check how it runs, \
@@ -145,6 +146,9 @@ owner will get back to them. Do not sign it."""
 JUDGE_PAUSE = 60  # seconds without asking after a failure: NIM being down costs one wait, not one a turn
 
 NOTES = {"self.note", "read.notes", "organise.notes"}  # what the owner's notes say is not sent to the phone
+CALLS_UNVERIFIED = (
+    "I only take calls that repeat from you, so press the key first, or text me. I haven't changed anything."
+)
 NO_LOCAL = "I don't have an offline brain any more, so I can't keep that on the laptop. I haven't sent it."
 KEY_SAID = "That has a key in it, so I haven't sent it anywhere."
 # texts only: a text shows no other sign of life, and at the laptop the line only delayed the answer
@@ -159,7 +163,6 @@ TOLD = {
     "read.news": "I read out the news headlines.",
     "read.calendar": "I looked at your calendar and told you the result.",
 }
-MAIL_KINDS = {"read.email", "draft"}  # read aloud or sent to a model only when it is surely the owner
 PLAIN_COMMANDS = {
     "resume", "pause_autonomy", "resume_autonomy", "start_fresh", "status", "text_control_on",
     "text_control_off", "forget_lessons",
@@ -247,7 +250,7 @@ class Assistant:
     def waiting(self, call: bool = False) -> list[int]:
         """The approvals to ask about, oldest first. On a call those about email come last: a yes to them
         needs the key, so asked first they would keep the owner from the others."""
-        return sorted(self.gate.waiting(), key=lambda i: call and self.gate.kind_of(i) in MAIL_KINDS)
+        return sorted(self.gate.waiting(), key=lambda i: call and self.gate.kind_of(i) in skills.MAIL_KINDS)
 
     def offer_waiting(self, texted: bool = False, call: bool = False) -> bool:
         """Ask about the oldest approval still waiting: the next yes or no answers it. False when nothing
@@ -381,7 +384,8 @@ class Assistant:
         action = skills.match(n, at, text)
         if action and not (refusal and action.kind == "read.web"):  # a search leaves the laptop
             epoch = self.epoch
-            if action.kind in MAIL_KINDS and not verified:  # a wake word or follow-up turn is not the key
+            # a wake word or follow-up turn is not the key
+            if action.kind in skills.MAIL_KINDS and not verified:
                 audit(self.conn, "owner", action.kind, "refused_unverified")
                 yield MAIL_UNVERIFIED
                 return
@@ -389,6 +393,15 @@ class Assistant:
             if action.kind == "read.calendar" and not (verified or texted or call):
                 audit(self.conn, "owner", action.kind, "refused_unverified")
                 yield CALENDAR_UNVERIFIED
+                return
+            # a phone that rings every day is more than a guest or the television may set up
+            if (
+                action.details.get("call")
+                and action.details.get("repeat")
+                and not (verified or texted or call)
+            ):
+                audit(self.conn, "owner", action.kind, "refused_unverified")
+                yield CALLS_UNVERIFIED
                 return
             # what is kept for Laree steers later answers and plans, and a plan sends the owner's notes about
             # it to an online model: not on the word of just anybody near the laptop
@@ -413,7 +426,7 @@ class Assistant:
                 # the reply counts too: reading back a reminder can say what the question didn't
                 private = is_private(text) or is_private(out.text) or action.kind in NOTES | STORED
                 # mail, and what goes into about.md, is for nobody but the owner
-                owner_only = action.kind in MAIL_KINDS or (action.kind, action.target) == (
+                owner_only = action.kind in skills.MAIL_KINDS or (action.kind, action.target) == (
                     "self.note",
                     "laree",
                 )
@@ -443,28 +456,52 @@ class Assistant:
         # the question Ahmad ended on, if this turn follows one
         asked = past[-1] if past and "?" in past[-1]["content"] else None
         angle_asked = laree.angle_asked(intents.normalise(rest))  # also after "use nim, ..."
+        # "make it shorter" after an answer about Laree is about Laree too
+        lately = past and time.monotonic() - past[-1].get("laree", float("-inf")) < laree.FOLLOW_UP
+        for_laree = laree.about(n) or laree.team_work(n) or (lately and not self._was_told(rest))
+        chain, reason = route(rest, override)
+        msgs = [*past, {"role": "user", "content": rest}]
+        # only the prompt built here lacks the saved facts: a text or a call never gets them
+        system = self.system_prompt(texted, call) if texted or call else None
+        if texted:  # a wording that intents.is_call_me missed: the brain itself cannot start a call
+            system += CALL_HINT
+        needed = intents.is_computer(rest) or quick.match(plain(rest))
+        early = None
         # asked only of someone who may use the laptop: anyone else is answered, not refused over a guess
         if (
-            intents.is_computer(rest)
-            or quick.match(plain(rest))
-            or (
-                self._may_laptop(verified, texted, call)
-                and (not laree.not_a_person(n) or laree.on_screen(n))
-                and not angle_asked
-                and not self._was_told(rest)
-                and await self._needs_laptop(rest, bool(asked))
-            )
+            not needed
+            and self._may_laptop(verified, texted, call)
+            and (not laree.not_a_person(n) or laree.on_screen(n))
+            and not angle_asked
+            and not self._was_told(rest)
         ):
+            # NIM alone answers while the judge decides. Not Claude, nor Haiku for a NIM that is down: an
+            # answer that is thrown away would spend the plan. Nor after
+            # "use NIM": that sends it this request, not all that was said before one that is a job
+            if (
+                chain[0] == "nim"
+                and not override
+                and not for_laree
+                and time.monotonic() >= self.judge_paused_until
+            ):
+                early = asyncio.create_task(self.think(chain[:1], msgs, system=system))
+            needed = True  # also when a halt ends the wait
+            try:
+                needed = await self._needs_laptop(rest, bool(asked))
+            finally:
+                # "forget everything about me" meanwhile: it was begun with what is now forgotten
+                if early and (needed or epoch != self.epoch):
+                    early.cancel()
+                    early = None
+        if needed:
             async for line in self._laptop(rest, override, verified, texted, trace, epoch, past, call):
                 yield line
             return
-        # "make it shorter" after an answer about Laree is about Laree too
-        lately = past and time.monotonic() - past[-1].get("laree", float("-inf")) < laree.FOLLOW_UP
         if angle_asked:
             async for line in self._angle(override, texted, call, trace):
                 yield line
             return
-        if laree.about(n) or laree.team_work(n) or (lately and not self._was_told(rest)):
+        if for_laree:
             async for line in self._laree(rest, override, verified, texted, call, trace, epoch, past):
                 yield line
             return
@@ -474,16 +511,12 @@ class Assistant:
                 trace["private"] = False
             yield FACT_UNVERIFIED
             return
-        chain, reason = route(rest, override)
         audit(self.conn, "core", "brain.route", "routed", chain=chain, reason=reason)
         if (texted or call) and chain[0] == "claude":
             yield ON_IT  # Claude takes a few seconds; say something first
-        msgs = [*past, {"role": "user", "content": rest}]
-        # only the prompt built here lacks the saved facts: a text or a call never gets them
-        system = self.system_prompt(texted, call) if texted or call else None
-        if texted:  # a wording that intents.is_call_me missed: the brain itself cannot start a call
-            system += CALL_HINT
-        answer, used = await self.think(chain, msgs, system=system)
+        answer, used = await early if early else ("", None)
+        if not used:
+            answer, used = await self.think(chain[1:] if early else chain, msgs, system=system)
         reply = speakable(answer)
         if used:
             reply = f"{reply} {footer(chain, used)}".strip()
@@ -812,7 +845,7 @@ class Assistant:
     async def _reply(self, said: str, verified: bool, call: bool, trace: dict | None, texted: bool) -> str:
         what, ref = self.open_texted if texted else self.open
         # a yes on a call answers an approval only, never an offer to stop asking, and never one about email
-        by_call = call and what == "approval" and self.gate.kind_of(ref) not in MAIL_KINDS
+        by_call = call and what == "approval" and self.gate.kind_of(ref) not in skills.MAIL_KINDS
         if said == "yes" and not (verified or by_call):  # the question stays open
             audit(self.conn, "owner", f"{what}.reply", "refused_unverified")
             return YES_UNVERIFIED
@@ -1065,9 +1098,16 @@ class Assistant:
                 return self._recap()
             case "undo":
                 owner = verified or texted or call
-                out = await self.gate.undo(lambda a: owner or not skills.owners_word(a))
+                calls = []
+
+                def may(a: Action) -> bool:
+                    if self.skills.restores_calls(a):
+                        calls.append(a)
+                    return owner or not (calls or skills.owners_word(a))
+
+                out = await self.gate.undo(may)
                 if out.status == "unverified":
-                    return LAREE_UNVERIFIED
+                    return CALLS_UNVERIFIED if calls else LAREE_UNVERIFIED
                 if out.status == "needs_approval":
                     self._set_open(texted, ("approval", out.approval))
                     if call:
