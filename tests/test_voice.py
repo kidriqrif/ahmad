@@ -3,6 +3,7 @@ needs the Kokoro files in %LOCALAPPDATA%\\Ahmad\\voice. Nothing here touches a r
 
 import asyncio
 import io
+import threading
 import wave
 from types import SimpleNamespace
 
@@ -445,7 +446,7 @@ def listening(*said, online="better", mine=True):
             await _hang()
         return online
 
-    v.online, v.may_leave = ask, lambda verified: True
+    v.online, v.may_leave = ask, lambda audio, verified: True
     return v, asked
 
 
@@ -472,7 +473,7 @@ async def test_a_voice_that_is_not_the_owners_never_leaves_the_laptop():
     v, asked = listening("what time is it", mine=False)
     assert not await v.turn() and asked == []
     v, asked = listening("what time is it", "what time is it")
-    v.may_leave = lambda verified: verified
+    v.may_leave = lambda audio, verified: verified
     assert await v.turn(verified=False) and asked == []
     assert await v.turn(verified=True) and asked == [True]
 
@@ -481,15 +482,42 @@ def test_only_a_voice_that_matched_may_leave_the_laptop(tmp_path):
     p = Voiceprint(tmp_path, lambda line: None)
     long = np.zeros(MIC_RATE * 2, np.float32)
     p.embed = lambda audio: np.array([1.0, 0.0])
-    assert p(long, True) and p.may_leave(True) and not p.may_leave(False)  # not learnt yet
+    assert p(long, True) and p.may_leave(long, True) and not p.may_leave(long, False)  # not learnt yet
     np.save(tmp_path / PRINT, np.array([1.0, 0.0]))
-    assert p(long, True) and p.may_leave(True) and p.may_leave(False)
+    assert p(long, True) and p.may_leave(long, True) and p.may_leave(long, False)
 
     def broken(audio):
         raise OSError("no model")
 
-    p.embed = broken
-    assert p(long, True) and not p.may_leave(True)  # the key still works, on the laptop
+    p.embed, after = broken, long.copy()
+    assert p(after, True) and not p.may_leave(after, True)  # the key still works, on the laptop
+
+
+async def test_the_check_of_an_interrupted_turn_does_not_speak_for_the_next_one(tmp_path):
+    p = Voiceprint(tmp_path, lambda line: None)
+    np.save(tmp_path / PRINT, np.array([1.0, 0.0]))
+    first, second = (np.full(MIC_RATE * 2, x, np.float32) for x in (0.1, 0.2))
+    started, go, ended = threading.Event(), threading.Event(), threading.Event()
+
+    def embed(audio):
+        if audio is second:
+            raise OSError("no model")
+        started.set()
+        go.wait(5)
+        return np.array([1.0, 0.0])
+
+    def check(audio):
+        p(audio, True)
+        ended.set()
+
+    p.embed = embed
+    turn = asyncio.create_task(asyncio.to_thread(check, first))
+    assert await asyncio.to_thread(started.wait, 5)
+    turn.cancel()  # the thread runs on
+    assert p(second, True)
+    go.set()
+    assert await asyncio.to_thread(ended.wait, 5)
+    assert p.may_leave(first, True) and not p.may_leave(second, True)
 
 
 @pytest.mark.parametrize(

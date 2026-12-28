@@ -7,6 +7,7 @@ recording of you passes.
 
 from __future__ import annotations
 
+import weakref
 from collections.abc import Callable
 from pathlib import Path
 
@@ -62,12 +63,14 @@ class Voiceprint:
     def __init__(self, folder: Path, log: Callable[[str], None]):
         self.folder, self.log = folder, log
         self.session = None
-        self.matched = False  # the last turn was scored, and was the owner's
+        # the clip last scored as the owner's. The clip and not a yes: an interrupted turn's check runs on,
+        # and must not speak for the turn after it. Weak, so that no audio is kept
+        self.matched: Callable[[], np.ndarray | None] = lambda: None
 
-    def may_leave(self, verified: bool) -> bool:
-        """Whether the turn just checked may be sent off the laptop. A check that broke lets the key through,
+    def may_leave(self, audio: np.ndarray, verified: bool) -> bool:
+        """Whether this turn, once checked, may leave the laptop. A check that broke lets the key through,
         but shows nothing about who spoke."""
-        return self.matched if (self.folder / PRINT).exists() else verified
+        return self.matched() is audio if (self.folder / PRINT).exists() else verified
 
     def embed(self, audio: np.ndarray) -> np.ndarray:
         if self.session is None:
@@ -82,7 +85,6 @@ class Voiceprint:
 
     def __call__(self, audio: np.ndarray, verified: bool) -> bool:
         """Answer this turn? Once it has learnt you, only your voice. `verified`: the hotkey was pressed."""
-        self.matched = False
         enrolled = (self.folder / PRINT).exists()
         long_enough = len(audio) >= (SHORTEST + PADDING) * MIC_RATE
         try:
@@ -96,8 +98,9 @@ class Voiceprint:
                 return False
             score = float(self.embed(audio) @ np.load(self.folder / PRINT, allow_pickle=False))
             self.log(f"voice: {score:.2f} ({'key' if verified else 'open mic'})")
-            self.matched = score >= MATCH
-            return self.matched
+            if score >= MATCH:
+                self.matched = weakref.ref(audio)
+            return score >= MATCH
         except Exception as e:  # a missing or broken model must never stop the hotkey working
             self.log(f"voice check failed: {e!r}")
             return verified or not enrolled

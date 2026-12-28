@@ -70,7 +70,8 @@ class Voice:
         self.wake_ready: Callable[[], bool] = lambda: True
         self.wake_dir: Path | None = None
         self.online: Groq | None = None  # hears better than the laptop, once the laptop has heard something
-        self.may_leave: Callable[[bool], bool] = lambda verified: False  # whether this turn may be sent to it
+        # whether this turn may be sent to it
+        self.may_leave: Callable[[np.ndarray, bool], bool] = lambda audio, verified: False
 
     async def earcon(self, name: str, wait: bool = False) -> None:
         await self.sink.play(EARCONS[name])
@@ -97,7 +98,7 @@ class Voice:
             asyncio.to_thread(self.mine, audio, verified),
             asyncio.to_thread(self.ears.transcribe, audio, verified),
         )
-        if self.online and mine and text and not self.fixed(text) and self.may_leave(verified):
+        if self.online and mine and text and not self.fixed(text) and self.may_leave(audio, verified):
             # after the voice check, so that nobody else's voice leaves the laptop
             better = await self.online(audio, verified)
             if better is not None and not self.loosens(better):
