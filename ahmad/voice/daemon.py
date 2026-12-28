@@ -20,7 +20,7 @@ from pathlib import Path
 
 import numpy as np
 
-from ahmad.intents import is_kill, match_command, match_reply, match_rule, normalise
+from ahmad.intents import is_kill, match_command, match_fact, match_name, match_reply, match_rule, normalise
 from ahmad.speakable import chunks
 from ahmad.voice.audio import EARCONS, OUT_RATE, mic_source
 from ahmad.voice.client import CoreClient
@@ -136,12 +136,15 @@ class Voice:
 
     @staticmethod
     def loosens(text: str) -> bool:
-        """What approves, resumes or allows something, sets a call, undoes (that can bring a call back) or
-        switches the wake word counts only if the laptop itself heard it. A stop counts from either."""
+        """What approves, resumes or allows something, tells him about the owner, sets a call, undoes (it may
+        bring a call back) or switches the wake word counts only if the laptop itself heard it. A stop counts
+        from either."""
         cmd, n = match_command(text), normalise(text)
         return bool(
             match_reply(text)
             or match_rule(text)
+            or match_name(text) is not None
+            or match_fact(text)
             or (cmd and (cmd.loosens or cmd.name == "undo"))
             or _CALLS.search(n)
             or _OFF.match(n)

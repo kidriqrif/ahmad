@@ -199,13 +199,6 @@ class Server:
         ).fetchall()
         sent = 0
         for r in rows:
-            # sending can wait on a slow frontend, so check again before each one
-            still_due = self.conn.execute(
-                "SELECT 1 FROM reminders WHERE id=? AND due=? AND delivered IS NULL AND cancelled IS NULL",
-                (r["id"], r["due"]),  # cancelled and brought back meanwhile: a repeat is due later now
-            ).fetchone()
-            if not still_due:
-                continue
             r = _latest(r)
             text = r["text"]
             if datetime.now(UTC) - datetime.fromisoformat(r["due"]) > LATE:
@@ -214,6 +207,13 @@ class Server:
             for w in list(self.clients):
                 if is_halted(self.conn):
                     return sent  # whatever is left stays due for after the resume
+                # sending can wait on a slow frontend, so check again before each one
+                if not self.conn.execute(
+                    "SELECT 1 FROM reminders WHERE id=? AND due=? AND delivered IS NULL"
+                    " AND cancelled IS NULL",
+                    (r["id"], r["was"]),  # cancelled and brought back meanwhile: a repeat is due later now
+                ).fetchone():
+                    break
                 took |= await self.send(w, {"type": "say", "id": None, "text": text, "alert": True})
             if took:  # if no frontend took it, it stays due for the next one that subscribes
                 self._settled(i := self._this_time(r))
@@ -686,7 +686,7 @@ class Server:
 def _latest(r: sqlite3.Row) -> dict:
     """A due row, a repeat as of the last time it was due: a laptop asleep for a week missed one, not 7."""
     if not r["repeat"]:
-        return dict(r)
+        return dict(r) | {"was": r["due"]}
     last = turns(datetime.fromisoformat(r["due"]), r["repeat"], datetime.now(UTC))[0]
     return dict(r) | {"due": last.isoformat(timespec="seconds"), "was": r["due"]}
 

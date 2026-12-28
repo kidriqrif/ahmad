@@ -570,6 +570,11 @@ async def test_a_repeat_brought_back_while_another_was_said_waits_for_its_next_t
 
     monkeypatch.setattr(srv, "send", send)
     assert await srv.deliver_due() == 1 and len(said) == 1 and "first" in said[0]
+    conn.execute("UPDATE reminders SET due=? WHERE id=?", (store.now(-timedelta(minutes=1)), n))
+    srv.clients.add(object())
+    assert await srv.deliver_due() == 1 and len(said) == 2  # brought back between two frontends
+    due = conn.execute("SELECT due FROM reminders WHERE id=?", (n,)).fetchone()[0]
+    assert due > store.now(timedelta(hours=23))
 
 
 async def test_a_repeat_said_just_before_a_crash_is_not_said_again(settings, conn, monkeypatch):
@@ -655,7 +660,7 @@ async def test_nothing_is_cancelled_when_it_is_not_clear_which(several, conn, sa
     assert not conn.execute("SELECT 1 FROM reminders WHERE cancelled IS NOT NULL").fetchall()
 
 
-@pytest.mark.parametrize("when", ["tomorrow", "8", "friday"])
+@pytest.mark.parametrize("when", ["tomorrow", "8", "friday", "noon", "midnight"])
 async def test_a_time_after_for_cancels_nothing_that_only_mentions_it(settings, conn, when):
     sk = skills.Skills(settings, conn, None)
     repeats(conn, f"Reminder: get ready for {when}.", -timedelta(hours=1))

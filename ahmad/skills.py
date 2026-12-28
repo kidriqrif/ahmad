@@ -1424,7 +1424,7 @@ class Skills:
             if not rows and words == {"wake"} and calls:  # "wake me at 6 to run" keeps only "to run"
                 return which.format(self._listed(calls))
             # "for tomorrow", "for 8" say when it comes, and the text of another can hold that word
-            when = {"today", "tomorrow", "tonight", "am", "pm", *_WEEKDAYS}
+            when = {"today", "tomorrow", "tonight", "am", "pm", "noon", "midnight", *_WEEKDAYS}
             if rows and (left := words - common) and all(w in when or w[0].isdigit() for w in left):
                 return which.format(self._listed(rows))
             if not rows or (words and not words - common):

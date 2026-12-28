@@ -661,7 +661,7 @@ class Computer:
                     seen, hidden = await self._look("see.window", {"element": step["args"].get("element")})
                     return f"The window now:\n{_quoted(seen)}", hidden
                 except HandsError as e:
-                    if e.code != "unidentifiable":  # that one is a window that closed: the list shows it
+                    if e.code != "gone":  # it closed: the list shows that
                         return None
             # not the front window: one that hands may not read would end a job that worked
             seen, hidden = await self._look("see.windows", {})

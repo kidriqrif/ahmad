@@ -165,6 +165,20 @@ def test_other_browsers_are_not_opened_by_name():
     assert e.value.code == "refused"
 
 
+def test_only_a_window_that_is_not_there_any_more_counts_as_gone():
+    d = FakeDesktop()
+    k = Kinds(d)
+    see(k, "see.window")
+    k.identify("see.window", {"element": "e1"})
+    with pytest.raises(Refused) as e:
+        Kinds(d).identify("see.window", {"element": "e1"})  # as after a step that never answered
+    assert e.value.code == "unidentifiable"
+    d.shown.pop(0)
+    with pytest.raises(Refused) as e:
+        k.identify("see.window", {"element": "e1"})
+    assert e.value.code == "gone"
+
+
 def test_a_control_must_be_read_before_it_is_clicked():
     k = Kinds(FakeDesktop())
     with pytest.raises(Refused) as e:

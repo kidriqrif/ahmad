@@ -16,7 +16,7 @@ action passes one policy gate and lands in an append-only audit log. See
   `%LOCALAPPDATA%\Ahmad\voice.env`, and run step 7 of the setup again. The laptop still hears you first. If it was your
   voice, and not one of the things below that only the laptop may hear, the recording then goes to Groq, whose larger model
   hears better. If Groq takes over 2.5 seconds, fails, or the free 100 requests a day are used up, he uses what the
-  laptop heard. A yes, "carry on", a rule, a call, "undo that" or the wake word's switch counts only if the laptop itself heard it, and is then not sent, and nor is a stop. A job on the laptop can come from what Groq heard, with the same checks on every step. A stop that only Groq makes out comes that much later. In a
+  laptop heard. A yes, "carry on", a rule, your name, "remember that", a call, "undo that" or the wake word's switch counts only if the laptop itself heard it, and is then not sent, and nor is a stop. A job on the laptop can come from what Groq heard, with the same checks on every step. A stop that only Groq makes out comes that much later. In a
   small test with made-up voices it was no more accurate than the laptop ([docs/benchmarks.md](docs/benchmarks.md)). Before Ahmad has learnt your voice, whoever
   presses the key is sent too. Remove the line to turn it off.
 - **Wake word (2026-12-19):** once Ahmad has learnt your voice, say "hey Jarvis", wait for the chime, and ask. It
@@ -61,7 +61,8 @@ action passes one policy gate and lands in an append-only audit log. See
   2026-12-14 at the owner's word, to free memory and disk), so what you ask goes to NVIDIA or Claude, including what
   sounds private (passwords, bank, medical). "Do it locally" is refused and nothing is sent. Anything shaped like an
   API key or a private key is never sent: a request holding one is refused, and one Ahmad reads on screen or in a file
-  is hidden first. A key of a shape he does not know goes through. A question that counts as simple goes to NIM, and to
+  is hidden first. A key of a shape he does not know goes through, and with Groq on, so
+  does the recording of one you say out loud. A question that counts as simple goes to NIM, and to
   Claude's small Haiku model while NIM is down (decided 2026-12-14). Haiku also stands in for the "does this need the
   laptop?" check. It is slower, by several seconds, and counts against your Claude plan.
 
@@ -374,7 +375,8 @@ The speaker model is [WeSpeaker ResNet34](https://huggingface.co/Wespeaker/wespe
   speech model changes (last on 2026-12-26, to `small.en`), run `calls` between the two, or calls and voice notes
   stop working. If `calls` says the model is not in the cache, first run
   `& "$env:LOCALAPPDATA\Ahmad\venv\Scripts\ahmad-voice.exe" fetch --stt small.en`.
-- **Back to an older core:** let a video that is being made finish first; an older version starts it again.
+- **Back to an older core:** let a video that is being made finish first; an older version starts it again. Write down your
+  repeating reminders and calls too ("what are my reminders"): one from before 2026-12-27 says each once and ends it, so set them again.
 - **Voice:** run `powershell -NoProfile -ExecutionPolicy RemoteSigned -File ops\install-voice.ps1` again.
   It restarts a running frontend.
 - **The elevated copy**, when `ops/ahmad-setup.ps1` changes: copy it next to the old one, review what changed,

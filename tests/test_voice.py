@@ -463,7 +463,16 @@ async def test_a_turn_groq_heard_nothing_in_is_nothing():
 
 @pytest.mark.parametrize(
     "said",
-    ["stop everything", "no", "yes", "go ahead", "turn off the wake word", "undo that", "call me at 7"],
+    [
+        "stop everything",
+        "no",
+        "yes",
+        "go ahead",
+        "turn off the wake word",
+        "undo that",
+        "call me at 7",
+        "remember that I like tea",
+    ],
 )
 async def test_a_stop_a_yes_or_no_and_the_wake_words_switch_are_as_the_laptop_heard_them(said):
     v, asked = listening(said, online="yes")
@@ -534,6 +543,9 @@ async def test_the_check_of_an_interrupted_turn_does_not_speak_for_the_next_one(
         "turn off the wake word",
         "just do messages",
         "undo that",
+        "my name is Sam",
+        "remember that I like tea",
+        "forget everything about me",
         "call me every day at 8",
         "can you wake me up at 6",
     ],

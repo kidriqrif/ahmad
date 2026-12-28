@@ -582,7 +582,7 @@ async def test_a_press_is_looked_at_before_another_window_takes_its_place(
 
 
 @pytest.mark.parametrize(
-    ("code", "listed"), [("unidentifiable", True), ("no_answer", False), ("failed", False)]
+    ("code", "listed"), [("gone", True), ("unidentifiable", False), ("no_answer", False), ("failed", False)]
 )
 async def test_the_list_of_windows_shows_only_that_one_closed(
     settings, conn, brains, laptop, monkeypatch, code, listed
