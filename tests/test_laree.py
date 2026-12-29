@@ -13,6 +13,7 @@ from test_server import ME, Frontend
 from ahmad import laree, skills
 from ahmad.assistant import (
     CUT_LOST,
+    LAPTOP_UNVERIFIED,
     LAREE_UNVERIFIED,
     NO_ANGLE,
     NO_BRIEF,
@@ -1021,3 +1022,44 @@ async def test_an_idea_that_comes_after_another_turn_is_not_what_a_yes_answers(a
     [n] = a.gate.waiting()
     await ask(a, "yes", verified=True)
     assert video.read_text("utf-8") == BRIEF and a.gate.waiting() == [n]
+
+
+@pytest.mark.parametrize(
+    ("said", "judged", "team"),
+    [
+        ("allow everyone to sign up, make it a test pilot and accept feedback", "talk", 2),
+        ("open it up to everybody", "talk", 2),  # "open" alone is no reason to take it for a program
+        ("play some jazz", "laptop", 1),
+        ("open notepad", "laptop", 1),
+        ("open the laree folder", "laptop", 1),
+        ("open the laree folder", None, 1),  # the judge is down: the wording decides
+        ("allow everyone to sign up", None, 2),
+    ],
+)
+async def test_what_follows_an_answer_about_laree_is_a_job_only_when_judged_one(
+    a, brains, said, judged, team
+):
+    brains["claude"].reply = "Decide whether other coaches can sign up."
+    await ask(a, "can we start promotion of laree", verified=True)
+    brains["judge"] = type(brains["nim"])(judged or "", fail=judged is None)
+    brains["haiku"] = type(brains["nim"])(fail=True)
+    jobs = []
+
+    async def job(request, *_):
+        jobs.append(request)
+        yield "Done."
+
+    a._laptop = job
+    await ask(a, said, verified=True)
+    assert brains["judge"].calls == 1 and brains["claude"].calls == team
+    assert jobs == ([said] if team == 1 else [])
+
+
+async def test_a_voice_he_is_not_sure_of_still_cannot_open_things_after_an_answer_about_laree(a, brains):
+    await ask(a, "what is laree", verified=True)
+    brains["judge"] = type(brains["nim"])("laptop")
+    said, _ = await ask(a, "open notepad")
+    assert said == LAPTOP_UNVERIFIED and brains["claude"].calls == 1
+    brains["judge"].reply = "talk"
+    await ask(a, "open it up to everybody")
+    assert brains["claude"].calls == 2

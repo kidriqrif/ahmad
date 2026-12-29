@@ -29,6 +29,8 @@ often needs more than one of them, and all three need the same facts.
   One not heard on a call is not said at the laptop: Ahmad asks the owner to press the key and ask what it was.
   It goes along only when the request itself names Laree or "my HR": a person called Larry, "operations" alone or a
   follow-up is not enough. A follow-up still has the earlier answer.
+- For ten minutes after an answer about Laree, the judge is asked whether a request goes on with that talk or is a job
+  for the laptop, also for "open ...". When it does not answer, the wording decides (`assistant.LAREE_PROMPT`).
 - Laree's totals, when `LAREE_TOTALS_KEY` is set: counts from its `owner_totals` function, which has a key of its own and
   can return nothing else. They are as private as `about.md`.
 - The allowed and forbidden claims of the video brief, if there is one. They count as public, since they shape what gets

@@ -430,10 +430,18 @@ async def test_text_on_the_screen_cannot_pose_as_the_owner(settings, conn, brain
 
 async def test_a_press_that_would_send_or_pay_is_left_to_the_owner(settings, conn, brains, laptop):
     d, _ = laptop
-    for element in ("e3", "e4"):
+    for element, step in (("e3", "click 'Send'"), ("e4", "click 'Pay now'")):
         brains["claude"] = Script(act("see.window"), act("act.click", element=element))
-        assert await say(assistant(settings, conn, brains), "click it on my screen") == [YOURS]
+        assert await say(assistant(settings, conn, brains), "click it on my screen") == [
+            YOURS.format(step=step)
+        ]
     assert d.log == []
+
+
+async def test_the_button_he_left_alone_is_not_for_the_phone(settings, conn, brains, laptop):
+    brains["claude"] = Script(act("see.window"), act("act.click", element="e3"))
+    out = await assistant(settings, conn, brains).computer.plan("click it on my screen")
+    assert out.private and out.done is False
 
 
 async def test_a_muddled_planner_gets_one_more_try_then_stops(settings, conn, brains, laptop):
@@ -442,10 +450,27 @@ async def test_a_muddled_planner_gets_one_more_try_then_stops(settings, conn, br
     assert brains["claude"].calls == 2
 
 
+async def test_the_last_step_is_followed_by_what_he_found(settings, conn, brains, laptop):
+    steps = [act("see.windows")] * computer.MAX_STEPS
+    brains["claude"] = Script(*steps, '{"say": "I looked everywhere and it is not there.", "worked": false}')
+    out = await assistant(settings, conn, brains).computer.plan("which window is newest on my laptop")
+    assert out.say == "I looked everywhere and it is not there." and out.done is False
+    asked = [m["content"].count(computer.LAST_WORD) for m in brains["claude"].seen[-1]]
+    assert asked[-1] == 1 and sum(asked) == 1  # once, after the last step
+
+
+async def test_an_unreadable_last_word_is_asked_for_once_more(settings, conn, brains, laptop):
+    steps = ["not json", *[act("see.windows")] * computer.MAX_STEPS, "It is not there."]
+    brains["nim_planner"] = Script("no json either")
+    brains["claude"] = Script(*steps, '{"say": "It is not there.", "worked": false}')
+    out = await assistant(settings, conn, brains).computer.plan("which window is newest on my laptop")
+    assert out.say == "It is not there." and out.done is False
+
+
 async def test_a_planner_that_never_finishes_is_stopped(settings, conn, brains, laptop):
     brains["claude"] = Script(*[act("see.windows")] * 30)
     out = await say(assistant(settings, conn, brains), "which window is newest on my laptop")
-    assert out[-1] == computer.TOO_MANY and brains["claude"].calls == computer.MAX_STEPS
+    assert out[-1] == computer.TOO_MANY and brains["claude"].calls == computer.MAX_STEPS + 1
 
 
 async def test_a_step_that_fails_goes_back_to_the_planner(settings, conn, brains, laptop):
@@ -728,7 +753,9 @@ async def test_a_sending_press_among_several_steps_still_ends_the_task(settings,
     d, _ = laptop
     both = act("act.click", element="e3") + act("act.click", element="e2")
     brains["claude"] = Script(act("see.window"), both)
-    assert await say(assistant(settings, conn, brains), "click it on my screen") == [YOURS]
+    assert await say(assistant(settings, conn, brains), "click it on my screen") == [
+        YOURS.format(step="click 'Send'")
+    ]
     assert d.log == []
 
 
