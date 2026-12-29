@@ -296,6 +296,10 @@ class Assistant:
     def _set_open(self, texted: bool, question: tuple[str, int | str] | None) -> None:
         setattr(self, "open_texted" if texted else "open", question)
 
+    def pause_phone(self, e: notify.Unsent | notify.Refused) -> None:
+        """No unasked texts for a while. A shorter pause never cuts a longer one that has begun."""
+        self.phone_again = max(self.phone_again, time.monotonic() + notify.pause(e))
+
     def note_text(
         self, number: int | None, question: tuple[str, int | str] | None = None, unasked: bool = False
     ) -> None:

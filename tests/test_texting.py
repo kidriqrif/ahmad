@@ -643,6 +643,27 @@ async def test_a_refused_answer_waits_before_it_is_tried_again(chat):
     assert chat.sent[-1].startswith("Answer to your text: ")
 
 
+async def test_a_timeout_does_not_cut_the_pause_after_a_refusal(chat):
+    chat.a.pause_phone(notify.Refused("HTTP 403"))
+    chat.a.pause_phone(notify.Unsent("HTTP 500"))
+    assert chat.a.phone_again - time.monotonic() > 3000
+
+
+async def test_a_yes_to_an_answer_that_may_not_have_arrived_is_asked_again(chat):
+    await ask_about(chat, "Sam")
+    chat.down = notify.Unsent("ReadTimeout")
+    await feed(chat, msg("what's waiting"))
+    chat.down = None
+    await feed(chat, msg("yes", 2))
+    assert chat.done == [] and chat.sent[-1].startswith(texting.UNSURE) and "message Sam" in chat.sent[-1]
+
+
+async def test_a_text_full_of_emoji_is_cut_to_what_telegram_takes(chat):
+    await notify.send_all(chat.s, "\U0001f600" * 5000 + " " * 2000)
+    assert "".join(chat.sent) == "\U0001f600" * 5000 + " " * 1000
+    assert all(len(x.encode("utf-16-le")) // 2 <= 4096 for x in chat.sent)
+
+
 async def test_only_the_rest_of_a_long_text_is_sent_again(chat, monkeypatch):
     works, parts = notify.send, []
 

@@ -101,14 +101,16 @@ async def send_all(s: Settings, text: str) -> int:
     """Send a text of any length, in as many messages as it takes. Returns the number of the last one. The
     error it raises has in `rest` what did not get through."""
     text = hide_keys(text)  # before it is cut: half a key is not known for one
+    size = MAX_TEXT // 2 if max(text, default="") > "\uffff" else MAX_TEXT  # Telegram counts an emoji as two
     sent, some = 0, False
     while text:
         try:
-            sent = await send(s, text[:MAX_TEXT])
+            if text[:size].strip():  # it refuses a blank message
+                sent = await send(s, text[:size])
         except (Unsent, Refused) as e:
             e.rest, e.some = text, some
             raise
-        text, some = text[MAX_TEXT:], True
+        text, some = text[size:], True
     return sent
 
 

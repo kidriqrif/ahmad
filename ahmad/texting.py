@@ -387,7 +387,8 @@ class Texting:
             sent = await notify.send_all(self.s, text)
         except (notify.Unsent, notify.Refused) as e:
             self._unsent(e)
-            self.a.note_text(None)
+            self.a.note_text(None, question)
+            self.a.note_text(None, unasked=True)  # it may have got there, so a yes to it is not sure
             left = f"Answer to your text: {e.rest}" + (
                 f"\n{ASK_FIRST}" if question and question[0] == "approval" else ""
             )
@@ -403,7 +404,7 @@ class Texting:
 
     def _unsent(self, e: notify.Unsent | notify.Refused) -> None:
         if str(e) != "HTTP 400":  # that is about this one text
-            self.a.phone_again = time.monotonic() + notify.pause(e)
+            self.a.pause_phone(e)
         audit(self.conn, "core", "message.owner", "failed", 1, via="telegram", error=str(e))
 
 

@@ -224,7 +224,7 @@ class Server:
             try:
                 sent = await notify.send_all(self.s, text)
             except (notify.Unsent, notify.Refused) as e:
-                self.a.phone_again = time.monotonic() + notify.pause(e)
+                self.a.pause_phone(e)
                 if not self.phone_failing:  # one row when it starts failing, not one per try
                     audit(self.conn, "core", "message.owner", "failed", 1, via="telegram", error=str(e))
                 self.phone_failing = True
