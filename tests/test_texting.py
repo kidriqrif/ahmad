@@ -658,6 +658,13 @@ async def test_a_yes_to_an_answer_that_may_not_have_arrived_is_asked_again(chat)
     assert chat.done == [] and chat.sent[-1].startswith(texting.UNSURE) and "message Sam" in chat.sent[-1]
 
 
+async def test_a_skipped_blank_part_does_not_count_as_sent(chat):
+    chat.down = notify.Unsent("HTTP 500")
+    with pytest.raises(notify.Unsent) as e:
+        await notify.send_all(chat.s, " " * notify.MAX_TEXT + "Stretch.")
+    assert not e.value.some and e.value.rest == "Stretch."
+
+
 async def test_a_text_full_of_emoji_is_cut_to_what_telegram_takes(chat):
     await notify.send_all(chat.s, "\U0001f600" * 5000 + " " * 2000)
     assert "".join(chat.sent) == "\U0001f600" * 5000 + " " * 1000

@@ -107,10 +107,11 @@ async def send_all(s: Settings, text: str) -> int:
         try:
             if text[:size].strip():  # it refuses a blank message
                 sent = await send(s, text[:size])
+                some = True
         except (Unsent, Refused) as e:
             e.rest, e.some = text, some
             raise
-        text, some = text[size:], True
+        text = text[size:]
     return sent
 
 
