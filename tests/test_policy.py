@@ -140,6 +140,8 @@ def test_a_search_opened_on_the_laptop_leaves_no_words():
         "open https://www.google.com/search"
     )
     assert Action("act.open", "open https://example.com/#q=knee").logged == "open https://example.com/"
+    assert Action("act.open", "open example.com/#q=knee").logged == "open example.com/"
+    assert Action("act.open", "open budget#2025.pdf").logged == "open budget#2025.pdf"
     assert Action("act.open", "open notepad").logged == "open notepad"
 
 

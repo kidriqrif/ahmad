@@ -135,7 +135,10 @@ class Action:
     def logged(self) -> str:
         """The target as the audit log may keep it. Nothing is ever erased there, so no search words."""
         if self.kind == "act.open":  # a search page has them after the "?" or "#"
-            return self.target.partition("#")[0].partition("?")[0]
+            address, query, _ = self.target.partition(
+                "?"
+            )  # no file name has a "?" or a "/", but one may have a "#"
+            return address.partition("#")[0] if query or "/" in address else address
         return "" if self.kind == "read.web" else self.target
 
 

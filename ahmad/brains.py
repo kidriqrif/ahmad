@@ -20,7 +20,7 @@ NAMES = {"claude": "Claude", "nim": "NIM", "haiku": "Haiku"}
 
 
 _TROUBLE = re.compile(  # whole fixed words only: an open end could carry the owner's own words along
-    r"\b(?:(?:usage|session|weekly|\d+-hour|rate) limit|api error: \d{3}|invalid api key|log ?in|"
+    r"\b(?:(?:usage|session|weekly|hour|rate) limit|api error: \d{3}|invalid api key|log ?in|"
     r"authenticat(?:e|ion)|credit balance|overloaded|prompt is too long|"
     r"error_max_turns|error_during_execution)\b|/login",
     re.IGNORECASE,

@@ -502,6 +502,7 @@ async def test_a_claude_error_never_repeats_the_request(settings, monkeypatch, t
         (
             ('print(\'{"is_error":true,"result":"API Error: 529 about knee pain"}\')', "api error: 529"),
             ('print(\'{"is_error":true,"result":"cannot do knee pain"}\')', "no reason I know"),
+            ('print(\'{"is_error":true,"result":"12345-hour limit"}\')', "hour limit"),
             ('print(\'{"is_error":true,"result":"error_knee_pain"}\')', "no reason I know"),
             ("import sys; sys.stderr.write('knee pain? Please run /login'); sys.exit(3)", "exit 3: /login"),
         )

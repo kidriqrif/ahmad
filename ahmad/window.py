@@ -908,6 +908,9 @@ class Chat:
             if kind == "show":  # core asked for a part of the window
                 self.show_page(text)
                 continue
+            if kind == "back":  # core runs again: what the alert said is over
+                self.take_back(STOPPED)
+                continue
             self.show("ahmad" if kind in ("say", "alert") else "note", text)
             if kind == "alert":
                 self.add_message(text)
@@ -919,6 +922,15 @@ class Chat:
         self.pill.update(None if self.stopped_by else self.last, self.focused())
         if not self.closed:
             self.pump_id = self.root.after(100, self.pump)
+
+    def take_back(self, text: str) -> None:
+        self.pill.alerts[:] = [a for a in self.pill.alerts if a != text]
+        if text in self.messages:
+            self.messages[:] = [m for m in self.messages if m != text]
+            if self.messages:
+                self.message.show(title=self.messages[0], lines=self.messages[1:])
+            else:
+                self.close_tab(self.message)
 
     def on_tab(self, _event=None) -> None:
         """Remember the order, drop the mark, and give the focus to something on the page that is showing."""
@@ -1030,11 +1042,13 @@ class Chat:
         """Stay subscribed to reminders for as long as the window lives, reconnecting if core restarts."""
         said = False  # one "not running" note per outage, not one every RETRY seconds
         first = True
-        down, told = time.monotonic(), False  # since when core is away, and whether the owner was told
+        away, told = 0.0, False  # seconds awake without core, and whether the owner was told
         while True:
             try:
                 await self.core.connect(alerts=True)
-                said = told = False
+                if told:
+                    self.inbox.put(("back", ""))
+                said, away, told = False, 0.0, False
                 self.inbox.put(("note", "Connected to Ahmad."))
                 if first:
                     first = False
@@ -1045,7 +1059,7 @@ class Chat:
                     except TimeoutError:
                         pass
                 self.inbox.put(("note", "Lost the connection to Ahmad's background service."))
-                said, down = True, time.monotonic()
+                said = True
             except OSError:  # core is not up yet, or the pipe was not made by its account
                 if not said:
                     self.inbox.put(
@@ -1055,10 +1069,11 @@ class Chat:
             if first:
                 first = False
                 self.inbox.put(("ready", ""))
-            if not told and time.monotonic() - down >= DOWN_FOR:
+            if not told and away >= DOWN_FOR:
                 told = True
                 self.inbox.put(("alert", STOPPED))
             await asyncio.sleep(RETRY)
+            away += RETRY  # not the clock, which runs on while the laptop sleeps
 
 
 def main() -> None:

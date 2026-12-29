@@ -129,6 +129,35 @@ async def test_the_owner_is_told_once_when_core_stays_away(root, settings, monke
     await until(root, lambda: chat.pill.alerts, "the alert")
     await settle(root, 0.4)
     assert list(chat.pill.alerts) == [window.STOPPED]
+    chat.inbox.put(("alert", "Stretch."))
+
+    async def connect(alerts=False):
+        chat.core.connected = True
+
+    core, chat.core = (
+        chat.core,
+        types.SimpleNamespace(connect=connect, connected=False, alerts=asyncio.Queue()),
+    )
+    await until(root, lambda: chat.pill.alerts == ["Stretch."], "core is back, and only that alert is over")
+    assert chat.messages == ["Stretch."]
+    chat.inbox.put(("alert", window.STOPPED))
+    chat.take_back("Stretch.")
+    await until(root, lambda: chat.messages, "the second outage")
+    chat.take_back(window.STOPPED)
+    assert not chat.messages and not chat.is_open(chat.message)
+    chat.core = core
+    chat.close()
+
+
+async def test_time_asleep_is_not_time_without_core(root, settings, monkeypatch):
+    monkeypatch.setattr(window, "RETRY", 0.05)
+    monkeypatch.setattr(Chat, "focused", lambda self: False)
+    real = window.time.monotonic
+    chat = Chat(root, CoreClient(settings.ahmad_pipe))
+    await until(root, lambda: "not reachable yet" in transcript(chat), "the first note")
+    monkeypatch.setattr(window.time, "monotonic", lambda: real() + 3600)  # the laptop slept for an hour
+    await settle(root, 0.4)
+    assert not chat.pill.alerts
     chat.close()
 
 
