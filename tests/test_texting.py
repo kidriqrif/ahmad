@@ -561,6 +561,35 @@ async def test_a_halt_stops_a_text_that_waits_behind_an_alert(chat, conn):
     assert not chat.sent and len(chat.srv._untexted()) == 1
 
 
+async def test_a_phone_limited_while_an_alert_waits_gets_only_the_fixed_text(chat, conn):
+    await ask_about(chat, "Sam", urgent=True)
+    async with chat.a.sending:
+        alert = asyncio.create_task(chat.srv.send_alerts())
+        await asyncio.sleep(0.01)
+        set_state(conn, "phone.limited", "1")
+    await alert
+    assert chat.sent == [notify.TEXT]
+
+
+async def test_a_full_queue_says_that_an_answer_was_dropped(chat, conn):
+    chat.srv.text_later(notify.PhoneOnly("Your balance is 5."))
+    for i in range(50):
+        chat.srv.text_later(f"Line {i}.")
+    assert len(chat.srv._untexted()) == 50 and reminders(conn) == [UNSENT]
+
+
+async def test_a_row_of_the_queue_from_an_older_version_still_goes(chat, conn):
+    set_state(conn, "phone.untexted", json.dumps([["2026-01-01T00:00:00+00:00", "Stretch."]]))
+    await chat.srv.text_kept()
+    assert chat.sent[0].endswith("Stretch.") and chat.srv._untexted() == []
+
+
+async def test_a_reminder_with_a_key_in_it_is_not_taken_as_partly_sent(chat, conn):
+    chat.srv.hold("The key is nvapi-" + "a1b2" * 10)
+    chat.down = notify.Unsent("HTTP 500")
+    assert await chat.srv.deliver_due() == 0 and chat.srv._untexted() == []
+
+
 async def test_only_the_rest_of_a_long_text_is_sent_again(chat, monkeypatch):
     works, parts = notify.send, []
 

@@ -385,11 +385,11 @@ class Texting:
             left = f"Answer to your text: {e.rest}" + (f"\n{ASK_FIRST}" if question else "")
             self.hold(notify.PhoneOnly(left))
         else:
-            self.a.note_text(sent, question)
+            self.a.note_text(sent, question if sent else None)  # without its number, no yes can be placed
 
     async def _say(self, text: str) -> None:
         try:
-            self.a.note_text(await notify.send_all(self.s, text) or None, unasked=True)
+            self.a.note_text(await notify.send_all(self.s, text), unasked=True)
         except (notify.Unsent, notify.Refused) as e:
             self._unsent(e)
 

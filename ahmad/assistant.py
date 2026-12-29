@@ -299,8 +299,8 @@ class Assistant:
     def note_text(
         self, number: int | None, question: tuple[str, int | str] | None = None, unasked: bool = False
     ) -> None:
-        """Message `number` was sent or read. None: nobody knows if it got there, or its number."""
-        if number is None:
+        """Message `number` was sent or read. None or 0: nobody knows if it got there, or its number."""
+        if not number:
             number = max((n for n, *_ in self.asked), default=0)
         entry = (number, question, unasked)
         if (

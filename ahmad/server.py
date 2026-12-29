@@ -21,6 +21,7 @@ import sqlite3
 import time
 from collections.abc import Callable, Coroutine
 from datetime import UTC, datetime, timedelta
+from typing import NamedTuple
 
 from ahmad import intents, laptop, nudges
 from ahmad.assistant import Assistant, opening
@@ -56,6 +57,14 @@ CALENDAR_TIMEOUT = 20  # seconds to learn whether the owner is busy; a stuck ans
 SHOW_WAIT = 2  # seconds a window gets to take a "show" line before it is skipped
 
 
+class Tried(NamedTuple):
+    """How one try to text the owner went."""
+
+    rest: str  # what did not get through
+    some: bool  # whether anything did
+    bad: bool = False  # Telegram takes no such text, now or later
+
+
 class Server:
     def __init__(
         self,
@@ -76,8 +85,7 @@ class Server:
         self.calling = False  # Ahmad is calling the owner
         self.not_taking: str | None = None  # why the last wait for a call broke off
         self.owner_seen: datetime | None = None  # the last turn that came from the owner at the laptop
-        self.phone_failing = False  # whether the last text did not get through ...
-        self.phone_bad = False  # ... and whether that was the text's own fault
+        self.phone_failing = False  # whether the last text did not get through
         self.a.show = self.show_all
         self.started = datetime.now(UTC)  # shown as uptime in the dashboard snapshot
 
@@ -209,12 +217,12 @@ class Server:
         """The same, and Telegram may be tried now."""
         return self._texts() and time.monotonic() >= self.a.phone_again
 
-    async def _text(self, text: str, wanted: Callable[[], bool] = lambda: True) -> str:
-        """Text the owner something unasked. Returns what did not get through."""
+    async def _text(self, text: str, wanted: Callable[[], bool] = lambda: True) -> Tried:
+        """Text the owner something unasked."""
         async with self.a.sending:
             # looked at again: it can have waited for an alert that a halt then cancelled
             if is_halted(self.conn) or not self._phone() or not wanted():
-                return text
+                return Tried(text, False)
             try:
                 sent = await notify.send_all(self.s, text)
             except (notify.Unsent, notify.Refused) as e:
@@ -224,18 +232,20 @@ class Server:
                     audit(self.conn, "core", "message.owner", "failed", 1, via="telegram", error=str(e))
                 self.phone_failing = True
                 self.a.note_text(None, unasked=True)  # it may have got there all the same
-                self.phone_bad = str(e) == "HTTP 400"
-                return e.rest
+                return Tried(e.rest, e.some, str(e) == "HTTP 400")
             self.phone_failing = False
-            self.a.note_text(sent or None, unasked=True)
-            return ""
+            self.a.note_text(sent, unasked=True)
+            return Tried("", True)
 
     def _untexted(self) -> list[list]:
-        return json.loads(get_state(self.conn, UNTEXTED) or "[]")
+        # a row of two fields is from an older version
+        return [[*row, False][:3] for row in json.loads(get_state(self.conn, UNTEXTED) or "[]")]
 
     def text_later(self, text: str) -> None:
         kept = [*self._untexted(), [now(), text, isinstance(text, notify.PhoneOnly)]]
         set_state(self.conn, UNTEXTED, json.dumps(kept[-UNTEXTED_MAX:]))
+        if any(only for *_, only in kept[:-UNTEXTED_MAX]):
+            self.hold(UNSENT)
 
     async def text_kept(self) -> None:
         """Text what waits for the phone, oldest first. Once the phone is limited nothing may go there."""
@@ -250,8 +260,8 @@ class Server:
             said = datetime.fromisoformat(at)
             late = datetime.now(UTC) - said > LATE
             from_then = f"This was for you {spoken_when(said.astimezone())}: " if late else ""
-            left = (await self._text(from_then + text)).removeprefix(from_then)
-            bad = bool(left) and self.phone_failing and self.phone_bad
+            tried = await self._text(from_then + text)
+            left, bad = tried.rest.removeprefix(from_then), tried.bad
             if bad:  # this message, not the chat: it must not hold up all the others
                 self.a.phone_again = float("-inf")
             kept = self._untexted()  # more can have come meanwhile
@@ -305,8 +315,7 @@ class Server:
                 if w:
                     took |= await self.send(w, {"type": "say", "id": None, "text": text, "alert": True})
                     continue
-                left = await self._text(text, due)
-                took = len(left) < len(text)
+                left, took, _ = await self._text(text, due)
             if took:  # if nobody took it, it stays due for the next frontend that subscribes, or the phone
                 self._settled(i := self._this_time(r))
                 if later := left or (text if w and self._texts() else ""):
@@ -472,12 +481,14 @@ class Server:
 
         async def alert() -> None:
             async with self.a.sending:
+                if about and not self.a.phone_trusted():  # limited while this waited: only the fixed text
+                    about.clear()
                 sent = None
                 try:
                     sent = await notify.push(self.s, urgent=any(r["urgent"] for r in rows), **about)
                 finally:
                     if about:
-                        self.a.note_text(sent or None, ("approval", ids[0]), unasked=True)
+                        self.a.note_text(sent, ("approval", ids[0]), unasked=True)
                         if not sent:  # it may not have got there, so a yes to it is not sure
                             self.a.note_text(None, unasked=True)
 

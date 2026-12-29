@@ -25,13 +25,15 @@ logging.getLogger("httpx").addFilter(lambda record: "/bot" not in record.getMess
 class Unsent(Exception):
     """The alert did not get through this time (network, 5xx or 429). A later round may work."""
 
-    rest = ""  # from send_all: what was not sent
+    rest = ""  # from send_all: what was not sent ...
+    some = False  # ... and whether anything was
 
 
 class Refused(Exception):
     """Telegram said no for good (a 4xx other than 429), so trying again would not help."""
 
     rest = ""
+    some = False
 
 
 class PhoneOnly(str):
@@ -94,14 +96,14 @@ async def send_all(s: Settings, text: str) -> int:
     """Send a text of any length, in as many messages as it takes. Returns the number of the last one. The
     error it raises has in `rest` what did not get through."""
     text = hide_keys(text)  # before it is cut: half a key is not known for one
-    sent = 0
+    sent, some = 0, False
     while text:
         try:
             sent = await send(s, text[:MAX_TEXT])
         except (Unsent, Refused) as e:
-            e.rest = text
+            e.rest, e.some = text, some
             raise
-        text = text[MAX_TEXT:]
+        text, some = text[MAX_TEXT:], True
     return sent
 
 
