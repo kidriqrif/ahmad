@@ -315,7 +315,7 @@ async def post(
                 "disable_duet": bool(creator.get("duet_disabled")),
                 "disable_stitch": bool(creator.get("stitch_disabled")),
                 "brand_content_toggle": False,
-                "brand_organic_toggle": False,
+                "brand_organic_toggle": True,  # the videos promote the owner's own app, and it says so
                 "is_aigc": True,  # the pictures and the voice are made by AI, and it says so
             },
             "source_info": {

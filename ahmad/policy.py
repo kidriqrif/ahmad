@@ -131,6 +131,16 @@ class Action:
     summary: str = ""  # what it does, as Ahmad says it: "remind you to stretch at 3 p.m."
     urgent: bool = False  # if it needs the owner's okay, alert their phone instead of waiting for the laptop
 
+    @property
+    def logged(self) -> str:
+        """The target as the audit log may keep it. Nothing is ever erased there, so no search words."""
+        if self.kind == "act.open":  # a search page has them after the "?" or "#"
+            address, query, _ = self.target.partition(
+                "?"
+            )  # no file name has a "?" or a "/", but one may have a "#"
+            return address.partition("#")[0] if query or "/" in address else address
+        return "" if self.kind == "read.web" else self.target
+
 
 def _urgent(a: Action) -> bool:
     """The owner's rule (spec, "when an approval is urgent"): the request came from the owner, and a due time
@@ -290,13 +300,13 @@ class Gate:
 
     async def run(self, action: Action, *, suggested: int | None = None, actor: str = "core") -> Outcome:
         if is_halted(self.conn):
-            audit(self.conn, actor, action.kind, "refused_halt", target=action.target)
+            audit(self.conn, actor, action.kind, "refused_halt", target=action.logged)
             return Outcome("halted", "I'm stopped right now. Say carry on when you want me back.")
         rules, paused = load_rules(self.rules_path), is_paused(self.conn)
         lvl = level(action, suggested=suggested, rules=rules, paused=paused)
         handler = self.handlers.get(action.kind)
         if handler is None:
-            audit(self.conn, actor, action.kind, "unavailable", lvl, target=action.target)
+            audit(self.conn, actor, action.kind, "unavailable", lvl, target=action.logged)
             return Outcome("unavailable", "I can't do that yet.", lvl)
         if lvl == 3:
             reason = _reason(action, rules, paused)
@@ -304,24 +314,24 @@ class Gate:
             if action.kind == "self.reminder" and isinstance(due, datetime):  # a yes after that sets nothing
                 expires = min(expires, due.astimezone(UTC).isoformat(timespec="seconds"))
                 if expires <= now():  # a text that waited too long
-                    audit(self.conn, actor, action.kind, "failed", lvl, target=action.target)
+                    audit(self.conn, actor, action.kind, "failed", lvl, target=action.logged)
                     return Outcome("failed", "That time has already passed, so I haven't set it.", lvl)
             cur = self.conn.execute(
                 "INSERT INTO approvals(kind, action, reason, created, expires, urgent) VALUES (?,?,?,?,?,?)",
                 (action.kind, _dump(action), reason, now(), expires, int(_urgent(action))),
             )
             n = cur.lastrowid
-            audit(self.conn, actor, action.kind, "needs_approval", lvl, target=action.target, approval=n)
+            audit(self.conn, actor, action.kind, "needs_approval", lvl, target=action.logged, approval=n)
             return Outcome("needs_approval", self.ask(n), lvl, n)
         try:
             text = await handler(action)
         except Failed as e:
-            audit(self.conn, actor, action.kind, "failed", lvl, target=action.target)
+            audit(self.conn, actor, action.kind, "failed", lvl, target=action.logged)
             return Outcome("failed", str(e), lvl)
         except BaseException:  # a halt, or hands went away: it may have been done
-            audit(self.conn, actor, action.kind, "cut off", lvl, target=action.target)
+            audit(self.conn, actor, action.kind, "cut off", lvl, target=action.logged)
             raise
-        audit(self.conn, actor, action.kind, "ran", lvl, target=action.target)
+        audit(self.conn, actor, action.kind, "ran", lvl, target=action.logged)
         return Outcome("ran", text, lvl)
 
     def ask(self, approval: int, call: bool = False) -> str:
@@ -368,17 +378,17 @@ class Gate:
             text = await handler(action)
         except Failed as e:  # closed as failed, so it never counts toward a learning offer
             self._close(approval, "failed")
-            audit(self.conn, "owner", action.kind, "failed", 3, target=action.target, approval=approval)
+            audit(self.conn, "owner", action.kind, "failed", 3, target=action.logged, approval=approval)
             return Outcome("failed", str(e), 3)
         except asyncio.CancelledError:  # a halt (or a shutdown) stopped it mid-run: never counts as approved
             self._close(approval, "cancelled")
-            audit(self.conn, "owner", action.kind, "cancelled", 3, target=action.target, approval=approval)
+            audit(self.conn, "owner", action.kind, "cancelled", 3, target=action.logged, approval=approval)
             raise
         except Exception:
             self._close(approval, "failed")
-            audit(self.conn, "owner", action.kind, "cut off", 3, target=action.target, approval=approval)
+            audit(self.conn, "owner", action.kind, "cut off", 3, target=action.logged, approval=approval)
             raise
-        audit(self.conn, "owner", action.kind, "approved", 3, target=action.target, approval=approval)
+        audit(self.conn, "owner", action.kind, "approved", 3, target=action.logged, approval=approval)
         return Outcome("ran", text, 3)
 
     def reject(self, approval: int) -> Outcome:

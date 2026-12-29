@@ -497,6 +497,23 @@ async def test_claude_error_raises_for_fallback(settings, monkeypatch, tmp_path)
         await Claude(settings).ask("sys", [{"role": "user", "content": "x"}])
 
 
+async def test_a_claude_error_never_repeats_the_request(settings, monkeypatch, tmp_path):  # it is logged
+    for i, (code, why) in enumerate(
+        (
+            ('print(\'{"is_error":true,"result":"API Error: 529 about knee pain"}\')', "api error: 529"),
+            ('print(\'{"is_error":true,"result":"cannot do knee pain"}\')', "no reason I know"),
+            ('print(\'{"is_error":true,"result":"12345-hour limit"}\')', "hour limit"),
+            ('print(\'{"is_error":true,"result":"error_knee_pain"}\')', "no reason I know"),
+            ("import sys; sys.stderr.write('knee pain? Please run /login'); sys.exit(3)", "exit 3: /login"),
+        )
+    ):
+        (tmp_path / str(i)).mkdir()
+        stand_in(monkeypatch, tmp_path / str(i), code + "\n")
+        with pytest.raises(brains.BrainError) as e:
+            await Claude(settings).ask("sys", [{"role": "user", "content": "knee pain"}])
+        assert str(e.value) == why
+
+
 async def test_no_claude_exe_raises_for_fallback(settings):
     with pytest.raises(brains.BrainError, match="claude.exe"):  # conftest hides any real one
         await Claude(settings).ask("sys", [{"role": "user", "content": "x"}])
@@ -526,6 +543,15 @@ async def test_a_nim_429_reaches_the_audit_log_as_a_429(settings, monkeypatch):
     real = httpx.AsyncClient
     always_429 = httpx.MockTransport(lambda request: httpx.Response(429))
     monkeypatch.setattr(brains.httpx, "AsyncClient", lambda: real(transport=always_429))
+    with pytest.raises(brains.BrainError, match="HTTPStatusError 429"):
+        await brains.Nim(settings).ask("be brief", [{"role": "user", "content": "hi"}])
+
+
+async def test_a_429_with_no_time_left_to_retry_is_still_a_429(settings, monkeypatch):
+    real = httpx.AsyncClient
+    always_429 = httpx.MockTransport(lambda request: httpx.Response(429))
+    monkeypatch.setattr(brains.httpx, "AsyncClient", lambda: real(transport=always_429))
+    monkeypatch.setattr(brains.Nim, "timeout", 0.4)
     with pytest.raises(brains.BrainError, match="HTTPStatusError 429"):
         await brains.Nim(settings).ask("be brief", [{"role": "user", "content": "hi"}])
 

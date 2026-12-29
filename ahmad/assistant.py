@@ -406,7 +406,7 @@ class Assistant:
             # what is kept for Laree steers later answers and plans, and a plan sends the owner's notes about
             # it to an online model: not on the word of just anybody near the laptop
             if skills.owners_word(action) and not (verified or texted or call):
-                audit(self.conn, "owner", action.kind, "refused_unverified", target=action.target)
+                audit(self.conn, "owner", action.kind, "refused_unverified", target=action.logged)
                 yield LAREE_UNVERIFIED
                 return
             out = await self.gate.run(action)

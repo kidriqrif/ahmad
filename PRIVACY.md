@@ -3,6 +3,30 @@
 Ahmad is a personal assistant that runs on one person's own computer and is used only by that person.
 It has no website, no accounts for other people, and no server of its own.
 
+## Who gets what
+
+Each of these is reached only for what is in the table, over an encrypted connection. Ahmad reaches the search
+program without one, because it is on this computer; if the settings name one elsewhere, use an `https` address.
+
+| Who | What they get | When |
+|---|---|---|
+| NVIDIA | the request and the talk before it; with it the time and place, the owner's name, what the owner asked Ahmad to remember, how Ahmad was told to behave, and what laptop this is; for a laptop job what is on the screen, the titles of open windows, text it reads from files and the clipboard, what a program it runs prints, and what earlier jobs taught Ahmad; for "draft my replies" the newest mails; for Laree what the section "Laree" lists; for videos the owner's video brief, and the words and picture ideas made from it | most requests |
+| Anthropic (Claude) | the same, except for making videos | complex requests, "use Claude", Laree questions, video ideas, the weekly plan, and whenever NVIDIA does not answer or its answer to a laptop job cannot be used |
+| Search engines | the search words, sent by a search program on this computer; what they find then goes to NVIDIA or Anthropic with the question | a web search |
+| Google Search, and any website Ahmad opens in Chrome | the address with the search words in it, as if the owner had opened it | a laptop job that needs a website or a web search |
+| Telegram | texts, voice notes and calls between Ahmad and the owner, and alerts | if the owner sets up the bot or the calls |
+| Open-Meteo | the coordinates of the place in the settings | the weather |
+| The news feed (the BBC unless changed) | nothing but the request for it | the news |
+| Google | see the next section | if the owner connects it |
+| Groq | recordings of speech, see "Speech at the computer" | only with a Groq key |
+| YouTube, Facebook, Instagram, TikTok | the finished video with its title and description | only a platform the owner has switched on |
+| GitHub | nothing the owner said, see "Laree" | questions about Laree, the morning brief, video ideas and the weekly plan |
+| Vercel (Laree's live app) | nothing the owner said, only the request for the page | the same as GitHub |
+| Supabase (Laree's database) | the key for the totals, nothing the owner said | only with that key: questions that name Laree or a team of his, and the weekly plan |
+| GitHub, Hugging Face and the Python package index | nothing but the request for the file | installing or updating Ahmad |
+
+NVIDIA, Anthropic and the others keep what they get under their own terms.
+
 ## What it reads from Google
 
 If the owner connects Google Calendar, Ahmad asks Google one question: whether the owner is busy in the
@@ -14,17 +38,30 @@ Google when the owner asks what is on it, and says the times and titles. It can 
 sent any of it, and it is not logged. The answer is spoken at the computer or on a call with the owner; an
 answer to a text stays on the owner's computer.
 
+If the owner connects YouTube, a separate sign-in lets Ahmad upload videos to the owner's channel and read how they do.
+If the owner gives an app password for Gmail, Ahmad reads the inbox when asked. He never sends, moves or deletes a mail:
+a reply he writes is saved unsent in the owner's Gmail Drafts.
+
 ## What it keeps
 
 The sign-in details Google gives back are stored on the owner's own computer, in a file that only the
-account running Ahmad can read. They are never sent anywhere except to Google, to ask the question above.
+account running Ahmad can read. They are never sent anywhere except to Google.
 
 An answer kept for the owner at the computer (one to a text, or one not heard on a call), event titles included,
 is stored in Ahmad's own database there.
 
+The audit log in that database is never erased. It holds what kind of thing was done, when, how it ended and often its
+target, such as a program or a place. The version of 2026-12-29 and later ones leave out the words
+of a web search Ahmad does himself. Of an address opened on the laptop they leave out only what follows the first `?` or `#`,
+where most search pages have the words; words in the rest of the address stay. Rows written before that version was
+installed stay, and going back to an older one writes the words again. The title of a window he switches to or closes,
+the label of a button, link or field he uses, and the name of a file he works with are kept, and any of them can show a
+search or other private words.
+
 ## What it shares
 
-Nothing. Ahmad does not sell or share calendar information, and it does not log it. When the owner asks for it
+Of the calendar: nothing. Ahmad does not sell or share calendar information, and no event is logged. Only when he does not ring
+the owner because the calendar says busy does the audit log keep that, with the time. When the owner asks for it
 on a call, it is spoken to the owner, and Telegram carries that audio.
 
 ## Speech at the computer
@@ -32,7 +69,7 @@ on a call, it is spoken to the owner, and Telegram carries that audio.
 Speech becomes text on the owner's computer. If the owner adds a Groq key, recordings of what is said to Ahmad also go
 to Groq (groq.com), with a fixed list of names Ahmad knows, to be turned into text more accurately. Once Ahmad has
 learnt the owner's voice, only a recording that matches it is sent; before that, anyone who presses the key is
-sent. "Stop everything", "keep it local", a yes or no, "carry on", "undo that", a rule, your name, "remember that", a request to be called or about email, the calendar or a decision for Laree, and turning the wake word on or
+sent. "Stop everything", "keep it local", a yes or no, "carry on", "undo that", a rule, your name, "remember that I" or "remember that my", a request to be called, a decision to keep for Laree, the fixed questions Ahmad answers from email or the calendar himself (such as "any new email" or "what's on today"; one worded differently is sent), and turning the wake word on or
 off are not sent if the laptop made them out. Groq says it does not
 keep recordings by default, but may log them for up to 30 days to look into faults or abuse, unless Zero Data Retention
 is switched on in its console. Ahmad keeps no recording.
@@ -53,8 +90,8 @@ reminder, as a text answer is.
 ## Laree, the owner's product
 
 When the owner asks about Laree, for the morning brief and for a plan once a week, Ahmad asks GitHub for the public
-state of Laree's repository and opens its two public sites. About once a day, when asked, it also downloads the public
-documents. No key and nothing the owner said is sent there.
+state of Laree's repository and opens its two public sites. For a question about Laree, a video idea or the
+weekly plan it also downloads the public documents, about once a day; while that fails, it tries again. No key and nothing the owner said is sent there.
 
 The question, or last week's plan, the parts of the documents that fit it, and the owner's own `about.md` go to the
 online model that answers. `about.md` is used for the weekly plan, which nobody has to ask for ("turn off the weekly
@@ -68,9 +105,9 @@ asks Laree's database for totals (people, sessions, errors), never for a name or
 
 If the owner has a video brief for Laree, what it says videos may and may never claim goes to the model too, also when
 the owner texts, because it is there to shape what gets published: keep secrets out of the brief and in `about.md`. For
-a video angle, the angles in the brief and how they do go there as well.
+a video angle, the angles in the brief, how they do, and the ideas that wait for an answer or were turned down go there as well.
 
-What Ahmad writes is kept as a file on the owner's computer, when he is sure who asked.
+What Ahmad writes is kept as a file on the owner's computer when he is sure who asked, and so is the weekly plan.
 
 ## Stopping it
 

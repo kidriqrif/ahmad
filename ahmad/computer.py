@@ -361,14 +361,14 @@ class Computer:
             self._ended(e)
             raise
         summary = str(info.get("summary", kind))[:200]  # never holds typed text or file contents
-        if info.get("class") in ("send", "spend"):
-            audit(self.a.conn, "core", kind, f"refused_{info['class']}", target=summary)
-            raise Stop(YOURS)
         action = policy.Action(kind=kind, target=summary, summary=summary)
+        if info.get("class") in ("send", "spend"):
+            audit(self.a.conn, "core", kind, f"refused_{info['class']}", target=action.logged)
+            raise Stop(YOURS)
         rules = policy.load_rules(self.a.gate.rules_path)
         level = policy.level(action, rules=rules, paused=is_paused(self.a.conn))
         if level >= 3:
-            audit(self.a.conn, "core", kind, "needs_owner", level, target=summary)
+            audit(self.a.conn, "core", kind, "needs_owner", level, target=action.logged)
             raise Stop(ASK_FIRST)
         action.details = {"args": args, "digest": info.get("digest"), "level": level}
         self.error = None

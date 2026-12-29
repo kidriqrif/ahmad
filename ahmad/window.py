@@ -20,8 +20,9 @@ from tkinter import font as tkfont
 from tkinter import ttk
 
 from ahmad import hud, tray
+from ahmad.core import win32
 from ahmad.core.logfile import log_to
-from ahmad.hud import AMBER, GREEN, GREY, RED  # status colours (grey: not reachable, or not set up)
+from ahmad.hud import AMBER, GREEN, GREY, RED, px  # status colours (grey: not reachable, or not set up)
 from ahmad.pill import Pill
 from ahmad.voice.client import CoreClient
 
@@ -31,9 +32,12 @@ TITLE = "AHMAD"
 NEXT = 3  # the most reminders Home lists
 DASH_EVERY = 5  # seconds between asks for the dashboard, while the window is open
 SEEN_FOR = 30  # seconds a message or video tab stays in front of the owner, or a list open, before it closes
+DOWN_FOR = 120  # seconds without core before the owner is told: a restart takes less
 KEPT = 5  # the most messages, or videos, one tab holds
+EVENTS = 8  # the most lines of activity Details lists: with more, a full page is taller than a small screen
 PLATFORMS = 3  # the most crossposting lines Details can show, for measuring the smallest window
 NOT_UNDERSTOOD = "Dashboard data not understood"  # core answered, but the window cannot draw it (amber)
+STOPPED = "Ahmad's background service has stopped. No reminders or calls until it runs again."
 WAITING = "Waiting for Ahmad..."  # shown until core has answered the dashboard for the first time
 ON, OFF = "\u25cf", "\u25cb"  # a filled dot for a service that is set up, an empty one for one that is not
 PAD = 10
@@ -268,66 +272,76 @@ class Dashboard:
         self.home.pack(fill="both", expand=True)
         page = hud.Sheet(self.details).body
         head = tk.Frame(page, bg=hud.PANEL)
-        head.pack(fill="x", padx=6, pady=(2, 0))
+        head.pack(fill="x", padx=px(6), pady=(px(2), 0))
         self.close_details = self.button(head, "Close", on_close)
         self.close_details.grid(row=0, column=9, sticky="e")
         head.columnconfigure(8, weight=1)
         self.dot = self.label(head, 11, fg=hud.GREY, text=ON)  # the dot and the status share a row
         self.dot.grid(row=0, column=0)
         self.status = self.label(head, 11)
-        self.status.grid(row=0, column=1, sticky="w", padx=(6, 0))
+        self.status.grid(row=0, column=1, sticky="w", padx=(px(6), 0))
         self.uptime = self.label(head, 11, fg=hud.MUTED)
-        self.uptime.grid(row=0, column=2, sticky="w", padx=(GUTTER, 0))
+        self.uptime.grid(row=0, column=2, sticky="w", padx=(px(GUTTER), 0))
         self.chips = {key: self.label(head, 10, fg=hud.GREY, text=name) for key, name in LINKS}
         for i, chip in enumerate(self.chips.values()):
-            chip.grid(row=0, column=3 + i, padx=(GUTTER if i == 0 else 14, 0))
+            chip.grid(row=0, column=3 + i, padx=(px(GUTTER if i == 0 else 14), 0))
         grid = tk.Frame(page, bg=hud.PANEL)
-        grid.pack(fill="both", expand=True, padx=6)
+        grid.pack(fill="both", expand=True, padx=px(6))
         grid.columnconfigure(0, weight=1, uniform="cols")
         grid.columnconfigure(1, weight=1, uniform="cols")
         left = tk.Frame(grid, bg=hud.PANEL)
-        left.grid(row=0, column=0, sticky="nsew", padx=(0, GUTTER))
+        left.grid(row=0, column=0, sticky="nsew", padx=(0, px(GUTTER)))
         right = tk.Frame(grid, bg=hud.PANEL)
         right.grid(row=0, column=1, sticky="nsew")
         approvals = hud.Panel(left, "Approvals")
-        approvals.pack(fill="x", pady=(6, 0))
+        approvals.pack(fill="x", pady=(px(6), 0))
         self.stats(approvals.body, ("Waiting", "Urgent", "Oldest waiting"), (18, 18, 18))
-        reminders = hud.Panel(left, "Reminders")
-        reminders.pack(fill="x", pady=(14, 0))
-        self.reminders = self.label(reminders.body, 10, wraplength=480)
-        self.reminders.pack(fill="x")
         videos = hud.Panel(left, "Videos")
-        videos.pack(fill="x", pady=(14, 0))
+        videos.pack(fill="x", pady=(px(14), 0))
         self.v["Uploaded today"] = self.label(videos.body, 16)
         self.v["Uploaded today"].pack(anchor="w")
         facts = tk.Frame(videos.body, bg=hud.PANEL)
         facts.pack(fill="x")
         for i, caption in enumerate(("Privacy", "Counts")):
-            self.label(facts, 9, fg=hud.MUTED, text=caption).grid(row=i, column=0, sticky="w", padx=(0, 8))
+            self.label(facts, 9, fg=hud.MUTED, text=caption).grid(
+                row=i, column=0, sticky="w", padx=(0, px(8))
+            )
             self.v[caption] = self.label(facts, 9)
             self.v[caption].grid(row=i, column=1, sticky="w")
         self.posts = self.label(videos.body, 9, fg=hud.MUTED)  # shown only when there are any
         self.videos = self.table(
-            videos.body, ("id", "state", "title", "when"), (28, 62, 140, 84), 6, stretch=2
+            videos.body, ("id", "state", "title", "when"), (44, 72, 110, 88), 6, stretch=2
         )
         self.videos.hint = self.hint(self.videos, "No videos yet")
-        self.hint(self.videos, "Double-click a video to open it.").pack(anchor="w", pady=(2, 0))
-        self.videos.bind("<Double-1>", self.open_link)
+        self.hint(self.videos, "Double-click a video, or press Enter on it, to open it.").pack(
+            anchor="w", pady=(px(2), 0)
+        )
+        self.videos.bind("<Double-1>", lambda e: self.open_link(self.videos.identify_row(e.y)))
+        self.videos.bind("<Return>", lambda _e: self.open_link(self.videos.focus()))
+        self.videos.bind("<FocusIn>", self.pick_video)  # the arrow keys move only from a chosen row
         activity = hud.Panel(right, "Last 24 hours")
-        activity.pack(fill="x", pady=(6, 0))
+        activity.pack(fill="x", pady=(px(6), 0))
         self.stats(activity.body, ("Total", "Refused", "Failed"), (18, 18, 18))
         self.activity = self.table(
-            activity.body, ("time", "who", "kind", "decision"), (66, 48, 100, 110), 12, stretch=3
+            activity.body, ("time", "who", "kind", "decision"), (88, 60, 100, 98), EVENTS, stretch=3
         )
         self.activity.hint = self.hint(self.activity, "No activity in the last 24 hours")
+        reminders = hud.Panel(right, "Reminders")
+        reminders.pack(fill="x", pady=(px(14), 0))
+        self.reminders = self.label(reminders.body, 10)
+        self.reminders.pack(fill="x")
+        for event in ("<Configure>", "<Map>"):  # the size can be set before the page is ever shown
+            self.reminders.bind(
+                event, lambda _e: self.reminders.configure(wraplength=self.reminders.winfo_width())
+            )
         self.loading()
 
     @staticmethod
     def button(parent, text: str, command) -> tk.Button:
         """A small quiet control: flat, with an edge only while it has the keyboard focus."""
         b = tk.Button(
-            parent, text=text, command=command, font=hud.font(10), relief="flat", bd=0, padx=8, pady=2,
-            bg=hud.PANEL, fg=hud.TEXT, activebackground=hud.SELECT, activeforeground=hud.BRIGHT,
+            parent, text=text, command=command, font=hud.font(10), relief="flat", bd=0, padx=px(8),
+            pady=px(2), bg=hud.PANEL, fg=hud.TEXT, activebackground=hud.SELECT, activeforeground=hud.BRIGHT,
             highlightthickness=1, highlightbackground=hud.PANEL, highlightcolor=hud.ACCENT,
         )  # fmt: skip
         b.bind("<Return>", lambda _e: b.invoke())
@@ -345,9 +359,9 @@ class Dashboard:
         row.pack(fill="x")
         for caption, size in zip(captions, sizes, strict=True):
             self.v[caption] = self.label(row, size)
-            self.v[caption].pack(side="left", padx=(0, 5))
+            self.v[caption].pack(side="left", padx=(0, px(5)))
             word = "entries" if caption == "Total" else caption.lower()
-            self.label(row, 9, fg=hud.MUTED, text=word).pack(side="left", padx=(0, 16))
+            self.label(row, 9, fg=hud.MUTED, text=word).pack(side="left", padx=(0, px(16)))
 
     def table(self, box, columns, widths, height, stretch) -> ttk.Treeview:
         tree = ttk.Treeview(
@@ -355,10 +369,10 @@ class Dashboard:
         )
         for i, (name, width) in enumerate(zip(columns, widths, strict=True)):
             tree.heading(name, text="ID" if name == "id" else name.capitalize(), anchor="w")
-            tree.column(name, width=width, anchor="w", stretch=i == stretch)
+            tree.column(name, width=px(width), anchor="w", stretch=i == stretch)
         tree.tag_configure("warn", foreground=hud.AMBER)
         tree.tag_configure("bad", foreground=hud.RED)
-        tree.pack(fill="x", pady=(PAD, 0))
+        tree.pack(fill="x", pady=(px(PAD), 0))
         tree.most = height
         tree.full = {}  # row -> its whole cells: the table shows them cut to fit
         tree.fit_id = None  # the idle fit still waiting to run, if any
@@ -395,7 +409,7 @@ class Dashboard:
         """Show every cell cut to its column, ending in an ellipsis where text does not fit."""
         if not tree.winfo_exists():  # an idle call can arrive after the window was closed
             return
-        widths = [tree.column(c, "width") - 12 for c in tree["columns"]]  # a cell keeps a little padding
+        widths = [tree.column(c, "width") - px(12) for c in tree["columns"]]  # a cell keeps a little padding
         for row in tree.get_children():
             tree.item(
                 row,
@@ -404,8 +418,13 @@ class Dashboard:
                 ],
             )
 
-    def open_link(self, event) -> None:
-        link = self.links.get(self.videos.identify_row(event.y), "")
+    def pick_video(self, _event=None) -> None:
+        if not self.videos.focus() and (rows := self.videos.get_children()):
+            self.videos.focus(rows[0])
+            self.videos.selection_set(rows[0])
+
+    def open_link(self, row: str) -> None:
+        link = self.links.get(row, "")
         if link.startswith("https://"):  # core builds these, but only ever open a secure web address
             webbrowser.open(link)
 
@@ -431,6 +450,7 @@ class Dashboard:
             on = bool(links.get(key))
             self.chips[key].configure(text=f"{ON if on else OFF} {name}", fg=hud.GREEN if on else hud.GREY)
         self.links.clear()
+        chosen = self.videos.full.get(self.videos.focus(), [None])[0]  # its rows are made anew below
         for tree in (self.videos, self.activity):
             tree.delete(*tree.get_children())
             tree.full.clear()
@@ -471,11 +491,16 @@ class Dashboard:
                 "bad" if v["state"] == "failed" else "",
             )
             self.links[row] = v.get("link", "")
+            if v["id"] == chosen:
+                self.videos.focus(row)
+                self.videos.selection_set(row)
+        if str(self.videos.tk.call("focus")) == str(self.videos):  # the keyboard is here: Enter needs a row
+            self.pick_video()
         day = act["day"]
         self.count("Total", day["total"])
         self.count("Refused", day["refused"], hud.AMBER)
         self.count("Failed", day["failed"], hud.RED)
-        for a in act.get("recent", []):
+        for a in act.get("recent", [])[:EVENTS]:
             decision = str(a["decision"])  # core's own words: "refused..." or "...failed"
             tone = "warn" if decision.startswith("refused") else "bad" if decision.endswith("failed") else ""
             values = [WORDS.get(str(a[k]), clip(a[k])) for k in ("actor", "kind", "decision")]
@@ -485,7 +510,7 @@ class Dashboard:
             self.fit_rows(tree)
             tree.configure(height=max(len(tree.get_children()), 1))  # an empty list stays small
             if not tree.get_children():
-                tree.hint.place(in_=tree, x=10, y=22)
+                tree.hint.place(in_=tree, x=px(10), y=px(22))
 
 
 class Chat:
@@ -562,12 +587,12 @@ class Chat:
             highlightthickness=1,  # the same accent edge as a table with the focus, and no edge without it
             highlightbackground=hud.PANEL,
             highlightcolor=hud.ACCENT,
-            padx=16,
-            pady=10,
+            padx=px(16),
+            pady=px(10),
             font=hud.font(11),
-            spacing1=4,
-            spacing2=2,
-            spacing3=8,
+            spacing1=px(4),
+            spacing2=px(2),
+            spacing3=px(8),
             selectbackground=hud.SELECT,
             selectforeground=hud.BRIGHT,
         )
@@ -590,7 +615,7 @@ class Chat:
         self.log.configure(yscrollcommand=scrolled)
         self.log.pack(side="left", fill="both", expand=True)
         bar = tk.Frame(page, bg=hud.PANEL)
-        bar.pack(fill="x", padx=GUTTER, pady=(4, 12))
+        bar.pack(fill="x", padx=px(GUTTER), pady=(px(4), px(12)))
         # Tab goes in stacking order: lowering the bar puts the entry before the transcript, as on screen
         bar.lower(card)
         self.entry = tk.Entry(
@@ -601,13 +626,13 @@ class Chat:
             selectbackground=hud.SELECT,
             selectforeground=hud.BRIGHT,
             relief="flat",
-            bd=8,  # room between the edge and the text
+            bd=px(8),  # room between the edge and the text
             highlightthickness=1,
             highlightbackground=hud.BORDER,
             highlightcolor=hud.ACCENT,
             font=hud.font(12),
         )
-        self.entry.pack(side="left", fill="x", expand=True, ipady=3)
+        self.entry.pack(side="left", fill="x", expand=True, ipady=px(3))
         self.entry.bind("<Return>", self.on_enter)
         self.entry.focus_set()
 
@@ -630,7 +655,7 @@ class Chat:
         self.close_buttons = {str(self.dash.details): self.dash.close_details}
         for page in (self.listing, self.okay, self.message, self.video, self.stopped, self.about):
             button = Dashboard.button(page, "Close", lambda p=page: self.close_tab(p))
-            button.place(relx=1, x=-28, y=24, anchor="ne")
+            button.place(relx=1, x=-px(28), y=px(24), anchor="ne")
             self.close_buttons[str(page)] = button
         self.okay.show(lines=["Ask me what's waiting."])
         self.about.show(**{**about_of(None), "title": WAITING})
@@ -756,7 +781,7 @@ class Chat:
                     self.film_box, f"Open {clip(title, 24)}", lambda u=link: webbrowser.open(u)
                 )
                 button.configure(fg=hud.ACCENT, highlightbackground=hud.BORDER)
-                button.pack(side="left", padx=6)
+                button.pack(side="left", padx=px(6))
         self.seen = 0.0
         self.open_tab(self.video)
 
@@ -817,7 +842,8 @@ class Chat:
 
     def fit_to_screen(self) -> None:
         """A default size that fits the screen, and a minimum that keeps every panel whole."""
-        w, h = min(1180, self.root.winfo_screenwidth() - 40), min(760, self.root.winfo_screenheight() - 90)
+        w = min(px(1180), self.root.winfo_screenwidth() - px(40))
+        h = min(px(760), self.root.winfo_screenheight() - px(90))
         self.root.geometry(f"{w}x{h}")
         # measure with the Details page in, its growing parts at their fullest
         self.tabs.add(self.dash.details, text="Details")
@@ -883,6 +909,9 @@ class Chat:
             if kind == "show":  # core asked for a part of the window
                 self.show_page(text)
                 continue
+            if kind == "back":  # core runs again: what the alert said is over
+                self.take_back(STOPPED)
+                continue
             self.show("ahmad" if kind in ("say", "alert") else "note", text)
             if kind == "alert":
                 self.add_message(text)
@@ -894,6 +923,15 @@ class Chat:
         self.pill.update(None if self.stopped_by else self.last, self.focused())
         if not self.closed:
             self.pump_id = self.root.after(100, self.pump)
+
+    def take_back(self, text: str) -> None:
+        self.pill.alerts[:] = [a for a in self.pill.alerts if a != text]
+        if text in self.messages:
+            self.messages[:] = [m for m in self.messages if m != text]
+            if self.messages:
+                self.message.show(title=self.messages[0], lines=self.messages[1:])
+            else:
+                self.close_tab(self.message)
 
     def on_tab(self, _event=None) -> None:
         """Remember the order, drop the mark, and give the focus to something on the page that is showing."""
@@ -936,7 +974,10 @@ class Chat:
             self.open_asked(self.about)
         elif what in ("reminders", "videos"):
             rows = list_for(what, self.last)
-            self.listing.show(title=f"Your {what}", lines=[] if rows else ["Nothing to show yet."], rows=rows)
+            none = "Nothing to show yet."
+            if self.last is None:  # not known, which is not the same as none
+                none = status_of(None)[1] if self.reached else WAITING
+            self.listing.show(title=f"Your {what}", lines=[] if rows else [none], rows=rows)
             self.listed_at = time.monotonic()
             self.open_asked(self.listing)
         else:
@@ -1002,10 +1043,13 @@ class Chat:
         """Stay subscribed to reminders for as long as the window lives, reconnecting if core restarts."""
         said = False  # one "not running" note per outage, not one every RETRY seconds
         first = True
+        away, told = 0.0, False  # seconds awake without core, and whether the owner was told
         while True:
             try:
                 await self.core.connect(alerts=True)
-                said = False
+                if told:
+                    self.inbox.put(("back", ""))
+                said, away, told = False, 0.0, False
                 self.inbox.put(("note", "Connected to Ahmad."))
                 if first:
                     first = False
@@ -1026,7 +1070,12 @@ class Chat:
             if first:
                 first = False
                 self.inbox.put(("ready", ""))
+            if not told and away >= DOWN_FOR:
+                told = True
+                self.inbox.put(("alert", STOPPED))
+            since = win32.awake()
             await asyncio.sleep(RETRY)
+            away += min(win32.awake() - since, RETRY)  # a light sleep may count as awake: at most the wait
 
 
 def main() -> None:
@@ -1042,6 +1091,7 @@ def main() -> None:
         return
     # its own name for the taskbar, which would otherwise take it for Python and show Python's icon
     ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("Ahmad.Window")
+    hud.sharp()
     root = tk.Tk()
     root.iconbitmap(default=str(hud.ICON))
     chat = Chat(root)

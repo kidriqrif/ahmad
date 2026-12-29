@@ -377,6 +377,10 @@ The speaker model is [WeSpeaker ResNet34](https://huggingface.co/Wespeaker/wespe
   `& "$env:LOCALAPPDATA\Ahmad\venv\Scripts\ahmad-voice.exe" fetch --stt small.en`.
 - **Back to an older core:** let a video that is being made finish first; an older version starts it again. Write down your
   repeating reminders and calls too ("what are my reminders"): one from before 2026-12-27 says each once and ends it, so set them again.
+  Then `git checkout <the last good commit>`, run `deploy`, `svc restart` and the voice step below. To go forward again, run
+  `git checkout agent-staging` and the same three steps. `deploy` always builds the commit that is checked out; one built before is ready at once.
+  A `doctor` from before 2026-12-29 then calls the store broken because its version is newer. Ignore that only if the detail shows a
+  higher first number (`schema v9/8`) and ends in `private`, whatever repair it offers; look into anything else it says about the store.
 - **Voice:** run `powershell -NoProfile -ExecutionPolicy RemoteSigned -File ops\install-voice.ps1` again.
   It restarts a running frontend.
 - **The elevated copy**, when `ops/ahmad-setup.ps1` changes: copy it next to the old one, review what changed,

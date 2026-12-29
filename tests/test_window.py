@@ -121,6 +121,92 @@ async def test_the_first_failure_to_reach_core_is_reported_once(root, settings, 
     chat.close()
 
 
+async def test_the_owner_is_told_once_when_core_stays_away(root, settings, monkeypatch):
+    monkeypatch.setattr(window, "RETRY", 0.05)
+    monkeypatch.setattr(window, "DOWN_FOR", 0.3)
+    monkeypatch.setattr(Chat, "focused", lambda self: False)  # in the tray, where a note is not seen
+    chat = Chat(root, CoreClient(settings.ahmad_pipe))
+    await until(root, lambda: chat.pill.alerts, "the alert")
+    await settle(root, 0.4)
+    assert list(chat.pill.alerts) == [window.STOPPED]
+    chat.inbox.put(("alert", "Stretch."))
+
+    async def connect(alerts=False):
+        chat.core.connected = True
+
+    core, chat.core = (
+        chat.core,
+        types.SimpleNamespace(connect=connect, connected=False, alerts=asyncio.Queue()),
+    )
+    await until(root, lambda: chat.pill.alerts == ["Stretch."], "core is back, and only that alert is over")
+    assert chat.messages == ["Stretch."]
+    chat.inbox.put(("alert", window.STOPPED))
+    chat.take_back("Stretch.")
+    await until(root, lambda: chat.messages, "the second outage")
+    chat.take_back(window.STOPPED)
+    assert not chat.messages and not chat.is_open(chat.message)
+    chat.core = core
+    chat.close()
+
+
+async def test_time_asleep_is_not_time_without_core(root, settings, monkeypatch):
+    monkeypatch.setattr(window, "RETRY", 0.05)
+    monkeypatch.setattr(window, "DOWN_FOR", 0.3)
+    monkeypatch.setattr(Chat, "focused", lambda self: False)
+    tries = []
+    monkeypatch.setattr(window.win32, "awake", lambda: 7.0)  # asleep: it stands still
+
+    async def connect(alerts=False):
+        tries.append(1)
+        raise OSError
+
+    client = CoreClient(settings.ahmad_pipe)
+    client.connect = connect
+    chat = Chat(root, client)
+    await until(root, lambda: len(tries) > 12, "twice as many tries as an alert takes")
+    await settle(root, 0.2)  # what the tries queued is shown
+    assert not chat.pill.alerts
+    chat.close()
+
+
+async def test_a_full_details_page_fits_the_default_window(root, monkeypatch):
+    monkeypatch.setattr(window, "RETRY", 60)
+    videos, recent = SAMPLE["videos"], SAMPLE["activity"]["recent"][0]
+    full = {
+        **SAMPLE,
+        "approvals": {"waiting": 0, "urgent": 0, "oldest_s": None},  # or that page opens in front of Details
+        "reminders": [{**SAMPLE["reminders"][0], "text": "word " * 20}] * 5,
+        "videos": {
+            **videos,
+            "recent": [{**videos["recent"][0], "id": 123 + i} for i in range(6)],
+            "posts": dict.fromkeys(("facebook", "instagram", "tiktok"), videos["posts"]["facebook"]),
+        },
+        "activity": {**SAMPLE["activity"], "recent": [{**recent, "actor": "core"}] * 12},
+    }
+    chat = Chat(root, FakeCore(full))
+    d = chat.dash
+    root.geometry("1180x630")  # what a laptop of 1920 by 1080 at 150% gets
+    root.deiconify()
+    chat.open_details()
+    await until(root, lambda: d.reminders.winfo_width() > 1 and d.videos.get_children(), "the full page")
+    await settle(root, 0.3)
+    assert len(d.videos.get_children()) == 6 and len(d.activity.get_children()) == window.EVENTS
+    assert d.details.winfo_reqheight() <= d.details.winfo_height()
+    assert d.reminders.winfo_reqwidth() <= d.reminders.winfo_width()  # no word lost at the edge
+    film, event = (t.item(t.get_children()[0], "values") for t in (d.videos, d.activity))
+    assert film[:2] == ("123", "uploaded") and event[1] == "Ahmad"  # whole, as is a day that is not today
+    assert (film[3], event[0]) == (
+        window.local_when(videos["recent"][0]["at"]),
+        window.local_when(recent["ts"]),
+    )
+    d.videos.focus_force()
+    root.update()
+    for data in (None, full):  # core was away, and the keyboard never left the table
+        d.fill(data)
+    assert d.videos.focus() == d.videos.get_children()[0]
+    chat.close()
+
+
 async def test_a_line_longer_than_core_accepts_is_kept_in_the_entry(root, settings, monkeypatch):
     monkeypatch.setattr(window, "RETRY", 60)
     chat = Chat(root, CoreClient(settings.ahmad_pipe))
@@ -375,9 +461,17 @@ async def test_the_dashboard_tab_shows_what_core_sent(root, settings, monkeypatc
     first, second = d.videos.get_children()
     d.links[second] = "http://insecure.example"
     for row in (second, "none", first):  # only a row holding an https link opens anything
-        d.videos.identify_row = lambda y, row=row: row  # a withdrawn window has no layout to hit-test
-        d.open_link(types.SimpleNamespace(y=0))
+        d.open_link(row)
     assert opened == ["https://youtu.be/abc"]
+    d.pick_video()  # what the keyboard focus does, and a row chosen stays chosen when core answers again
+    assert d.videos.focus() == d.videos.get_children()[0]
+    d.videos.focus(d.videos.get_children()[1])
+    d.fill(SAMPLE)
+    assert (d.videos.focus(),) == d.videos.selection() == (d.videos.get_children()[1],)
+    others = [{**v, "id": v["id"] + 100} for v in SAMPLE["videos"]["recent"]]
+    for data in ({**SAMPLE, "videos": {**SAMPLE["videos"], "recent": others}}, None, SAMPLE):
+        d.fill(data)  # the chosen video is gone
+        assert not d.videos.focus()  # the keyboard is elsewhere: no row lights up by itself
     chat.close()
 
 
@@ -711,7 +805,7 @@ async def test_the_videos_table_always_says_how_to_open_a_video(root, monkeypatc
         (note,) = [
             w
             for w in d.videos.master.winfo_children()
-            if isinstance(w, tk.Label) and w.cget("text") == "Double-click a video to open it."
+            if isinstance(w, tk.Label) and w.cget("text").startswith("Double-click a video")
         ]
         assert note.winfo_manager() == "pack" and str(note.cget("fg")) == hud.MUTED
     chat.close()
@@ -817,6 +911,22 @@ async def test_home_greets_and_shows_what_is_next_and_a_few_figures(root, monkey
 def test_the_greeting_follows_the_clock():
     said = [window.greeting(h) for h in (4, 5, 11, 12, 17, 18, 23)]
     assert said == [f"Good {t}." for t in ("evening", *["morning"] * 2, *["afternoon"] * 2, *["evening"] * 2)]
+
+
+def test_every_size_follows_the_scaling_of_the_display(tk_root):
+    def sizes():
+        page, menu = hud.Page(top), hud.Menu(top, "Ahmad", None)
+        title = hud.Panel(top, "Videos").winfo_children()[0]
+        return int(page.cget("width")), int(menu.cget("width")), title.pack_info()["padx"]
+
+    top = tk.Toplevel(tk_root)
+    was = sizes()
+    try:
+        hud.rescale(1.5)
+        assert sizes() == tuple(n * 1.5 for n in was) and (hud.EDGE, hud.LEFT) == (27, 279)
+    finally:
+        hud.rescale(1)
+        top.destroy()
 
 
 def test_a_missing_painting_leaves_a_plain_page(tk_root, monkeypatch, tmp_path):
@@ -1213,9 +1323,15 @@ async def test_asking_for_a_page_puts_it_in_front(root, monkeypatch):
         chat.pump()
         assert chat.tabs.select() == str(page), what
     assert [row[:2] for row in chat.listing.shown["rows"]] == [("Cats", "Uploaded"), ("Dogs", "Failed")]
-    chat.last = None  # core has not answered yet
+    chat.last, chat.reached = None, False  # core has not answered yet
     chat.show_page("reminders")
-    assert chat.listing.shown["lines"] == ["Nothing to show yet."] and not chat.listing.shown["rows"]
+    assert chat.listing.shown["lines"] == [window.WAITING] and not chat.listing.shown["rows"]
+    chat.reached = True  # he was tried and did not answer: that is not "no reminders"
+    chat.show_page("reminders")
+    assert "not reachable" in chat.listing.shown["lines"][0]
+    chat.last = {**SAMPLE, "reminders": []}
+    chat.show_page("reminders")
+    assert chat.listing.shown["lines"] == ["Nothing to show yet."]
     chat.close()
 
 

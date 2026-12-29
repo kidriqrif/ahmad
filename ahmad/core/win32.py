@@ -37,6 +37,13 @@ class _SecurityAttributes(ctypes.Structure):
     _fields_ = [("length", wt.DWORD), ("descriptor", ctypes.c_void_p), ("inherit", wt.BOOL)]
 
 
+def awake() -> float:
+    """Seconds the laptop has run since it started, without the time it slept, which time.monotonic counts."""
+    t = ctypes.c_ulonglong()
+    _kernel.QueryUnbiasedInterruptTime(ctypes.byref(t))
+    return t.value / 1e7
+
+
 def api(dll, name: str, restype, *argtypes):
     f = getattr(dll, name)
     f.restype, f.argtypes = restype, argtypes
