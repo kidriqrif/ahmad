@@ -590,7 +590,7 @@ class Computer:
                     elif "say" in commands[0]:
                         said = commands[0]["say"]
                         reply = speakable(said)
-                        worked = commands[0].get("worked", None if on_screen else True)
+                        worked = commands[0].get("worked", None if on_screen or step == MAX_STEPS else True)
                         if (blind or missed) and worked is not False:  # it can't know
                             worked = None
                         if worked is None:

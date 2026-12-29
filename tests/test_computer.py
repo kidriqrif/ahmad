@@ -459,6 +459,15 @@ async def test_the_last_step_is_followed_by_what_he_found(settings, conn, brains
     assert asked[-1] == 1 and sum(asked) == 1  # once, after the last step
 
 
+async def test_a_last_word_that_does_not_say_whether_it_worked_is_not_called_done(
+    settings, conn, brains, laptop
+):
+    steps = [act("see.windows")] * computer.MAX_STEPS
+    brains["claude"] = Script(*steps, '{"say": "It is not there."}')
+    out = await assistant(settings, conn, brains).computer.plan("which window is newest on my laptop")
+    assert out.done is None and out.say.startswith("It is not there.")
+
+
 async def test_an_unreadable_last_word_is_asked_for_once_more(settings, conn, brains, laptop):
     steps = ["not json", *[act("see.windows")] * computer.MAX_STEPS, "It is not there."]
     brains["nim_planner"] = Script("no json either")

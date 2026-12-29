@@ -1034,6 +1034,8 @@ async def test_an_idea_that_comes_after_another_turn_is_not_what_a_yes_answers(a
         ("open the laree folder", "laptop", 1),
         ("open the laree folder", None, 1),  # the judge is down: the wording decides
         ("allow everyone to sign up", None, 2),
+        ("open notepad", "unclear", 1),  # neither word: the wording decides
+        ("allow everyone to sign up", "unclear", 2),
     ],
 )
 async def test_what_follows_an_answer_about_laree_is_a_job_only_when_judged_one(
@@ -1053,6 +1055,23 @@ async def test_what_follows_an_answer_about_laree_is_a_job_only_when_judged_one(
     await ask(a, said, verified=True)
     assert brains["judge"].calls == 1 and brains["claude"].calls == team
     assert jobs == ([said] if team == 1 else [])
+
+
+@pytest.mark.parametrize("secret", [None, "private", "owner_only"])
+async def test_the_judge_sees_what_he_last_said_of_laree_unless_it_is_private(a, brains, monkeypatch, secret):
+    brains["claude"].reply = "The waiting list is closed."
+    await ask(a, "what is laree", verified=True)
+    a.history[-1] |= {"private": False, "owner_only": False} | ({secret: True} if secret else {})
+    asked = []
+
+    async def judge(prompt, messages):
+        asked.append(prompt)
+        return "talk", "nim"
+
+    brains["judge"] = brains["nim"]
+    monkeypatch.setattr(a, "_judge", judge)
+    await ask(a, "open it", verified=True)
+    assert len(asked) == 1 and ("The waiting list is closed." in asked[0]) is (secret is None)
 
 
 async def test_a_voice_he_is_not_sure_of_still_cannot_open_things_after_an_answer_about_laree(a, brains):
