@@ -224,7 +224,7 @@ The alert says what the approval is for (the same fixed sentence every time if y
 again after you resume. If Telegram refuses an alert (an HTTP 403 before you pressed Start, say) or the address isn't
 https, that approval is not alerted again, even after you fix the setting; only later approvals alert. An
 approval nobody answers expires after 12 hours (one for a reminder: when it is due) and drops out of "what's waiting". Text back
-"yes" or "no" to answer it, or "what's waiting" to be asked again. A "yes" you sent before he asked does not count: he asks once more. On a limited phone a "yes" in a text never approves anything (on a two-way call a spoken "yes" can approve the one approval he has just read; see below). Telegram has no
+"yes" or "no" to answer it, or "what's waiting" to be asked again. A "yes" answers his last message before it; when that asked nothing, or is settled already, he asks again. On a limited phone a "yes" in a text never approves anything (on a two-way call a spoken "yes" can approve the one approval he has just read; see below). Telegram has no
 alert priority, so an alert does not override Do Not Disturb: turn sound on for the bot's
 chat on the phone. An approval counts as urgent only when you asked for it yourself and it has a due time within 12 hours: today
 that means a reminder or timer that has to wait for your okay (autonomy is paused, your rules file is broken, or

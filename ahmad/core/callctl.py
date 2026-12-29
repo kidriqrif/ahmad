@@ -559,11 +559,15 @@ class _Call:
         reworded = {} if self.a.phone_trusted() else _CALL_LINES
         answer = "\n".join(reworded.get(line, line) for line in lines)
         ask = "" if new is None else self.a.gate.ask(new, call=True)
+        if self.offer:
+            ask = self.a.put(("offer", self.offer))
         # held if it is not heard through: without the question, which stays waiting anyway
         body = answer.removesuffix(ask).strip().removesuffix("Next one.").strip()
         keep = f"Answer to your call: {body}" if body else None
-        if keep and trace.get("owner_only"):  # the laptop says it to whoever is there
-            keep = notify.PhoneOnly(keep) if self._texts() else UNHEARD
+        if keep and self._texts():
+            keep = notify.PhoneOnly(keep)
+        elif keep and trace.get("owner_only"):  # the laptop says it to whoever is there
+            keep = UNHEARD
         return answer, keep, question
 
     async def _talk(self, spawn_child: Spawn) -> None:

@@ -283,7 +283,11 @@ class Assistant:
         self.open: tuple[str, int | str] | None = None
         # the same for texts, kept apart: a yes at the laptop must not answer what only a text asked
         self.open_texted: tuple[str, int | str] | None = None
-        self.texted_id = 0  # Telegram's number of the last text that settled which question is open
+        # what the last texts to and from a trusted phone asked: (Telegram's number of it, the question
+        # in it or None, whether Ahmad sent it unasked). A yes answers the message before it (question_for).
+        self.asked: deque[tuple[int, tuple[str, int | str] | None, bool]] = deque(maxlen=50)
+        self.sending = asyncio.Lock()  # held while something unasked is on its way to the phone
+        self.phone_again = float("-inf")  # when the server may text again after Telegram did not take one
         self.phone_seen: datetime | None = None  # the last turn from a trusted phone
         self.show: Callable[[str], bool] = lambda page: False  # Server: open a page in the laptop's windows
         # turns so far, by text and not: a slow answer opens its question only if no other turn came after it
@@ -292,22 +296,41 @@ class Assistant:
     def _set_open(self, texted: bool, question: tuple[str, int | str] | None) -> None:
         setattr(self, "open_texted" if texted else "open", question)
 
-    def asked_by_text(self, question: tuple[str, int | str] | None, sent: int = 0) -> None:
-        """Telegram message `sent` went out: `question` is now the one a texted yes or no answers."""
-        if not sent or sent >= self.texted_id:  # else a later message has asked something already
-            self.texted_id = max(sent, self.texted_id)
-            self.open_texted = question
+    def note_text(
+        self, number: int | None, question: tuple[str, int | str] | None = None, unasked: bool = False
+    ) -> None:
+        """Message `number` was sent or read. None: nobody knows if it got there, or its number."""
+        if number is None:
+            number = max((n for n, *_ in self.asked), default=0)
+        entry = (number, question, unasked)
+        if (
+            not self.asked or self.asked[-1] != entry
+        ):  # an hour without internet must not push out the question
+            self.asked.append(entry)
 
-    def asked_since(self, text: str, number: int) -> str:
-        """The open question, when `text` is a yes or no that was sent before it (as message `number`)."""
-        if not (
-            self.open_texted and self.texted_id and number < self.texted_id and intents.match_reply(text)
-        ):
-            return ""
-        what, ref = self.open_texted
+    def question_for(self, number: float) -> tuple[tuple[str, int | str] | None, bool]:
+        """The question that a yes or no in message `number` answers, and whether that is sure: it is not when
+        something that asked nothing, such as a reminder, came in between."""
+        sure = True
+        for _, question, unasked in sorted((a for a in self.asked if a[0] < number), key=lambda a: a[0])[
+            ::-1
+        ]:
+            if question or not unasked:
+                return question, sure
+            sure = False
+        return None, True
+
+    def still_open(self, question: tuple[str, int | str]) -> bool:
+        what, ref = question
+        return ref in self.gate.waiting() if what == "approval" else self.gate.offer_due(ref)
+
+    def put(self, question: tuple[str, int | str]) -> str:
+        """The words of a question for the phone."""
+        what, ref = question
         if what == "approval":
             return self.gate.ask(ref, call=True)
-        return f"Want me to stop asking about {name_of(ref)}? Say yes or no."
+        # no yes in it: on a call the phone may play it back
+        return f"I've asked you about {name_of(ref)} a few times now. Want me to stop asking?"
 
     def waiting(self, call: bool = False) -> list[int]:
         """The approvals to ask about, oldest first. On a call those about email come last: a yes to them
@@ -990,9 +1013,7 @@ class Assistant:
                 ):
                     self._set_open(texted, ("offer", kind))
                     trace["offer"] = kind
-                    # no yes in it: the phone may play it back into the call
-                    asked = f"I've asked you about {name_of(kind)} a few times now."
-                    return f"{text} {asked} Want me to stop asking?"
+                    return f"{text} {self.put(('offer', kind))}"
             elif out.status == "ran" and self.gate.offer_due(kind):
                 self._set_open(texted, ("offer", kind))
                 how = "Say yes or no." if texted else "Press the key and say yes, or say no."
@@ -1200,6 +1221,7 @@ class Assistant:
                 self.epoch += 1
                 if not texted:  # at the laptop it drops the texted question too; a text leaves the laptop's
                     self.open_texted = None
+                    self.asked.clear()
                 if cmd.name == "start_fresh":
                     return "Okay, fresh start."
                 set_state(self.conn, "computer.lessons", "[]")

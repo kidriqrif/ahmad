@@ -3,6 +3,7 @@ goes out through Telegram."""
 
 import asyncio
 import io
+import itertools
 import json
 import logging
 import sys
@@ -32,7 +33,7 @@ from ahmad.core import callmodels, noteproc, notify, pipes, win32
 from ahmad.core.store import get_state, is_halted, set_state
 from ahmad.hands.service import Hands
 from ahmad.policy import Action
-from ahmad.server import Server
+from ahmad.server import UNSENT, Server
 from ahmad.texting import FIXED, Texting
 
 TOKEN = "123456789:AAH_fake-token-0123456789abcdefghijk"  # noqa: S105  (a fake)
@@ -52,14 +53,18 @@ def tx(settings, conn, brains, monkeypatch):
 
     async def fake_send(_settings, text):
         t.sent.append(text)
-        return 0
+        return next(numbers)
 
     monkeypatch.setattr(notify, "send", fake_send)
     return t
 
 
+numbers = itertools.count(1)  # Telegram numbers the messages of both sides of a chat in one row
+
+
 def msg(text="hello", uid=1, **over):
     m = {
+        "message_id": next(numbers),
         "chat": {"id": OWNER, "type": "private"},
         "from": {"id": OWNER, "is_bot": False},
         "date": int(time.time()),
@@ -456,14 +461,13 @@ async def test_an_alert_to_a_trusted_phone_says_what_it_is_about(tx, conn, trust
 
 @pytest.fixture
 def chat(tx, monkeypatch, trusted_phone):
-    """The owner's chat with Telegram's numbering: Ahmad's messages take the numbers 110, 120, 130 ..."""
     tx.down, tx.done = None, []
+    works = notify.send
 
-    async def send(_settings, text):
+    async def send(s, text):
         if tx.down:
             raise tx.down
-        tx.sent.append(text)
-        return 100 + 10 * len(tx.sent)
+        return await works(s, text)
 
     async def message(act):
         tx.done.append(act.target)
@@ -480,63 +484,149 @@ async def ask_about(t, *names, urgent=False):
         await t.a.gate.run(Action("message.contact", target=who, summary=f"message {who}", urgent=urgent))
 
 
-async def test_a_yes_sent_before_the_next_question_does_not_answer_it(chat):
+async def test_a_yes_sent_twice_does_not_answer_the_next_question(chat):
     await ask_about(chat, "Sam", "Mia")
-    await feed(chat, msg("what's waiting", message_id=90))  # asked in 110
-    yes = [msg("yes", 2, message_id=111), msg("yes", 3, message_id=112)]  # both before 120 asked about Mia
-    await feed(chat, *yes)
+    await feed(chat, msg("what's waiting"))
+    await feed(chat, msg("yes", 2), msg("yes", 3))  # both sent before he asked about Mia
     assert chat.done == ["Sam"]
-    assert chat.sent[-1].startswith(texting.TOO_EARLY) and "message Mia" in chat.sent[-1]
-    await feed(chat, msg("yes", 4, message_id=140))
+    assert chat.sent[-1].startswith(texting.ANSWERED) and "message Mia" in chat.sent[-1]
+    await feed(chat, msg("yes", 4))
     assert chat.done == ["Sam", "Mia"]
 
 
-async def test_an_alert_takes_over_the_open_question(chat):
+async def test_a_yes_answers_the_message_before_it(chat):
     await ask_about(chat, "Sam")
-    await feed(chat, msg("what's waiting", message_id=90))
-    chat.a.gate.reject(chat.a.gate.waiting()[0])
+    await feed(chat, msg("what's waiting"))
+    first = msg("no", 2)
     await ask_about(chat, "Mia", urgent=True)
-    assert await chat.srv.send_alerts() == 1  # 120
-    await feed(chat, msg("yes", 2, message_id=115))
-    assert chat.done == [] and "message Mia" in chat.sent[-1]
-    chat.a.open_texted, chat.down = ("approval", 1), notify.Unsent("HTTP 500")
-    chat.conn.execute("UPDATE approvals SET alerted=NULL")
-    await chat.srv.send_alerts()  # nobody knows if it got there
-    assert chat.a.open_texted is None
+    assert await chat.srv.send_alerts() == 1
+    second = msg("yes", 3)
+    await feed(chat, first, second)  # read late, as after a lost connection
+    assert chat.done == ["Mia"] and chat.a.gate.waiting() == []
 
 
-async def test_an_alert_during_a_turn_leaves_no_question_open(chat, monkeypatch):
+async def test_an_alert_during_a_slow_answer_can_still_be_answered(chat, monkeypatch):
     await ask_about(chat, "Mia", urgent=True)
+    hear, quick = chat.a.hear, []
 
-    async def hear(text, **_):
+    async def slow(text, **k):
+        if text != "tell me a joke":
+            async for line in hear(text, **k):
+                yield line
+            return
         await chat.srv.send_alerts()
-        yield "Paris. Want more?"
+        quick.append(msg("yes", 2))  # to the alert, before the joke is told
+        yield "Knock knock."
 
-    monkeypatch.setattr(chat.a, "hear", hear)
-    await feed(chat, msg("what is the capital of France", message_id=90))
-    assert chat.sent[-1] == f"Paris. Want more?\n{texting.ASK_FIRST}" and chat.a.open_texted is None
+    monkeypatch.setattr(chat.a, "hear", slow)
+    await feed(chat, msg("tell me a joke"))
+    await feed(chat, *quick)
+    assert chat.sent[-2] == "Knock knock." and chat.done == ["Mia"]
 
 
-async def test_a_yes_between_two_questions_about_the_same_thing_counts(chat):
+@pytest.mark.parametrize(
+    "between",
+    [{"text": "a" * 3000}, {"text": None, "photo": []}, {"text": "/start"}, {"date": 1}],
+)
+async def test_an_okay_after_something_he_could_not_use_approves_nothing(chat, between):
+    await ask_about(chat, "Sam")
+    await feed(chat, msg("what's waiting"))
+    await feed(chat, msg(**{"uid": 2} | between))
+    await feed(chat, msg("ok", 3))
+    assert chat.done == []
+
+
+async def test_a_yes_to_an_alert_that_may_not_have_arrived_is_asked_again(chat, conn):
     await ask_about(chat, "Sam", urgent=True)
-    await feed(chat, msg("what's waiting", message_id=90))  # 110
-    await chat.srv.send_alerts()  # 120
-    await feed(chat, msg("yes", 2, message_id=115))
+    chat.down = notify.Unsent("ReadTimeout")
+    await chat.srv.send_alerts()
+    chat.srv.text_later("Stretch.")
+    for _ in range(60):  # an hour without internet
+        chat.a.phone_again = 0
+        await chat.srv.text_kept()
+    chat.down = None
+    await feed(chat, msg("yes"))
+    assert chat.done == [] and "message Sam" in chat.sent[-1]
+    await feed(chat, msg("yes", 2))
+    assert chat.done == ["Sam"]
+
+
+async def test_a_halt_stops_a_text_that_waits_behind_an_alert(chat, conn):
+    chat.srv.text_later("Stretch.")
+    async with chat.a.sending:
+        waiting = asyncio.create_task(chat.srv.text_kept())
+        await asyncio.sleep(0)
+        chat.a.halt()
+    await waiting
+    assert not chat.sent and len(chat.srv._untexted()) == 1
+
+
+async def test_only_the_rest_of_a_long_text_is_sent_again(chat, monkeypatch):
+    works, parts = notify.send, []
+
+    async def second_fails(s, text):
+        parts.append(text)
+        if len(parts) == 2:
+            raise notify.Unsent("HTTP 500")
+        return await works(s, text)
+
+    monkeypatch.setattr(notify, "send", second_fails)
+    chat.srv.hold("a" * notify.MAX_TEXT + "b")
+    assert await chat.srv.deliver_due() == 1
+    chat.a.phone_again = 0
+    await chat.srv.text_kept()
+    assert [len(x) for x in chat.sent] == [notify.MAX_TEXT, 1]
+
+
+async def test_a_yes_waits_for_an_alert_that_is_on_its_way(chat, monkeypatch):
+    await ask_about(chat, "Sam")
+    await feed(chat, msg("what's waiting"))
+    await chat.a.gate.run(Action("message.contact", target="Mia", summary="message Mia", urgent=True))
+    chat.conn.execute("UPDATE approvals SET alerts=99 WHERE id=1")  # only Mia's is alerted
+    there, answered = asyncio.Event(), asyncio.Event()
+    works = notify.send
+
+    async def slow(s, text):
+        number = await works(s, text)
+        there.set()
+        await answered.wait()
+        return number
+
+    monkeypatch.setattr(notify, "send", slow)
+    alert = asyncio.create_task(chat.srv.send_alerts())
+    await there.wait()
+    turn = asyncio.create_task(feed(chat, msg("yes", 2)))
+    await asyncio.sleep(0.05)
+    assert chat.done == []
+    answered.set()
+    await asyncio.gather(alert, turn)
+    assert chat.done == ["Mia"]
+
+
+async def test_an_okay_to_a_reminder_does_not_approve_an_older_request(chat):
+    await ask_about(chat, "Sam")
+    await feed(chat, msg("what's waiting"))
+    chat.srv.hold("Stretch.")
+    await chat.srv.deliver_due()
+    await feed(chat, msg("ok", 2))
+    assert chat.done == [] and chat.sent[-1].startswith(texting.UNSURE) and "message Sam" in chat.sent[-1]
+    await feed(chat, msg("yes", 3))
     assert chat.done == ["Sam"]
 
 
 async def test_an_answer_telegram_did_not_take_is_texted_later(chat, conn):
     await ask_about(chat, "Sam")
     chat.down = notify.Unsent("HTTP 500")
-    await feed(chat, msg("what's waiting", message_id=90))
-    assert chat.a.open_texted is None and not reminders(conn)  # the laptop does not say it
-    assert await chat.srv.deliver_due() == 0 and not chat.sent
-    chat.down, chat.srv.phone_again = None, 0
-    await chat.srv.deliver_due()
+    await feed(chat, msg("what's waiting"))
+    assert not reminders(conn)  # the laptop does not say it
+    await chat.srv.text_kept()
+    assert not chat.sent
+    chat.down, chat.a.phone_again = None, 0
+    await chat.srv.text_kept()
     (late,) = chat.sent
     assert late.startswith("Answer to your text: ") and late.endswith(texting.ASK_FIRST)
-    await chat.srv.deliver_due()
-    assert len(chat.sent) == 1 and chat.a.open_texted is None
+    await chat.srv.text_kept()
+    assert len(chat.sent) == 1
 
 
 async def test_what_the_laptop_said_is_texted_later_and_not_said_twice(chat, monkeypatch):
@@ -552,11 +642,12 @@ async def test_what_the_laptop_said_is_texted_later_and_not_said_twice(chat, mon
     chat.srv.hold("Stretch.")
     chat.srv.hold("Drink.")
     assert await chat.srv.deliver_due() == 2 and await chat.srv.deliver_due() == 0
-    chat.down, chat.srv.phone_again = None, 0
+    await chat.srv.text_kept()
+    chat.down, chat.a.phone_again = None, 0
     kept = chat.srv._untexted()
     kept[0][0] = "2026-01-01T00:00:00+00:00"
     set_state(chat.conn, "phone.untexted", json.dumps(kept))
-    await chat.srv.deliver_due()
+    await chat.srv.text_kept()
     assert said == ["Stretch.", "Drink."]
     assert chat.sent[0].startswith("This was for you ") and chat.sent[0].endswith(": Stretch.")
     assert chat.sent[1:] == ["Drink."] and chat.srv._untexted() == []
@@ -567,20 +658,42 @@ async def test_a_refusal_by_telegram_is_not_hammered(chat, conn):
     chat.srv.hold("Stretch.")
     for _ in range(3):
         assert await chat.srv.deliver_due() == 0
-    assert chat.srv.phone_again - time.monotonic() > 3000 and reminders(conn) == ["Stretch."]
-    chat.srv.phone_again = 0
+    assert chat.a.phone_again - time.monotonic() > 3000 and reminders(conn) == ["Stretch."]
+    chat.a.phone_again = 0
     await chat.srv.deliver_due()
     rows = conn.execute("SELECT count(*) FROM audit WHERE kind='message.owner' AND decision='failed'")
     assert rows.fetchone()[0] == 1
 
 
-async def test_a_reminder_that_asks_something_closes_the_older_question(chat):
-    await ask_about(chat, "Sam")
-    await feed(chat, msg("what's waiting", message_id=90))
-    chat.srv.hold("Did you pay the rent?")
-    await chat.srv.deliver_due()
-    await feed(chat, msg("yes", 2, message_id=130))
-    assert chat.done == []
+async def test_what_waits_for_the_phone_survives_a_refusal(chat, conn):
+    chat.srv.hold(notify.PhoneOnly("Your balance is 5."))
+    chat.down = notify.Refused("HTTP 403")
+    await chat.srv.text_kept()
+    chat.down = None
+    await feed(chat, msg("hello"))  # the owner writes: the chat works again
+    await chat.srv.text_kept()
+    assert chat.sent[-1] == "Your balance is 5." and not reminders(conn)
+
+
+@pytest.mark.parametrize("limited", [False, True])
+async def test_an_answer_the_phone_cannot_get_leaves_a_line_at_the_laptop(chat, conn, monkeypatch, limited):
+    chat.srv.hold(notify.PhoneOnly("Your balance is 5."))
+    chat.srv.text_later("Stretch.")
+    if limited:
+        set_state(conn, "phone.limited", "1")
+        await chat.srv.text_kept()
+        assert chat.srv._untexted() == []
+    else:
+        works = notify.send
+
+        async def send(s, text):
+            if "balance" in text:
+                raise notify.Refused("HTTP 400")  # this message, so the next one still goes
+            return await works(s, text)
+
+        monkeypatch.setattr(notify, "send", send)
+        await chat.srv.text_kept()
+    assert reminders(conn) == [UNSENT] and chat.sent == ([] if limited else ["Stretch."])
 
 
 async def test_a_key_is_hidden_even_where_a_long_text_is_cut(chat):
@@ -597,12 +710,10 @@ async def test_a_page_can_be_opened_from_the_phone(chat, monkeypatch):
         return True
 
     monkeypatch.setattr(chat.srv, "send", frontend)
-    await feed(chat, msg("show the dashboard", message_id=90))
+    await feed(chat, msg("show the dashboard"))
     assert "No Ahmad window" in chat.sent[-1]
     chat.srv.clients.add(object())
-    await feed(
-        chat, msg("show the dashboard", 2, message_id=110), msg("show my reminders", 3, message_id=111)
-    )
+    await feed(chat, msg("show the dashboard", 2), msg("show my reminders", 3))
     await asyncio.sleep(0)
     assert [m["what"] for m in shown] == ["dashboard", "reminders"]
     assert chat.sent[-2] == "Opening the dashboard."
@@ -610,7 +721,7 @@ async def test_a_page_can_be_opened_from_the_phone(chat, monkeypatch):
 
 
 async def test_a_trusted_text_counts_as_the_owner_being_there(chat):
-    await feed(chat, msg("what is the capital of France", message_id=90))
+    await feed(chat, msg("what is the capital of France"))
     assert chat.a.phone_seen is not None
 
 
@@ -625,7 +736,7 @@ async def test_a_long_piece_for_laree_is_texted_whole(chat, monkeypatch):
 
     monkeypatch.setattr(chat.a, "_as_team", team)
     monkeypatch.setattr(chat.a.skills.laree, "material", material)
-    await feed(chat, msg("write a long post for Laree", message_id=90))
+    await feed(chat, msg("write a long post for Laree"))
     assert "".join(chat.sent).endswith(piece)
     trace = {"call": object()}
     said = [x async for x in chat.a.hear("write a long post for Laree", False, trace=trace, call=True)]
