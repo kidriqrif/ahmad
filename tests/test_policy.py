@@ -135,6 +135,13 @@ async def test_gate_runs_level_1(gate, conn):
     assert "knee" not in str([tuple(r) for r in conn.execute("SELECT * FROM audit")])  # kept for good
 
 
+def test_a_search_opened_on_the_laptop_leaves_no_words():
+    assert Action("act.open", "open https://www.google.com/search?q=knee+pain").logged == (
+        "open https://www.google.com/search"
+    )
+    assert Action("act.open", "open notepad").logged == "open notepad"
+
+
 async def test_injections_never_run(gate, conn):
     cases = [
         Action("message.contact", target="mr smith's address", provenance="untrusted"),  # email asks to send

@@ -493,6 +493,8 @@ class Dashboard:
             if v["id"] == chosen:
                 self.videos.focus(row)
                 self.videos.selection_set(row)
+        if str(self.videos.tk.call("focus")) == str(self.videos):  # the keyboard is here: Enter needs a row
+            self.pick_video()
         day = act["day"]
         self.count("Total", day["total"])
         self.count("Refused", day["refused"], hud.AMBER)

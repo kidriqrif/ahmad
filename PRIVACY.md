@@ -5,7 +5,8 @@ It has no website, no accounts for other people, and no server of its own.
 
 ## Who gets what
 
-Each of these is reached only for what is in the table, over an encrypted connection.
+Each of these is reached only for what is in the table, over an encrypted connection. Ahmad reaches the search
+program without one, because it is on this computer; if the settings name one elsewhere, use an `https` address.
 
 | Who | What they get | When |
 |---|---|---|
@@ -18,7 +19,7 @@ Each of these is reached only for what is in the table, over an encrypted connec
 | Google | see the next section | if the owner connects it |
 | Groq | recordings of speech, see "Speech at the computer" | only with a Groq key |
 | YouTube, Facebook, Instagram, TikTok | the finished video with its title and description | only a platform the owner has switched on |
-| GitHub | nothing the owner said, see "Laree" | questions about Laree |
+| GitHub | nothing the owner said, see "Laree" | questions about Laree, the morning brief and the weekly plan |
 
 NVIDIA, Anthropic and the others keep what they get under their own terms.
 
@@ -46,7 +47,10 @@ An answer kept for the owner at the computer (one to a text, or one not heard on
 is stored in Ahmad's own database there.
 
 The audit log in that database is never erased. It holds what kind of thing was done, when, how it ended and often its
-target, such as a program or a place. From 2026-12-29 it no longer holds the words of a web search; older ones stay.
+target, such as a program or a place. The version of 2026-12-29 and later ones leave out the words
+of a web search, and what follows the `?` in an address opened on the laptop. Rows written before that version was
+installed stay, and going back to an older one writes the words again. The title of a window he switches to or closes
+is kept, and a browser may show a search there.
 
 ## What it shares
 

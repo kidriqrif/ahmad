@@ -134,6 +134,8 @@ class Action:
     @property
     def logged(self) -> str:
         """The target as the audit log may keep it. Nothing is ever erased there, so no search words."""
+        if self.kind == "act.open":  # a search page has them after the "?"
+            return self.target.partition("?")[0]
         return "" if self.kind == "read.web" else self.target
 
 

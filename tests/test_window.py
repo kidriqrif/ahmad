@@ -162,6 +162,11 @@ async def test_a_full_details_page_fits_the_default_window(root, monkeypatch):
         window.local_when(videos["recent"][0]["at"]),
         window.local_when(recent["ts"]),
     )
+    d.videos.focus_force()
+    root.update()
+    for data in (None, full):  # core was away, and the keyboard never left the table
+        d.fill(data)
+    assert d.videos.focus() == d.videos.get_children()[0]
     chat.close()
 
 
@@ -426,6 +431,10 @@ async def test_the_dashboard_tab_shows_what_core_sent(root, settings, monkeypatc
     d.videos.focus(d.videos.get_children()[1])
     d.fill(SAMPLE)
     assert (d.videos.focus(),) == d.videos.selection() == (d.videos.get_children()[1],)
+    others = [{**v, "id": v["id"] + 100} for v in SAMPLE["videos"]["recent"]]
+    for data in ({**SAMPLE, "videos": {**SAMPLE["videos"], "recent": others}}, None, SAMPLE):
+        d.fill(data)  # the chosen video is gone
+        assert not d.videos.focus()  # the keyboard is elsewhere: no row lights up by itself
     chat.close()
 
 

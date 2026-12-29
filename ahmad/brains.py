@@ -19,6 +19,13 @@ Messages = list[dict[str, str]]
 NAMES = {"claude": "Claude", "nim": "NIM", "haiku": "Haiku"}
 
 
+_TROUBLE = re.compile(
+    r"\b(?:(?:usage|session|weekly|\d+-hour|rate) limit|api error: \d{3}|invalid api key|log ?in|"
+    r"authenticat\w+|credit balance|overloaded|prompt is too long|error_\w+)\b|/login",
+    re.IGNORECASE,
+)
+
+
 class BrainError(Exception):
     pass
 
@@ -28,6 +35,13 @@ def _why(e: Exception) -> str:
     if isinstance(e, httpx.HTTPStatusError):
         return f"{type(e).__name__} {e.response.status_code}"
     return type(e).__name__
+
+
+def _known(said: str) -> str:
+    """The part of Claude's error that names the trouble. The rest may repeat the request, and the audit log
+    keeps this for good."""
+    found = _TROUBLE.search(said)
+    return found[0].lower() if found else "no reason I know"
 
 
 class TokenBucket:
@@ -76,8 +90,8 @@ class Nim:
         }
         headers = {"Authorization": f"Bearer {self.s.nvidia_api_key.get_secret_value()}"}
         try:
-            async with asyncio.timeout(self.timeout), httpx.AsyncClient() as c:
-                return await self._first(lambda: self._post(c, body, headers))
+            async with asyncio.timeout(self.timeout) as limit, httpx.AsyncClient() as c:
+                return await self._first(lambda: self._post(c, body, headers, limit.when()))
         # the last three: an answer of the wrong shape, e.g. "choices": [] or null
         except (
             httpx.HTTPError,
@@ -109,10 +123,12 @@ class Nim:
                 t.cancel()
             await asyncio.gather(*tries, return_exceptions=True)  # ended before their client closes
 
-    async def _post(self, c: httpx.AsyncClient, body: dict, headers: dict[str, str]) -> str:
+    async def _post(self, c: httpx.AsyncClient, body: dict, headers: dict[str, str], end: float) -> str:
         url = f"{self.s.ahmad_nim_url}/chat/completions"
         r = await c.post(url, json=body, headers=headers, timeout=self.timeout)
-        if r.status_code in (429, 500, 502, 503, 504):
+        # too late to wait for another try: say what went wrong, not that time ran out
+        in_time = asyncio.get_running_loop().time() + 0.5 < end
+        if in_time and r.status_code in (429, 500, 502, 503, 504):
             await asyncio.sleep(0.5)  # first, so that a try cancelled meanwhile has taken nothing
             if not self.bucket.try_take():
                 r = await c.post(url, json=body, headers=headers, timeout=self.timeout)
@@ -221,10 +237,10 @@ class Claude:
         try:
             res = json.loads(out)
         except ValueError as e:
-            raise BrainError(f"exit {proc.returncode}: {err.decode(errors='replace')[:200]}") from e
+            raise BrainError(f"exit {proc.returncode}: {_known(err.decode(errors='replace'))}") from e
         if res.get("is_error") or res.get("subtype") != "success" or not res.get("result"):
             # usage limits land here too; the router falls back and the footer says so
-            raise BrainError(str(res.get("result") or res.get("subtype"))[:200])
+            raise BrainError(_known(str(res.get("result") or res.get("subtype"))))
         return res["result"]
 
 
