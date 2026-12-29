@@ -84,8 +84,8 @@ can hear what Ahmad says, and Telegram carries the call audio. That includes pri
 things he is asked about, such as notes, reminders, the calendar and what is on the screen. No recording or transcript is
 written to disk, to the audit log or to `core.log`. The audit log records the call's start, its answer and its end,
 with the length and the number of turns. What a request does (a reminder, a note, a rule, an approval) is stored and
-audited like any other request. An answer that cannot be spoken before the call ends is kept on the laptop as a
-reminder, as a text answer is.
+audited like any other request. An answer that cannot be spoken before the call ends goes to the owner's
+Telegram chat as a text; it is kept on the laptop as a reminder when the owner has limited the phone or the bot is not set up.
 
 ## Laree, the owner's product
 

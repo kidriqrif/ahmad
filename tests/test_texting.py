@@ -29,7 +29,7 @@ from ahmad.assistant import (
     Assistant,
 )
 from ahmad.computer import HALTED, Result
-from ahmad.core import callmodels, noteproc, notify, pipes, win32
+from ahmad.core import callmodels, noteproc, notify, pipes, videos, win32
 from ahmad.core.store import get_state, is_halted, set_state
 from ahmad.hands.service import Hands
 from ahmad.policy import Action
@@ -492,6 +492,36 @@ async def test_a_yes_sent_twice_does_not_answer_the_next_question(chat):
     assert chat.sent[-1].startswith(texting.ANSWERED) and "message Mia" in chat.sent[-1]
     await feed(chat, msg("yes", 4))
     assert chat.done == ["Sam", "Mia"]
+
+
+async def test_a_reply_answers_the_message_it_replies_to(chat):
+    await ask_about(chat, "Sam", urgent=True)
+    first = msg()["message"]["message_id"] + 1  # the number the alert will get
+    await chat.srv.send_alerts()
+    await ask_about(chat, "Mia", urgent=True)
+    await chat.srv.send_alerts()
+    await feed(chat, msg("yes", 1, reply_to_message={"message_id": 1}))  # to something else: asked again
+    assert chat.done == [] and "message Mia" in chat.sent[-1]
+    await feed(chat, msg("yes", 2, reply_to_message={"message_id": first}))
+    assert chat.done == ["Sam"]
+
+
+async def test_an_okay_to_news_about_a_video_approves_nothing(chat):
+    await ask_about(chat, "Sam", urgent=True)
+    await chat.srv.send_alerts()
+    videos.SENDER.set(chat.srv._send_noted)
+    assert await videos.tell(chat.s, "A new video is up.")
+    await feed(chat, msg("ok"))
+    assert chat.done == [] and chat.sent[-1].startswith(texting.UNSURE)
+
+
+async def test_an_alert_about_something_answered_meanwhile_is_not_sent(chat):
+    await ask_about(chat, "Sam", urgent=True)
+    async with chat.a.sending:
+        alert = asyncio.create_task(chat.srv.send_alerts())
+        await asyncio.sleep(0.01)
+        chat.a.gate.reject(1)
+    assert await alert == 0 and not chat.sent
 
 
 async def test_a_yes_answers_the_message_before_it(chat):

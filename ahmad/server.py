@@ -475,28 +475,30 @@ class Server:
             return 0
         ids = [r["id"] for r in rows]
         tries = {r["id"]: r["alerts"] + 1 for r in rows}
-        about = {}
-        if self.a.phone_trusted():
-            about = {"about": self.a.gate.ask(ids[0], call=True)}
 
-        async def alert() -> None:
+        async def alert() -> bool:
             async with self.a.sending:
-                if about and not self.a.phone_trusted():  # limited while this waited: only the fixed text
-                    about.clear()
+                # only now: one can be answered, or the phone limited, while this waited
+                waiting = self.a.gate.waiting()
+                if not (left := [i for i in ids if i in waiting]):
+                    return False
+                about = {"about": self.a.gate.ask(left[0], call=True)} if self.a.phone_trusted() else {}
                 sent = None
                 try:
                     sent = await notify.push(self.s, urgent=any(r["urgent"] for r in rows), **about)
                 finally:
                     if about:
-                        self.a.note_text(sent, ("approval", ids[0]), unasked=True)
+                        self.a.note_text(sent, ("approval", left[0]), unasked=True)
                         if not sent:  # it may not have got there, so a yes to it is not sure
                             self.a.note_text(None, unasked=True)
+                return True
 
         push = asyncio.ensure_future(alert())
         self.a.track(push)  # a halt cancels an alert that has not gone out yet
         refused = False
         try:
-            await push
+            if not await push:
+                return 0
             audit(self.conn, "core", "message.owner", "alerted", 1, approvals=ids)
         except asyncio.CancelledError:
             if asyncio.current_task().cancelling():
@@ -777,7 +779,18 @@ class Server:
             return ANSWER_RETRY
         return ANSWER_PAUSE
 
+    async def _send_noted(self, s: Settings, text: str) -> int:
+        """notify.send for the video factory: a yes after it may be meant for it, and not for a question."""
+        async with self.a.sending:
+            sent = None
+            try:
+                sent = await notify.send(s, text)
+            finally:
+                self.a.note_text(sent, unasked=True)
+            return sent
+
     async def video_loop(self) -> None:
+        videos.SENDER.set(self._send_noted)
         pause = 600
         while True:  # its own loop: a render takes minutes and must never hold up anything else
             await asyncio.sleep(pause)

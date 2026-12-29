@@ -308,9 +308,12 @@ class Assistant:
         ):  # an hour without internet must not push out the question
             self.asked.append(entry)
 
-    def question_for(self, number: float) -> tuple[tuple[str, int | str] | None, bool]:
+    def question_for(self, number: float, to: int | None = None) -> tuple[tuple[str, int | str] | None, bool]:
         """The question that a yes or no in message `number` answers, and whether that is sure: it is not when
-        something that asked nothing, such as a reminder, came in between."""
+        something that asked nothing, such as a reminder, came in between. `to`: a reply to that one."""
+        if to is not None:
+            question = next((q for n, q, _ in self.asked if n == to), None)
+            return (question, True) if question else (self.question_for(number)[0], False)
         sure = True
         for _, question, unasked in sorted((a for a in self.asked if a[0] < number), key=lambda a: a[0])[
             ::-1

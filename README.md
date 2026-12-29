@@ -224,7 +224,8 @@ The alert says what the approval is for (the same fixed sentence every time if y
 again after you resume. If Telegram refuses an alert (an HTTP 403 before you pressed Start, say) or the address isn't
 https, that approval is not alerted again, even after you fix the setting; only later approvals alert. An
 approval nobody answers expires after 12 hours (one for a reminder: when it is due) and drops out of "what's waiting". Text back
-"yes" or "no" to answer it, or "what's waiting" to be asked again. A "yes" answers his last message before it; when that asked nothing, or is settled already, he asks again. On a limited phone a "yes" in a text never approves anything (on a two-way call a spoken "yes" can approve the one approval he has just read; see below). Telegram has no
+"yes" or "no" to answer it, or "what's waiting" to be asked again. A "yes" answers the
+question he last asked before it, or the message you reply to. When a reminder came in between, or it is settled already, he asks again; once you have talked about something else, text "what's waiting" first. On a limited phone a "yes" in a text never approves anything (on a two-way call a spoken "yes" can approve the one approval he has just read; see below). Telegram has no
 alert priority, so an alert does not override Do Not Disturb: turn sound on for the bot's
 chat on the phone. An approval counts as urgent only when you asked for it yourself and it has a due time within 12 hours: today
 that means a reminder or timer that has to wait for your okay (autonomy is paused, your rules file is broken, or
@@ -258,7 +259,7 @@ up, he does not try again.
 **Calls at a set time.** With `AHMAD_CALLS=1`, say, type or text "call me at 7", "wake me up at 6 30", "call me in
 20 minutes" or "ring me on Friday at 9 about the dentist". He rings at that time and starts by saying why. It works
 with no window open, and even when your calendar says you are busy. If he cannot ring, or you do not pick up, he sends
-one text (without the reason) and keeps it for the laptop. He rings once. More than 15 minutes late (the laptop
+one text and keeps it for the laptop (a phone you have limited gets the text without the reason). He rings once. More than 15 minutes late (the laptop
 was off, or he was stopped), he does not ring and only keeps it as missed. "Wake me up" with no "p.m." means the
 morning. The laptop has to be on and awake.
 
@@ -277,8 +278,8 @@ never sees a private turn from before it, from an earlier call, or one typed or 
 and a text never sees a private turn. What you say goes to the same online models
 as anything else you ask him. No recording or transcript is saved. What a request does (a reminder, a note, a rule, an
 approval) is stored and audited like any other request. A chat answer may use your name (and the facts he keeps, unless you have limited the phone), and a
-laptop task may read out what is on the screen. Separately, an answer you did not get to hear is kept on the laptop as
-a reminder, and the audit log records the call's timing and count. `deploy` installs the `calls` extra; run the
+laptop task may read out what is on the screen. Separately, an answer you did not get to hear is texted to you, or kept on the laptop as
+a reminder if you have limited the phone or the bot is not set up, and the audit log records the call's timing and count. `deploy` installs the `calls` extra; run the
 `calls` step once, the same way as `deploy`, to copy the speech models from your own folders (nothing is downloaded; on a
 new machine do step 7 first, then run `& "$env:LOCALAPPDATA\Ahmad\venv\Scripts\ahmad-voice.exe" fetch --stt small.en`),
 then `svc restart` (elevated window, step 1). Run `calls` again when an update changes the speech model: until then

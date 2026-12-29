@@ -213,10 +213,11 @@ class Texting:
     async def _take(self, m: dict) -> None:
         self.a.phone_again = float("-inf")  # the chat works
         number = m.get("message_id", 0)
+        to = m["reply_to_message"].get("message_id") if isinstance(m.get("reply_to_message"), dict) else None
         text, at = m.get("text"), datetime.fromtimestamp(m["date"]).astimezone()
         if "voice" in m:
             # not awaited: a typed "stop" must be read while the note is being worked on
-            self._start(self._turn(self._start(self._hear(m["voice"])), at, number))
+            self._start(self._turn(self._start(self._hear(m["voice"])), at, number, to))
         elif not isinstance(text, str):
             await self._say(NON_TEXT)
         elif len(text) > MAX_IN:
@@ -225,7 +226,7 @@ class Texting:
             await self._say(HELLO_TRUSTED if self.a.phone_trusted() else HELLO)
         elif not await self._at_once(text):
             audit(self.conn, "owner", "telegram.turn", "received", chars=len(text))
-            self._start(self._turn(text, at, number))
+            self._start(self._turn(text, at, number, to))
 
     def _start(self, work) -> asyncio.Task:
         t = asyncio.create_task(work)
@@ -313,9 +314,11 @@ class Texting:
 
     # ---- one turn ----------------------------------------------------------------------------------------
 
-    async def _turn(self, asked: str | asyncio.Task, at: datetime, number: int = 0) -> None:
+    async def _turn(
+        self, asked: str | asyncio.Task, at: datetime, number: int = 0, to: int | None = None
+    ) -> None:
         """One request, typed (its text) or spoken (the _hear task that is working it out), sent at `at` as
-        Telegram message `number`."""
+        Telegram message `number`, perhaps as a reply `to` another."""
         async with self.lock:
             text = asked
             if isinstance(asked, asyncio.Task):
@@ -325,7 +328,7 @@ class Texting:
                     await self._say(reply)
                 if not text:
                     return
-            if self.a.phone_trusted() and not await self._place(text, number):
+            if self.a.phone_trusted() and not await self._place(text, number, to):
                 return
             trace: dict = {}
             lines: list[str] = []
@@ -353,14 +356,16 @@ class Texting:
                 self.hold("Answer to your text: " + "\n".join(lines))
                 await self._say(WAITING)
 
-    async def _place(self, text: str, number: int) -> bool:
+    async def _place(self, text: str, number: int, to: int | None = None) -> bool:
         """Open the question that this text answers. False when it was a yes or no that cannot count: the
         question is then put again."""
         if not intents.match_reply(text):
             return True
         async with self.a.sending:  # an alert that is just going out may be what it answers
             pass
-        question, sure = self.a.question_for(number)
+        if not self.a.phone_trusted():  # limited while this waited
+            return True
+        question, sure = self.a.question_for(number, to)
         if question is None or (sure and self.a.still_open(question)):
             self.a.open_texted = question
             return True
@@ -382,7 +387,9 @@ class Texting:
         except (notify.Unsent, notify.Refused) as e:
             self._unsent(e)
             self.a.note_text(None)
-            left = f"Answer to your text: {e.rest}" + (f"\n{ASK_FIRST}" if question else "")
+            left = f"Answer to your text: {e.rest}" + (
+                f"\n{ASK_FIRST}" if question and question[0] == "approval" else ""
+            )
             self.hold(notify.PhoneOnly(left))
         else:
             self.a.note_text(sent, question if sent else None)  # without its number, no yes can be placed
