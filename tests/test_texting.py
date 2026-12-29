@@ -720,6 +720,29 @@ async def test_a_page_can_be_opened_from_the_phone(chat, monkeypatch):
     assert chat.sent[-1].startswith("Opening your reminders. ") and len(chat.sent[-1]) > 30
 
 
+async def test_reminders_that_need_an_okay_can_be_approved_by_text(chat, conn):
+    set_state(conn, "autonomy_paused", "1")
+    await feed(chat, msg("show my reminders"))
+    assert "What do you say?" in chat.sent[-1]
+    await feed(chat, msg("yes", 2))
+    assert chat.a.gate.waiting() == [] and "I want to" not in chat.sent[-1]
+
+
+async def test_a_question_whose_number_is_unknown_is_not_open(chat, monkeypatch):
+    async def unnumbered(_s, text):
+        chat.sent.append(text)
+        return 0
+
+    await ask_about(chat, "Sam", urgent=True)
+    monkeypatch.setattr(notify, "send", unnumbered)
+    await feed(chat, msg("what's waiting"))
+    await feed(chat, msg("yes", 2))
+    assert chat.done == []
+    await chat.srv.send_alerts()
+    await feed(chat, msg("yes", 3))
+    assert chat.done == [] and chat.sent[-1].startswith(texting.UNSURE)
+
+
 async def test_a_trusted_text_counts_as_the_owner_being_there(chat):
     await feed(chat, msg("what is the capital of France"))
     assert chat.a.phone_seen is not None

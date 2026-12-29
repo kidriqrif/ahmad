@@ -26,7 +26,7 @@ often needs more than one of them, and all three need the same facts.
   through the same gate and undo as a note). He keeps one only when told to ("remember for Laree that ..."): a bare "for
   Laree, the price is ten" is answered, since no pattern tells it from a request. It is private: an answer that saw it is marked so, and a
   text from a phone the owner has limited never gets it. When Ahmad is not sure who speaks, he also leaves out the earlier answers that saw it, on every route.
-  One not heard on a call is not said at the laptop: Ahmad asks the owner to press the key and ask what it was.
+  One not heard on a call is not said at the laptop: Ahmad texts it to a trusted phone, and otherwise asks the owner to press the key and ask what it was.
   It goes along only when the request itself names Laree or "my HR": a person called Larry, "operations" alone or a
   follow-up is not enough. A follow-up still has the earlier answer.
 - For ten minutes after an answer about Laree, the judge is asked whether a request goes on with that talk or is a job

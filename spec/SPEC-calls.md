@@ -360,7 +360,9 @@ is always read out.
 
 **On a trusted phone (owner, 2026-12-30; `Assistant.phone_trusted`, the default)** the call counts as the owner, so
 the refusals and rewordings below do not apply. After a yes, and when nothing else waits, Ahmad may offer to stop
-asking about that kind; the next yes or no answers it. What he writes for Laree on a call is texted too.
+asking about that kind; the next yes or no answers it. What he writes for Laree on a call is
+texted too. Whatever this document says is texted needs the bot (`notify.configured`): without it the call goes as on any
+other phone, with `result_later` and with unheard answers held at the laptop.
 
 A
 refusal is spoken as the refusal: saving a name, saving or listing personal facts, the email skill, resuming, relaxing a rule, turning on text control and
@@ -416,9 +418,9 @@ went wrong (held for the laptop if the call is over), and the call goes on.
 - Held on the laptop: a turn's answer that was not heard through (its text was queued in `speak` and not spoken when the
   call ended), and a turn that finishes after the call ended. For an answer that saw `about.md` or came from the
   laptop, only a request to press the key and ask for it is held: anybody can be at the laptop. A trusted phone
-  is texted every answer it did not hear (`notify.PhoneOnly`), and nothing is held at the laptop. A question that was only read out is not held.
+  that can be texted gets every answer it did not hear as a text (`notify.PhoneOnly`), and nothing is held at the laptop. A question that was only read out is not held.
 - At the soft limit, `soft_limit()` = `MAX_CALL_SECONDS - SPEAK_WAIT_SECONDS` = 400 seconds after `connected`, core
-  closes the call (section 3, step 10): it says `result_later` (`text_later` to a trusted phone) if a turn is still running, then `goodbye`, and hangs up
+  closes the call (section 3, step 10): it says `result_later` (`text_later` to a trusted phone that can be texted) if a turn is still running, then `goodbye`, and hangs up
   with reason `max_time`. The turn keeps running and is held as above. If a long text is still playing at that moment,
   core does not wait for the closing lines: it hangs up at once and holds the text not yet heard.
 - Silence: when `SILENCE_SECONDS` (15) pass with no speech and no turn running, Ahmad says `goodbye` and hangs up with

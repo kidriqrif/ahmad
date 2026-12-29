@@ -458,7 +458,7 @@ class Assistant:
             return
         self._set_open(texted, None)
         if trusted and (page := intents.page_asked(text)):  # at the laptop the server does this itself
-            yield await self._show(page)
+            yield await self._show(page, call, trace, texted)
             return
         cmd = intents.match_command(text)
         if cmd:
@@ -641,12 +641,14 @@ class Assistant:
             trace |= {"private": private, "owner_only": _owner_only(past)}
         yield reply
 
-    async def _show(self, page: str) -> str:
+    async def _show(self, page: str, call: bool, trace: dict | None, texted: bool) -> str:
         """Open a page on the laptop for somebody on the phone, who also gets the reminders told."""
         shown = opening(page) if self.show(page) else "No Ahmad window is open on the laptop to show that in."
         if page != "reminders" or is_halted(self.conn):
             return shown
         out = await self.gate.run(Action("read.reminders", summary="read out your reminders"))
+        if out.status == "needs_approval":
+            return f"{shown} {self._ask(out.approval, call, trace, texted)}"
         return f"{shown} {out.text}"
 
     async def _laree(

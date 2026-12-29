@@ -48,8 +48,8 @@ action passes one policy gate and lands in an append-only audit log. See
   He keeps it across restarts, and it goes with your requests to whichever model answers, online ones included.
   "Forget my name" removes it and starts a fresh chat.
 - **About you:** press the hotkey and say "remember that I …" or "remember my …". He keeps it across restarts, and it
-  goes with every chat request at the laptop to whichever model answers, online ones included, but never with a
-  text or a call. He starts on an answer while he works out whether you asked for a job on the laptop, so it goes with
+  goes with every chat request at the laptop to whichever model answers, online ones included, and with a
+  text or a call unless you have limited the phone. He starts on an answer while he works out whether you asked for a job on the laptop, so it goes with
   some of those requests too, and so does the conversation so far. After "use NIM" he works that out first. "What do you know about me" reads it
   back, and "forget everything about me" clears it and starts a fresh chat. He won't keep passwords, PINs or long
   numbers.
@@ -127,12 +127,12 @@ action passes one policy gate and lands in an append-only audit log. See
   nothing. When a job or a site is failing, your morning brief says so. For what the repository doesn't say (pay, plans,
   people), say "remember for Laree that the price is ten dollars" ("undo that" takes it back), or
   write it in `about.md` in that folder yourself; it goes to the model that answers, but only when he is
-  sure it's you (the key, or a call), and never into a reply to a text.
+  sure it's you: the key, a call, or a text from a phone you have not limited.
   Once a week, on the first weekday morning you ask him something, he writes a plan by himself: what broke, what changed
   and the three things to do. It follows up on last week's. "Turn off the weekly plan" stops it.
   He can also know Laree's numbers (people, sessions logged, errors; never who): run the SQL under "Let the assistant read
   the totals" in Laree's runbook, put the key it shows in `%USERPROFILE%\.ahmad-staging\ahmad.env` as
-  `LAREE_TOTALS_KEY=...`, then `import-env` and `svc restart`. Like `about.md`, they never go into a text.
+  `LAREE_TOTALS_KEY=...`, then `import-env` and `svc restart`. Like `about.md`, they never go to a phone you have limited by text.
   "Suggest a video angle" gives one idea for Laree's videos, from its documents and from how your videos do. It goes into
   your `brief.md` only after your yes ("undo that" takes it out), and one you turn down does not come back. See
   [spec/SPEC-laree.md](spec/SPEC-laree.md).
@@ -272,11 +272,11 @@ refused there and left for the laptop. A stop word on a call does not halt him: 
 laptop or by text. A goodbye ends the call, and a call lasts at most 7 minutes. He says every answer
 on the call, private ones too (your notes, what is on the screen), so anyone near your phone can hear them. He
 remembers them for a follow-up in that call ("open the second one"), and the laptop keeps them in its chat history
-afterwards, so they can go to the online models with what you ask next there. A call
+afterwards, so they can go to the online models with what you ask next there. On a phone you have limited, a call
 never sees a private turn from before it, from an earlier call, or one typed or spoken at the laptop or texted meanwhile,
 and a text never sees a private turn. What you say goes to the same online models
 as anything else you ask him. No recording or transcript is saved. What a request does (a reminder, a note, a rule, an
-approval) is stored and audited like any other request. A chat answer may use your name (never the facts he keeps), and a
+approval) is stored and audited like any other request. A chat answer may use your name (and the facts he keeps, unless you have limited the phone), and a
 laptop task may read out what is on the screen. Separately, an answer you did not get to hear is kept on the laptop as
 a reminder, and the audit log records the call's timing and count. `deploy` installs the `calls` extra; run the
 `calls` step once, the same way as `deploy`, to copy the speech models from your own folders (nothing is downloaded; on a

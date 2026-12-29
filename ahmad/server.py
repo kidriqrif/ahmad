@@ -227,7 +227,7 @@ class Server:
                 self.phone_bad = str(e) == "HTTP 400"
                 return e.rest
             self.phone_failing = False
-            self.a.note_text(sent, unasked=True)
+            self.a.note_text(sent or None, unasked=True)
             return ""
 
     def _untexted(self) -> list[list]:
@@ -296,6 +296,8 @@ class Server:
             # slow Telegram never holds up what the laptop says
             for w in list(self.clients) or ([None] if self._phone() else []):
                 if is_halted(self.conn):
+                    if took:  # one window has said it: that one is settled
+                        break
                     return sent  # whatever is left stays due for after the resume
                 # sending can wait on a slow frontend, so check again before each one
                 if not due():
@@ -475,8 +477,8 @@ class Server:
                     sent = await notify.push(self.s, urgent=any(r["urgent"] for r in rows), **about)
                 finally:
                     if about:
-                        self.a.note_text(sent, ("approval", ids[0]), unasked=True)
-                        if sent is None:  # it may not have got there, so a yes to it is not sure
+                        self.a.note_text(sent or None, ("approval", ids[0]), unasked=True)
+                        if not sent:  # it may not have got there, so a yes to it is not sure
                             self.a.note_text(None, unasked=True)
 
         push = asyncio.ensure_future(alert())

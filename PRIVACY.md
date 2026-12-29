@@ -48,7 +48,7 @@ The sign-in details Google gives back are stored on the owner's own computer, in
 account running Ahmad can read. They are never sent anywhere except to Google.
 
 An answer kept for the owner at the computer (one to a text, or one not heard on a call), event titles included,
-is stored in Ahmad's own database there.
+is stored in Ahmad's own database there. So is what Telegram did not take for a phone that is not limited, until it is sent.
 
 The audit log in that database is never erased. It holds what kind of thing was done, when, how it ended and often its
 target, such as a program or a place. The version of 2026-12-29 and later ones leave out the words
@@ -95,8 +95,8 @@ weekly plan it also downloads the public documents, about once a day; while that
 
 The question, or last week's plan, the parts of the documents that fit it, and the owner's own `about.md` go to the
 online model that answers. `about.md` is used for the weekly plan, which nobody has to ask for ("turn off the weekly
-plan" stops it), and otherwise only when Ahmad is sure who asks (the key, or a call) and that the question
-itself names Laree or a team of his ("my HR"), and never for a text. The plan he wrote
+plan" stops it), and otherwise only when Ahmad is sure who asks (the key, a call, or a text from a phone the owner has not limited) and that the question
+itself names Laree or a team of his ("my HR"). The answer to such a text goes through Telegram. The plan he wrote
 last goes along with such a question on the same terms, since it can repeat those notes. An answer
 that used it is not sent along with a later question unless he is sure again, and a written piece goes along whole for
 ten minutes only. If the owner sets a key for it, Ahmad also
