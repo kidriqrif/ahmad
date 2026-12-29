@@ -91,7 +91,7 @@ reminder, as a text answer is.
 
 When the owner asks about Laree, for the morning brief and for a plan once a week, Ahmad asks GitHub for the public
 state of Laree's repository and opens its two public sites. For a question about Laree, a video idea or the
-weekly plan it also downloads the public documents, at most about once a day. No key and nothing the owner said is sent there.
+weekly plan it also downloads the public documents, about once a day; while that fails, it tries again. No key and nothing the owner said is sent there.
 
 The question, or last week's plan, the parts of the documents that fit it, and the owner's own `about.md` go to the
 online model that answers. `about.md` is used for the weekly plan, which nobody has to ask for ("turn off the weekly

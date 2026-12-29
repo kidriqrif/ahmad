@@ -20,6 +20,7 @@ from tkinter import font as tkfont
 from tkinter import ttk
 
 from ahmad import hud, tray
+from ahmad.core import win32
 from ahmad.core.logfile import log_to
 from ahmad.hud import AMBER, GREEN, GREY, RED, px  # status colours (grey: not reachable, or not set up)
 from ahmad.pill import Pill
@@ -1072,8 +1073,9 @@ class Chat:
             if not told and away >= DOWN_FOR:
                 told = True
                 self.inbox.put(("alert", STOPPED))
+            since = win32.awake()
             await asyncio.sleep(RETRY)
-            away += RETRY  # not the clock, which runs on while the laptop sleeps
+            away += min(win32.awake() - since, RETRY)  # a light sleep may count as awake: at most the wait
 
 
 def main() -> None:

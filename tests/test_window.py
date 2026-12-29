@@ -151,12 +151,20 @@ async def test_the_owner_is_told_once_when_core_stays_away(root, settings, monke
 
 async def test_time_asleep_is_not_time_without_core(root, settings, monkeypatch):
     monkeypatch.setattr(window, "RETRY", 0.05)
+    monkeypatch.setattr(window, "DOWN_FOR", 0.3)
     monkeypatch.setattr(Chat, "focused", lambda self: False)
-    real = window.time.monotonic
-    chat = Chat(root, CoreClient(settings.ahmad_pipe))
-    await until(root, lambda: "not reachable yet" in transcript(chat), "the first note")
-    monkeypatch.setattr(window.time, "monotonic", lambda: real() + 3600)  # the laptop slept for an hour
-    await settle(root, 0.4)
+    tries = []
+    monkeypatch.setattr(window.win32, "awake", lambda: 7.0)  # asleep: it stands still
+
+    async def connect(alerts=False):
+        tries.append(1)
+        raise OSError
+
+    client = CoreClient(settings.ahmad_pipe)
+    client.connect = connect
+    chat = Chat(root, client)
+    await until(root, lambda: len(tries) > 12, "twice as many tries as an alert takes")
+    await settle(root, 0.2)  # what the tries queued is shown
     assert not chat.pill.alerts
     chat.close()
 
