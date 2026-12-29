@@ -10,7 +10,10 @@ from ahmad import assistant, intents
 from ahmad.core import calltext
 
 KEYS = set(
-    "alert_urgent alert_calm hello sorted on_it still_on_it result_later no_stop didnt_catch goodbye".split()
+    (
+        "alert_urgent alert_calm hello sorted on_it still_on_it result_later text_later no_stop"
+        " didnt_catch goodbye"
+    ).split()
 )
 
 

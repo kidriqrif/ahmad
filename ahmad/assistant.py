@@ -11,7 +11,7 @@ import re
 import sqlite3
 import time
 from collections import deque
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from datetime import UTC, datetime
 
 from ahmad import intents, laptop, laree, policy, quick, skills
@@ -69,7 +69,7 @@ Always reply in plain English, with no Malay or Singlish words, whatever languag
 Everything you say is read aloud. Answer first, in one to three short sentences. No lists, markdown, emoji \
 or links. Say numbers the way a person would.
 Never guess a fact about your owner, such as their name: if you haven't been told it, say you don't know. \
-You keep their name for next time only when they press the key and say "my name is" and then the name, so \
+You keep their name for next time only when they say "my name is" and then the name, so \
 if they want it remembered, tell them to say that. Other things \
 about themselves that they want kept, they say as "remember that I" and the rest.
 Never make up where something is, such as a setting, a button or a page, or why something went wrong: if \
@@ -213,7 +213,7 @@ NO_BRIEF = (
     "It's the file I make your videos from."
 )
 NO_ANGLE = "I couldn't come up with a good one just now. Ask me again in a bit."
-PLAN_READY = "I've written your week for Laree. Press the key and ask me what's in the Laree plan."
+PLAN_READY = "I've written your week for Laree. Ask me what's in the Laree plan."
 CUT = "\n\n(The rest is in the file on the laptop.)"  # Telegram takes only so much in one message
 CUT_LOST = "\n\n(The rest did not fit in this text, and it isn't saved. Ask me again for a shorter one.)"
 NO_LAREE = "I couldn't get Laree's documents just now. Check the internet and ask me again."
@@ -248,6 +248,11 @@ LAPTOP_NOT_BY_TEXT = (
 )
 
 
+def opening(page: str) -> str:
+    named = "Ahmad page" if page == "ahmad" else page
+    return f"Opening {'your' if page in ('reminders', 'videos') else 'the'} {named}."
+
+
 def _owner_only(past: list[dict]) -> bool:
     return any(m.get("owner_only") for m in past)
 
@@ -278,11 +283,31 @@ class Assistant:
         self.open: tuple[str, int | str] | None = None
         # the same for texts, kept apart: a yes at the laptop must not answer what only a text asked
         self.open_texted: tuple[str, int | str] | None = None
+        self.texted_id = 0  # Telegram's number of the last text that settled which question is open
+        self.phone_seen: datetime | None = None  # the last turn from a trusted phone
+        self.show: Callable[[str], bool] = lambda page: False  # Server: open a page in the laptop's windows
         # turns so far, by text and not: a slow answer opens its question only if no other turn came after it
         self.turns = {False: 0, True: 0}
 
     def _set_open(self, texted: bool, question: tuple[str, int | str] | None) -> None:
         setattr(self, "open_texted" if texted else "open", question)
+
+    def asked_by_text(self, question: tuple[str, int | str] | None, sent: int = 0) -> None:
+        """Telegram message `sent` went out: `question` is now the one a texted yes or no answers."""
+        if not sent or sent >= self.texted_id:  # else a later message has asked something already
+            self.texted_id = max(sent, self.texted_id)
+            self.open_texted = question
+
+    def asked_since(self, text: str, number: int) -> str:
+        """The open question, when `text` is a yes or no that was sent before it (as message `number`)."""
+        if not (
+            self.open_texted and self.texted_id and number < self.texted_id and intents.match_reply(text)
+        ):
+            return ""
+        what, ref = self.open_texted
+        if what == "approval":
+            return self.gate.ask(ref, call=True)
+        return f"Want me to stop asking about {name_of(ref)}? Say yes or no."
 
     def waiting(self, call: bool = False) -> list[int]:
         """The approvals to ask about, oldest first. On a call those about email come last: a yes to them
@@ -302,7 +327,8 @@ class Assistant:
         self._set_open(texted, ("approval", approval))
         if call and trace is not None:
             trace["asked"] = approval
-        return self.gate.ask(approval, call)
+        # a trusted phone has no key to press; for any other text only a no counts there
+        return self.gate.ask(approval, call or (texted and self.phone_trusted()))
 
     def track(self, task: asyncio.Task) -> None:
         """Register a running task so a halt can cancel it."""
@@ -324,11 +350,18 @@ class Assistant:
         audit(self.conn, "owner", "core.halt", "halted", cancelled=len(self.tasks))
         return "Okay, I've stopped everything. Say carry on when you want me back."
 
+    def phone_trusted(self) -> bool:
+        """The owner's texts and calls count like the key press, and are answered in full (owner, 2026-12-30:
+        that phone is only for Ahmad). "Stop controlling the laptop by text" ends it."""
+        return get_state(self.conn, "phone.limited") != "1"
+
     def abilities(self, texted: bool = False, call: bool = False) -> str:
         """What chat is told Ahmad can do, with what this way of talking to him leaves out."""
         laptop_now = "When they speak at the laptop, they press the key first."
         mail = f'{laptop_now} "any new email", "draft my replies"'
-        if texted or call:
+        if (texted or call) and self.phone_trusted():
+            mail = 'This works here too: "any new email", "draft my replies"'
+        elif texted or call:
             mail = "Only at the laptop, not here."
         if call:
             laptop_now = (
@@ -339,12 +372,10 @@ class Assistant:
         elif texted:
             laptop_now = (
                 "This works by text now, with no key."
-                if self._may_laptop(False, texted)
-                else 'By text only after they say at the laptop "let me control the laptop by text".'
-            )
-            laptop_now += (
-                " What you see there, the brief, the calendar, and anything read back from reminders or "
-                "notes is told at the laptop, not by text."
+                if self.phone_trusted()
+                else 'By text only after they say at the laptop "let me control the laptop by text". '
+                "The brief, the calendar, and anything read back from reminders or notes is told at the "
+                "laptop, not by text."
             )
         return ABILITIES.format(laptop=laptop_now, mail=mail)
 
@@ -381,8 +412,9 @@ class Assistant:
         that must keep private answers off other channels passes `trace`: it gets "private" set to False only
         when this turn was judged clear of private details, so a path that says nothing counts as private.
         `texted` marks a message from the owner's own Telegram account.
-        `call` marks a turn of a phone call with the owner. It is not `verified`: it only lets the laptop be
-        worked, and lets a yes answer the approval that is open. `trace["call"]`, if the caller sets it, is a
+        `call` marks a turn of a phone call with the owner. Both count as `verified` while phone_trusted().
+        After that a call only lets the laptop be worked, and lets a yes answer the approval that is open.
+        `trace["call"]`, if the caller sets it, is a
         mark of that one phone call: its turns see each other's private answers, which the phone was given.
         `at` is when it was said, if that was a while ago: "in 10 minutes" counts from then."""
         if intents.is_kill(text):  # before anything else, and with no brain involved
@@ -391,12 +423,20 @@ class Assistant:
         n = intents.normalise(text)
         if not n:
             return
+        trusted = (texted or call) and self.phone_trusted()
+        verified = verified or trusted
+        away = (texted or call) and not trusted  # gets only what the phone may hear
+        if trusted:
+            self.phone_seen = datetime.now().astimezone()
         self.turns[texted] += 1
         said = intents.match_reply(text)
         if said and (self.open_texted if texted else self.open):
             yield await self._reply(said, verified, call, trace, texted)
             return
         self._set_open(texted, None)
+        if trusted and (page := intents.page_asked(text)):  # at the laptop the server does this itself
+            yield await self._show(page)
+            return
         cmd = intents.match_command(text)
         if cmd:
             if trace is not None:
@@ -426,7 +466,7 @@ class Assistant:
                 audit(self.conn, "owner", action.kind, "refused_unverified")
                 yield MAIL_UNVERIFIED
                 return
-            # by text the answer stays on the laptop (STORED); on a call it is said, at the owner's word
+            # by text the answer stays on the laptop unless the phone is trusted; on a call it is said
             if action.kind == "read.calendar" and not (verified or texted or call):
                 audit(self.conn, "owner", action.kind, "refused_unverified")
                 yield CALENDAR_UNVERIFIED
@@ -452,12 +492,12 @@ class Assistant:
             if out.status == "needs_approval":
                 # kept out of history, so a stray "yes" later can't lead a brain to say it was done
                 self._set_open(texted, ("approval", out.approval))
-                if call:
+                if call or texted:
                     yield self._ask(out.approval, call, trace, texted)
                     return
             else:
                 if action.kind == "read.help" and (texted or call):
-                    out.text = skills.CAN_DO_AWAY
+                    out.text = skills.CAN_DO_AWAY if away else skills.CAN_DO_PHONE
                     if not self._may_laptop(verified, texted, call):
                         out.text += f" {skills.LAPTOP_BY_TEXT}"
                 # the reply counts too: reading back a reminder can say what the question didn't
@@ -486,7 +526,7 @@ class Assistant:
         past = [
             m
             for m in self.history
-            if not ((texted or call) and m["private"]) or (mark is not None and m.get("call") is mark)
+            if not (away and m["private"]) or (mark is not None and m.get("call") is mark)
         ]
         if not (verified or call):
             past = [m for m in past if not m.get("owner_only")]
@@ -498,7 +538,7 @@ class Assistant:
         for_laree = laree.about(n) or laree.team_work(n) or (lately and not self._was_told(rest))
         chain, reason = route(rest, override)
         msgs = [*past, {"role": "user", "content": rest}]
-        # only the prompt built here lacks the saved facts: a text or a call never gets them
+        # what the owner told about themselves goes along, but not for a phone that is not trusted
         system = self.system_prompt(texted, call) if texted or call else None
         if texted:  # a wording that intents.is_call_me missed: the brain itself cannot start a call
             system += CALL_HINT
@@ -526,7 +566,7 @@ class Assistant:
                 and not self._was_told(rest)
                 and time.monotonic() >= self.judge_paused_until
             ):
-                early = asyncio.create_task(self.think(chain[:1], msgs, system=system))
+                early = asyncio.create_task(self.think(chain[:1], msgs, system=system, facts=not away))
             needed = True  # also when a halt ends the wait
             try:
                 # an answer that saw the owner's notes is not sent along only to tell the two apart
@@ -551,7 +591,7 @@ class Assistant:
                 yield line
             return
         # the facts stay at the laptop, so say so rather than let a brain claim not to know
-        if (texted or call) and self._was_told(rest):
+        if away and self._was_told(rest):
             if trace is not None:
                 trace["private"] = False
             yield FACT_UNVERIFIED
@@ -561,20 +601,30 @@ class Assistant:
             yield ON_IT  # Claude takes a few seconds; say something first
         answer, used = await early if early else ("", None)
         if not used:
-            answer, used = await self.think(chain[1:] if early else chain, msgs, system=system)
+            answer, used = await self.think(
+                chain[1:] if early else chain, msgs, system=system, facts=not away
+            )
         reply = speakable(answer)
         if used:
             reply = f"{reply} {footer(chain, used)}".strip()
         private = (
             is_private(rest)
             or is_private(reply)
-            or bool(system is None and self.told())  # the prompt held the saved facts: the answer may too
+            or bool(not away and self.told())  # the prompt held the saved facts: the answer may too
             or any(m["private"] for m in past)  # any earlier turn it saw may be repeated
         )
         self._remember(epoch, rest, reply, private, mark, _owner_only(past))
         if trace is not None:
             trace |= {"private": private, "owner_only": _owner_only(past)}
         yield reply
+
+    async def _show(self, page: str) -> str:
+        """Open a page on the laptop for somebody on the phone, who also gets the reminders told."""
+        shown = opening(page) if self.show(page) else "No Ahmad window is open on the laptop to show that in."
+        if page != "reminders" or is_halted(self.conn):
+            return shown
+        out = await self.gate.run(Action("read.reminders", summary="read out your reminders"))
+        return f"{shown} {out.text}"
 
     async def _laree(
         self,
@@ -591,8 +641,7 @@ class Assistant:
         the reply to a text, where the owner may be away from the laptop."""
         yield ON_IT  # at the laptop too: a written piece takes a while
         product = self.skills.laree
-        # the owner's own notes about Laree are not public: only for a voice that is surely theirs, or a call,
-        # and never for Telegram's chat
+        # the owner's own notes about Laree are not public: only for a voice or a phone that is surely theirs
         owner = verified or call
         # a person called Larry is no reason to send them. A follow-up has the earlier answer to go by
         sure = laree.surely(intents.normalise(request))
@@ -631,9 +680,12 @@ class Assistant:
             trace |= {"private": private, "owner_only": owner_only}
         if texted and draft:
             reply = f"{reply}\n\n{draft}"
-            if len(reply) > notify.MAX_TEXT:
+            if len(reply) > notify.MAX_TEXT and not self.phone_trusted():
                 cut = CUT if file else CUT_LOST
                 reply = reply[: notify.MAX_TEXT - len(cut)].rstrip() + cut
+        if call and draft and trace is not None and self.phone_trusted() and notify.configured(self.s):
+            trace["piece"] = draft  # callctl.py texts it
+            reply += " I'll text it to you too."
         yield reply
 
     async def _angle(
@@ -683,7 +735,7 @@ class Assistant:
                 yield "I've got a video idea for you. Ask me what's waiting."
                 return
             self._set_open(texted, ("approval", out.approval))
-            yield self._ask(out.approval, call, trace, texted) if call else out.text
+            yield self._ask(out.approval, call, trace, texted) if call or texted else out.text
         else:
             yield out.text
 
@@ -757,7 +809,7 @@ class Assistant:
         return reply, draft, answer, file
 
     def _may_laptop(self, verified: bool, texted: bool, call: bool = False) -> bool:
-        return verified or call or (texted and get_state(self.conn, "computer.by_text") == "1")
+        return verified or call or (texted and self.phone_trusted())
 
     async def _laptop(
         self,
@@ -790,8 +842,9 @@ class Assistant:
         )
         mark = trace.get("call") if call and trace is not None else None
         # without the lesson: chat is not told those
-        # on a call as it was said: a follow-up there must not bring back a number that was left out
-        kept = without_long_numbers(result.say) if call else result.say
+        # on a call as it was said: a follow-up there must not bring back a number that was left out, unless
+        # the phone is trusted and the owner asks for it
+        kept = without_long_numbers(result.say) if call and not self.phone_trusted() else result.say
         # owner_only: anything here can come from the owner's files, about.md included
         self._remember(epoch, request, kept, private, mark, True)
         lesson = result.lesson.strip(" .")
@@ -801,7 +854,8 @@ class Assistant:
             result.say += f"{stop} Noted for next time: {lesson}."
         if trace is not None:
             trace |= {"private": private, "owner_only": True, "done": result.done}
-        yield without_long_numbers(result.say)  # what the laptop shows is not all for saying aloud
+        # what the laptop shows is not all for saying aloud; a text is read by the owner alone
+        yield result.say if texted else without_long_numbers(result.say)
 
     async def _judge(self, prompt: str, messages: list[dict]) -> tuple[str, str] | None:
         """One word from NIM, or from Haiku while NIM is down, and who said it. None: neither answered."""
@@ -849,9 +903,10 @@ class Assistant:
         messages: list[dict],
         system: str | None = None,
         stand_ins: dict[str, str] | None = None,
+        facts: bool = False,
     ) -> tuple[str, str | None]:
         # what the owner told him about themselves: only for chat
-        told = self.told() if system is None else []
+        told = self.told() if system is None or facts else []
         mine = "".join(f"\n- {hide_keys(fact)}" for fact in told)
         if mine:
             mine = f'\nWhat your owner told you, in their words ("I" is the owner):{mine}'
@@ -925,12 +980,24 @@ class Assistant:
                 return text
             if self.turns[texted] != turn:  # it took a while, and the next yes answers something else
                 return text
-            if out.status == "ran" and not call and self.gate.offer_due(kind):
+            if call:  # only on a trusted phone, and after what still waits
+                if (
+                    out.status == "ran"
+                    and trace is not None
+                    and self.phone_trusted()
+                    and not self.waiting(call)
+                    and self.gate.offer_due(kind)
+                ):
+                    self._set_open(texted, ("offer", kind))
+                    trace["offer"] = kind
+                    # no yes in it: the phone may play it back into the call
+                    asked = f"I've asked you about {name_of(kind)} a few times now."
+                    return f"{text} {asked} Want me to stop asking?"
+            elif out.status == "ran" and self.gate.offer_due(kind):
                 self._set_open(texted, ("offer", kind))
-                return (
-                    f"{text} You've said yes to {name_of(kind)} a few times now. Want me to stop asking? "
-                    "Press the key and say yes, or say no."
-                )
+                how = "Say yes or no." if texted else "Press the key and say yes, or say no."
+                asking = f"You've said yes to {name_of(kind)} a few times now. Want me to stop asking?"
+                return f"{text} {asking} {how}"
         if waiting := self.waiting(call):
             return f"{text} Next one. {self._ask(waiting[0], call, trace, texted)}"
         return text
@@ -1123,11 +1190,11 @@ class Assistant:
                 set_state(self.conn, "autonomy_paused", "0")
                 return "Okay, I'll handle the small stuff on my own again."
             case "text_control_on":
-                set_state(self.conn, "computer.by_text", "1")
-                return "Okay, you can work the laptop by text now. Keep two-step verification on in Telegram."
+                set_state(self.conn, "phone.limited", "0")
+                return "Okay, your texts and calls can do everything again. Keep two-step verification on."
             case "text_control_off":
-                set_state(self.conn, "computer.by_text", "0")
-                return "Okay, no more working the laptop by text."
+                set_state(self.conn, "phone.limited", "1")
+                return "Okay, your phone is limited now. Only the laptop can turn that back."
             case "start_fresh" | "forget_lessons":
                 self.history.clear()  # an earlier reply that followed a lesson still carries it
                 self.epoch += 1
@@ -1165,7 +1232,7 @@ class Assistant:
                     return CALLS_UNVERIFIED if calls else LAREE_UNVERIFIED
                 if out.status == "needs_approval":
                     self._set_open(texted, ("approval", out.approval))
-                    if call:
+                    if call or texted:
                         return self._ask(out.approval, call, trace, texted)
                 return out.text
             case "status":

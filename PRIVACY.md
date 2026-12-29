@@ -14,7 +14,7 @@ program without one, because it is on this computer; if the settings name one el
 | Anthropic (Claude) | the same, except for making videos | complex requests, "use Claude", Laree questions, video ideas, the weekly plan, and whenever NVIDIA does not answer or its answer to a laptop job cannot be used |
 | Search engines | the search words, sent by a search program on this computer; what they find then goes to NVIDIA or Anthropic with the question | a web search |
 | Google Search, and any website Ahmad opens in Chrome | the address with the search words in it, as if the owner had opened it | a laptop job that needs a website or a web search |
-| Telegram | texts, voice notes and calls between Ahmad and the owner, and alerts | if the owner sets up the bot or the calls |
+| Telegram | texts, voice notes and calls between Ahmad and the owner, with whole answers: also private ones, such as mail, calendar, notes and what is on the laptop's screen; reminders, warnings, the morning brief, and alerts with what they are about. Less once the owner limits the phone ("stop controlling the laptop by text"): then private answers stay on the laptop and alerts are a fixed sentence | if the owner sets up the bot or the calls |
 | Open-Meteo | the coordinates of the place in the settings | the weather |
 | The news feed (the BBC unless changed) | nothing but the request for it | the news |
 | Google | see the next section | if the owner connects it |
@@ -35,8 +35,8 @@ or free only. That sign-in cannot read event titles, attendees, places or notes,
 
 Separately, if the owner gives Ahmad the calendar's secret iCal address, Ahmad downloads the calendar from
 Google when the owner asks what is on it, and says the times and titles. It can only read. No AI model is
-sent any of it, and it is not logged. The answer is spoken at the computer or on a call with the owner; an
-answer to a text stays on the owner's computer.
+sent any of it, and it is not logged. The answer is spoken at the computer or on a call with the owner, or
+sent to the owner as a Telegram text; on a phone the owner has limited, an answer to a text stays on the computer.
 
 If the owner connects YouTube, a separate sign-in lets Ahmad upload videos to the owner's channel and read how they do.
 If the owner gives an app password for Gmail, Ahmad reads the inbox when asked. He never sends, moves or deletes a mail:
@@ -62,7 +62,7 @@ search or other private words.
 
 Of the calendar: nothing. Ahmad does not sell or share calendar information, and no event is logged. Only when he does not ring
 the owner because the calendar says busy does the audit log keep that, with the time. When the owner asks for it
-on a call, it is spoken to the owner, and Telegram carries that audio.
+on a call or by text, it goes to the owner through Telegram, which carries that audio or text.
 
 ## Speech at the computer
 

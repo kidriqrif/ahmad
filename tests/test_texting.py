@@ -52,6 +52,7 @@ def tx(settings, conn, brains, monkeypatch):
 
     async def fake_send(_settings, text):
         t.sent.append(text)
+        return 0
 
     monkeypatch.setattr(notify, "send", fake_send)
     return t
@@ -70,7 +71,9 @@ def msg(text="hello", uid=1, **over):
 
 async def feed(t, *updates, quiet=False):
     await t.handle(list(updates), quiet)
-    await asyncio.gather(*t.turns, return_exceptions=True)
+    for e in await asyncio.gather(*t.turns, return_exceptions=True):
+        if isinstance(e, Exception):  # not a CancelledError: a halt does that
+            raise e
 
 
 def reminders(conn):
@@ -358,36 +361,281 @@ async def test_a_text_cannot_work_the_laptop_until_the_owner_allows_it(tx):
     assert tx.sent == [LAPTOP_NOT_BY_TEXT]
 
 
-async def test_a_texted_laptop_task_gets_one_fixed_line_and_the_details_stay_home(tx, conn, settings):
-    set_state(conn, "computer.by_text", "1")
+async def test_a_texted_laptop_task_is_answered_in_full(tx, conn, settings, trusted_phone):
     desktop = FakeDesktop()
     hands = Hands(desktop, {win32.current_sid()})
     async with await pipes.serve(
         settings.ahmad_hands_pipe, hands.on_client, allow=win32.current_sid(), limit=64 * 1024
     ):
         await feed(tx, msg("open notepad"))
-    assert tx.sent == [texting.DONE]
-    assert [r for r in reminders(conn) if "Opened notepad." in r]  # kept for the laptop
+    assert tx.sent == ["Opened notepad."] and not reminders(conn)
     assert desktop.log == [("open", r"C:\Windows\notepad.exe")]
 
 
-async def test_a_texted_laptop_task_that_fails_says_only_that_it_failed(tx, conn):
-    set_state(conn, "computer.by_text", "1")
-    await feed(tx, msg("open notepad"))  # hands is not running
-    assert tx.sent == [texting.NOT_DONE]
+async def test_a_trusted_phone_hears_private_answers_whole(tx, conn, monkeypatch, trusted_phone):
+    said = "Your bank balance is 1234567890. " * 200
 
-
-@pytest.mark.parametrize(
-    ("done", "text"), [(True, texting.DONE), (False, texting.NOT_DONE), (None, texting.UNSURE)]
-)
-async def test_a_texted_laptop_task_says_how_it_ended(tx, conn, monkeypatch, done, text):
     async def run(*args, **kwargs):
-        return Result("Saved it.", done, True)
+        return Result(said, True, True)
 
-    set_state(conn, "computer.by_text", "1")
     monkeypatch.setattr(tx.a.computer, "direct", run)
     await feed(tx, msg("click the save button"))
-    assert tx.sent[-1] == text
+    assert "".join(tx.sent) == said and len(tx.sent) == 2 and not reminders(conn)
+
+
+async def test_a_trusted_phone_does_what_the_key_does(tx, conn, trusted_phone):
+    await feed(tx, msg("stop everything"))
+    assert is_halted(conn) and "carry on" in tx.sent[-1]
+    await feed(tx, msg("carry on", 2))
+    assert not is_halted(conn)
+    await feed(tx, msg("my name is Testa", 3), msg("remember that I like tea", 4))
+    await feed(tx, msg("what do you know about me", 5))
+    assert get_state(conn, "owner.name") == "Testa" and "I like tea" in tx.sent[-1]
+    assert not reminders(conn)
+
+
+async def test_a_yes_from_a_trusted_phone_approves_what_was_asked_there(tx, conn, trusted_phone):
+    done = []
+
+    async def handler(act):
+        done.append(act.target)
+        return "Sent."
+
+    tx.a.gate.register("message.contact", handler)
+    await tx.a.gate.run(Action("message.contact", target="Sam", summary="message Sam"))
+    await feed(tx, msg("yes"))
+    assert done == []  # nothing was asked yet
+    await feed(tx, msg("what's waiting", 2))
+    assert "message Sam" in tx.sent[-1] and "key" not in tx.sent[-1]
+    await feed(tx, msg("yes", 3))
+    assert done == ["Sam"] and tx.sent[-1].startswith("Sent.")
+
+
+async def test_the_owner_can_limit_the_phone_and_only_the_laptop_lifts_it(tx, conn, trusted_phone):
+    await feed(tx, msg("stop controlling the laptop by text"))
+    await feed(tx, msg("let me control the laptop by text", 2))
+    await feed(tx, msg("open notepad", 3))
+    assert tx.sent[-2:] == [FIXED[NOT_VERIFIED], LAPTOP_NOT_BY_TEXT]
+    assert [x async for x in tx.a.hear("let me control the laptop by text", True)]
+    assert tx.a.phone_trusted()
+
+
+async def test_a_trusted_phone_is_still_only_the_owners_account(tx, conn, trusted_phone):
+    theirs = {"id": SOMEONE, "is_bot": False}
+    await feed(tx, msg("carry on", **{"from": theirs}), msg("open notepad", 2, forward_date=1))
+    assert tx.sent == []
+
+
+async def test_a_reminder_reaches_a_trusted_phone_with_no_window_open(tx, conn, monkeypatch, trusted_phone):
+    srv = tx.hold.__self__
+    srv.hold("Stretch.")
+    assert await srv.deliver_due() == 1 and tx.sent == ["Stretch."]
+    assert await srv.deliver_due() == 0
+
+    async def down(*_):
+        raise notify.Unsent("HTTP 500")
+
+    monkeypatch.setattr(notify, "send", down)
+    srv.hold("Drink.")
+    assert await srv.deliver_due() == 0 and await srv.deliver_due() == 0  # it stays due, and is not hammered
+    rows = conn.execute("SELECT count(*) FROM audit WHERE kind='message.owner' AND decision='failed'")
+    assert rows.fetchone()[0] == 1
+
+
+async def test_an_alert_to_a_trusted_phone_says_what_it_is_about(tx, conn, trusted_phone):
+    async def handler(act):
+        return "Sent."
+
+    tx.a.gate.register("message.contact", handler)
+    await tx.a.gate.run(Action("message.contact", target="Sam", summary="message Sam", urgent=True))
+    assert await tx.hold.__self__.send_alerts() == 1
+    assert "message Sam" in tx.sent[0] and "waiting" not in tx.sent[0]
+    await feed(tx, msg("yes"))
+    assert tx.sent[-1].startswith("Sent.")
+
+
+@pytest.fixture
+def chat(tx, monkeypatch, trusted_phone):
+    """The owner's chat with Telegram's numbering: Ahmad's messages take the numbers 110, 120, 130 ..."""
+    tx.down, tx.done = None, []
+
+    async def send(_settings, text):
+        if tx.down:
+            raise tx.down
+        tx.sent.append(text)
+        return 100 + 10 * len(tx.sent)
+
+    async def message(act):
+        tx.done.append(act.target)
+        return "Sent."
+
+    monkeypatch.setattr(notify, "send", send)
+    tx.a.gate.register("message.contact", message)
+    tx.srv = tx.hold.__self__
+    return tx
+
+
+async def ask_about(t, *names, urgent=False):
+    for who in names:
+        await t.a.gate.run(Action("message.contact", target=who, summary=f"message {who}", urgent=urgent))
+
+
+async def test_a_yes_sent_before_the_next_question_does_not_answer_it(chat):
+    await ask_about(chat, "Sam", "Mia")
+    await feed(chat, msg("what's waiting", message_id=90))  # asked in 110
+    yes = [msg("yes", 2, message_id=111), msg("yes", 3, message_id=112)]  # both before 120 asked about Mia
+    await feed(chat, *yes)
+    assert chat.done == ["Sam"]
+    assert chat.sent[-1].startswith(texting.TOO_EARLY) and "message Mia" in chat.sent[-1]
+    await feed(chat, msg("yes", 4, message_id=140))
+    assert chat.done == ["Sam", "Mia"]
+
+
+async def test_an_alert_takes_over_the_open_question(chat):
+    await ask_about(chat, "Sam")
+    await feed(chat, msg("what's waiting", message_id=90))
+    chat.a.gate.reject(chat.a.gate.waiting()[0])
+    await ask_about(chat, "Mia", urgent=True)
+    assert await chat.srv.send_alerts() == 1  # 120
+    await feed(chat, msg("yes", 2, message_id=115))
+    assert chat.done == [] and "message Mia" in chat.sent[-1]
+    chat.a.open_texted, chat.down = ("approval", 1), notify.Unsent("HTTP 500")
+    chat.conn.execute("UPDATE approvals SET alerted=NULL")
+    await chat.srv.send_alerts()  # nobody knows if it got there
+    assert chat.a.open_texted is None
+
+
+async def test_an_alert_during_a_turn_leaves_no_question_open(chat, monkeypatch):
+    await ask_about(chat, "Mia", urgent=True)
+
+    async def hear(text, **_):
+        await chat.srv.send_alerts()
+        yield "Paris. Want more?"
+
+    monkeypatch.setattr(chat.a, "hear", hear)
+    await feed(chat, msg("what is the capital of France", message_id=90))
+    assert chat.sent[-1] == f"Paris. Want more?\n{texting.ASK_FIRST}" and chat.a.open_texted is None
+
+
+async def test_a_yes_between_two_questions_about_the_same_thing_counts(chat):
+    await ask_about(chat, "Sam", urgent=True)
+    await feed(chat, msg("what's waiting", message_id=90))  # 110
+    await chat.srv.send_alerts()  # 120
+    await feed(chat, msg("yes", 2, message_id=115))
+    assert chat.done == ["Sam"]
+
+
+async def test_an_answer_telegram_did_not_take_is_texted_later(chat, conn):
+    await ask_about(chat, "Sam")
+    chat.down = notify.Unsent("HTTP 500")
+    await feed(chat, msg("what's waiting", message_id=90))
+    assert chat.a.open_texted is None and not reminders(conn)  # the laptop does not say it
+    assert await chat.srv.deliver_due() == 0 and not chat.sent
+    chat.down, chat.srv.phone_again = None, 0
+    await chat.srv.deliver_due()
+    (late,) = chat.sent
+    assert late.startswith("Answer to your text: ") and late.endswith(texting.ASK_FIRST)
+    await chat.srv.deliver_due()
+    assert len(chat.sent) == 1 and chat.a.open_texted is None
+
+
+async def test_what_the_laptop_said_is_texted_later_and_not_said_twice(chat, monkeypatch):
+    said = []
+
+    async def frontend(_writer, m):
+        said.append(m["text"])
+        return True
+
+    monkeypatch.setattr(chat.srv, "send", frontend)
+    chat.srv.clients.add(object())
+    chat.down = notify.Unsent("HTTP 500")
+    chat.srv.hold("Stretch.")
+    chat.srv.hold("Drink.")
+    assert await chat.srv.deliver_due() == 2 and await chat.srv.deliver_due() == 0
+    chat.down, chat.srv.phone_again = None, 0
+    kept = chat.srv._untexted()
+    kept[0][0] = "2026-01-01T00:00:00+00:00"
+    set_state(chat.conn, "phone.untexted", json.dumps(kept))
+    await chat.srv.deliver_due()
+    assert said == ["Stretch.", "Drink."]
+    assert chat.sent[0].startswith("This was for you ") and chat.sent[0].endswith(": Stretch.")
+    assert chat.sent[1:] == ["Drink."] and chat.srv._untexted() == []
+
+
+async def test_a_refusal_by_telegram_is_not_hammered(chat, conn):
+    chat.down = notify.Refused("HTTP 403")
+    chat.srv.hold("Stretch.")
+    for _ in range(3):
+        assert await chat.srv.deliver_due() == 0
+    assert chat.srv.phone_again - time.monotonic() > 3000 and reminders(conn) == ["Stretch."]
+    chat.srv.phone_again = 0
+    await chat.srv.deliver_due()
+    rows = conn.execute("SELECT count(*) FROM audit WHERE kind='message.owner' AND decision='failed'")
+    assert rows.fetchone()[0] == 1
+
+
+async def test_a_reminder_that_asks_something_closes_the_older_question(chat):
+    await ask_about(chat, "Sam")
+    await feed(chat, msg("what's waiting", message_id=90))
+    chat.srv.hold("Did you pay the rent?")
+    await chat.srv.deliver_due()
+    await feed(chat, msg("yes", 2, message_id=130))
+    assert chat.done == []
+
+
+async def test_a_key_is_hidden_even_where_a_long_text_is_cut(chat):
+    key = "nvapi-" + "a1b2" * 10
+    await notify.send_all(chat.s, "x" * (notify.MAX_TEXT - 12) + " " + key + " end")
+    assert len(chat.sent) == 2 and "nvapi" not in "".join(chat.sent) and "".join(chat.sent).endswith(" end")
+
+
+async def test_a_page_can_be_opened_from_the_phone(chat, monkeypatch):
+    shown = []
+
+    async def frontend(_writer, m):
+        shown.append(m)
+        return True
+
+    monkeypatch.setattr(chat.srv, "send", frontend)
+    await feed(chat, msg("show the dashboard", message_id=90))
+    assert "No Ahmad window" in chat.sent[-1]
+    chat.srv.clients.add(object())
+    await feed(
+        chat, msg("show the dashboard", 2, message_id=110), msg("show my reminders", 3, message_id=111)
+    )
+    await asyncio.sleep(0)
+    assert [m["what"] for m in shown] == ["dashboard", "reminders"]
+    assert chat.sent[-2] == "Opening the dashboard."
+    assert chat.sent[-1].startswith("Opening your reminders. ") and len(chat.sent[-1]) > 30
+
+
+async def test_a_trusted_text_counts_as_the_owner_being_there(chat):
+    await feed(chat, msg("what is the capital of France", message_id=90))
+    assert chat.a.phone_seen is not None
+
+
+async def test_a_long_piece_for_laree_is_texted_whole(chat, monkeypatch):
+    piece = "A post about running. " * 400
+
+    async def team(*_a, **_k):
+        return "I've written it.", piece, "whole", "post.md"
+
+    async def material(*_a):
+        return "documents"
+
+    monkeypatch.setattr(chat.a, "_as_team", team)
+    monkeypatch.setattr(chat.a.skills.laree, "material", material)
+    await feed(chat, msg("write a long post for Laree", message_id=90))
+    assert "".join(chat.sent).endswith(piece)
+    trace = {"call": object()}
+    said = [x async for x in chat.a.hear("write a long post for Laree", False, trace=trace, call=True)]
+    assert trace["piece"] == piece and said[-1].endswith("I'll text it to you too.")
+
+
+async def test_a_call_counts_as_the_key_too(tx, conn, trusted_phone):
+    set_state(conn, "autonomy_paused", "1")
+    assert [x async for x in tx.a.hear("resume autonomy", False, call=True)] != [NOT_VERIFIED]
+    assert get_state(conn, "autonomy_paused") == "0"
 
 
 async def test_facts_by_text_are_not_taken_but_can_be_dropped(tx):
@@ -502,7 +750,7 @@ async def test_a_wording_that_is_missed_is_answered_with_what_to_type(tx, monkey
     """Only a text is told so: the brain would otherwise claim to call, or that it cannot."""
     prompts = []
 
-    async def think(_chain, _msgs, system=None):
+    async def think(_chain, _msgs, system=None, facts=False):
         prompts.append(system)
         return "ok", "nim"
 

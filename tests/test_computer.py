@@ -113,7 +113,7 @@ async def test_a_fast_answer_given_without_looking_is_shown_the_windows_first(se
 
 
 async def test_only_a_texted_task_says_it_is_working_first(settings, conn, brains, laptop):
-    set_state(conn, "computer.by_text", "1")
+    set_state(conn, "phone.limited", "0")
     brains["nim_planner"] = FakeBrain('{"say": "Done."}')
     a = assistant(settings, conn, brains)
     assert await say(a, "click the save button", verified=False, texted=True) == [ON_IT, "Done."]
@@ -154,8 +154,7 @@ async def test_a_task_with_nothing_said_before_it_is_planned_as_before(settings,
     assert brains["claude"].seen[0] == [{"role": "user", "content": "The owner asks: let me see my charts"}]
 
 
-async def test_a_text_is_planned_without_the_private_turns_before_it(settings, conn, brains, laptop):
-    set_state(conn, "computer.by_text", "1")
+async def test_a_call_is_planned_without_the_private_turns_before_it(settings, conn, brains, laptop):
     brains["judge"] = FakeBrain("yes")
     brains["claude"] = Script('{"say": "Done."}')
     a = assistant(settings, conn, brains)
@@ -167,7 +166,7 @@ async def test_a_text_is_planned_without_the_private_turns_before_it(settings, c
             {"role": "assistant", "content": "Hello.", "private": False},
         ]
     )
-    await say(a, "let me see my charts", verified=False, texted=True)
+    await say(a, "let me see my charts", verified=False, call=True)
     sent = brains["claude"].seen[0][0]["content"]
     assert "Owner: say hello" in sent and "secret" not in sent
 
@@ -366,7 +365,7 @@ async def test_a_text_cannot_work_the_laptop_until_the_owner_says_so_at_the_lapt
     assert await say(a, "let me control the laptop by text", verified=False, texted=True) == [NOT_VERIFIED]
     assert d.log == []
     assert await say(a, "let me control the laptop by text") == [
-        "Okay, you can work the laptop by text now. Keep two-step verification on in Telegram."
+        "Okay, your texts and calls can do everything again. Keep two-step verification on."
     ]
     trace: dict = {}
     assert await say(a, "open notepad", verified=False, texted=True, trace=trace) == ["Opened notepad."]
@@ -374,7 +373,7 @@ async def test_a_text_cannot_work_the_laptop_until_the_owner_says_so_at_the_lapt
         "private": True,
         "owner_only": True,
         "done": True,
-    }  # what a text gets is one fixed line, see texting.py
+    }
     await say(
         a, "stop controlling the laptop by text", verified=False, texted=True
     )  # tightening works anywhere

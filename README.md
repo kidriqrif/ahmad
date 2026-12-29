@@ -99,11 +99,11 @@ action passes one policy gate and lands in an append-only audit log. See
   alone and he won't act on it.
 - **He speaks up on his own:** a warning when the battery reaches 20 percent and again at 10 while you are not
   plugged in, and when the main drive has under 10 GB free (once a day, not at night). Between 8 a.m. and 12 noon,
-  once you have asked him something by voice or in the window, he also reads you a short brief, once a day: the
-  date, the weather, your reminders and open to-dos. It is spoken and shown on the laptop only, never sent to
-  Telegram. Ask for it any time with "brief me", "catch me up" or "good morning". Turn it off with "turn off the
+  once you have asked him something by voice, in the window, by text or on a call, he also reads you a short brief, once a day: the
+  date, the weather, your reminders and open to-dos. It is spoken and shown on the laptop, and texted to you unless you
+  have limited your phone. Ask for it any time with "brief me", "catch me up" or "good morning". Turn it off with "turn off the
   morning brief" (and the warnings with "turn off the warnings"; "turn on ..." brings them back). Nothing is said
-  while he is stopped, and it waits until the voice program or the window is connected.
+  while he is stopped, and it waits until the voice program or the window is connected, or can be texted.
 - **An evening check-in:** between 6 and 10 p.m., after you first ask him something, he says once how many
   reminders and to-dos are open and offers to set a reminder for tomorrow. Ask any time with "good evening" or
   "evening check-in"; turn it off with "turn off the evening check-in".
@@ -139,7 +139,7 @@ action passes one policy gate and lands in an append-only audit log. See
 - **Calendar (setup needed):** say "what's on my calendar today" (or "tomorrow", "this week", "on Friday"),
   "what do I have tomorrow", "am I free tomorrow" or "when's my next meeting". He says times and titles, five at
   most and then how many more. It is read only, and no model is asked. At the laptop it needs the key; on a call it
-  is said aloud; the answer to a text stays on the laptop. One-time setup:
+  is said aloud; a text is answered by text. One-time setup:
   1. In Google Calendar on the web: Settings, your calendar, "Integrate calendar", and copy the "Secret address
      in iCal format". **Never paste it into a chat:** whoever has it can read that calendar. "Reset" beside it
      kills a leaked one.
@@ -152,9 +152,8 @@ action passes one policy gate and lands in an append-only audit log. See
   three newest) and "what can you do". No model is asked for any of them.
 - **What you say aloud is not written out:** the window shows only what you type, what he answers to that, and what he
   has to tell you, such as a reminder. Nothing of a voice turn appears in it.
-- **Work the laptop by text:** off until you say, at the laptop, "let me control the laptop by text" (turn it off
-  with "stop controlling the laptop by text"). Then a text can do the same, and Telegram only hears "Done.", "I
-  couldn't do that." or "I can't tell if that worked."; what Ahmad saw is not sent to Telegram. Turn on Telegram's two-step verification first.
+- **Work the laptop by text or on a call:** the same as at the laptop, with the whole answer sent back. "Stop
+  controlling the laptop by text" limits the phone again; see "Texting Ahmad".
 
 ## Where things run
 | Piece | Runs as | Started by | Log |
@@ -220,12 +219,12 @@ you have not answered it at the laptop for 3 minutes (you can still ask "what's 
    copy the number after `"chat":{"id":`. That is your Telegram id.
 4. Put both in `ahmad.env` as `TELEGRAM_BOT_TOKEN=` and `TELEGRAM_OWNER_CHAT_ID=`, then run `import-env`.
 
-The alert is the same fixed sentence every time. If you haven't answered, it is sent again every 10 minutes, up to
+The alert says what the approval is for (the same fixed sentence every time if you have limited your phone). If you haven't answered, it is sent again every 10 minutes, up to
 12 attempts for each approval; a failed attempt counts, and time while Ahmad is halted does not, so it can alert
 again after you resume. If Telegram refuses an alert (an HTTP 403 before you pressed Start, say) or the address isn't
 https, that approval is not alerted again, even after you fix the setting; only later approvals alert. An
-approval nobody answers expires after 12 hours (one for a reminder: when it is due) and drops out of "what's waiting". A "yes" in a text never approves
-anything (on a two-way call a spoken "yes" can approve the one approval he has just read; see below). Telegram has no
+approval nobody answers expires after 12 hours (one for a reminder: when it is due) and drops out of "what's waiting". Text back
+"yes" or "no" to answer it, or "what's waiting" to be asked again. A "yes" you sent before he asked does not count: he asks once more. On a limited phone a "yes" in a text never approves anything (on a two-way call a spoken "yes" can approve the one approval he has just read; see below). Telegram has no
 alert priority, so an alert does not override Do Not Disturb: turn sound on for the bot's
 chat on the phone. An approval counts as urgent only when you asked for it yourself and it has a due time within 12 hours: today
 that means a reminder or timer that has to wait for your okay (autonomy is paused, your rules file is broken, or
@@ -266,10 +265,10 @@ morning. The laptop has to be on and awake.
 **Two-way calls (optional).** With `AHMAD_CALLS=1` in `ahmad.env`, when you answer the ring Ahmad says the alert,
 reads the first approval still waiting, and then talks with you. He listens to each reply and answers out loud, and
 reads the question again if you did not answer it. A spoken "no" rejects the approval he has just read. A spoken "yes"
-approves only that approval, and only while it is still waiting; any other "yes" approves nothing. Most things you can
-ask by text work on a call, and he can work the laptop on a call even when the by-text switch is off. A name, your
-saved facts (keeping or listing them), the email skill, resuming him and anything that loosens a rule are still
-refused on a call and left for the laptop. A stop word on a call does not halt him: he says it is only taken at the
+approves only that approval, and only while it is still waiting; any other "yes" approves nothing. Everything you can
+ask at the laptop works on a call. On a phone you have limited he still works the laptop on a call, but a name, your
+saved facts (keeping or listing them), the email skill, resuming him and anything that loosens a rule are
+refused there and left for the laptop. A stop word on a call does not halt him: he says it is only taken at the
 laptop or by text. A goodbye ends the call, and a call lasts at most 7 minutes. He says every answer
 on the call, private ones too (your notes, what is on the screen), so anyone near your phone can hear them. He
 remembers them for a follow-up in that call ("open the second one"), and the laptop keeps them in its chat history
@@ -326,18 +325,23 @@ first one (only TikTok is held private until it is audited), so switch the platf
 
 **Texting Ahmad.** With the bot set up, text it from your phone. Only plain text or a voice note from your own Telegram account
 in the private chat counts; anything else is ignored without a reply, and a text older than 10 minutes when core
-reads it (core was off) is not acted on. You can ask for what Ahmad does when you ask by voice. You can say "no"
-or "stop everything" (that halts Ahmad at once). A "yes", "carry on" and rules that loosen something work only at
-the laptop, so a text from a stolen phone or Telegram account cannot approve anything.
+reads it (core was off) is not acted on. A text counts like the key press at the laptop: you can ask for everything
+Ahmad does, say "yes", "no", "carry on" or "stop everything" (that halts him at once), change his rules, and you get
+the whole answer by text, private ones and what he saw on the screen too. Reminders, warnings and the morning brief are
+texted as well. What Telegram does not take is texted once it works again. On a call you also get by text what you did not
+hear and whatever he writes for Laree. So whoever holds your unlocked phone or your Telegram account holds Ahmad and the laptop: turn on
+Telegram's two-step verification.
+**To limit the phone,** say or text "stop controlling the laptop by text". A text can then no longer work the laptop,
+approve, resume him or loosen a rule. Only the laptop lifts it: "let me control the laptop by text".
 A voice note (up to 2 minutes) is turned into text on the laptop and treated as if you had typed it. It needs
 the speech model that `ahmad-setup.ps1 calls` sets up (calls themselves may stay off). Type an urgent stop: one
 in a voice note counts only once the notes before it are done.
-Two-way calls are different: whoever answers the call can approve the item he reads out and work the laptop, even
-with laptop control by text off. If your request or the answer looks private (a
+On a limited phone, whoever answers a two-way call can still approve the item he reads out and work the laptop. If
+a texted request or its answer looks private there (a
 list of words: passwords, bank, medical and the like), the answer is not sent to Telegram: the bot says it is waiting
 on the laptop, and the laptop speaks and shows it. A two-way call does not: he says
 everything there, to whoever is on the line.
-Turn on Telegram's two-step verification, because whoever controls the account can text Ahmad. Core reads the
+Core reads the
 bot keys when it starts, so run `svc restart` (elevated window, step 1) after `deploy` to turn texting on.
 
 

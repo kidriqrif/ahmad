@@ -5,11 +5,11 @@ text or a voice note sent by the owner's own account in a private chat with the 
 ignored without a reply, and only a count of it is logged, never the text. A voice note is turned into text on
 this laptop (core/noteproc.py) and then counts as that text.
 
-A counted text is a turn from the owner that is NOT verified (see server.py): the owner can ask for anything
-Ahmad does when asked, and can say "no" or "stop", but a "yes", "carry on" and every rule that loosens
-something only work at the laptop, where a key press shows who is there. Telegram sees what passes through it,
-so a reply goes there only if the turn was judged free of private details. Otherwise the answer is kept for
-the laptop, where it is spoken and shown like a reminder, and Telegram gets one fixed line.
+A counted text does everything a key press at the laptop does, and is answered in full (owner, 2026-12-30:
+that phone is only for Ahmad, see Assistant.phone_trusted). Once the owner has limited the phone, a "yes",
+"carry on" and every rule that loosens something only work at the laptop, and a reply goes to Telegram only if
+the turn was judged free of private details. Otherwise the answer is kept for the laptop, where it is spoken
+and shown like a reminder, and Telegram gets one fixed line.
 """
 
 from __future__ import annotations
@@ -58,15 +58,15 @@ FILE_PATH = re.compile(r"(?:[\w-]+/)*[\w-]+(?:\.\w+)?", re.ASCII)
 WAITING = "The answer is waiting on the laptop."
 # added to a held question: a yes at the laptop only answers what the laptop itself asked
 ASK_THERE = "To say yes at the laptop, first ask me what's waiting."
-# a texted laptop task: what it saw stays on the laptop, and Telegram learns only how it ended
-DONE = "Done. The details are on the laptop."
-NOT_DONE = "I couldn't do that. The details are on the laptop."
-UNSURE = "I can't tell if that worked. The details are on the laptop."
 STOPPED = "Okay, I've stopped everything. Only the laptop can bring me back."
 HELLO = (
     "Ahmad here. Text me what you would say out loud. A yes, carry on and loosening rules need the laptop."
     ' Text "call me" and I\'ll ring you.'
 )
+HELLO_TRUSTED = 'Ahmad here. Text me what you would say out loud. Text "call me" and I\'ll ring you.'
+TOO_EARLY = "You sent that before I asked this, so I haven't counted it."
+# added to a text whose question is not open: it came late, or an alert asked something else meanwhile
+ASK_FIRST = "To answer that, first text me: what's waiting."
 CALLING = "Calling you now."
 ON_A_CALL = "We're already on a call, or I'm just ringing you."
 CANT_CALL = "I can't make calls right now. Calls may be switched off, or still starting up."
@@ -209,16 +209,16 @@ class Texting:
         text, at = m.get("text"), datetime.fromtimestamp(m["date"]).astimezone()
         if "voice" in m:
             # not awaited: a typed "stop" must be read while the note is being worked on
-            self._start(self._turn(self._start(self._hear(m["voice"])), at))
+            self._start(self._turn(self._start(self._hear(m["voice"])), at, m.get("message_id", 0)))
         elif not isinstance(text, str):
             await self._say(NON_TEXT)
         elif len(text) > MAX_IN:
             await self._say(TOO_LONG)
         elif text.strip().lower().startswith("/start"):
-            await self._say(HELLO)
+            await self._say(HELLO_TRUSTED if self.a.phone_trusted() else HELLO)
         elif not await self._at_once(text):
             audit(self.conn, "owner", "telegram.turn", "received", chars=len(text))
-            self._start(self._turn(text, at))
+            self._start(self._turn(text, at, m.get("message_id", 0)))
 
     def _start(self, work) -> asyncio.Task:
         t = asyncio.create_task(work)
@@ -231,8 +231,8 @@ class Texting:
         """A stop or "call me": done now, never queued behind a brain call."""
         if intents.is_kill(text):
             audit(self.conn, "owner", "telegram.turn", "stop", chars=len(text))
-            self.a.halt()
-            await self._say(STOPPED)
+            stopped = self.a.halt()
+            await self._say(stopped if self.a.phone_trusted() else STOPPED)
         elif intents.is_call_me(text):  # it asks no brain
             audit(self.conn, "owner", "telegram.turn", "call me", chars=len(text))
             self.a.close_question(texted=True)  # like any other text, it closes the question asked by text
@@ -306,8 +306,9 @@ class Texting:
 
     # ---- one turn ----------------------------------------------------------------------------------------
 
-    async def _turn(self, asked: str | asyncio.Task, at: datetime) -> None:
-        """One request, typed (its text) or spoken (the _hear task that is working it out), sent at `at`."""
+    async def _turn(self, asked: str | asyncio.Task, at: datetime, number: int = 0) -> None:
+        """One request, typed (its text) or spoken (the _hear task that is working it out), sent at `at` as
+        Telegram message `number`."""
         async with self.lock:
             text = asked
             if isinstance(asked, asyncio.Task):
@@ -317,6 +318,10 @@ class Texting:
                     await self._say(reply)
                 if not text:
                     return
+            if self.a.phone_trusted() and (question := self.a.asked_since(text, number)):
+                await self._answer(f"{TOO_EARLY} {question}", self.a.open_texted)
+                return
+            last = self.a.texted_id
             trace: dict = {}
             lines: list[str] = []
             try:
@@ -331,9 +336,13 @@ class Texting:
                 return
             if not lines:
                 return
-            if "done" in trace:
-                self.hold("Answer to your text: " + "\n".join(lines))
-                await self._say({True: DONE, False: NOT_DONE, None: UNSURE}[trace["done"]])
+            if self.a.phone_trusted():
+                # an alert that went out meanwhile asked something else: then neither question is open
+                question = self.a.open_texted
+                if question and self.a.texted_id != last:
+                    question = None
+                    lines.append(ASK_FIRST)
+                await self._answer("\n".join(lines), question)
             elif trace.get("private") is False or all(line in FIXED for line in lines):
                 if self.a.open_texted and not any(line in FIXED for line in lines):
                     lines.append(ASK_THERE)
@@ -344,11 +353,27 @@ class Texting:
                 self.hold("Answer to your text: " + "\n".join(lines))
                 await self._say(WAITING)
 
+    async def _answer(self, text: str, question: tuple[str, int | str] | None) -> None:
+        """Send a whole answer to a trusted phone. The `question` in it is open only once it got there, and
+        what did not get there is kept."""
+        try:
+            sent = await notify.send_all(self.s, text)
+        except (notify.Unsent, notify.Refused) as e:
+            self._unsent(e)
+            self.a.asked_by_text(None)
+            left = f"Answer to your text: {e.rest}" + (f"\n{ASK_FIRST}" if question else "")
+            self.hold(notify.PhoneOnly(left) if isinstance(e, notify.Unsent) else left)
+        else:
+            self.a.asked_by_text(question, sent)
+
     async def _say(self, text: str) -> None:
         try:
-            await notify.send(self.s, text)
+            await notify.send_all(self.s, text)
         except (notify.Unsent, notify.Refused) as e:
-            audit(self.conn, "core", "message.owner", "failed", 1, via="telegram", error=str(e))
+            self._unsent(e)
+
+    def _unsent(self, e: Exception) -> None:
+        audit(self.conn, "core", "message.owner", "failed", 1, via="telegram", error=str(e))
 
 
 def _note_command(folder: Path) -> list[str]:

@@ -25,7 +25,7 @@ often needs more than one of them, and all three need the same facts.
 - `about.md` in the drafts folder: what the owner wrote there, or told him to keep (`laree.to_keep`; saved with a date
   through the same gate and undo as a note). He keeps one only when told to ("remember for Laree that ..."): a bare "for
   Laree, the price is ten" is answered, since no pattern tells it from a request. It is private: an answer that saw it is marked so, and a
-  text never gets it. When Ahmad is not sure who speaks, he also leaves out the earlier answers that saw it, on every route.
+  text from a phone the owner has limited never gets it. When Ahmad is not sure who speaks, he also leaves out the earlier answers that saw it, on every route.
   One not heard on a call is not said at the laptop: Ahmad asks the owner to press the key and ask what it was.
   It goes along only when the request itself names Laree or "my HR": a person called Larry, "operations" alone or a
   follow-up is not enough. A follow-up still has the earlier answer.

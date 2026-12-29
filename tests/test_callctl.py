@@ -698,6 +698,33 @@ async def test_an_unheard_answer_from_the_owners_notes_is_not_said_at_the_laptop
     assert child.words() == [MARKER] and env.held == [callctl.UNHEARD]
 
 
+async def test_a_trusted_phone_is_texted_the_answer_it_did_not_hear(env, monkeypatch, trusted_phone):
+    async def hear(text, verified, trace=None, texted=False, call=False):
+        trace |= {"private": True, "owner_only": True, "piece": "A post."}
+        yield MARKER
+
+    monkeypatch.setattr(env.a, "hear", hear)
+    monkeypatch.setattr(callctl.notify, "configured", lambda _s: True)
+    child = FakeChild(["what do i pay"], mute=lambda _text: True)
+    child.on_send = lambda cmd: child.end("owner_hung_up") if "speak" in cmd else None
+    await env.place(child)
+    assert env.held == ["A post.", f"Answer to your call: {MARKER}"]
+    assert all(isinstance(x, callctl.notify.PhoneOnly) for x in env.held)
+
+
+@pytest.mark.parametrize(("said", "level"), [("yes", 2), ("no", None)])
+async def test_a_trusted_call_offers_to_stop_asking(env, monkeypatch, trusted_phone, said, level):
+    saved = []
+    monkeypatch.setattr(env.a.gate, "offer_due", lambda _kind: True)
+    monkeypatch.setattr(env.a, "_save", lambda *a: saved.append(a) or "Okay, saved.")
+    n = await pending(env.a)
+    child = FakeChild(["yes", said, SILENCE])
+    await env.place(child, approvals=[n])
+    offer = next(w for w in child.words() if "Want me to stop asking?" in w)
+    assert "yes" not in offer.lower() and env.handled == ["Sam"]
+    assert bool(saved) is (level is not None) and env.a.open is None
+
+
 async def test_an_answer_cut_off_by_a_hang_up_is_held(env):
     child = FakeChild(["tell me a joke"], mute=lambda _text: True)
     child.on_send = lambda cmd: child.end("owner_hung_up") if "speak" in cmd else None

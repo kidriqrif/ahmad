@@ -224,12 +224,13 @@ CAN_DO = (
     "With your key I open programs and work the laptop for you. "
     "Just ask."
 )
-CAN_DO_AWAY = (  # on a call or by text: no key there, and email is refused
+CAN_DO_AWAY = (  # on a call or by text when the phone is limited: email is refused
     "I can tell you the time, the date, the weather and the news, and how your laptop is doing. "
     "I set timers and reminders, keep notes and a to-do list, search the web and give you your brief. "
     "I do marketing, HR and operations for Laree. "
     "I also work the laptop for you: programs, files, the volume, music and the lock. Just ask."
 )
+CAN_DO_PHONE = CAN_DO.replace("With your key I open", "I also open")
 LAPTOP_BY_TEXT = 'For the laptop, first say "let me control the laptop by text" when you\'re at it.'
 FAILING = ("isn't", "aren't")
 NO_MAIL = "I haven't got your Gmail yet. Your address and an app password go in my settings file."
