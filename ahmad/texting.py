@@ -363,7 +363,8 @@ class Texting:
             return True
         async with self.a.sending:  # an alert that is just going out may be what it answers
             pass
-        if not self.a.phone_trusted():  # limited while this waited
+        if not self.a.phone_trusted():  # limited while this waited: it answers nothing that was asked before
+            self.a.open_texted = None
             return True
         question, sure = self.a.question_for(number, to)
         if question is None or (sure and self.a.still_open(question)):
@@ -400,7 +401,9 @@ class Texting:
         except (notify.Unsent, notify.Refused) as e:
             self._unsent(e)
 
-    def _unsent(self, e: Exception) -> None:
+    def _unsent(self, e: notify.Unsent | notify.Refused) -> None:
+        if str(e) != "HTTP 400":  # that is about this one text
+            self.a.phone_again = time.monotonic() + notify.pause(e)
         audit(self.conn, "core", "message.owner", "failed", 1, via="telegram", error=str(e))
 
 

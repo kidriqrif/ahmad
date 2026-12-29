@@ -36,8 +36,6 @@ from ahmad.texting import CALL_FAILED, CALLING, CANT_CALL, FIXED, ON_A_CALL, Say
 MAX_LINE = 64 * 1024
 LATE = timedelta(minutes=2)
 CALL_LATE = timedelta(minutes=15)  # later than this, a call set for a time is not made
-PHONE_PAUSE = 60  # seconds before a line that Telegram did not take is texted again ...
-PHONE_REFUSED = 3600  # ... and when it said no for good, as while the owner blocks the bot
 UNTEXTED = "phone.untexted"  # what the phone has yet to get: [[when, text, for it alone], ...], oldest first
 UNTEXTED_MAX = 50
 UNSENT = "There's an answer that I couldn't text you. Press the key and ask me again."
@@ -226,8 +224,7 @@ class Server:
             try:
                 sent = await notify.send_all(self.s, text)
             except (notify.Unsent, notify.Refused) as e:
-                pause = PHONE_REFUSED if isinstance(e, notify.Refused) else PHONE_PAUSE
-                self.a.phone_again = time.monotonic() + pause
+                self.a.phone_again = time.monotonic() + notify.pause(e)
                 if not self.phone_failing:  # one row when it starts failing, not one per try
                     audit(self.conn, "core", "message.owner", "failed", 1, via="telegram", error=str(e))
                 self.phone_failing = True

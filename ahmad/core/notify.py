@@ -36,6 +36,11 @@ class Refused(Exception):
     some = False
 
 
+def pause(e: Unsent | Refused) -> int:
+    """Seconds before anything is texted unasked again. A refusal lasts, as while the owner blocks the bot."""
+    return 3600 if isinstance(e, Refused) else 60
+
+
 class PhoneOnly(str):
     """An answer to hold for the phone, and not to say at the laptop."""
 

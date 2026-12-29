@@ -620,6 +620,29 @@ async def test_a_reminder_with_a_key_in_it_is_not_taken_as_partly_sent(chat, con
     assert await chat.srv.deliver_due() == 0 and chat.srv._untexted() == []
 
 
+@pytest.mark.parametrize("said", ["yes", "no"])
+async def test_an_answer_that_waits_while_the_phone_is_limited_settles_nothing(chat, conn, said):
+    await ask_about(chat, "Sam")
+    await feed(chat, msg("what's waiting"))
+    async with chat.a.sending:
+        turn = asyncio.create_task(feed(chat, msg(said, 2)))
+        await asyncio.sleep(0.01)
+        set_state(conn, "phone.limited", "1")
+    await turn
+    assert chat.done == [] and chat.a.gate.waiting() == [1]
+
+
+async def test_a_refused_answer_waits_before_it_is_tried_again(chat):
+    chat.down = notify.Refused("HTTP 403")
+    await feed(chat, msg("what is the capital of France"))
+    chat.down = None
+    await chat.srv.text_kept()
+    assert not chat.sent and len(chat.srv._untexted()) == 1
+    await feed(chat, msg("hello", 2))
+    await chat.srv.text_kept()
+    assert chat.sent[-1].startswith("Answer to your text: ")
+
+
 async def test_only_the_rest_of_a_long_text_is_sent_again(chat, monkeypatch):
     works, parts = notify.send, []
 
