@@ -10,7 +10,7 @@ program without one, because it is on this computer; if the settings name one el
 
 | Who | What they get | When |
 |---|---|---|
-| NVIDIA | the request and the talk before it; for a laptop job what is on the screen; for "draft my replies" the newest mails; the words and picture ideas of videos | most requests |
+| NVIDIA | the request and the talk before it; with it the time and place, the owner's name, what the owner asked Ahmad to remember, how Ahmad was told to behave, and what laptop this is; for a laptop job what is on the screen; for "draft my replies" the newest mails; the words and picture ideas of videos | most requests |
 | Anthropic (Claude) | the same | complex requests, "use Claude", and whenever NVIDIA does not answer |
 | Search engines | the search words, sent by a search program on this computer; what they find then goes to NVIDIA or Anthropic with the question | a web search |
 | Telegram | texts, voice notes and calls between Ahmad and the owner, and alerts | if the owner sets up the bot or the calls |
@@ -48,7 +48,8 @@ is stored in Ahmad's own database there.
 
 The audit log in that database is never erased. It holds what kind of thing was done, when, how it ended and often its
 target, such as a program or a place. The version of 2026-12-29 and later ones leave out the words
-of a web search, and what follows the `?` in an address opened on the laptop. Rows written before that version was
+of a web search Ahmad does himself. Of an address opened on the laptop they leave out only what follows the first `?` or `#`,
+where most search pages have the words; words in the rest of the address stay. Rows written before that version was
 installed stay, and going back to an older one writes the words again. The title of a window he switches to or closes
 is kept, and a browser may show a search there.
 
