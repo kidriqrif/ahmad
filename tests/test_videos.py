@@ -148,6 +148,26 @@ async def test_without_comfyui_only_a_new_video_waits_and_the_owner_is_told_once
     assert await videos.tick(s, conn) == "upload" and get_state(conn, "video.comfy_waits") == "0"
 
 
+async def test_the_text_about_comfyui_is_kept_until_it_goes_out(s, conn, fakes, monkeypatch):
+    async def fails(*_):
+        raise notify.Unsent("no")
+
+    with monkeypatch.context() as m:
+        m.setattr(notify, "send", fails)
+        for _ in range(4):
+            await videos.tick(s, conn, make=False)
+    await videos.tick(s, conn, make=False)
+    await videos.tick(s, conn, make=False)
+    assert len(fakes["texts"]) == 1 and "ComfyUI" in fakes["texts"][0]
+
+
+async def test_a_half_made_video_waits_a_day_for_comfyui_and_no_longer(s, conn, fakes):
+    conn.execute("INSERT INTO videos(created, angle, state) VALUES (?,0,'making')", (now(),))
+    assert await videos.tick(s, conn, make=False) == "waiting"
+    conn.execute("UPDATE videos SET created=?", (now(-timedelta(days=1, minutes=1)),))
+    assert await videos.tick(s, conn, make=False) == "upload" and fakes["drawn"] == 1
+
+
 async def test_there_is_no_daily_limit_and_each_video_takes_the_next_angle(s, conn, fakes):
     for _ in range(5):  # one straight after the other
         assert await videos.tick(s, conn) == "upload"

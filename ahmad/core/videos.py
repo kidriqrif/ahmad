@@ -425,8 +425,8 @@ async def tick(
     make: bool = True,
     _again: bool = False,
 ) -> str:
-    """One look at the factory. Returns a short word for what it did (tests read it). Without `make` no video
-    is begun or carried on with: ComfyUI could not be started."""
+    """One look at the factory. Returns a short word for what it did (tests read it). Without `make` a
+    video waits, for a day at most: ComfyUI could not be started."""
     if not youtube.configured(s) or is_halted(conn):
         return "off"
     await _tell_kept(s, conn)
@@ -463,8 +463,11 @@ async def tick(
     waits = 0 if make else int(get_state(conn, "video.comfy_waits", "0")) + 1
     set_state(conn, "video.comfy_waits", str(waits))
     if waits == COMFY_TOLD:
-        await tell(s, "A video is waiting: ComfyUI isn't running on the laptop, and I couldn't start it.")
-    if not make:
+        _keep(conn, "A video is waiting: ComfyUI isn't running on the laptop, and I couldn't start it.")
+        await _tell_kept(s, conn)
+    # one that has waited for a day goes on without it, as pictures
+    old = conn.execute("SELECT 1 FROM videos WHERE state='making' AND created <= ?", (now(-COMFY_WAIT),))
+    if not make and not old.fetchone():
         return "waiting"
     brief = studio.parse_brief(_read(s))
     if _flag(conn, "video.no_brief", brief is None):
