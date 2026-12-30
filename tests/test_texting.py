@@ -895,10 +895,10 @@ async def test_a_call_me_text_counts_as_the_owner_being_at_the_phone(chat, lapto
 
 async def test_a_text_that_waited_does_not_take_the_owner_away_from_the_laptop(chat, laptop_says):
     chat.srv.touched(win32.ticks() - 5000)
-    async for _ in chat.a.hear("what time is it", texted=True):  # its turn comes; it was noted long before
+    async for _ in chat.a.hear("what time is it", False, texted=True):  # its turn comes
         pass
     assert chat.srv.here()
-    async for _ in chat.a.hear("what time is it", call=True):
+    async for _ in chat.a.hear("what time is it", False, call=True):
         pass
     assert not chat.srv.here()
 
