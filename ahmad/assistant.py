@@ -276,13 +276,14 @@ def opening(page: str) -> str:
 class Aloud:
     """Says the first sentences of an answer while Claude is still writing the rest."""
 
-    def __init__(self):
+    def __init__(self, drafts: bool = False):
+        self.drafts = drafts  # a written piece can follow, which is not said
         self.lines: asyncio.Queue[str | None] = asyncio.Queue()
         self.said = 0  # sentences
         self.result = None
 
     def heard(self, text: str) -> None:
-        said, drafting, _ = text.partition(laree.DRAFT_MARK)
+        said, drafting, _ = text.partition(laree.DRAFT_MARK) if self.drafts else (text, "", "")
         # code, a link or a numbered list is reworded once it is whole
         if re.search(r"[`<\[]|^\s*\d+[.)]", said, re.M):
             return
@@ -600,6 +601,7 @@ class Assistant:
                 if call or texted:
                     yield self._ask(out.approval, call, trace, texted)
                     return
+                self.asked_here.add(out.approval)
             else:
                 if action.kind == "read.help" and (texted or call):
                     out.text = skills.CAN_DO_AWAY if away else skills.CAN_DO_PHONE
@@ -789,7 +791,7 @@ class Assistant:
             for m in past
         ]
         save = verified or texted or call  # nobody else gets a file
-        aloud = Aloud()
+        aloud = Aloud(drafts=True)
         heard = None if texted or call else aloud.heard
         async for line in aloud.until(self._as_team(request, material, before, override, save, heard)):
             yield line
@@ -1479,6 +1481,7 @@ class Assistant:
                     self._set_open(texted, ("approval", out.approval))
                     if call or texted:
                         return self._ask(out.approval, call, trace, texted)
+                    self.asked_here.add(out.approval)
                 return out.text
             case "status":
                 if is_halted(self.conn):

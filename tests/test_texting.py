@@ -1317,7 +1317,8 @@ async def test_a_question_that_was_not_put_at_the_laptop_is_texted_all_the_same(
 
 
 async def test_a_clock_set_back_does_not_put_the_owner_at_the_laptop(chat, laptop_says):
-    chat.srv.used = datetime.now().astimezone() + timedelta(hours=5)
+    ahead = datetime.now().astimezone() + timedelta(hours=5)
+    chat.srv.used = chat.a.computer.ended = chat.a.phone_seen = ahead
     assert not chat.srv.here()
     chat.srv.touched(1)
     assert chat.srv.here()
@@ -1334,3 +1335,18 @@ async def test_an_alert_on_its_way_stays_when_the_owner_sits_down(chat, laptop_s
     assert await alert == 0 and chat.sent == []
     await chat.srv.ring_owner([out.approval])
     assert conn.execute("SELECT alerts, rings FROM approvals").fetchone()[:] == (0, 0)
+
+
+async def test_only_what_was_texted_counts_as_a_try(chat, laptop_says, conn):
+    here, away = [
+        (await chat.a.gate.run(Action("message.contact", target=n, summary=f"message {n}"))).approval
+        for n in ("Ben", "Ann")
+    ]
+    conn.execute("UPDATE approvals SET urgent=1")
+    chat.a._ask(here, False, None, False)
+    async with chat.a.sending:
+        alert = asyncio.create_task(chat.srv.send_alerts())
+        await asyncio.sleep(0.01)
+        chat.srv.touched(1)
+    assert await alert == 1 and len(chat.sent) == 1
+    assert dict(conn.execute("SELECT id, alerts FROM approvals").fetchall()) == {here: 0, away: 1}

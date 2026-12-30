@@ -231,8 +231,12 @@ class Server:
         """The laptop was used `ago` seconds back. What Ahmad typed and clicked himself does not count."""
         t = datetime.now().astimezone()
         at = t - timedelta(seconds=min(max(ago, 0), 86400))
-        if self.used and self.used > t:  # the clock was set back
+        if self.used and self.used > t:  # the clock was set back, here and below
             self.used = None
+        if self.a.computer.ended and self.a.computer.ended > t:
+            self.a.computer.ended = None
+        if self.a.phone_seen and self.a.phone_seen > t:
+            self.a.phone_seen = None
         if not self.a.computer.pressing and at > (self.a.computer.ended or at - timedelta(1)):
             self.used = max(at, self.used or at)
 
@@ -521,7 +525,6 @@ class Server:
         if not rows:
             return 0
         ids = [r["id"] for r in rows]
-        tries = {r["id"]: r["alerts"] + 1 for r in rows}
 
         async def alert() -> bool:
             async with self.a.sending:
@@ -529,6 +532,7 @@ class Server:
                 waiting = self.a.gate.waiting()
                 if not (left := [i for i in ids if i in waiting and self.for_phone(i)]):
                     return False
+                ids[:], rows[:] = left, [r for r in rows if r["id"] in left]  # the others count no try
                 about = {"about": self.a.gate.ask(left[0], call=True)} if self.a.phone_trusted() else {}
                 sent = None
                 try:
@@ -542,7 +546,7 @@ class Server:
 
         push = asyncio.ensure_future(alert())
         self.a.track(push)  # a halt cancels an alert that has not gone out yet
-        refused = False
+        refused = gone = False
         try:
             if not await push:
                 return 0
@@ -557,8 +561,9 @@ class Server:
             audit(self.conn, "core", "message.owner", "refused", 1, approvals=ids, error=str(e))
             refused = True
             if not ringer.configured(self.s):  # no call can follow, and the text will not work later either
-                tries = dict.fromkeys(ids, ALERT_MAX)
-        for i, n in tries.items():
+                gone = True
+        for r in rows:
+            i, n = r["id"], ALERT_MAX if gone else r["alerts"] + 1
             self.conn.execute("UPDATE approvals SET alerts=?, alerted=? WHERE id=?", (n, now(), i))
         # an urgent approval rings from its first repeat on, any other one with its first alert (it has
         # already waited AWAY_AFTER); the text above never waits for the call

@@ -1030,7 +1030,7 @@ async def test_a_text_gets_the_answer_in_one_piece(settings, conn, brains):
 
 
 def test_no_part_of_a_written_piece_or_of_a_link_is_said_early():
-    aloud = assistant.Aloud()
+    aloud = assistant.Aloud(drafts=True)
     aloud.heard("I wrote it. Check the date.\n\n=== DRAFT ===\n\n# Title\nSecret. Text. ")
     aloud.heard("See [this](https://x.y). And that. ")
     said = [aloud.lines.get_nowait() for _ in range(aloud.lines.qsize())]
@@ -1062,3 +1062,12 @@ def test_a_numbered_list_is_said_whole_at_the_end():
     for i in range(len(text)):
         aloud.heard(text[:i])
     assert aloud.lines.empty() and "Post a run." in aloud.rest(assistant.speakable(text), "claude")
+
+
+def test_the_mark_of_a_written_piece_is_plain_text_in_chat():
+    aloud = assistant.Aloud()
+    text = "The line is === DRAFT === and nothing else. Then the piece."
+    for i in range(len(text)):
+        aloud.heard(text[:i])
+    said = [aloud.lines.get_nowait() for _ in range(aloud.lines.qsize())]
+    assert " ".join([*said, aloud.rest(text, "claude")]) == text

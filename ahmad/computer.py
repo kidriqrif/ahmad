@@ -441,7 +441,7 @@ class Computer:
         """The gate's handler for every kind of laptop action."""
         if self.hands is None:
             raise policy.Failed(NO_HANDS)
-        self.pressing = action.kind in ON_SCREEN
+        self.pressing = action.kind in (*ON_SCREEN, "act.shell")  # the volume keys go through the shell
         try:
             reply = await self.hands.call(
                 "perform",
