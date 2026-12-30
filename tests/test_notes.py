@@ -69,6 +69,8 @@ def lines(settings, name):
         ("add eggs to my to do", "self.note", "todo"),
         ("what's on my to-do list?", "read.notes", "todo"),
         ("read me my todo list", "read.notes", "todo"),
+        ("what's on my to-do list this week?", "read.notes", "todo"),
+        ("what do I have to do this week?", "read.notes", "todo"),
         ("tick off milk", "organise.notes", "tick"),
         ("cross the eggs off", "organise.notes", "tick"),
         ("mark call Sam as done", "organise.notes", "tick"),
@@ -78,6 +80,84 @@ def lines(settings, name):
 def test_every_notes_phrasing(said, kind, target):
     a = skills.match(normalise(said), raw=said)
     assert a is not None and (a.kind, a.target) == (kind, target)
+
+
+@pytest.mark.parametrize(
+    ("said", "items"),
+    [
+        (
+            "ok to do this week is completing vanta eclipse onboarding to play store "
+            "and making vids to promote laree",
+            [
+                "completing vanta eclipse onboarding to play store this week",
+                "making vids to promote laree this week",
+            ],
+        ),
+        (
+            "My to-dos for tomorrow are buy milk, call Sam, and pay rent.",
+            ["buy milk", "call Sam", "pay rent"],
+        ),
+        ("To do today: fix Sam's bike", ["fix Sam's bike today"]),
+        ("things to do this week are research and development", ["research and development this week"]),
+        (
+            "to do this week is baking bread and everything else",
+            ["baking bread and everything else this week"],
+        ),
+        (
+            "things to do today are washing the car and calling Sam",
+            ["washing the car today", "calling Sam today"],
+        ),
+        ("to do this week is getting a visa", ["getting a visa this week"]),
+        ("to do today is long run", ["long run today"]),
+        ("things to do today are buy milk, call Sam", ["buy milk today", "call Sam today"]),
+        ("To do today is swimming and running", ["swimming today", "running today"]),
+        ("to do today is baking bread and pudding", ["baking bread and pudding today"]),
+        ("To do this month: call Sam this month, buy eggs", ["call Sam this month", "buy eggs this month"]),
+        ("To do today:\n- buy milk\n- call Sam", ["buy milk today", "call Sam today"]),
+    ],
+)
+def test_things_to_do_told_as_a_plan(said, items):
+    a = skills.match(normalise(said), raw=said)
+    if "tomorrow" in said:
+        items = [f"{x} tomorrow" for x in items]
+    assert (a.kind, a.target, a.details["text"].split("\n")) == ("self.note", "todo", items)
+
+
+@pytest.mark.parametrize(
+    "said",
+    [
+        "things to do this week in Singapore",
+        "my to do list this week is too long",
+        "to do this week is nothing",
+        "things to do this weekend are hard to find",
+        "my to-dos this week are piling up",
+        "is what I have to do this week a lot",
+        "to do this week is what?",
+        "to do this week is laree videos?",
+    ],
+)
+def test_not_a_plan(said):
+    a = skills.match(normalise(said), raw=said)
+    assert a is None or a.kind != "self.note"
+
+
+def test_a_day_inside_another_word_is_not_the_day():
+    said = "To do tomorrow: buy Tomorrowland tickets"
+    a = skills.match(normalise(said), raw=said)
+    assert a.details["text"] == "buy Tomorrowland tickets tomorrow"
+
+
+async def test_a_plan_that_names_laree_goes_on_the_list_and_comes_off_together(ahmad, settings):
+    await say(ahmad, "add buy milk to my to-do list")
+    said = "ok to do this week is finishing the store page and making vids to promote laree"
+    assert await say(ahmad, said) == "Okay, 2 things added to your to-do list."
+    assert lines(settings, "todo.md") == [
+        "- [ ] buy milk",
+        "- [ ] finishing the store page this week",
+        "- [ ] making vids to promote laree this week",
+    ]
+    assert await say(ahmad, "undo that") == "Okay, taken back."
+    assert lines(settings, "todo.md") == ["- [ ] buy milk"]
 
 
 @pytest.mark.parametrize("said", ["mark my words", "notebook prices in Singapore", "note"])
