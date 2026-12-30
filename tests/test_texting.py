@@ -688,6 +688,34 @@ async def test_only_the_rest_of_a_long_text_is_sent_again(chat, monkeypatch):
     assert [len(x) for x in chat.sent] == [notify.MAX_TEXT, 1]
 
 
+@pytest.mark.parametrize("why", ["limited", "queue full", "refused"])
+async def test_the_rest_of_a_text_that_can_no_longer_go_is_said_at_the_laptop(
+    chat, monkeypatch, laptop_says, why
+):
+    works, parts = notify.send, []
+
+    async def only_first(s, text):
+        parts.append(text)
+        if len(parts) > 1:
+            raise notify.Unsent("HTTP 500" if len(parts) == 2 else "HTTP 400")
+        return await works(s, text)
+
+    monkeypatch.setattr(notify, "send", only_first)
+    chat.srv.hold("a" * notify.MAX_TEXT + "b")
+    assert await chat.srv.deliver_due() == 1 and laptop_says == []
+    if why == "limited":
+        set_state(chat.conn, "phone.limited", "1")
+        await chat.srv.text_kept()
+    elif why == "refused":
+        chat.a.phone_again = 0
+        await chat.srv.text_kept()
+    else:
+        for i in range(50):
+            chat.srv.text_later(f"Line {i}.")
+    await chat.srv.deliver_due()
+    assert laptop_says == ["The rest of what I texted you: b"]
+
+
 async def test_a_yes_waits_for_an_alert_that_is_on_its_way(chat, monkeypatch):
     await ask_about(chat, "Sam")
     await feed(chat, msg("what's waiting"))
@@ -856,6 +884,13 @@ async def test_a_question_whose_number_is_unknown_is_not_open(chat, monkeypatch)
 async def test_a_trusted_text_counts_as_the_owner_being_there(chat):
     await feed(chat, msg("what is the capital of France"))
     assert chat.a.phone_seen is not None
+
+
+async def test_a_call_me_text_counts_as_the_owner_being_at_the_phone(chat, laptop_says):
+    chat.srv.touched(win32.ticks() - 5000)
+    assert chat.srv.here()
+    await feed(chat, msg("call me"))
+    assert not chat.srv.here()
 
 
 async def test_a_long_piece_for_laree_is_texted_whole(chat, monkeypatch):

@@ -49,9 +49,11 @@ MAX_LINE = 64 * 1024
 LATE = timedelta(minutes=2)
 CALL_LATE = timedelta(minutes=15)  # later than this, a call set for a time is not made
 CAROUSELL_EVERY = 60  # seconds between checks for something new there
-UNTEXTED = "phone.untexted"  # what the phone has yet to get: [[when, text, for it alone], ...], oldest first
+UNTEXTED = "phone.untexted"  # yet to go to the phone, oldest first: [[when, text, for it alone or UNSAID]]
 UNTEXTED_MAX = 50
 UNSENT = "There's an answer that I couldn't text you. Press the key and ask me again."
+UNSAID = "unsaid"  # marks the rest of a text that was cut off
+REST = "The rest of what I texted you: "
 TELL_AGAIN = (60, 600)  # seconds before the text about a missed call is tried again
 ALERT_EVERY = timedelta(minutes=10)  # an unanswered urgent approval is alerted again
 ALERT_MAX = 12  # two hours of that, then it stops; the approval still waits at the laptop
@@ -285,22 +287,27 @@ class Server:
         # a row of two fields is from an older version
         return [[*row, False][:3] for row in json.loads(get_state(self.conn, UNTEXTED) or "[]")]
 
-    def text_later(self, text: str) -> None:
-        kept = [*self._untexted(), [now(), text, isinstance(text, notify.PhoneOnly)]]
+    def text_later(self, text: str, unsaid: bool = False) -> None:
+        """`unsaid`: the rest of a text that was cut off, which the laptop did not say."""
+        kept = [*self._untexted(), [now(), text, UNSAID if unsaid else isinstance(text, notify.PhoneOnly)]]
         set_state(self.conn, UNTEXTED, json.dumps(kept[-UNTEXTED_MAX:]))
-        if any(only for *_, only in kept[:-UNTEXTED_MAX]):
-            self.hold(UNSENT)
+        self._not_texted(kept[:-UNTEXTED_MAX])
+
+    def _not_texted(self, rows: list[list]) -> None:
+        """These will not reach the phone: the laptop says what it has not said yet."""
+        lines = [f"{REST}{text}" if kind == UNSAID else UNSENT for _, text, kind in rows if kind]
+        for line in dict.fromkeys(lines):
+            self.hold(line)
 
     async def text_kept(self) -> None:
         """Text what waits for the phone, oldest first. Once the phone is limited nothing may go there."""
         if not self._texts():
             if kept := self._untexted():
+                self._not_texted(kept)
                 set_state(self.conn, UNTEXTED, "[]")
-                if any(only for *_, only in kept):
-                    self.hold(UNSENT)
             return
         while self._phone() and not is_halted(self.conn) and (kept := self._untexted()):
-            first = at, text, only = kept[0]
+            first = at, text, kind = kept[0]
             said = datetime.fromisoformat(at)
             late = datetime.now(UTC) - said > LATE
             from_then = f"This was for you {spoken_when(said.astimezone())}: " if late else ""
@@ -311,15 +318,14 @@ class Server:
             kept = self._untexted()  # more can have come meanwhile
             if first in kept:
                 i = kept.index(first)
-                kept[i : i + 1] = [[at, left, only]] if left and not bad else []
+                kept[i : i + 1] = [[at, left, kind]] if left and not bad else []
                 set_state(self.conn, UNTEXTED, json.dumps(kept))
-            if bad and only:
-                self.hold(UNSENT)
+            if bad:
+                self._not_texted([[at, left, kind]])
 
     async def deliver_due(self) -> int:
         """Speak due reminders, or text them when the owner is not at the laptop. Held while halted, or while
-        there is
-        neither a frontend that has subscribed to alerts nor such a phone."""
+        there is neither a frontend that has subscribed to alerts nor such a phone."""
         if not (self.clients or self._phone()) or is_halted(self.conn):
             return 0
         rows = self.conn.execute(
@@ -370,7 +376,7 @@ class Server:
             if took:  # if nobody took it, it stays due for the next frontend that subscribes, or the phone
                 self._settled(i := self._this_time(r))
                 if later := left or (text if said and away and self._texts() else ""):
-                    self.text_later(later)
+                    self.text_later(later, unsaid=not said)
                 audit(self.conn, "core", "message.owner", "delivered", 1, reminder=i)
                 sent += 1
         return sent

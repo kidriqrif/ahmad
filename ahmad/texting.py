@@ -211,6 +211,8 @@ class Texting:
 
     async def _take(self, m: dict) -> None:
         self.a.phone_again = float("-inf")  # the chat works
+        if self.a.phone_trusted():  # here, for what never becomes a turn too, such as "call me"
+            self.a.phone_seen = datetime.now().astimezone()
         number = m.get("message_id", 0)
         to = m["reply_to_message"].get("message_id") if isinstance(m.get("reply_to_message"), dict) else None
         text, at = m.get("text"), datetime.fromtimestamp(m["date"]).astimezone()
