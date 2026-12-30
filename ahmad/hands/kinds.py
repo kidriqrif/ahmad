@@ -6,6 +6,7 @@ from __future__ import annotations
 import contextlib
 import math
 import os
+import re
 import secrets
 import shutil
 import stat
@@ -124,12 +125,24 @@ class Kinds:
         self.desktop = desktop
         self.window_refs: dict[str, int] = {}  # "w1" -> window handle
         self.element_refs: dict[str, tuple] = {}  # "e1" -> (handle, role, name, automation id, nth, of)
+        from ahmad.hands.phone import Phone  # it uses what is above
+
+        self.phone = Phone(desktop, self._put)
 
     def identify(self, kind: str, args: dict) -> Target:
         method = getattr(self, kind.replace(".", "_"), None) if kind.startswith(("see.", "act.")) else None
         if method is None or not isinstance(args, dict):
             raise Refused("unidentifiable", "I don't know how to do that.")
         return method(args)
+
+    # ---- the Android phone on the cable ------------------------------------------------------------------
+
+    def see_phone(self, args: dict) -> Target:
+        summary, run = self.phone.see(args)
+        return Target(summary, {}, run)
+
+    def act_phone(self, args: dict) -> Target:
+        return Target(**self.phone.act(args))
 
     # ---- windows and what is in them ---------------------------------------------------------------------
 
@@ -422,6 +435,8 @@ class Kinds:
         argv = args.get("argv")
         if not (isinstance(argv, list) and argv and all(isinstance(a, str) for a in argv)):
             raise Refused("unidentifiable", "A program needs a list of arguments.")
+        if any(rules.tool_name(word) == "adb" for word in re.split(r"[\s;&|()\"'`,]+", " ".join(argv))):
+            raise Refused("unidentifiable", "The phone is worked with act.phone, not with adb.")
         cwd = full_path(args.get("cwd") or "~")
         # a program given by its place is looked for from cwd, not from hands' own folder
         program = shutil.which(str(cwd / argv[0]) if os.path.dirname(argv[0]) else argv[0])

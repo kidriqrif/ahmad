@@ -818,6 +818,16 @@ class Server:
                 audit(self.conn, "core", "core.error", "failed", error=type(e).__name__, where="text later")
                 await asyncio.sleep(60)
 
+    async def carousell_loop(self) -> None:
+        self.a.carousell.tell = self.hold
+        while True:
+            await asyncio.sleep(60)
+            try:
+                await self.a.carousell.tick()
+            except Exception as e:
+                audit(self.conn, "core", "core.error", "failed", error=type(e).__name__, where="carousell")
+                await asyncio.sleep(600)
+
     async def reminder_loop(self) -> None:
         while True:
             await asyncio.sleep(1)
@@ -858,7 +868,7 @@ async def serve(s: Settings) -> None:
     audit(conn, "core", "core.start", "started")
     async with srv:
         jobs = [srv.serve_forever(), server.reminder_loop(), server.call_loop()]
-        jobs += [server.alert_loop(), server.nudge_loop(), server.text_loop()]
+        jobs += [server.alert_loop(), server.nudge_loop(), server.text_loop(), server.carousell_loop()]
         if youtube.configured(s):  # the video factory runs only once the channel is signed in
             jobs.append(server.video_loop())
         if notify.configured(s):  # the same bot that alerts also takes texts

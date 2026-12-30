@@ -31,7 +31,11 @@ from ahmad.hands.rules import Refused
 MAX_LINE = 64 * 1024
 BRAKE = 120  # changes in a minute: a runaway loop, not a person's request
 HUNG_LIMIT = 3  # after this many calls that never came back, start over
-SECONDS = {"act.shell": 70}  # how long a request may take before its worker is given up on
+SECONDS = {
+    "act.shell": 70,
+    "act.phone": 70,
+    "see.phone": 40,
+}  # how long a request may take before its worker is given up on
 STOPPED = {"ok": False, "error": "halted", "why": "I stopped."}
 
 

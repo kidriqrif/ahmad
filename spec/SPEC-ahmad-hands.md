@@ -304,6 +304,24 @@ The first version is a strict subset of the design above. Each limit below only 
 - **Policy:** `see.*` is level 1 and `act.*` level 2. The floors and the other changes in the section above wait
   until sending and spending work, because nothing else has a handler.
 
+### The Android phone (2026-12-30): `see.phone` and `act.phone`
+The owner plugged in an Android phone with no lock and wants Ahmad to do anything on it. Hands works it through
+Google's `adb` (`winget install Google.PlatformTools`), over the cable only, never over the network. Nothing is
+installed on the phone. It needs USB debugging on, and the laptop allowed once on the phone.
+- **Reading:** `uiautomator` gives the screen as text, about 2 seconds a time, with refs `p1`, `p2`... No
+  screenshots. A screen that keeps moving (a video, a game) or draws its own controls cannot be read.
+- **Doing:** `tap`, `hold`, `type`, `press`, `scroll`, `open` (an app or an address), `shell` (an adb shell command),
+  `get` and `put` (copy a file; nothing on either side is overwritten for good). Before a press the screen is read
+  again and the same thing looked for: if it is gone, nothing is pressed. One step per answer of the planner, and
+  core shows it the screen after each. `type` takes plain ASCII only.
+- **Sending is allowed on the phone** when the owner asked for it: the planner is told to send only what was asked, to
+  whom was asked. **Paying is not:** a button to pay, a price, a card field, a checkout page and anything in a bank
+  or wallet app is class `spend` and is left to the owner. As in section 4 that is a heuristic, not a guarantee.
+- **Never:** password managers, and wiping the phone. `input` and the like are refused in `shell`, as they press
+  without looking, and `adb` is refused in `act.shell`. All three are checked by wording, so a script can hide them.
+- The gate, the log, the brake and "stop everything" are those of the laptop. "Always ask me about controlling the
+  Android" makes him refuse phone work until that rule is lifted.
+
 ### The planner (how a request becomes actions)
 - **Who may drive the laptop:** a verified turn (a key press or the window). A voice follow-up with no key
   press cannot. The owner's texts and calls count like the key press, and a texted task is answered in full (owner,
