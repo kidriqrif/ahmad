@@ -517,12 +517,7 @@ def _original(raw: str, said: str, tail: str) -> str:
 
 def _is_plan(m: re.Match, raw: str) -> bool:
     """Whether a _TODO_PLAN match lists things to do, and is not a remark about them."""
-    if not m["is"]:
-        return bool(_TODO_COLON.search(raw))
-    if _TODO_REMARK.match(m["what"]):
-        return False
-    # "things to do this weekend are ..." is mostly about a place, unless it goes on with "doing ..."
-    return "things to do" not in m[0][: m.start("when")] or bool(re.match(r"\w+ing\b", m["what"]))
+    return not _TODO_REMARK.match(m["what"]) if m["is"] else bool(_TODO_COLON.search(raw))
 
 
 def _you(task: str) -> str:
