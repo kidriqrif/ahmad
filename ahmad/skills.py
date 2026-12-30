@@ -410,7 +410,20 @@ NEEDS_CLOCK = "I need a clock time for that, so I haven't set anything."
 _TODO = r"(?:to ?do|todo)(?: list)?"
 _NOTE = re.compile(r"^(?:make a note|take a note|note down|note)(?: that)? (.+)$")
 _TODO_ADD = re.compile(rf"^(?:add|put) (.+) (?:to|on) my {_TODO}$")
-_TODO_READ = re.compile(rf"^(?:(?:whats|what is) on my {_TODO}|read (?:me )?my {_TODO})$")
+_TODO_WHEN = r"(?:today|tonight|tomorrow|this (?:week|weekend|month)|next (?:week|month))"
+# "ok to do this week is painting the fence and calling Sam". Not "my to-do list is ...": that is a remark
+_TODO_PLAN = re.compile(
+    r"^(?:(?:ok|okay|so|alright|right) )*(?:my |the )?(?:to ?dos?|todos?|things to do) "
+    rf"(?:for )?(?P<when>{_TODO_WHEN})(?P<is> (?:is|are))? "
+    r"(?!(?:nothing|a lot|too|so|there|what|still|not|done)\b)(?P<what>.+)$"
+)
+_TODO_COLON = re.compile(rf"\b{_TODO_WHEN}\s*[:\u2013-]", re.I)
+# at a comma, or an "and" that starts another "doing ..."
+_TODO_NEXT = re.compile(r"\s*[,;]\s+(?:and\s+)?|\s+and\s+(?=(?!\w*thing\b)\w+ing\s)", re.I)
+_TODO_READ = re.compile(
+    rf"^(?:(?:(?:whats|what is) on|read(?: me)?) my {_TODO}(?: (?:for )?{_TODO_WHEN})?"
+    rf"|what (?:do i (?:have|need)|have i got) to do {_TODO_WHEN})$"
+)
 _TODO_TICK = re.compile(
     rf"^(?:(?:tick|cross) off (.+?)|(?:tick|cross) (.+?) off|mark (.+?) as done)(?: (?:on|from) my {_TODO})?$"
 )
@@ -914,6 +927,15 @@ def match(n: str, base: datetime | None = None, raw: str = "") -> Action | None:
         what = _original(raw, m[1], n[m.end(1) :])
         return Action(
             "self.note", target="todo", details={"text": what}, summary=f"add {what} to your to-do list"
+        )
+    if (m := _TODO_PLAN.match(n)) and "?" not in raw and (m["is"] or _TODO_COLON.search(raw)):
+        what, when = _original(raw, m["what"], ""), m["when"]
+        items = [x if when in x.lower() else f"{x} {when}" for x in _TODO_NEXT.split(what) if x]
+        return Action(
+            "self.note",
+            target="todo",
+            details={"text": "\n".join(items)},
+            summary=f"add {' and '.join(items)} to your to-do list",
         )
     if _TODO_READ.match(n):
         return Action("read.notes", target="todo", summary="read out your to-do list")
@@ -1502,9 +1524,13 @@ class Skills:
             ) from None
 
     async def add_note(self, a: Action) -> str:
-        text = " ".join(a.details["text"].splitlines())  # an entry is one line of the file, or undo misses it
+        entries = [x for x in a.details["text"].splitlines() if x.strip()]
+        text = " ".join(entries)  # a note is one line of the file; each thing to do is one of its own
         if a.target == "todo":
-            path, line, said = self._file("todo.md"), f"- [ ] {text}", "Okay, it's on your to-do list."
+            path, line = self._file("todo.md"), "\n".join(f"- [ ] {x}" for x in entries)
+            said = "Okay, it's on your to-do list."
+            if len(entries) > 1:
+                said = f"Okay, {len(entries)} things added to your to-do list."
         elif a.target == "laree":
             path, line = self._file("about.md"), f"- {datetime.now():%Y-%m-%d}: {text}"
             said = _dot(f"Okay, I'll keep that for Laree: {text.rstrip('.')}")
@@ -1604,9 +1630,10 @@ class Skills:
             path = self._file(d["file"])
             lines = self._lines(path)
             i = d.get("line", -1)  # that exact line: an identical one elsewhere is a different entry
-            if not (0 <= i < len(lines) and lines[i] == d["old"]):
+            old = d["old"].split("\n")  # several, if they were added together
+            if i < 0 or lines[i : i + len(old)] != old:
                 return "That's already changed in the file, so I've left it."
-            lines[i : i + 1] = [] if d["new"] is None else [d["new"]]
+            lines[i : i + len(old)] = [] if d["new"] is None else [d["new"]]
             undo, said = None, "Okay, taken back."
         try:
             self._write(path, lines)
