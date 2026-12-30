@@ -807,17 +807,17 @@ class Server:
             await asyncio.sleep(pause)
             pause = 600
             try:
-                if not await self.wake_comfy():
-                    continue
-                if await videos.tick(self.s, self.conn) == "upload" and videos.settled(self.conn):
+                # without ComfyUI only a new video waits: uploads, posts and what the owner must hear go on
+                make = await self.wake_comfy()
+                if await videos.tick(self.s, self.conn, make=make) == "upload" and videos.settled(self.conn):
                     pause = 5
             except Exception as e:
                 audit(self.conn, "core", "video.error", "failed", error=type(e).__name__)
                 await asyncio.sleep(600)
 
     async def wake_comfy(self) -> bool:
-        """Open ComfyUI on the laptop when a video needs it, by its name in the Start menu. False when it is
-        better to look again later."""
+        """Open ComfyUI on the laptop when a video needs it, by its name in the Start menu. False when a
+        new video has to wait for it."""
         if not await videos.needs_comfy(self.s, self.conn):
             return True
         try:

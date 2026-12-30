@@ -319,7 +319,7 @@ async def picture(
                 return data
         elif r.status_code in (429, 500, 502, 503, 504):
             raise Failed("the image service is busy")
-    raise Failed("NVIDIA gave no usable picture, and ComfyUI is not running to make them here")
+    raise Failed("NVIDIA gave no usable picture, and ComfyUI made no clips")
 
 
 def seed_of(script: Script) -> int:

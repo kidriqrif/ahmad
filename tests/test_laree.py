@@ -18,6 +18,7 @@ from ahmad.assistant import (
     LAPTOP_UNVERIFIED,
     LAREE_UNVERIFIED,
     MAKING_VIDEOS,
+    NEWER_BRIEF,
     NO_ANGLE,
     NO_BRIEF,
     NO_CHANNEL,
@@ -1206,6 +1207,20 @@ async def test_a_newer_brief_takes_the_place_of_one_that_waits(a, brains, channe
     await ask(a, "make videos for laree for coaches", verified=True)
     assert [r[0] for r in conn.execute("SELECT decision FROM approvals ORDER BY id")] == ["replaced", None]
     assert "coaches write each week" in (await ask(a, "what's waiting", verified=True))[0]
+
+
+async def test_a_slow_older_request_never_replaces_a_newer_brief(a, brains, channel, conn):
+    first = brains["claude"].ask
+
+    async def slow(*args, **kw):
+        monkey.undo()
+        await ask(a, "make videos for laree for coaches", verified=True)
+        return await first(*args, **kw)
+
+    with pytest.MonkeyPatch.context() as monkey:
+        monkey.setattr(brains["claude"], "ask", slow)
+        assert (await ask(a, "make videos for laree for cyclists", texted=True))[0] == NEWER_BRIEF
+    assert [r[0] for r in conn.execute("SELECT decision FROM approvals")] == [None]
 
 
 async def test_what_the_owner_forbids_stays_forbidden(a, brains, video, channel):

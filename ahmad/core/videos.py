@@ -38,6 +38,7 @@ UPLOAD_TRIES = 3  # one after the other; the video is kept, and later tries are 
 UPLOAD_LAST = 6  # a day or so in all, long enough for a day's quota to come back; then it is given up
 COMFY_WAIT = timedelta(days=1)  # how long a half-made video waits for ComfyUI to be started again
 CUT_LAST = 3  # a render cut off this many times in a row is a failure: it may be what stops the service
+COMFY_TOLD = 3  # looks, 10 minutes apart, without a ComfyUI before the owner is told, once
 BRIEF = "brief.md"
 READ_AFTER = timedelta(days=12)  # a video's first week, plus the 3 days YouTube may take to count it
 READ_LAST = timedelta(days=30)  # a video that could not be read by then is left out
@@ -417,9 +418,15 @@ def _just_failed(conn) -> bool:
 
 
 async def tick(
-    s: Settings, conn, *, transport: httpx.AsyncBaseTransport | None = None, _again: bool = False
+    s: Settings,
+    conn,
+    *,
+    transport: httpx.AsyncBaseTransport | None = None,
+    make: bool = True,
+    _again: bool = False,
 ) -> str:
-    """One look at the factory. Returns a short word for what it did (tests read it)."""
+    """One look at the factory. Returns a short word for what it did (tests read it). Without `make` no video
+    is begun or carried on with: ComfyUI could not be started."""
     if not youtube.configured(s) or is_halted(conn):
         return "off"
     await _tell_kept(s, conn)
@@ -452,6 +459,12 @@ async def tick(
         await _crosspost(s, conn, transport, video=row[0])
         return "upload"
     if _just_failed(conn):
+        return "waiting"
+    waits = 0 if make else int(get_state(conn, "video.comfy_waits", "0")) + 1
+    set_state(conn, "video.comfy_waits", str(waits))
+    if waits == COMFY_TOLD:
+        await tell(s, "A video is waiting: ComfyUI isn't running on the laptop, and I couldn't start it.")
+    if not make:
         return "waiting"
     brief = studio.parse_brief(_read(s))
     if _flag(conn, "video.no_brief", brief is None):

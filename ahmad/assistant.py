@@ -227,6 +227,7 @@ OTHER_BRIEF = (
     "There's a brief.md in your video folder that isn't a complete one for Laree, so I've left it alone. "
     "Move it away and ask me again."
 )
+NEWER_BRIEF = "You've asked for other videos since, so I've dropped this brief."
 NO_VIDEO_BRIEF = "I couldn't write a good brief for the videos just now. Ask me again in a bit."
 MAKING_VIDEOS = (
     "I'm already making videos for Laree, and text you each link. To change them, say for example: make "
@@ -296,6 +297,7 @@ class Assistant:
         self.computer = Computer(self)
         self.carousell = Carousell(self)
         self.halts = 0  # so that what began before a stop does not go on after "carry on"
+        self.briefs = 0  # how often a brief for videos was asked for
         # rolling conversation memory; "private" marks a turn whose follow-up stays off the phone too
         self.history: deque[dict] = deque(maxlen=12)
         self.epoch = 0  # bumped by "start fresh", so turns still running can't write into the new history
@@ -850,6 +852,8 @@ class Assistant:
             asked = out.status == "needs_approval"
             yield self._ask(out.approval, call, trace, texted) if asked else out.text
             return
+        self.briefs += 1
+        asked = self.briefs
         now_ = product.brief()
         if old and old.strip("\ufeff \r\n") and not now_:
             yield OTHER_BRIEF
@@ -895,6 +899,9 @@ class Assistant:
             f"Here's the brief for the videos. {brief.what} "
             f"They take turns on: {ideas}. They send people to {site[0].lower()}{site[1:]}."
         )
+        if asked != self.briefs:  # by text and by voice at once, say: the last one asked for counts
+            yield NEWER_BRIEF
+            return
         self.gate.replace("organise.video", "brief")  # else a later yes could be for the one before
         out = await self.gate.run(
             Action(

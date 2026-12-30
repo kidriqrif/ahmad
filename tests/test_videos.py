@@ -132,6 +132,22 @@ async def test_still_pictures_are_drawn_only_when_there_are_no_moving_clips(s, c
     assert fakes["drawn"] == drawn
 
 
+async def test_without_comfyui_only_a_new_video_waits_and_the_owner_is_told_once(s, conn, fakes):
+    folder = s.video_dir / "jobs" / "1"
+    folder.mkdir(parents=True)
+    (folder / "video.mp4").write_bytes(b"x")
+    conn.execute(
+        "INSERT INTO videos(created, angle, state, title, sha) VALUES (?,0,'rendered','T','abc')", (now(),)
+    )
+    assert await videos.tick(s, conn, make=False) == "upload"
+    fakes["texts"].clear()
+    for _ in range(5):
+        assert await videos.tick(s, conn, make=False) == "waiting"
+    assert len(fakes["texts"]) == 1 and "ComfyUI" in fakes["texts"][0]
+    assert not [x for x in fakes["log"] if x[0] == "script"]
+    assert await videos.tick(s, conn) == "upload" and get_state(conn, "video.comfy_waits") == "0"
+
+
 async def test_there_is_no_daily_limit_and_each_video_takes_the_next_angle(s, conn, fakes):
     for _ in range(5):  # one straight after the other
         assert await videos.tick(s, conn) == "upload"
