@@ -81,6 +81,7 @@ def run(
     from ahmad.voice import wake as wakeword
     from ahmad.voice.audio import Speaker
     from ahmad.voice.daemon import Voice, log
+    from ahmad.voice.dimmer import Dimmer
     from ahmad.voice.voiceprint import PRINT, Voiceprint
 
     t = time.monotonic()
@@ -100,6 +101,7 @@ def run(
             log('wake word: "hey Jarvis" (once your voice is learnt)')
     elif wake:
         log("wake word: its files are missing; run ops\\install-voice.ps1 to fetch them")
+    v.dimmer = Dimmer(APP_DIR / "brightness.json", v.may_dim, log)
     asyncio.run(v.serve(hotkey))
 
 

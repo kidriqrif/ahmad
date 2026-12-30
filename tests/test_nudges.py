@@ -227,6 +227,8 @@ def test_the_check_in_can_be_asked_for(text):
         ("switch on my morning briefing", "brief", True),
         ("turn off the warnings", "warnings", False),
         ("turn on battery warnings", "warnings", True),
+        ("turn off the night dimming", "dim", False),
+        ("turn on automatic screen dimming", "dim", True),
     ],
 )
 def test_the_brief_and_the_warnings_have_switches(text, target, on):

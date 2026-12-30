@@ -118,6 +118,10 @@ action passes one policy gate and lands in an append-only audit log. See
 - **An evening check-in:** between 6 and 10 p.m., after you first ask him something, he says once how many
   reminders and to-dos are open and offers to set a reminder for tomorrow. Ask any time with "good evening" or
   "evening check-in"; turn it off with "turn off the evening check-in".
+- **Dark screens at night:** between 10 p.m. and 7 a.m., after 10 minutes without touch, mouse or keyboard, he drops every
+  screen to its lowest brightness. The next input brings each back to what it was, also when it comes long after 7. Turn it
+  off with "turn off the night dimming". It is done by the voice program, so that has to run. An outside monitor
+  must allow it (DDC/CI in its own menu).
 - **Tidy my desktop:** "tidy my desktop" moves the loose files on your Desktop into one new folder called
   "Tidied <date and time>", with a folder inside for pictures, documents, media, archives, programs and
   other. Files are only moved: nothing is deleted or overwritten, and putting it back is one drag. Shortcuts, folders, password databases and key files

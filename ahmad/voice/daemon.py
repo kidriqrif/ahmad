@@ -34,6 +34,7 @@ from ahmad.intents import (
 from ahmad.speakable import chunks
 from ahmad.voice.audio import EARCONS, OUT_RATE, mic_source
 from ahmad.voice.client import CoreClient
+from ahmad.voice.dimmer import Dimmer
 from ahmad.voice.hotkey import TALK_KEY, Hotkey, HotkeyTaken
 from ahmad.voice.speech import Ears, Groq, Mouth
 from ahmad.voice.wake import Detector
@@ -75,6 +76,7 @@ class Voice:
         self.presses: set[asyncio.Task] = set()  # hotkey presses still being acted on
         self.on_heard: Callable[[str], None] = lambda text: None
         self.on_said: Callable[[str], None] = lambda text: None
+        self.dimmer: Dimmer | None = None
         # the wake word: a detector, whether the voice has been learnt (no guest can start a turn before
         # that), and the folder whose wake_off file the owner's "turn off the wake word" leaves
         self.wake: Detector | None = None
@@ -353,11 +355,17 @@ class Voice:
         self.presses.add(t)
         t.add_done_callback(self.presses.discard)
 
+    async def may_dim(self) -> bool:
+        """Whether the owner left the dimming on. Without core nobody knows, so not."""
+        data = await self.core.dash()
+        return bool(data and data["ahmad"]["habits"].get("dim"))
+
     async def serve(self, key: str = TALK_KEY) -> None:
         loop = asyncio.get_running_loop()
         try:
             with Hotkey(key, lambda: loop.call_soon_threadsafe(self.pressed)):
                 log(f"ready: press {key} to talk")
-                await asyncio.gather(self.keep_core(), self.alerts(), self.listen_for_wake())
+                jobs = [self.keep_core(), self.alerts(), self.listen_for_wake()]
+                await asyncio.gather(*jobs, *([self.dimmer.run()] if self.dimmer else []))
         except HotkeyTaken as e:
             raise SystemExit(f"{e}. Is ahmad-voice already running? Set AHMAD_HOTKEY to use another.") from e
