@@ -415,11 +415,23 @@ _TODO_WHEN = r"(?:today|tonight|tomorrow|this (?:week|weekend|month)|next (?:wee
 _TODO_PLAN = re.compile(
     r"^(?:(?:ok|okay|so|alright|right) )*(?:my |the )?(?:to ?dos?|todos?|things to do) "
     rf"(?:for )?(?P<when>{_TODO_WHEN})(?P<is> (?:is|are))? "
-    r"(?!(?:nothing|a lot|too|so|there|what|still|not|done)\b)(?P<what>.+)$"
+    r"(?P<what>.+)$"
+)
+# how a remark about the list goes on: "... is too long", "... are hard to find", "... is piling up"
+_TODO_REMARK = re.compile(
+    r"^(?:(?:nothing|a lot|a mess|a pain|too|so|there|what|still|not|done|very|really|pretty|quite)\b"
+    r"|(?:piling up|killing me|stressing me|getting (?:long|longer|worse|out of hand|to me))\b"
+    r"|(?:hard|easy|difficult|impossible|long|short|full|empty|limited|crazy|insane|tough|fun|great|good|bad|fine"
+    r"|ok|okay|the same|boring|amazing|interesting|confusing|overwhelming|exhausting|tiring|many|few)"
+    r"(?: (?:to|for|enough|already|now|again)\b.*)?$)"
 )
 _TODO_COLON = re.compile(rf"\b{_TODO_WHEN}\s*[:\u2013-]", re.I)
 # at a comma, or an "and" that starts another "doing ..."
-_TODO_NEXT = re.compile(r"\s*[,;]\s+(?:and\s+)?|\s+and\s+(?=(?!\w*thing\b)\w+ing\s)", re.I)
+_TODO_NEXT = re.compile(
+    r"\s*(?:[,;]\s|\n)\s*(?:[-*\u2022]\s+)?(?:and\s+)?|\s+and\s+(?=(?!\w*thing\b)\w+ing\s)", re.I
+)
+# "swimming and running", but not "baking bread and pudding"
+_TODO_PAIR = re.compile(r"^(\w+ing)\s+and\s+(?!\w*thing$)(\w+ing)$", re.I)
 _TODO_READ = re.compile(
     rf"^(?:(?:(?:whats|what is) on|read(?: me)?) my {_TODO}(?: (?:for )?{_TODO_WHEN})?"
     rf"|what (?:do i (?:have|need)|have i got) to do {_TODO_WHEN})$"
@@ -501,6 +513,16 @@ def _original(raw: str, said: str, tail: str) -> str:
             s = raw[start:end]  # strip only the utterance's own end: "Add C! to my list" keeps its "!"
             return s if raw[end:].strip() else s.rstrip(".!?,")
     return said
+
+
+def _is_plan(m: re.Match, raw: str) -> bool:
+    """Whether a _TODO_PLAN match lists things to do, and is not a remark about them."""
+    if not m["is"]:
+        return bool(_TODO_COLON.search(raw))
+    if _TODO_REMARK.match(m["what"]):
+        return False
+    # "things to do this weekend are ..." is mostly about a place, unless it goes on with "doing ..."
+    return "things to do" not in m[0][: m.start("when")] or bool(re.match(r"\w+ing\b", m["what"]))
 
 
 def _you(task: str) -> str:
@@ -928,9 +950,11 @@ def match(n: str, base: datetime | None = None, raw: str = "") -> Action | None:
         return Action(
             "self.note", target="todo", details={"text": what}, summary=f"add {what} to your to-do list"
         )
-    if (m := _TODO_PLAN.match(n)) and "?" not in raw and (m["is"] or _TODO_COLON.search(raw)):
-        what, when = _original(raw, m["what"], ""), m["when"]
-        items = [x if when in x.lower() else f"{x} {when}" for x in _TODO_NEXT.split(what) if x]
+    if (m := _TODO_PLAN.match(n)) and "?" not in raw and _is_plan(m, raw):
+        said = [x.strip() for x in _TODO_NEXT.split(_original(raw, m["what"], "")) if x.strip()]
+        said = [y for x in said for y in _TODO_PAIR.sub(r"\1\n\2", x).split("\n")]
+        dated = re.compile(rf"\b{m['when']}\b")
+        items = [x if dated.search(normalise(x)) else f"{x} {m['when']}" for x in said]
         return Action(
             "self.note",
             target="todo",

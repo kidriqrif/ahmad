@@ -98,11 +98,21 @@ def test_every_notes_phrasing(said, kind, target):
             ["buy milk", "call Sam", "pay rent"],
         ),
         ("To do today: fix Sam's bike", ["fix Sam's bike today"]),
-        ("things to do this week are research and development", ["research and development this week"]),
+        ("to do this week is research and development", ["research and development this week"]),
         (
             "to do this week is baking bread and everything else",
             ["baking bread and everything else this week"],
         ),
+        (
+            "things to do today are washing the car and calling Sam",
+            ["washing the car today", "calling Sam today"],
+        ),
+        ("to do this week is getting a visa", ["getting a visa this week"]),
+        ("to do today is long run", ["long run today"]),
+        ("To do today is swimming and running", ["swimming today", "running today"]),
+        ("to do today is baking bread and pudding", ["baking bread and pudding today"]),
+        ("To do this month: call Sam this month, buy eggs", ["call Sam this month", "buy eggs this month"]),
+        ("To do today:\n- buy milk\n- call Sam", ["buy milk today", "call Sam today"]),
     ],
 )
 def test_things_to_do_told_as_a_plan(said, items):
@@ -118,6 +128,9 @@ def test_things_to_do_told_as_a_plan(said, items):
         "things to do this week in Singapore",
         "my to do list this week is too long",
         "to do this week is nothing",
+        "things to do this weekend are hard to find",
+        "things to do this weekend are museums and parks",
+        "my to-dos this week are piling up",
         "is what I have to do this week a lot",
         "to do this week is what?",
         "to do this week is laree videos?",
@@ -126,6 +139,12 @@ def test_things_to_do_told_as_a_plan(said, items):
 def test_not_a_plan(said):
     a = skills.match(normalise(said), raw=said)
     assert a is None or a.kind != "self.note"
+
+
+def test_a_day_inside_another_word_is_not_the_day():
+    said = "To do tomorrow: buy Tomorrowland tickets"
+    a = skills.match(normalise(said), raw=said)
+    assert a.details["text"] == "buy Tomorrowland tickets tomorrow"
 
 
 async def test_a_plan_that_names_laree_goes_on_the_list_and_comes_off_together(ahmad, settings):
