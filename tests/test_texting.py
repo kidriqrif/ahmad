@@ -1298,9 +1298,24 @@ async def test_what_ahmad_clicks_himself_is_not_the_owner_at_the_laptop(chat, la
 
 
 async def test_a_question_put_at_the_laptop_is_not_texted_while_the_owner_is_there(chat, laptop_says, conn):
-    await chat.a.gate.run(Action("message.contact", target="Ben", summary="message Ben"))
+    out = await chat.a.gate.run(Action("message.contact", target="Ben", summary="message Ben"))
     conn.execute("UPDATE approvals SET urgent=1")
     chat.srv.touched(5)
+    chat.a._ask(out.approval, False, None, False)
     assert await chat.srv.send_alerts() == 0
     chat.srv.used -= timedelta(minutes=5)  # they left without answering
     assert await chat.srv.send_alerts() == 1
+
+
+async def test_a_question_that_was_not_put_at_the_laptop_is_texted_all_the_same(chat, laptop_says, conn):
+    await chat.a.gate.run(Action("message.contact", target="Ben", summary="message Ben"))
+    conn.execute("UPDATE approvals SET urgent=1")
+    chat.srv.touched(5)
+    assert await chat.srv.send_alerts() == 1
+
+
+async def test_a_clock_set_back_does_not_put_the_owner_at_the_laptop(chat, laptop_says):
+    chat.srv.used = datetime.now().astimezone() + timedelta(hours=5)
+    assert not chat.srv.here()
+    chat.srv.touched(1)
+    assert chat.srv.here()

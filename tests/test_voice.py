@@ -1052,7 +1052,7 @@ def test_an_answer_starts_with_a_short_piece():
 async def test_core_learns_when_the_laptop_is_used_and_not_when_it_is_idle(monkeypatch):
     from ahmad.voice import client
 
-    sent, idle, core = [], iter([3.0, 900.0, 4.0]), client.CoreClient("none")
+    sent, idle, core = [], iter([30.0, 1.0, 900.0, 0.5]), client.CoreClient("none")
 
     async def send(msg):
         sent.append(msg)
@@ -1060,9 +1060,11 @@ async def test_core_learns_when_the_laptop_is_used_and_not_when_it_is_idle(monke
     async def soon(_):
         pass
 
+    clock = iter([0, 5, 20, 40])
+    monkeypatch.setattr(client, "time", SimpleNamespace(monotonic=lambda: next(clock)))
     monkeypatch.setattr(client.win32, "idle", lambda: next(idle))
     monkeypatch.setattr(core, "_send", send)
     monkeypatch.setattr(client.CoreClient, "connected", property(lambda _: len(sent) < 2))
     monkeypatch.setattr(client.asyncio, "sleep", soon)
     await core._tell_input()
-    assert sent == [{"type": "input", "ago": 3.0}, {"type": "input", "ago": 4.0}]
+    assert sent == [{"type": "input", "ago": 30.0}, {"type": "input", "ago": 0.5}]

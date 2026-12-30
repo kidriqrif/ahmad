@@ -283,7 +283,8 @@ class Aloud:
 
     def heard(self, text: str) -> None:
         said, drafting, _ = text.partition(laree.DRAFT_MARK)
-        if re.search(r"[`<\[]", said):  # code or a link is reworded once it is whole
+        # code, a link or a numbered list is reworded once it is whole
+        if re.search(r"[`<\[]|^\s*\d+[.)]", said, re.M):
             return
         ready = sentences(speakable(said))
         if not drafting:
@@ -346,6 +347,7 @@ class Assistant:
         # what the last texts to and from a trusted phone asked: (Telegram's number of it, the question
         # in it or None, whether Ahmad sent it unasked). A yes answers the message before it (question_for).
         self.asked: deque[tuple[int, tuple[str, int | str] | None, bool]] = deque(maxlen=50)
+        self.asked_here: set[int] = set()  # approvals put to the owner at the laptop
         self.sending = asyncio.Lock()  # held while something unasked is on its way to the phone
         self.phone_again = float("-inf")  # when the server may text again after Telegram did not take one
         self.phone_seen: datetime | None = None  # the last turn from a trusted phone
@@ -415,6 +417,8 @@ class Assistant:
     def _ask(self, approval: int, call: bool, trace: dict | None, texted: bool) -> str:
         """Put one approval to the owner. On a call, `trace["asked"]` says which one was read out."""
         self._set_open(texted, ("approval", approval))
+        if not (texted or call):
+            self.asked_here.add(approval)
         if call and trace is not None:
             trace["asked"] = approval
         # a trusted phone has no key to press; for any other text only a no counts there
@@ -1025,6 +1029,8 @@ class Assistant:
         reply = speakable(said) or "I've written it down."
         if draft:
             reply = reply.removesuffix(" Want more?")  # the rest is in the file
+            if not reply.endswith((".", "!", "?")):  # "Here's the post:" must not swallow the next sentence
+                reply = reply.rstrip(" :;,") + "."
             if save:
                 try:
                     file = product.save(draft)
@@ -1115,12 +1121,17 @@ class Assistant:
             return needed
         judge = self._judge(LAPTOP_PROMPT, [*LAPTOP_EXAMPLES, said])
         if replying:  # side by side, so that the second question adds no wait
-            reply, got = await asyncio.gather(self._judge(REPLY_PROMPT, [*REPLY_EXAMPLES, said]), judge)
-            if reply is None:
-                return False
-            if reply[0].strip().lower().startswith("answer"):
-                audit(self.conn, reply[1], "brain.laptop", "answer")
-                return False
+            judge = asyncio.ensure_future(judge)
+            try:
+                reply = await self._judge(REPLY_PROMPT, [*REPLY_EXAMPLES, said])
+                if reply is None:
+                    return False
+                if reply[0].strip().lower().startswith("answer"):
+                    audit(self.conn, reply[1], "brain.laptop", "answer")
+                    return False
+                got = await judge
+            finally:
+                judge.cancel()
         else:
             got = await judge
         if got is None:

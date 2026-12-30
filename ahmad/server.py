@@ -228,14 +228,19 @@ class Server:
 
     def touched(self, ago: float) -> None:
         """The laptop was used `ago` seconds back. What Ahmad typed and clicked himself does not count."""
-        at = datetime.now().astimezone() - timedelta(seconds=min(max(ago, 0), 86400))
+        t = datetime.now().astimezone()
+        at = t - timedelta(seconds=min(max(ago, 0), 86400))
+        if self.used and self.used > t:  # the clock was set back
+            self.used = None
         if not self.a.computer.busy and at > (self.a.computer.ended or at - timedelta(1)):
             self.used = max(at, self.used or at)
 
     def here(self) -> bool:
         """The owner is at the laptop: they used it a moment ago, and have not texted or called since. What is
         said unasked goes to one place only, there or the phone (owner, 2026-12-31)."""
-        if not self.clients or self.used is None or datetime.now().astimezone() - self.used > AT_LAPTOP:
+        if not self.clients or self.used is None:
+            return False
+        if not timedelta(0) <= datetime.now().astimezone() - self.used <= AT_LAPTOP:
             return False
         return self.a.phone_seen is None or self.used > self.a.phone_seen
 
@@ -497,7 +502,7 @@ class Server:
         most ALERT_MAX times each. Held while halted, and while the
         owner is at the laptop, where the question was put. A failed try counts, so a dead network cannot
         fill the audit log. `wait`: return only when the call this places is over."""
-        if not notify.configured(self.s) or is_halted(self.conn) or self.here():
+        if not notify.configured(self.s) or is_halted(self.conn):
             return 0
         rows = self.conn.execute(
             "SELECT id, alerts, rings, urgent FROM approvals WHERE (urgent=1 OR created <= ?)"
@@ -506,6 +511,8 @@ class Server:
             " ORDER BY id",
             (now(-AWAY_AFTER), now(), ALERT_MAX, now(-ALERT_EVERY)),
         ).fetchall()
+        if self.here():  # one that came by text or from a program was not put to them there
+            rows = [r for r in rows if r["id"] not in self.a.asked_here]
         if not rows:
             return 0
         ids = [r["id"] for r in rows]

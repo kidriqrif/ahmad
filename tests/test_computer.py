@@ -211,7 +211,7 @@ async def test_who_may_not_use_the_laptop_is_only_talked_to(settings, conn, brai
 
 async def test_an_answer_to_his_question_is_talked_about_not_done(settings, conn, brains, laptop):
     d, _ = laptop
-    brains["judge"] = Script("no", "answer", "no", "yes", "request", "yes")
+    brains["judge"] = Script("no", "answer", "yes", "request", "yes")
     brains["nim"] = Script("Any plans for Christmas?", "Enjoy the films!")
     brains["claude"] = Script('{"say": "Playing."}', '{"say": "Louder now."}')
     a = assistant(settings, conn, brains)
@@ -221,7 +221,7 @@ async def test_an_answer_to_his_question_is_talked_about_not_done(settings, conn
     assert await say(a, "play some jazz") == ["Playing."]  # not after a question: judged as before
     a.history[-1]["content"] = "Louder?"
     assert await say(a, "a bit more please") == ["Louder now."]  # a request after a question is still done
-    assert brains["judge"].calls == 6
+    assert brains["judge"].calls == 5
 
 
 async def test_an_answer_to_a_private_question_stays_off_the_phone(settings, conn, brains, laptop):

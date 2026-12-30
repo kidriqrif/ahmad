@@ -1055,3 +1055,10 @@ async def test_claude_is_heard_while_it_writes(settings, monkeypatch, tmp_path):
     so_far = []
     out = await Claude(settings).ask("sys", [{"role": "user", "content": "hello"}], so_far.append)
     assert out == "Hello." and so_far == ["Hel", "Hello."]
+
+
+def test_a_numbered_list_is_said_whole_at_the_end():
+    aloud, text = assistant.Aloud(), "Three ideas:\n1. Post a run.\n2. Call a coach.\n3. Write a mail."
+    for i in range(len(text)):
+        aloud.heard(text[:i])
+    assert aloud.lines.empty() and "Post a run." in aloud.rest(assistant.speakable(text), "claude")

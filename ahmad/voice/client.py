@@ -8,11 +8,12 @@ import contextlib
 import itertools
 import json
 import os
+import time
 from collections.abc import AsyncIterator, Callable
 
 from ahmad.core import pipes, win32
 
-LOOK_EVERY = 10  # seconds between looks whether the owner is using the laptop
+TELL_EVERY = 10  # seconds between two words to core that the owner is using the laptop
 
 
 class CoreClient:
@@ -37,15 +38,21 @@ class CoreClient:
         self.reader_task = asyncio.create_task(self._read(reader))
         if alerts:
             await self._send({"type": "hello", "alerts": True})
+            if self.input_task:  # of the connection before
+                self.input_task.cancel()
             self.input_task = asyncio.create_task(self._tell_input())
 
     async def _tell_input(self) -> None:
         """Tell core when the mouse or keyboard was used, never how, so that it knows where the owner is."""
+        told = None
         while self.connected:
-            await asyncio.sleep(LOOK_EVERY)
-            if (ago := win32.idle()) < 2 * LOOK_EVERY:
+            ago, t = win32.idle(), time.monotonic()
+            # at once after a quiet spell, such as a sleep: reminders that came due meanwhile go out just then
+            if ago < 180 if told is None else ago < 2 and t - told >= TELL_EVERY:
                 with contextlib.suppress(OSError):  # core went away: the reader sees that too
                     await self._send({"type": "input", "ago": round(ago, 1)})
+                told = t
+            await asyncio.sleep(1)
 
     async def _send(self, msg: dict) -> None:
         self.writer.write(json.dumps(msg).encode() + b"\n")

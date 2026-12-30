@@ -1307,3 +1307,15 @@ async def test_videos_are_turned_off_and_on_again(a, video, channel, conn):
     assert (await ask(a, "turn on the videos"))[0] == LAREE_UNVERIFIED
     assert "is on" in (await ask(a, "make videos for laree", verified=True))[0]
     assert get_state(conn, "video.off") == "0"
+
+
+async def test_it_says_that_a_piece_is_saved_after_an_unfinished_sentence(a, brains):
+    async def write(_system, _msgs, heard=None):
+        text = f"Here's the caption:\n\n{laree.DRAFT_MARK}\n\n# Caption\nEvery lane counts."
+        if heard:
+            heard(text)
+        return text
+
+    brains["claude"].ask = write
+    said, _ = await ask(a, "write a caption for laree", verified=True)
+    assert "Here's the caption" in said and "saved in your Laree folder" in said
