@@ -362,9 +362,11 @@ class Server:
                     said = True
                     took |= await self.send(w, {"type": "say", "id": None, "text": text, "alert": True})
                     continue
-                left, took, _ = await self._text(text, due)
+                left, took, _ = await self._text(text, lambda: due() and not self.here())
                 if took:
                     break
+                if self.here():  # they came back while this waited: said there, and no text later
+                    away, left = False, ""
             if took:  # if nobody took it, it stays due for the next frontend that subscribes, or the phone
                 self._settled(i := self._this_time(r))
                 if later := left or (text if said and away and self._texts() else ""):

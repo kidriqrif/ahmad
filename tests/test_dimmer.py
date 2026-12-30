@@ -14,8 +14,8 @@ from ahmad.voice import dimmer
 def room(monkeypatch, tmp_path):
     """Two screens, a clock and an owner. `idle` is how long nobody touched anything."""
     r = SimpleNamespace(
-        screens={"laptop": [80, 0], "tv": [60, 5]}, deaf=set(), idle=0.0, now=1000.0, hour=23, minute=0,
-        on=True, path=tmp_path / "brightness.json",
+        screens={"laptop": [80, 0], "tv": [60, 5]}, deaf=set(), idle=0.0, input=1, now=1000.0,
+        hour=23, minute=0, on=True, path=tmp_path / "brightness.json",
     )  # fmt: skip
 
     class Clock(datetime):
@@ -35,6 +35,7 @@ def room(monkeypatch, tmp_path):
     monkeypatch.setattr(dimmer, "datetime", Clock)
     monkeypatch.setattr(dimmer, "time", SimpleNamespace(monotonic=lambda: r.now))
     monkeypatch.setattr(dimmer.win32, "idle", lambda: r.idle)
+    monkeypatch.setattr(dimmer.win32, "last_input", lambda: r.input)
     monkeypatch.setattr(
         dimmer, "read", lambda: {k: tuple(v) for k, v in r.screens.items() if k not in r.deaf}
     )
@@ -45,6 +46,7 @@ def room(monkeypatch, tmp_path):
     async def wait(seconds, touch=False):
         r.now += seconds
         r.idle = 0.0 if touch else r.idle + seconds
+        r.input += touch
         await r.d.look()
         return [v[0] for v in r.screens.values()]
 
@@ -95,7 +97,9 @@ async def test_a_restart_does_not_leave_a_screen_dark(room):
 async def test_a_screen_that_does_not_listen_gets_its_brightness_later(room):
     await room.wait(600)
     room.deaf.add("tv")
-    assert await room.wait(5, touch=True) == [80, 5] and json.loads(room.path.read_text()) == {"tv": 60}
+    assert await room.wait(5, touch=True) == [80, 5] and json.loads(room.path.read_text())["before"] == {
+        "tv": 60
+    }
     room.deaf.clear()
     assert await room.wait(1) == [80, 60] and not room.path.exists()
 
@@ -112,3 +116,35 @@ async def test_what_was_dark_already_or_is_turned_off_is_left_alone(room):
 async def test_a_file_that_makes_no_sense_is_no_brightness(room):
     room.path.write_text("[1, 2")
     assert room.begin().before == {}
+
+
+async def test_a_touch_right_after_the_dimming_or_during_a_restart_counts(room):
+    await room.wait(600)
+    assert await room.wait(0.1, touch=True) == [80, 60]
+    await room.wait(600)
+    room.input += 1  # while the voice program was not running
+    room.d = room.begin()
+    assert await room.wait(5) == [80, 60]
+
+
+async def test_turning_it_off_brings_the_screens_back_and_no_answer_does_not(room):
+    await room.wait(600)
+    room.on = None  # core is restarting
+    assert await room.wait(60) == [0, 5]
+    room.on = False
+    assert await room.wait(5) == [80, 60]
+
+
+async def test_a_screen_that_missed_the_dimming_is_dimmed_later_and_an_unplugged_one_holds_up_nothing(
+    room, monkeypatch
+):
+    real = dimmer.put
+    monkeypatch.setattr(dimmer, "put", lambda wanted: real({k: v for k, v in wanted.items() if k != "tv"}))
+    assert await room.wait(600) == [0, 60]
+    monkeypatch.setattr(dimmer, "put", real)
+    assert await room.wait(60) == [0, 5]
+    tv = room.screens.pop("tv")
+    assert await room.wait(5, touch=True) == [80]
+    assert await room.wait(600) == [0]  # the other one is dimmed all the same
+    room.screens["tv"] = tv
+    assert await room.wait(5, touch=True) == [80, 60]

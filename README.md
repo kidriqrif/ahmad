@@ -345,7 +345,8 @@ in the private chat counts; anything else is ignored without a reply, and a text
 reads it (core was off) is not acted on. A text counts like the key press at the laptop: you can ask for everything
 Ahmad does, say "yes", "no", "carry on" or "stop everything" (that halts him at once), change his rules, and you get
 the whole answer by text, private ones and what he saw on the screen too. An answer comes only where you asked. Reminders,
-warnings and the morning brief are said at the laptop while you are using it, and texted when you are not, never both.
+warnings and the morning brief are said at the laptop while you are using it, and texted when you are not. Only when Telegram
+cannot be reached do you get both: said at the laptop, and texted once it works again.
 What Telegram does not take is texted once it works again. On a call you also get by text what you did not
 hear and whatever he writes for Laree. So whoever holds your unlocked phone or your Telegram account holds Ahmad and the laptop: turn on
 Telegram's two-step verification.

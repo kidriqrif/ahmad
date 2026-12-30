@@ -54,12 +54,18 @@ class _LastInput(ctypes.Structure):
     _fields_ = [("size", wt.UINT), ("tick", wt.DWORD)]
 
 
-def idle() -> float:
-    """Seconds since the mouse or keyboard was last used on this desktop."""
+def last_input() -> int | None:
+    """When the mouse, keyboard or touch screen was last used on this desktop, in Windows' own count of
+    milliseconds: another number means that there was input."""
     last = _LastInput(ctypes.sizeof(_LastInput))
-    if not ctypes.windll.user32.GetLastInputInfo(ctypes.byref(last)):
+    return last.tick if ctypes.windll.user32.GetLastInputInfo(ctypes.byref(last)) else None
+
+
+def idle() -> float:
+    """Seconds since then."""
+    if (tick := last_input()) is None:
         return float("inf")
-    return ((_kernel.GetTickCount() - last.tick) & 0xFFFFFFFF) / 1000  # the count starts over at 49 days
+    return ((_kernel.GetTickCount() - tick) & 0xFFFFFFFF) / 1000  # the count starts over at 49 days
 
 
 _P = ctypes.POINTER

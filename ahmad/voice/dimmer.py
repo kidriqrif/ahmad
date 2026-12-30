@@ -18,6 +18,7 @@ from ahmad.core import win32
 
 FROM, UNTIL = 22, 7  # the hours of the night
 QUIET = 600  # seconds without input
+ASK = 5  # seconds between two questions whether it is still turned on
 AGAIN = 60  # seconds before a screen that did not listen is tried again
 LCD = {"laptop plugged in": 1, "laptop on battery": 2}  # Windows keeps one brightness for each
 
@@ -143,63 +144,73 @@ def night(t: datetime) -> bool:
 
 
 class Dimmer:
-    def __init__(self, path: Path, wanted: Callable[[], Awaitable[bool]], log: Callable[[str], None]):
-        self.path, self.wanted, self.log = path, wanted, log
-        self.before = self._load()  # {screen: its brightness before}, for each one that is dimmed
-        self.dim = bool(self.before)  # else what is left in `before` goes back as soon as its screen listens
-        self.since = time.monotonic()  # when it was dimmed, or this program began
-        self.next = float("-inf")
+    """`wanted` says whether the owner left it on, None when nobody knows."""
 
-    def _load(self) -> dict[str, int]:
-        try:
+    def __init__(self, path: Path, wanted: Callable[[], Awaitable[bool | None]], log: Callable[[str], None]):
+        self.path, self.wanted, self.log = path, wanted, log
+        # {screen: its brightness before}: dimmed now, or it did not listen when it was to go back
+        self.before: dict[str, int] = {}
+        self.input: int | None = None  # the last input before the screens were dimmed; None: they are not
+        self._load()
+        self.ask_at = self.dim_at = self.back_at = float("-inf")
+
+    def _load(self) -> None:
+        with contextlib.suppress(OSError, ValueError, TypeError, AttributeError, KeyError):
             kept = json.loads(self.path.read_text("utf-8"))
-            return {str(k): int(v) for k, v in kept.items()}
-        except (OSError, ValueError, TypeError, AttributeError):
-            return {}
+            self.before = {str(k): int(v) for k, v in kept["before"].items()}
+            self.input = kept["input"]
 
     def _save(self) -> None:
         if not self.before:
             self.path.unlink(missing_ok=True)
             return
         tmp = self.path.with_name(self.path.name + ".tmp")
-        tmp.write_text(json.dumps(self.before), "utf-8")
+        tmp.write_text(json.dumps({"input": self.input, "before": self.before}), "utf-8")
         tmp.replace(self.path)
 
     async def look(self) -> None:
-        idle, t, at = win32.idle(), time.monotonic(), datetime.now()
-        if self.dim and t - idle > self.since + 1:
-            self.dim, self.next = False, float("-inf")
-            self.log("screens: back to their brightness")
-        if self.before and not self.dim:
-            await self._restore(t)
+        t, at = time.monotonic(), datetime.now()
+        if self.input is not None and win32.last_input() != self.input:
+            self._back()
         # ten quiet minutes that are all in the night
-        elif idle >= QUIET and night(at) and night(at - timedelta(seconds=QUIET)) and t >= self.next:
-            self.next = t + AGAIN
-            if await self.wanted():
-                await self._dim(t)
+        quiet = win32.idle() >= QUIET and night(at) and night(at - timedelta(seconds=QUIET))
+        if (quiet or self.input is not None) and t >= self.ask_at:
+            self.ask_at = t + ASK
+            on = await self.wanted()
+            if on is False and self.input is not None:  # turned off by voice or by text
+                self._back()
+            elif on and quiet and t >= self.dim_at:
+                self.dim_at = t + AGAIN
+                await self._dim()
+        if self.before and self.input is None and t >= self.back_at:
+            await self._restore(t)
 
-    async def _dim(self, t: float) -> None:
+    def _back(self) -> None:
+        self.input, self.back_at, self.dim_at = None, float("-inf"), float("-inf")
+        self.log("screens: back to their brightness")
+
+    async def _dim(self) -> None:
+        """Dim each screen that is not dark, also one that came or did not listen the last time."""
+        last = win32.last_input()
         found = await asyncio.to_thread(read)
-        new = {k: now for k, (now, low) in found.items() if k not in self.before and now > low}
-        if not new:
+        bright = {k: (now, low) for k, (now, low) in found.items() if now > low}
+        if not bright or win32.last_input() != last:  # or someone came while the screens were asked
             return
-        if win32.idle() < QUIET:  # someone came while the screens were asked
-            return
-        self.before |= new
+        self.before = {k: now for k, (now, _) in bright.items()} | self.before
+        if self.input is None:
+            self.input = last
+            self.log(f"screens: dimmed for the night ({len(bright)})")
+            if not LCD.keys() & found.keys():
+                self.log("screens: the laptop's own gave no answer")
         self._save()  # first: a crash right after must not lose what they had
-        if not self.dim:
-            self.dim, self.since = True, t
-            self.log(f"screens: dimmed for the night ({len(new)})")
-        await asyncio.to_thread(put, {k: found[k][1] for k in new})
+        await asyncio.to_thread(put, {k: low for k, (_, low) in bright.items()})
 
     async def _restore(self, t: float) -> None:
         """A screen that sleeps or is unplugged does not listen: it is tried each second at first."""
-        if t < self.next:
-            return
         for name in await asyncio.to_thread(put, dict(self.before)):
             del self.before[name]
         self._save()
-        self.next = t + (1 if win32.idle() < 30 else AGAIN)
+        self.back_at = t + (1 if win32.idle() < 30 else AGAIN)
 
     async def run(self) -> None:
         while True:

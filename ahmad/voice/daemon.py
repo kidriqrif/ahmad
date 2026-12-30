@@ -355,10 +355,10 @@ class Voice:
         self.presses.add(t)
         t.add_done_callback(self.presses.discard)
 
-    async def may_dim(self) -> bool:
-        """Whether the owner left the dimming on. Without core nobody knows, so not."""
+    async def may_dim(self) -> bool | None:
+        """Whether the owner left the dimming on. Without core nobody knows: None."""
         data = await self.core.dash()
-        return bool(data and data["ahmad"]["habits"].get("dim"))
+        return data["ahmad"]["habits"].get("dim") if data else None
 
     async def serve(self, key: str = TALK_KEY) -> None:
         loop = asyncio.get_running_loop()

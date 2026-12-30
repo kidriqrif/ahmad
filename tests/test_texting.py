@@ -1350,3 +1350,14 @@ async def test_only_what_was_texted_counts_as_a_try(chat, laptop_says, conn):
         chat.srv.touched(1)
     assert await alert == 1 and len(chat.sent) == 1
     assert dict(conn.execute("SELECT id, alerts FROM approvals").fetchall()) == {here: 0, away: 1}
+
+
+async def test_a_reminder_on_its_way_is_said_when_the_owner_sits_down(chat, laptop_says):
+    chat.srv.hold("Stretch.")
+    async with chat.a.sending:
+        due = asyncio.create_task(chat.srv.deliver_due())
+        await asyncio.sleep(0.01)
+        chat.srv.touched(1)
+    assert await due == 1
+    await chat.srv.text_kept()
+    assert laptop_says == ["Stretch."] and chat.sent == []
