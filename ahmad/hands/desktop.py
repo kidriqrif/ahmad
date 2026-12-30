@@ -437,6 +437,10 @@ class Desktop:
                 creationflags=0x08000000 | 0x4,  # no console window; suspended until it is in the job
             )
             handle = int(process._handle)
+            if stop.is_set():  # it has not begun, so it need not
+                process.kill()
+                process.wait(5)
+                return None, ""
             if not _assign_job(job, handle) or _resume(handle) < 0:  # outside the job it could not be stopped
                 process.kill()
                 process.wait(5)

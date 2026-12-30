@@ -284,6 +284,7 @@ class Assistant:
         self.skills.register(self.gate)
         self.computer = Computer(self)
         self.carousell = Carousell(self)
+        self.halts = 0  # so that what began before a stop does not go on after "carry on"
         # rolling conversation memory; "private" marks a turn whose follow-up stays off the phone too
         self.history: deque[dict] = deque(maxlen=12)
         self.epoch = 0  # bumped by "start fresh", so turns still running can't write into the new history
@@ -383,6 +384,7 @@ class Assistant:
 
     def halt(self) -> str:
         set_state(self.conn, "halt", "1")
+        self.halts += 1
         me = asyncio.current_task() if _in_loop() else None
         for t in list(self.tasks):
             if t is not me:
@@ -496,6 +498,10 @@ class Assistant:
             yield HALTED
             return
         if deals := self.carousell.match(n, text):
+            # anyone may stop it, also while a look keeps the computer busy and no turn counts as verified
+            if deals == self.carousell.stop:
+                yield await deals()
+                return
             if not self._may_laptop(verified, texted, call):
                 yield LAPTOP_NOT_BY_TEXT if texted else LAPTOP_UNVERIFIED
                 return

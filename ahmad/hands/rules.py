@@ -97,6 +97,17 @@ _PHONE_VAULT = re.compile(
 )
 
 
+def is_price(label: str) -> bool:
+    return bool(_PRICE.fullmatch(label))
+
+
+def typeable(text: str) -> str:
+    """The text as it is typed on the phone: on one line, with the quotes that a keyboard has."""
+    for curly, plain in (("\u2019", "'"), ("\u2018", "'"), ("\u201c", '"'), ("\u201d", '"')):
+        text = text.replace(curly, plain)
+    return " ".join(text.split())
+
+
 def phone_vault(name: str) -> bool:
     return bool(_MANAGERS.search(name) or _PHONE_VAULT.search(name))
 
@@ -152,7 +163,7 @@ def classify(kind: str, *, name: str = "", place: str = "", program: str = "") -
         return "spend" if _BILLING_TOOLS & ({tool_name(program)} | words) else "change"
     if kind == "act.phone":  # sending there is the owner's to ask for (2026-12-30); paying is not
         paying = _PAYMENT_PLACE.search(place) or _MONEY_APPS.search(place)
-        named = _SPEND.search(name) or _CARD_FIELD.search(name) or _PRICE.fullmatch(name)
+        named = _SPEND.search(name) or _CARD_FIELD.search(name) or is_price(name)
         return "spend" if paying or named else "change"
     if kind in ("act.click", "act.type"):
         if _PAYMENT_PLACE.search(place) or (kind == "act.type" and _CARD_FIELD.search(name)):

@@ -64,6 +64,10 @@ _PAY_PAGE = re.compile(
 )
 
 
+# a label that counts down. Any other number can be what tells two things apart: "Item 1", "Item 2"
+_COUNTS = re.compile(r"\b(?:skip|wait|resend|retry|try again|close|continue)\b\D*\d+\D*$", re.I)
+
+
 def wipes(command: str) -> bool:
     """Whether it would empty the phone, or all of its storage. By its wording, so a script can hide it."""
     if _RESETS.search(command):
@@ -103,12 +107,16 @@ class Item:
     def judged(self) -> str:
         """The words that say whether pressing it pays. Not those of a row that only shows a message in it."""
         _, role, label, place = self.key
+        if rules.is_price(label):  # alone: with the name of the control after it, it is no price any more
+            return label
         words = label if role.endswith(("Button", "EditText")) or len(label.split()) <= 4 else ""
         return f"{words} {place.replace('_', ' ')}".strip()
 
 
 def _said(node: ET.Element) -> str:
     """The node's own words, or those of what is in it: a row of a list is pressed as one."""
+    if node.get("password") == "true":
+        return ""
     own = " ".join(x for x in (node.get("content-desc"), node.get("text")) if x)
     if own:
         return own
@@ -268,7 +276,15 @@ class Phone:
             self.items[ref] = x
             seen[x.key] += 1
             _, role, label, place = x.key
-            parts.append({"ref": ref, "text": label, "id": place, "value": x.value, "right": x.box[2]})
+            parts.append(
+                {
+                    "ref": ref,
+                    "text": label,
+                    "id": place,
+                    "value": "(password)" if x.password else x.value,
+                    "right": x.box[2],
+                }
+            )
             name = _shown(label, 1000) or f"({place or 'no name'})"
             value = "(password)" if x.password else _shown(x.value, 1000)
             lines.append(
@@ -298,7 +314,7 @@ class Phone:
         key, nth, of, near = ref_key
         package, found = self._screen(stop)
         matches = [x for x in found if isinstance(x, Item) and x.key == key]
-        if not matches and of == 1 and key[3]:  # "Skip in 5" is "Skip in 4" by now
+        if not matches and of == 1 and key[3] and _COUNTS.search(key[2]):  # "Skip in 5" is "Skip in 4" by now
             like = (*key[:2], _still(key[2]), key[3])
             matches = [
                 x for x in found if isinstance(x, Item) and (*x.key[:2], _still(x.key[2]), x.key[3]) == like
@@ -356,7 +372,7 @@ class Phone:
         text = args.get("text")
         if not isinstance(text, str) or len(text) > MAX_TYPED:
             raise Refused("unidentifiable", "That needs 'text', of at most 1000 characters.")
-        text = " ".join(text.replace("’", "'").replace("‘", "'").replace("“", '"').replace("”", '"').split())
+        text = rules.typeable(text)
         if not text.isascii() or not text.isprintable():
             raise Refused(
                 "unidentifiable", "On the phone I can only type plain letters, no emoji or accents."
@@ -364,7 +380,9 @@ class Phone:
 
         def put(x: Item, stop: threading.Event) -> str:
             # the field's hint can stand where its text does: rubbing out what is not there does no harm
-            rub = " ".join(["67"] * min(len(x.value), 1000))
+            if len(x.value) > MAX_TYPED:
+                raise Refused("unidentifiable", "There is too much text in there for me to replace.")
+            rub = " ".join(["67"] * len(x.value))
             parts = [f"input tap {x.middle}", "sleep 0.6"]
             if rub:
                 # both ways from the end of the line: a message can have more lines

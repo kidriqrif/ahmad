@@ -3,6 +3,7 @@ with the ids that the real one had on 2026-12-30."""
 
 import contextlib
 import json
+import re
 
 import pytest
 from conftest import FakeBrain
@@ -51,7 +52,9 @@ class App:
             put(self.filter)
             for c in self.chats.values():
                 last = c["lines"][-1][1] if c["lines"] else ""
-                put(f"{c['buyer']} Yesterday {c['item']} {last}{' SOLD' if c['sold'] else ''}")
+                put(
+                    f"{c['buyer']} {c.get('when', '2h ago')} {c['item']} {last}{' SOLD' if c['sold'] else ''}"
+                )
                 put("Delete button Delete")
         else:
             c = self.chats[self.page]
@@ -74,7 +77,7 @@ class App:
             back = {"inbox": "home", "home": "home", "filters": "inbox"}.get(self.page, "inbox")
             self.page = "home" if args["key"] == "home" else back
         elif op == "type":
-            self.typed = args["text"]
+            self.typed = args["text"].replace("\u2019", "'")
         elif thing["id"] == "button_send":
             if not self.swallow:
                 self.chats[self.page]["lines"].append((True, self.typed))
@@ -90,7 +93,7 @@ class App:
             self.page = next(
                 k
                 for k, c in self.chats.items()
-                if thing["text"].startswith(f"{c['buyer']} Yesterday {c['item']} ")
+                if thing["text"].startswith(f"{c['buyer']} {c.get('when', '2h ago')} {c['item']} ")
             )
 
 
@@ -283,12 +286,101 @@ async def test_the_answer_goes_to_the_chat_that_was_asked_about(shop):
     assert app.sent == [("sam|Pikachu 1/2", "friday 7pm")]
 
 
+async def test_two_cards_of_one_buyer_are_kept_apart(shop):
+    a, app, brain, told = shop
+    app.add("Sam", "Pikachu 1/2")
+    app.add("Sam", "Mew 3/4")
+    await say(a, "handle my carousell")
+    await new(a, app, brain, "sam|Pikachu 1/2", "collect?", "collect")
+    await new(a, app, brain, "sam|Mew 3/4", "collect this?", "collect")
+    which = await say(a, "tell Sam 7 pm friday")
+    assert "card 1, Pikachu 1/2" in which and "card 2, Mew 3/4" in which and app.sent == []
+    await say(a, "tell Sam card two friday 7pm")
+    await say(a, "tell Sam sunday")  # only one is left to answer
+    assert app.sent == [("sam|Mew 3/4", "friday 7pm"), ("sam|Pikachu 1/2", "sunday")]
+
+
+async def test_two_waiting_buyers_are_not_mixed_up(shop):
+    a, app, brain, _ = shop
+    for who in ("Sam", "Ann"):
+        app.add(who, "Mew 3/4")
+    await say(a, "handle my carousell")
+    for who in ("sam", "ann"):
+        await new(a, app, brain, f"{who}|Mew 3/4", "collect?", "collect")
+    assert "ann, sam" in await say(a, "tell the buyer friday") and app.sent == []
+
+
+async def test_more_chats_than_are_opened_are_all_left_alone(shop):
+    a, app, *_ = shop
+    for i in range(10):
+        app.add(f"Buyer{i}", "Mew 3/4", (False, "hi"))
+    said = await say(a, "handle my carousell")
+    assert "Buyer9" in said
+    a.carousell.looked = float("-inf")
+    await a.carousell.tick()
+    assert app.sent == []
+
+
+async def test_an_old_chat_that_comes_into_view_is_not_answered(shop):
+    a, app, _, told = shop
+    await say(a, "handle my carousell")
+    app.add("Sam", "Mew 3/4", (False, "hi"))
+    app.chats["sam|Mew 3/4"]["when"] = "Saturday"
+    a.carousell.looked = float("-inf")
+    await a.carousell.tick()
+    assert app.sent == [] and "Sam about Mew 3/4" in told[0]
+
+
+async def test_stop_everything_holds_after_carry_on(shop):
+    a, app, brain, _ = shop
+    app.add("Sam", "Pikachu 1/2")
+    await say(a, "handle my carousell")
+
+    def stop_and_go_on():
+        a.halt()
+        carousell.set_state(a.conn, "halt", "0")
+
+    brain.meanwhile = stop_and_go_on
+    await new(a, app, brain, "sam|Pikachu 1/2", "hi", "interested")
+    assert app.sent == []
+
+
+async def test_a_question_between_two_equal_lines_is_seen(shop):
+    a, app, brain, told = shop
+    app.add("Sam", "Pikachu 1/2")
+    await say(a, "handle my carousell")
+
+    def more():
+        app.chats["sam|Pikachu 1/2"]["lines"] += [(False, "is it damaged?"), (False, "hi")]
+        brain.meanwhile, brain.next = lambda: None, ("other", None)
+
+    brain.meanwhile = more
+    await new(a, app, brain, "sam|Pikachu 1/2", "hi", "interested")
+    assert app.sent == [] and "is it damaged?" in told[0]
+
+
+async def test_curly_quotes_and_words_said_before(shop):
+    a, app, *_ = shop
+    app.add("Sam", "Pikachu 1/2", (True, "I'm free"))
+    await say(a, "handle my carousell")
+    app.swallow = True
+    assert "please check it" in await say(a, "tell Sam I\u2019m free")
+    app.swallow = False
+    assert (await say(a, "tell Sam I\u2019m free")).startswith("Sent to Sam")
+
+
+async def test_anyone_may_stop_it(shop):
+    a, *_ = shop
+    a.carousell._switch(True)
+    assert await say(a, "stop handling my carousell", verified=False) == carousell.OFF
+
+
 async def test_words_of_the_owner_that_did_not_go_out_are_not_called_sent(shop):
     a, app, *_ = shop
     app.add("Sam", "Pikachu 1/2", (False, "ok"), (True, "wait for my message"))
     await say(a, "handle my carousell")
     app.swallow = True
-    assert (await say(a, "tell Sam it's ready")).startswith("I couldn't send that")
+    assert "please check it" in await say(a, "tell Sam it's ready")
 
 
 async def test_a_look_that_breaks_off_in_a_chat_is_told(shop):
@@ -301,7 +393,7 @@ async def test_a_look_that_breaks_off_in_a_chat_is_told(shop):
 
     brain.meanwhile = gone
     await new(a, app, brain, "sam|Pikachu 1/2", "hi", "interested")
-    assert len(told) == 1 and "please check it" in told[0]
+    assert len(told) == 1 and "please look at it: Sam" in told[0]
 
 
 async def test_it_looks_only_when_there_is_something_new(shop):
@@ -360,6 +452,8 @@ def test_no_price_below_the_rule_is_ever_written(means, offer, sold):
     assert not (reply and sold)
     assert "ignore" not in (reply or "")
     assert deal is None or 30 <= deal <= 35
+    if reply and means == "discount":  # what the buyer reads is what was agreed
+        assert re.findall(r"S\$([\d.]*\d)", reply) == [carousell.money(deal)]
 
 
 def test_what_the_real_app_showed():
@@ -386,7 +480,7 @@ def test_what_the_real_app_showed():
 
 async def test_what_is_and_is_not_about_carousell(shop):
     c = shop[0].carousell
-    c._keep(c._state() | {"chats": {"sam": "sam|Pikachu 1/2"}, "last": "sam|Pikachu 1/2"})
+    c._keep(c._state() | {"chats": ["sam|Pikachu 1/2"], "asked": ["sam|Pikachu 1/2"]})
     match = lambda t: c.match(intents.normalise(t), t)  # noqa: E731
     for said in (
         "Handle my Carousell deals",

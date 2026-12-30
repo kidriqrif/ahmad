@@ -18,6 +18,7 @@ from dataclasses import dataclass
 from ahmad.brains import SIMPLE_TASK
 from ahmad.computer import BUSY, HALTED, HandsError, Stop
 from ahmad.core.store import audit, get_state, is_halted, set_state
+from ahmad.hands.rules import typeable
 
 APP = "com.thecarousell.Carousell"
 STATE, SWITCH = "carousell", "carousell.on"  # apart, so a look under way cannot undo a "stop"
@@ -63,6 +64,9 @@ _TELL = re.compile(
     r"tell (?:the buyer|@?(?P<who>[\w.]+))[,:]? (?:that )?(?P<what>.+)$",
     re.I | re.S,
 )
+# which of a buyer's cards, when they asked about several: "tell Sam card 2 friday 7pm"
+_CARD = re.compile(r"card (?P<n>\d|one|two|three|four|five)\b[,:]? (?:that )?(?P<what>.+)", re.I | re.S)
+_ONES = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5}
 _PRICE = re.compile(r"(?:S?\$|SGD)\s?(\d[\d,]*(?:\.\d+)?)\s*$")
 _FLAG = re.compile(r"^(?:SOLD|RESERVED)\b\s*")
 # how long ago, in a row of the inbox: it changes by itself, and says nothing new
@@ -70,6 +74,11 @@ _WHEN = re.compile(
     r"\s(?:just now|now|today|yesterday|(?:mon|tues|wednes|thurs|fri|satur|sun)day"
     r"|\d+ ?(?:s|m|h|d|w|min|mins|hours?|days?)(?: ago)?|\d{1,2}[:.]\d\d ?[ap]m"
     r"|\d{1,2} \w{3}(?: \d{2,4})?|\d{1,2}/\d{1,2}/\d{2,4})(?=\s)",
+    re.I,
+)
+_OLD = re.compile(
+    r"^\S+ (?:yesterday|(?:mon|tues|wednes|thurs|fri|satur|sun)day|\d+ ?(?:d|w|days?)(?: ago)?"
+    r"|\d{1,2} [a-z]{3}|\d{1,2}/\d{1,2}/\d{2,4})\s",
     re.I,
 )
 _FILTERS = ("All Chats", "Archived", "Buying", "Selling", "Unread")
@@ -111,6 +120,7 @@ class Chat:
     sold: bool
     paid: bool  # it says this buyer paid through the Buy button
     lines: list[tuple[bool, str]]  # (whether the owner's, text), oldest first
+    tried: bool = False  # Send was pressed for it, or may have been
 
     @property
     def key(self) -> str:
@@ -218,17 +228,18 @@ class Carousell:
         self.tell: Callable[[str], None] = lambda text: None  # Server: say it at the laptop and text it
         self.looked = float("-inf")
         self.notices = ""
+        self.halts = 0  # how often he had been stopped when the look began
 
     # ---- what is remembered ------------------------------------------------------------------------------
 
     def _state(self) -> dict:
         kept = json.loads(get_state(self.a.conn, STATE) or "{}")
-        return {"rows": [], "done": {}, "paid": [], "deals": {}, "last": "", "chats": {}} | kept
+        return {"rows": [], "done": {}, "paid": [], "deals": {}, "chats": [], "asked": []} | kept
 
     def _keep(self, state: dict) -> None:
-        for name in ("rows", "paid"):
+        for name in ("rows", "paid", "chats", "asked"):
             state[name] = state[name][-KEEP:]
-        for name in ("done", "deals", "chats"):
+        for name in ("done", "deals"):
             state[name] = dict(list(state[name].items())[-KEEP:])
         set_state(self.a.conn, STATE, json.dumps(state))
 
@@ -250,11 +261,36 @@ class Carousell:
         if _CHECK.fullmatch(n):
             return self.check
         if m := _TELL.match(raw):
-            state = self._state()
-            chat = state["chats"].get(m["who"].lower()) if m["who"] else state["last"]
-            if chat:
-                return lambda: self.pass_on(chat, m["what"].strip())
+            return self._answer_to((m["who"] or "").lower(), m["what"].strip())
         return None
+
+    def _answer_to(self, who: str, what: str) -> Callable | None:
+        """Send the owner's words to the chat they were asked about, or ask which. None: no buyer is meant."""
+        state = self._state()
+        of = lambda keys: [k for k in keys if not who or k.startswith(f"{who}|")]  # noqa: E731
+        chats = of(state["asked"]) or (of(state["chats"]) if who else [])
+        if len(chats) > 1 and len({k.split("|")[0] for k in chats}) > 1:
+            names = ", ".join(sorted({k.split("|")[0] for k in chats}))
+            return self._reply(
+                f'More than one buyer is waiting: {names}. Say "tell", the name and your message.'
+            )
+        if len(chats) > 1:
+            who, picked = chats[0].split("|")[0], _CARD.match(what)
+            n = (_ONES.get(picked["n"].lower()) or int(picked["n"])) if picked else 0
+            if not 1 <= n <= len(chats):
+                cards = "; ".join(f"card {i}, {k.split('|', 1)[1]}" for i, k in enumerate(chats, 1))
+                return self._reply(
+                    f'{who} has more than one chat: {cards}. Say "tell {who} card 1" and then your message.'
+                )
+            chats, what = [chats[n - 1]], picked["what"].strip()
+        return (lambda: self.pass_on(chats[0], what)) if chats else None
+
+    @staticmethod
+    def _reply(text: str) -> Callable:
+        async def reply() -> str:
+            return text
+
+        return reply
 
     async def stop(self) -> str:
         self._switch(False)
@@ -281,6 +317,7 @@ class Carousell:
     async def pass_on(self, key: str, text: str) -> str:
         """The owner's own words, to the buyer they named."""
         buyer, item = key.split("|", 1)
+        chat = None
         try:
             async with asyncio.timeout(ROUND), self.a.computer._session():
                 try:
@@ -289,6 +326,8 @@ class Carousell:
                 finally:
                     await self._leave()
         except FAILURES as e:
+            if chat and chat.tried:
+                return UNSURE.format(buyer=chat.buyer, item=chat.item)
             return f"I couldn't send that to {buyer}: {self._why(e)}"
         said = " / ".join(chat.new)
         state = self._state()
@@ -298,6 +337,7 @@ class Carousell:
             else ""
         )
         self._forget(state, chat)
+        state["asked"] = [k for k in state["asked"] if k != key]
         self._keep(state)
         return f"Sent to {chat.buyer} about {chat.item}.{more}"
 
@@ -389,7 +429,7 @@ class Carousell:
     async def _write(self, chat: Chat, text: str, own: bool = False) -> None:
         """Type it, look that it is in the right chat as it should be, then send it. `own`: Ahmad's answer and
         not the owner's words, so not once he was told to stop or the buyer wrote something more."""
-        text = " ".join(text.split())
+        text = typeable(text)
 
         async def look() -> tuple[Chat, dict, dict | None]:
             screen = await self._see()
@@ -399,29 +439,40 @@ class Carousell:
             by_id = {x.get("id"): x for x in screen}
             return now, by_id["text_chat"], by_id.get("button_send")
 
-        def checked(now: Chat) -> bool:
-            return not own or (self.on and now.lines[-1:] == chat.lines[-1:])
+        def checked(now: Chat, hidden: bool = False) -> bool:
+            """`hidden`: the keyboard is up, so the first of what the buyer wrote may be out of view."""
+            if not own:
+                return True
+            self._go_on()
+            seen = now.new and chat.new[-len(now.new) :] if hidden else chat.new
+            return self.on and now.new == seen
 
         now, box, _ = await look()
         if not checked(now):
             raise Newer("changed")
         await self._act("type", 1, element=box["ref"], text=text)
         now, box, send = await look()
-        if not checked(now):
+        if not checked(now, hidden=True):
             await self._act("type", 1, element=box["ref"], text="")
             raise Newer("changed")
         if " ".join(box["value"].split()) != text or send is None:
             raise Lost("it was not typed right")
+        before = now.lines.count((True, text))  # the same words may stand there from an earlier time
+        chat.tried = True
         await self._act("tap", 2, element=send["ref"])
         now, box, _ = await look()
-        if (True, text) not in now.lines or " ".join(box["value"].split()) == text:
+        if now.lines.count((True, text)) <= before or " ".join(box["value"].split()) == text:
             raise Lost("not sent")
+
+    def _go_on(self) -> None:
+        if self.a.halts != self.halts:
+            raise Stop(HALTED)
 
     # ---- one look at the inbox ---------------------------------------------------------------------------
 
     async def _look(self, first: bool = False) -> str:
         """Answer what is new. Returns what the owner should hear."""
-        self.looked = time.monotonic()
+        self.looked, self.halts = time.monotonic(), self.a.halts
         told: list[str] = []
         bought: dict[str, list[str]] = defaultdict(list)
         waiting: list[str] = []
@@ -436,7 +487,11 @@ class Carousell:
             broke = e
         said = [f"{who} bought on Carousell: {', '.join(cards)}." for who, cards in bought.items()] + told
         if waiting:
-            said.insert(0, f"These chats were there already, so they're yours: {'; '.join(waiting)}.")
+            said.insert(
+                0,
+                "These Carousell chats were there already or are from an earlier day, so they're yours: "
+                f"{'; '.join(waiting)}.",
+            )
         if broke and (
             first or not said
         ):  # else what was seen before it broke off is told: it is not seen again
@@ -448,6 +503,7 @@ class Carousell:
     ) -> None:
         screen = await self._inbox()
         for _ in range(MAX_CHATS):
+            self._go_on()
             if not self.on:
                 return
             state, rows = self._state(), self._rows(screen)
@@ -461,7 +517,8 @@ class Carousell:
             before = len(told)
             try:
                 await self._act("tap", 2.5, element=row["ref"])
-                await self._one(read_chat(await self._see()), first, told, bought, waiting)
+                chat = read_chat(await self._see())
+                await self._one(chat, first, told, bought, waiting, old=bool(_OLD.search(row["text"])))
             except (*FAILURES, asyncio.CancelledError):  # cancelled: the look took too long
                 if len(told) == before:
                     told.append(UNDONE.format(row=row_key(row["text"])[:160]))
@@ -471,12 +528,26 @@ class Carousell:
             if not self._rows(screen):  # the first back only closed the keyboard
                 await self._act("press", key="back")
                 screen = await self._see()
+        if first:  # the rest was there as well, though it was not opened
+            state = self._state()
+            rest = [row_key(x["text"]) for x in self._rows(screen)]
+            rest = [x for x in rest if x not in state["rows"]]
+            state["rows"] += rest
+            self._keep(state)
+            waiting.extend(f"{x[:80]} (not opened)" for x in rest if not x.endswith("SOLD"))
 
     async def _one(
-        self, chat: Chat, first: bool, told: list[str], bought: dict[str, list[str]], waiting: list[str]
+        self,
+        chat: Chat,
+        first: bool,
+        told: list[str],
+        bought: dict[str, list[str]],
+        waiting: list[str],
+        old: bool = False,
     ) -> None:
         state = self._state()
-        state["chats"].setdefault(chat.buyer.lower(), chat.key)
+        if chat.key not in state["chats"]:
+            state["chats"].append(chat.key)
         if chat.paid and chat.key not in state["paid"]:
             state["paid"].append(chat.key)
             if not first:
@@ -488,7 +559,7 @@ class Carousell:
         self._keep(state)  # before anything is written: never the same answer twice
         if not fresh:
             return
-        if first:
+        if first or old:  # one of an earlier day can also have come into view as another chat was deleted
             if not chat.sold:
                 waiting.append(f"{chat.buyer} about {chat.item}")
             return
@@ -501,12 +572,18 @@ class Carousell:
         if reply and any(mine and text == reply for mine, text in chat.lines):
             # it was said before and did not settle it
             reply, news, deal = answer(chat, "other", None, state["deals"].get(chat.key))
+        self._go_on()
         if not self.on:
+            return
+        if read_chat(await self._see()).new != chat.new:  # more came in meanwhile: judge it all together
+            self._forget(state, chat)
+            self._keep(state)
+            self.looked = float("-inf")  # soon again
             return
         if deal is not None:  # first: if it can't be told whether this went out, the price still holds
             state["deals"][chat.key] = deal
         if news:
-            state["last"] = state["chats"][chat.buyer.lower()] = chat.key
+            state["asked"] = [k for k in state["asked"] if k != chat.key] + [chat.key]
         self._keep(state)
         if reply:
             try:

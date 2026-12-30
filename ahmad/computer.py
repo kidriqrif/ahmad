@@ -660,13 +660,20 @@ class Computer:
                                     private = private or after[1]
                                 missed, blind = missed or not after, None
                                 renamed = renamed or bool(pressed)
+                            if (
+                                blind
+                                and kind == "act.phone"
+                                and args.get("op") == "press"
+                                and str(args.get("key")).lower() == "sleep"
+                            ):  # a look now would wake it again
+                                missed, blind = True, None
                             looks = blind and blind["do"] == "act.phone" and kind == "see.phone"
                             if kind == "see.window":
                                 if i and commands[i - 1]["do"] == "act.open":
                                     await asyncio.sleep(APPEAR)
                             try:
                                 seen, hidden = await self._look(kind, args)
-                                if looks and not args.get("apps"):  # that was the look it still needed
+                                if looks and not args:  # that was the look it still needed
                                     blind = None
                             except HandsError as e:
                                 (why, hidden), failed = _readable(str(e), args), True

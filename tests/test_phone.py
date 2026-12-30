@@ -280,6 +280,40 @@ def test_a_button_that_counts_down_can_be_pressed(phone):
     assert do(k, op="tap", element="p1") == "Tapped it."
 
 
+def test_a_number_that_tells_things_apart_is_no_countdown(phone):
+    d, k = phone
+    d.phone_screens = [screen(node("Button", "Item 1", rid="x:id/row", clickable=True))]
+    see(k)
+    d.phone_screens = [screen(node("Button", "Item 2", rid="x:id/row", clickable=True))]
+    with pytest.raises(Refused, match="has changed"):
+        do(k, op="tap", element="p1")
+
+
+def test_a_price_button_with_a_name_of_its_own_is_left_to_the_owner(phone):
+    d, k = phone
+    d.phone_screens = [screen(node("Button", "S$3.98", rid="x:id/price_button", clickable=True))]
+    see(k)
+    target = k.identify("act.phone", {"op": "tap", "element": "p1"})
+    assert rules.classify("act.phone", name=target.name, place=target.place) == "spend"
+
+
+def test_a_password_is_never_given_out(phone):
+    d, k = phone
+    inner = node("TextView", "hunter2", password=True)
+    field = node("EditText", "hunter2", clickable=True, password=True)
+    d.phone_screens = [screen(node("LinearLayout", clickable=True, inner=inner), field)]
+    assert "hunter2" not in see(k) and "hunter2" not in see(k, raw=True)
+
+
+def test_a_field_with_too_much_in_it_is_left_as_it_is(phone):
+    d, k = phone
+    d.phone_screens = [screen(node("EditText", "x" * 1001, clickable=True))]
+    see(k)
+    with pytest.raises(Refused, match="too much text"):
+        do(k, op="type", element="p1", text="hi")
+    assert sent(d) == []
+
+
 def test_a_long_chat_keeps_its_end_and_the_send_button(phone):
     d, k = phone
     long = node("TextView", "word " * 80 + "THE END", long_clickable=True)
@@ -396,6 +430,18 @@ async def test_a_look_that_failed_is_made_up_for_by_the_next(settings, conn, bra
     )
     assert (await say(Assistant(settings, conn, brains), "go home on my android"))[-1] == "You're home."
     assert sum("uiautomator" in x[1][-1] for x in d.log) == 2
+
+
+async def test_sleep_after_a_look_that_failed_does_not_wake_it(settings, conn, brains, laptop):  # noqa: F811
+    d, _ = laptop
+    d.phone_screens = ["moving"]
+    brains["claude"] = Script(
+        act("act.phone", op="press", key="home"),
+        act("act.phone", op="press", key="sleep"),
+        json.dumps({"say": "It's off.", "worked": True}),
+    )
+    [*_, line] = await say(Assistant(settings, conn, brains), "home then sleep on my android")
+    assert d.log[-1][1][-1] == "input keyevent 223" and "check it" in line
 
 
 async def test_open_on_the_phone_is_not_opened_on_the_laptop(settings, conn, brains, laptop):  # noqa: F811

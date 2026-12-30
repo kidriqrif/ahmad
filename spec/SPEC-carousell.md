@@ -23,11 +23,12 @@ laptop (`see.phone` and `act.phone`, [SPEC-ahmad-hands.md](SPEC-ahmad-hands.md))
 - What was typed is read back, in the right chat, before Send is pressed, and looked for after. If it is not there the
   owner is told to check, and it is not sent a second time.
 - Each message of a buyer is answered at most once, and no line is said twice while the first is still in view.
-- Chats that were there when it is switched on are left to the owner.
+- Chats that were there when it is switched on, and messages from an earlier day, are left to the owner.
 
 ## Saying it
 "Handle my Carousell" starts it, "stop handling my Carousell" ends it, "check my Carousell" looks at once. "Tell" and the
-buyer's name (or "tell the buyer" for the last one asked about) sends the owner's own words, with no limit on them. What
+buyer's name (or "tell the buyer" when only one waits) sends the owner's own words, with no limit on them. When that
+buyer has several cards open Ahmad asks which: "tell Sam card 2", then the message. What
 the owner should hear is said at the laptop and texted, like a reminder.
 
 ## Limits
