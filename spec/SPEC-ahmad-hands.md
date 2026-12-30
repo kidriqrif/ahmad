@@ -317,7 +317,8 @@ installed on the phone. It needs USB debugging on, and the laptop allowed once o
 - **Sending is allowed on the phone** when the owner asked for it: the planner is told to send only what was asked, to
   whom was asked. **Paying is not:** a button to pay, a price, a card field, a checkout page and anything in a bank
   or wallet app is class `spend` and is left to the owner. As in section 4 that is a heuristic, not a guarantee.
-- **Never:** password managers, and wiping the phone. `input` and the like are refused in `shell`, as they press
+- **Never:** password managers, and wiping the phone. In `shell` a delete is let through only as one plain `rm` with the
+  full paths of named things, as what a cleverer command deletes can't be told from its words. `input` and the like are refused in `shell`, as they press
   without looking, and `adb` is refused in `act.shell`. All three are checked by wording, so a script can hide them.
 - The gate, the log, the brake and "stop everything" are those of the laptop. "Always ask me about controlling the
   Android" makes him refuse phone work until that rule is lifted.

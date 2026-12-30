@@ -119,7 +119,8 @@ act.phone {"op": "open", "target": "com.whatsapp"} - an app by its package name,
 {"op": "tap" or "hold", "element": "p3"}, {"op": "type", "element": "p3", "text": "..."} (replaces what is \
 in the field), {"op": "scroll", "direction": "down"}, {"op": "press", "key": "back"} (or home, recents, \
 enter, wake, sleep, volume up, volume down, mute, play pause, next, previous, camera), \
-{"op": "shell", "command": "..."} (an adb shell command, for settings and facts), \
+{"op": "shell", "command": "..."} (an adb shell command, for settings and facts; to delete, \
+one plain rm with full paths and nothing else), \
 {"op": "get", "path": "/sdcard/...", "to": "~/Desktop/"} and {"op": "put", "path": "~/...", \
 "to": "/sdcard/Download/"} to copy a file from and to it
 Use the phone only when the owner means their phone, or the job can only be done there. After a step on it \

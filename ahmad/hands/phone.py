@@ -50,12 +50,11 @@ _RESETS = re.compile(
     r"MASTER_CLEAR|FACTORY_RESET|wipe[_ -]?(?:data|user)|reboot\s+recovery|--wipe|\bmkfs|\bdd\b.*\bof=/dev/",
     re.I,
 )
-# all of the shared storage: "/sdcard", "/sdcard/*", "/storage/emulated/0/*/"
-_WHOLE = re.compile(
-    r"(?:/mnt)?/(?:sdcard|storage(?:/emulated(?:/0)?|/self(?:/primary)?)?|data(?:/media(?:/0)?)?)?(?:/+\*?)*"
-    r"|\$\{?EXTERNAL_STORAGE\}?(?:/+\*?)*"
+# deletes for good, wherever it stands in a command, once quotes and backslashes are out of it
+_DELETES = re.compile(r"(?<![\w-])(?:rm|rmdir|unlink|shred|truncate|dd)(?![\w-])|-delete\b")
+_ROOTS = re.compile(
+    r"(?:/mnt)?/(?:sdcard|storage(?:/[^/]+(?:/\d+|/primary)?)?|data(?:/media(?:/\d+)?|/data)?|system|mnt)?"
 )
-_HERE = re.compile(r"(?:\./?)?\*?/?")  # "*", ".", "./*"
 # a page to pay on, by a title of its own: "Payment received thanks" in a chat is none
 _PAY_PAGE = re.compile(
     r"(?:secure |review and |confirm )?(?:check ?out|pay|payments?(?: methods?| details)?"
@@ -68,34 +67,33 @@ _PAY_PAGE = re.compile(
 _COUNTS = re.compile(r"\b(?:skip|wait|resend|retry|try again|close|continue)\b\D*\d+\D*$", re.I)
 
 
-def wipes(command: str) -> bool:
-    """Whether it would empty the phone, or all of its storage. By its wording, so a script can hide it."""
-    if _RESETS.search(command):
-        return True
-    # wherever it stands: "find /sdcard | xargs rm" and "for f in /sdcard/*; do rm $f" delete as well
-    deletes = re.search(r"-delete\b|(?:^|[\s/'\"(`;|&])(?:rm|unlink)(?=\s|$)", command)
-    if not deletes:
+def plain_delete(command: str) -> bool:
+    """Whether all it does is `rm` with full paths, each of something named. What a cleverer command would
+    delete can't be told from its words, so only this form is let through."""
+    if re.search(r"[;&|\n`$(){}<>#~]|\\[^ ]", command):
         return False
-    inside = False  # an earlier part went to the top of the storage
-    for part in re.split(r"[;&|\n]+", command):
-        words = [w.strip("\"'") for w in part.split()]
-        whole = [w for w in words[1:] if _WHOLE.fullmatch(w)]
-        here = inside and any(w and _HERE.fullmatch(w) for w in words[1:])
-        if words[:1] == ["cd"]:
-            inside = bool(whole)
-        elif any(w.rsplit("/", 1)[-1] == "rm" for w in words) and "find" not in words and (whole or here):
-            return True
-        elif words[:1] == ["for"] and (whole or here):
-            return True
-        elif "xargs" in command and words[:1] == ["ls"] and (whole or inside):
-            return True
-        elif "find" in words and (whole or inside):
-            # let through only for one kind of file, such as "*.tmp": not "*", and not all but some
-            named = [w for x, w in zip(words, words[1:], strict=False) if x in ("-name", "-iname")]
-            narrow = named and all(len(re.sub(r"\[.*?\]|\W", "", w)) > 1 for w in named)
-            if not narrow or {"-not", "!", "\\!", "-o", "-or"} & set(words):
-                return True
-    return False
+    try:
+        program, *rest = shlex.split(command)
+    except ValueError:
+        return False
+    paths = [x for x in rest if not re.fullmatch(r"-[rRf]+", x)]
+    return program == "rm" and bool(paths) and all(map(_named, paths))
+
+
+def _named(path: str) -> bool:
+    """Something inside the storage, not all of it: "/sdcard/Download/*" but not "/sdcard/*"."""
+    parts = [x for x in path.split("/") if x]
+    # a wildcard with less than two letters or digits beside it matches nearly anything
+    loose = [bool(re.search(r"[*?\[]", x)) and len(re.sub(r"\[.*?\]|\W", "", x)) < 2 for x in parts]
+    while loose and loose[-1]:
+        loose.pop(), parts.pop()
+    fixed = "/" + "/".join(parts)
+    return (
+        path.startswith("/")
+        and not any(loose)
+        and not {".", ".."} & set(parts)
+        and not _ROOTS.fullmatch(fixed)
+    )
 
 
 @dataclass(frozen=True)
@@ -480,8 +478,14 @@ class Phone:
         command = args.get("command")
         if not isinstance(command, str) or not command.strip():
             raise Refused("unidentifiable", "That needs 'command' as text.")
-        if wipes(command):
+        if _RESETS.search(command):
             raise Refused("refused", "I won't wipe the phone.")
+        if _DELETES.search(re.sub(r"[\"'\\\\]", "", command)) and not plain_delete(command):
+            raise Refused(
+                "unidentifiable",
+                "To delete on the phone, use one plain rm command with the full path of each named file or "
+                "folder, and nothing else in it. Never all of the storage.",
+            )
         if rules.phone_vault(command):
             raise Refused("refused", "I'm not touching that: that's a password manager.")
         if _BLIND.search(command):
