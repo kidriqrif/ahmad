@@ -405,6 +405,14 @@ class Gate:
         audit(self.conn, "owner", row["kind"], "rejected", 3, approval=approval)
         return Outcome("ran", "Okay, I won't.")
 
+    def replace(self, kind: str, target: str) -> None:
+        """Drop what still waits of this kind and target: something newer takes its place."""
+        for n in self.waiting():
+            row = self.conn.execute("SELECT kind, action FROM approvals WHERE id=?", (n,)).fetchone()
+            if row["kind"] == kind and _load(row["action"]).target == target:
+                self._close(n, "replaced")
+                audit(self.conn, "core", kind, "replaced", 3, target=target, approval=n)
+
     def _close(self, approval: int, decision: str) -> None:
         self.conn.execute(
             "UPDATE approvals SET decided=?, decision=? WHERE id=?", (now(), decision, approval)

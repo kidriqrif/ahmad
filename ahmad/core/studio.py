@@ -35,7 +35,7 @@ MODEL_FILES = {
 PICTURE_RULES = "no text, no letters, no logos, no watermark, no real people, no faces"
 NEGATIVE = "text, letters, logo, watermark, face, person, hands, blurry, low quality"
 _DIGITS = re.compile(r"\d+")
-_MARKUP = re.compile(r"[<>*#_`\[\]{}\\]|https?:|www\.", re.IGNORECASE)
+MARKUP = re.compile(r"[<>*#_`\[\]{}\\]|https?:|www\.", re.IGNORECASE)
 
 
 class Failed(Exception):
@@ -195,7 +195,7 @@ def check_script(raw: str, brief: Brief, angle: str) -> Script:
     if not (isinstance(title, str) and isinstance(blurb, str) and MIN_SCENES <= len(pairs) <= MAX_SCENES):
         raise Failed("the script had the wrong number of scenes")
     spoken = [title, blurb, *(n for n, _ in pairs)]
-    if any(_MARKUP.search(t) for t in spoken):
+    if any(MARKUP.search(t) for t in spoken):
         raise Failed("the script had markup or a web address in it")
     if not all(10 <= len(n) <= MAX_NARRATION and 5 <= len(p) <= 300 for n, p in pairs):
         raise Failed("a scene was too short or too long")
@@ -276,24 +276,16 @@ def _image_in(body: Any) -> bytes | None:
     return data if ok and len(data) > 1000 else None
 
 
-def _picture_body(model: str, prompt: str, seed: int) -> dict[str, Any]:
-    if "stable-diffusion" in model:
-        return {
-            "prompt": prompt,
-            "negative_prompt": NEGATIVE,
-            "aspect_ratio": "9:16",
-            "cfg_scale": 5,
-            "steps": 28,
-            "seed": seed,
-        }
-    return {"prompt": prompt, "width": 752, "height": 1392, "steps": 4, "seed": seed}  # FLUX: 9:16 is cropped
+def _picture_body(model: str, prompt: str) -> dict[str, Any]:
+    # nothing more: since December 2026 the service refuses a request with a field it does not know
+    body = {"prompt": prompt, "width": 768, "height": 1344}
+    return body | {"steps": 4} if "flux.2" in model else body
 
 
 async def picture(
     s: Settings,
     client: httpx.AsyncClient,
     prompt: str,
-    seed: int,
     style: str,
 ) -> bytes:
     """One picture. Tries the configured model, then the other one if that is refused."""
@@ -305,7 +297,7 @@ async def picture(
         s.ahmad_image_model,
         *(
             m
-            for m in ("black-forest-labs/flux.2-klein-4b", "stabilityai/stable-diffusion-3-medium")
+            for m in ("black-forest-labs/flux.2-klein-4b", "black-forest-labs/flux-3-image-klein")
             if m != s.ahmad_image_model
         ),
     ]
@@ -313,7 +305,7 @@ async def picture(
         try:
             r = await client.post(
                 f"{s.ahmad_image_url.rstrip('/')}/{model}",
-                json=_picture_body(model, text, seed),
+                json=_picture_body(model, text),
                 headers=headers,
             )
         except httpx.HTTPError:
@@ -327,7 +319,7 @@ async def picture(
                 return data
         elif r.status_code in (429, 500, 502, 503, 504):
             raise Failed("the image service is busy")
-    raise Failed("no picture came back")
+    raise Failed("NVIDIA gave no usable picture, and ComfyUI is not running to make them here")
 
 
 def seed_of(script: Script) -> int:
@@ -344,14 +336,13 @@ async def draw(
     transport: httpx.AsyncBaseTransport | None = None,
 ) -> list[Path]:
     """Save one picture file per scene in folder. Raises Failed when `stop()` says so."""
-    seed = seed_of(script)
     files = []
     async with httpx.AsyncClient(timeout=120, transport=transport) as client:
         for i, (_, shows) in enumerate(script.scenes):
             if stop():
                 raise Failed("I was stopped")
             path = folder / f"scene{i}.img"
-            path.write_bytes(await picture(s, client, shows, seed + i, brief.style))
+            path.write_bytes(await picture(s, client, shows, brief.style))
             files.append(path)
     return files
 

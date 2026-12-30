@@ -1,6 +1,8 @@
 import asyncio
+import contextlib
 import io
 import json
+import time
 import zipfile
 from datetime import datetime, timedelta
 from types import SimpleNamespace
@@ -15,10 +17,14 @@ from ahmad.assistant import (
     CUT_LOST,
     LAPTOP_UNVERIFIED,
     LAREE_UNVERIFIED,
+    MAKING_VIDEOS,
     NO_ANGLE,
     NO_BRIEF,
+    NO_CHANNEL,
     NO_LAREE,
+    NO_VIDEO_BRIEF,
     ON_IT,
+    OTHER_BRIEF,
     PLAN_READY,
     YES_UNVERIFIED,
     Assistant,
@@ -26,8 +32,8 @@ from ahmad.assistant import (
 from ahmad.brains import BrainError
 from ahmad.computer import Result
 from ahmad.core import notify, studio, videos
-from ahmad.core.store import get_state, set_state
-from ahmad.intents import normalise
+from ahmad.core.store import get_state, now, set_state
+from ahmad.intents import is_kill, normalise
 from ahmad.nudges import plan_due
 from ahmad.policy import Action
 from ahmad.server import Server
@@ -1082,3 +1088,237 @@ async def test_a_voice_he_is_not_sure_of_still_cannot_open_things_after_an_answe
     brains["judge"].reply = "talk"
     await ask(a, "open it up to everybody")
     assert brains["claude"].calls == 2
+
+
+# ---- "start making promo vids for laree" (the owner, 2026-12-30: Ahmad said to ask another part of him) ----
+
+WRITTEN = """Here it is:
+# Laree
+## URL
+https://kidriqrif.github.io/laree/
+## What it is
+Laree is a planner for coaches and their athletes, wherever they live.
+## Allowed claims
+- coaches plan each week in one place
+- athletes see today's session
+## Never say
+- cure
+- today's session
+- medical advice
+## Angles
+- plans lost in chat
+- rest days that count
+- what a coach sees first
+## Style
+soft watercolour
+"""
+ASKED = "start making promo vids for laree, aim to a global audience"
+
+
+@pytest.fixture
+def channel(a, brains, settings):
+    settings.youtube_client_id = "id"
+    settings.youtube_client_secret = settings.youtube_refresh_token = SecretStr("x")
+    brains["claude"].reply = WRITTEN
+    return settings.video_dir / "brief.md"
+
+
+@pytest.mark.parametrize(
+    ("said", "wish"),
+    [
+        (ASKED, "aim to a global audience"),
+        ("make videos for Laree", ""),
+        ("can you create some short promo reels for laree please", ""),
+        ("Make a video about Laree for cyclists", "for cyclists"),
+        ("begin making laree videos", ""),
+        ("make a video plan for laree", None),
+        ("make a list of videos for laree", None),
+        ("suggest a video idea for laree", None),
+        ("how do I make videos for laree", None),
+        ("don't make videos for laree", None),
+        ("make 5 instagram reels for laree", ""),
+        ("make a video conference with larry", None),
+        ("make a video of my screen for laree", None),
+    ],
+)
+def test_which_requests_ask_for_videos(said, wish):
+    assert laree.videos_asked(normalise(said)) == wish
+
+
+async def test_videos_start_only_after_a_yes_to_what_they_may_claim(a, brains, channel, conn):
+    brains["judge"] = type(brains["nim"])("yes")
+    said, private = await ask(a, ASKED, verified=True)
+    for part in (
+        "coaches plan each week",
+        "plans lost in chat",
+        "Laree's demo".removeprefix("Laree's "),
+        "only you",
+    ):
+        assert part in said
+    assert "aim to a global audience" in brains["claude"].seen[-1][0]["content"]
+    assert not channel.exists() and private is False and brains["judge"].calls == 0
+    assert "text you each link" in (await ask(a, "yes", verified=True))[0]
+    brief = studio.parse_brief(channel.read_text("utf-8"))
+    assert brief.url in laree.SITES.values() and len(brief.angles) == 3 and brief.style == "soft watercolour"
+    # "cure" is in "secure", and the brief itself speaks of today's session: neither may block every script
+    assert brief.never == ("guaranteed", "best in the world", "medical advice")
+
+    assert (await ask(a, "make videos for laree", verified=True))[0] == MAKING_VIDEOS
+    assert (await ask(a, "undo that"))[0] == LAREE_UNVERIFIED and channel.exists()
+    assert "stopped" in (await ask(a, "undo that", verified=True))[0]
+    assert not channel.exists() and get_state(conn, "video.off") == "1"
+
+
+async def test_a_no_starts_no_videos(a, channel):
+    await ask(a, ASKED, verified=True)
+    await ask(a, "no", verified=True)
+    assert not channel.exists()
+
+
+async def test_a_new_wish_changes_the_brief_and_undo_brings_the_old_one_back(a, brains, video, channel):
+    brains["claude"].reply = WRITTEN
+    await ask(a, "make videos for laree aimed at cyclists", verified=True)
+    assert "what a coach sees first" in brains["claude"].seen[-1][0]["content"].split("the brief now")[1]
+    await ask(a, "yes", verified=True)
+    assert "plans lost in chat" in video.read_text("utf-8")
+    await ask(a, "undo that", verified=True)
+    assert video.read_text("utf-8") == BRIEF
+
+
+async def test_a_brief_changed_meanwhile_is_left_alone(a, brains, video, channel):
+    brains["claude"].reply = WRITTEN
+    await ask(a, ASKED, verified=True)
+    video.write_text(BRIEF + "\n", encoding="utf-8")
+    assert "changed since" in (await ask(a, "yes", verified=True))[0]
+    assert video.read_text("utf-8") == BRIEF + "\n"
+
+
+@pytest.mark.parametrize("said", ["make a marketing video for my bakery", "make the video louder"])
+async def test_videos_about_other_things_start_no_brief(a, brains, channel, said):
+    a.history += [{"role": "assistant", "content": "x", "private": False, "laree": time.monotonic()}]
+    await ask(a, said, verified=True)
+    assert not any("Write the brief" in str(x) for x in brains["claude"].seen)
+
+
+async def test_a_newer_brief_takes_the_place_of_one_that_waits(a, brains, channel, conn):
+    await ask(a, "make videos for laree for cyclists", verified=True)
+    brains["claude"].reply = WRITTEN.replace("coaches plan each week", "coaches write each week")
+    await ask(a, "make videos for laree for coaches", verified=True)
+    assert [r[0] for r in conn.execute("SELECT decision FROM approvals ORDER BY id")] == ["replaced", None]
+    assert "coaches write each week" in (await ask(a, "what's waiting", verified=True))[0]
+
+
+async def test_what_the_owner_forbids_stays_forbidden(a, brains, video, channel):
+    brains["claude"].reply = WRITTEN  # its own list leaves out "cures"
+    await ask(a, ASKED, verified=True)
+    await ask(a, "yes", verified=True)
+    assert "cures" in studio.parse_brief(video.read_text("utf-8")).never
+    brains["claude"].reply = WRITTEN.replace("athletes see today's session", "it cures bad planning")
+    assert (await ask(a, ASKED, verified=True))[0] == NO_VIDEO_BRIEF
+
+
+async def test_undo_never_starts_videos_that_were_stopped(a, brains, video, channel, conn):
+    brains["claude"].reply = WRITTEN
+    await ask(a, ASKED, verified=True)
+    await ask(a, "yes", verified=True)
+    await ask(a, "stop making videos", verified=True)
+    await ask(a, "undo that", verified=True)
+    assert video.read_text("utf-8") == BRIEF and get_state(conn, "video.off") == "1"
+
+
+@pytest.mark.parametrize(
+    ("said", "off"),
+    [
+        ("Can you stop making videos?", True),
+        ("okay stop making promotional videos for me", True),
+        ("don't make any more videos", True),
+        ("stop making reels for Laree", True),
+        ("turn the videos off", True),
+        ("turn off the video making", True),
+        ("pause the videos", False),
+        ("stop the video", False),
+        ("turn off the video", False),
+    ],
+)
+def test_how_videos_are_stopped(said, off):
+    action = skills.match(normalise(said))
+    assert not is_kill(said)  # that would stop everything
+    assert bool(action and (action.kind, action.target) == ("organise.brief", "video")) is off
+
+
+async def test_a_brief_from_an_older_windows_program_is_no_obstacle(a, brains, video, channel):
+    video.write_bytes(BRIEF.replace("A planner", "A caf\u00e9 planner").encode("cp1252"))
+    brains["claude"].reply = WRITTEN
+    assert "Here's the brief" in (await ask(a, ASKED, verified=True))[0]
+    brains["claude"].seen[-1][0]["content"].encode()
+
+
+async def test_who_and_what_can_not_start_videos(a, brains, settings, channel):
+    assert (await ask(a, ASKED))[0] == LAREE_UNVERIFIED
+    settings.youtube_client_id = ""
+    assert (await ask(a, ASKED, verified=True))[0] == NO_CHANNEL
+    settings.youtube_client_id = "id"
+    settings.video_dir.mkdir(parents=True)
+    for other in (BRIEF.replace("# Laree", "# Other"), "my notes for the bakery"):
+        channel.write_text(other, encoding="utf-8")
+        assert (await ask(a, ASKED, verified=True))[0] == OTHER_BRIEF
+        assert channel.read_text("utf-8") == other and brains["claude"].calls == 0
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        ("https://kidriqrif.github.io/laree/", "https://laree.example"),
+        ("one place", "one place for 5 dollars"),
+        ("one place", "one place, see www.other.example"),
+        ("- rest days that count\n- what a coach sees first\n", ""),
+        ("## Angles", "## Ideas"),
+    ],
+)
+async def test_a_bad_brief_never_reaches_the_owner(a, brains, channel, old, new):
+    brains["claude"].reply = WRITTEN.replace(old, new)
+    assert (await ask(a, ASKED, verified=True))[0] == NO_VIDEO_BRIEF
+    assert brains["claude"].calls == 2 and not channel.exists()
+
+
+async def test_videos_are_turned_off_and_on_again(a, video, channel, conn):
+    assert "video making is off" in (await ask(a, "stop making videos for laree", verified=True))[0]
+    assert await videos.tick(a.s, conn) == "off"
+    assert (await ask(a, "turn on the videos"))[0] == LAREE_UNVERIFIED
+    assert "is on" in (await ask(a, "make videos for laree", verified=True))[0]
+    assert get_state(conn, "video.off") == "0"
+
+
+async def test_comfyui_is_opened_only_when_a_video_needs_it(a, video, channel, conn, monkeypatch, settings):
+    opened, up = [], []
+
+    async def awake(*_):
+        return bool(up)
+
+    async def step(kind, args):
+        opened.append((kind, args))
+        up.append(1)
+
+    async def soon(_):
+        pass
+
+    @contextlib.asynccontextmanager
+    async def session():
+        yield
+
+    server = Server(settings, conn, a)
+    settings.ahmad_comfy_url = "http://127.0.0.1:8188"
+    monkeypatch.setattr(videos.comfy, "awake", awake)
+    monkeypatch.setattr(a.computer, "_step", step)
+    monkeypatch.setattr(a.computer, "_session", session)
+    monkeypatch.setattr("ahmad.server.asyncio.sleep", soon)
+    set_state(conn, "video.off", "1")
+    assert await server.wake_comfy() and opened == []
+    set_state(conn, "video.off", "0")
+    conn.execute("INSERT INTO videos(created, angle, state) VALUES ('x', 0, 'failed')")
+    set_state(conn, "video.failed_at", now())
+    assert await server.wake_comfy() and opened == []  # the next video is hours away
+    conn.execute("DELETE FROM videos")
+    await server.wake_comfy()
+    await server.wake_comfy()  # it runs now
+    assert opened == [("act.open", {"target": "ComfyUI"})]

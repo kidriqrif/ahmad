@@ -113,7 +113,8 @@ If they want Laree itself changed, such as who can sign up, a feature or a price
 app, and write the task for the coding agent that builds it, ready to paste: what to change, how to check \
 it, and what is still to decide.
 - Never name a setting, button or page of Laree that the material does not mention.
-- Videos for Laree's channel are made by another part of you, not here.
+- You do make videos for Laree's channel, but not in this answer. If they want some made, say they can \
+ask with the words "make videos for Laree", and who they should reach.
 - You cannot keep anything for later yourself. If the owner only tells you a decision or a fact about Laree, \
 answer it in a few words and add that it is kept if they say it again after the words "remember for Laree". \
 Never put the decision itself after those words: on a call, what repeats you is taken for an echo.
@@ -150,6 +151,46 @@ The angles now, and how their videos do:
 
 Turned down before, so not these or close to them:
 {turned_down}"""
+
+# "start making promo vids for laree, aim to a global audience"; not a plan, an idea or a script for one
+_KINDS = "promo|promos|promotion|promotional|marketing|advertising|ad"
+_MAKE_VIDEOS = re.compile(
+    rf"(?:(?:please|can you|could you|i want you to|i need you to|i want to|lets|now|ok|okay"
+    rf"|(?:for )?{_NAME}) )*"
+    r"(?:(?:start|begin|keep|go ahead and|get started on|start on) )*"
+    r"(?:make|making|create|creating|produce|producing|generate|generating) "
+    rf"(?:(?:me|us|some|a|an|the|few|more|new|another|short|social media|youtube|instagram|tiktok|facebook"
+    r"|my|our|\d+|two|three|four|five|ten"
+    rf"|{_KINDS}|{_NAME}) ){{0,6}}"
+    r"(?:videos?|vids?|reels?|shorts|clips?)\b"
+    r"(?! (?:plans?|ideas?|angles?|topics?|scripts?|briefs?|lists?|titles?|folders?|calls?|chats?"
+    r"|conferences?|messages?|of my)\b)(?P<rest>.*)"
+)
+BRIEF = """Write the brief from which short promotion videos about Laree are made. The owner asked: {request}
+
+Reply with only the brief, in exactly this shape:
+# Laree
+## URL
+{sites}
+## What it is
+Two or three plain sentences: what Laree does, and who the videos are for.
+## Allowed claims
+- three to six lines, each one thing Laree does today
+## Never say
+- short exact phrases that must not be in a video
+## Angles
+- four to six lines, each the one idea a video is built on, such as a problem that Laree solves
+## Style
+One line on how the pictures look, with no people and no text in them.
+
+Rules:
+- The videos can be seen by anybody. Claim only what the material says works now, and nothing it calls \
+planned, undecided or private. No prices, numbers, results, health promises, names of people or quotes.
+- Under URL put one address and nothing else: the live app only if the material says that anybody can sign \
+up there now, else the demo.
+- Reach the people the owner asks for. For a worldwide audience name no country, currency or local event.
+- Plain words, each line under 120 characters, no markdown inside a line.{now}"""
+BRIEF_NOW = "\n- This is the brief now. Change only what the owner's request asks for:\n"
 
 NO_DOCUMENTS = (
     "Laree's documents could not be fetched just now. If the request is about Laree, say only that, and that "
@@ -221,6 +262,50 @@ def check_angle(answer: str, known: tuple[str, ...]) -> str:
     if angle.casefold() in (a.casefold() for a in known):
         raise Unavailable("not a new one")
     return angle
+
+
+def videos_asked(said: str) -> str | None:
+    """What is wished for the videos ("" for nothing special) when `said` (normalised) asks to make some."""
+    if not (m := _MAKE_VIDEOS.fullmatch(said)):
+        return None
+    about = rf"(?:for|about|of|on|to promote|promoting|to advertise|advertising) {_NAME}|please|now|again"
+    return re.sub(rf"\b(?:{about})\b", "", m["rest"]).strip()
+
+
+def for_promotion(said: str) -> bool:
+    return bool(re.search(rf"\b(?:{_KINDS})\b", said))
+
+
+def check_brief(answer: str, source: str, keep: tuple[str, ...] = ()) -> str:
+    """The video brief in a model's answer, written out again from its parts, so nothing else gets into the
+    file. `source` is what the model was given, `keep` what the owner said must never be
+    said. Else Unavailable."""
+    brief = studio.parse_brief(answer[max(answer.find("# "), 0) :].strip().strip("`"))
+    if brief is None or brief.url.rstrip("/") not in [u.rstrip("/") for u in SITES.values()]:
+        raise Unavailable("not a brief")
+    said = [brief.what, *brief.allowed, *brief.angles]
+    if not (2 <= len(brief.allowed) <= 6 and 3 <= len(brief.angles) <= 8 and len(brief.what) <= 500):
+        raise Unavailable("too long or too short")
+    if any(studio.MARKUP.search(x) for x in (*said, brief.style)) or max(map(len, said[1:])) > 160:
+        raise Unavailable("not plain lines")
+    if set(re.findall(r"\d+", " ".join(said))) - set(re.findall(r"\d+", source)):
+        raise Unavailable("a number from nowhere")
+    whole = " ".join(said).casefold()
+    if any(x.casefold() in whole for x in keep):
+        raise Unavailable("it says what must never be said")
+    # of the model's own: a phrase the brief itself uses would fail every script, and a very short one is a
+    # part of other words
+    never = dict.fromkeys(["guaranteed", "best in the world", *brief.never])
+    never = [x for x in never if 5 <= len(x) <= 80 and x.casefold() not in whole and x not in keep][:20]
+    parts = {
+        "URL": brief.url,
+        "What it is": brief.what,
+        "Allowed claims": "\n".join(f"- {x}" for x in brief.allowed),
+        "Never say": "\n".join(f"- {x}" for x in (*keep, *never)),
+        "Angles": "\n".join(f"- {x}" for x in brief.angles),
+        "Style": brief.style[:200],
+    }
+    return "# Laree\n" + "".join(f"\n## {title}\n{text}\n" for title, text in parts.items() if text)
 
 
 def sections(name: str, text: str) -> list[tuple[str, str]]:

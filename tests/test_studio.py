@@ -133,21 +133,21 @@ async def test_the_other_image_model_is_tried_when_the_first_is_refused(settings
 
     def handler(request):
         seen.append(request.url.path)
-        if "flux" in request.url.path:
+        assert not {"seed", "mode"} & set(json.loads(request.content))  # refused since December 2026
+        if "flux.2" in request.url.path:
             return httpx.Response(404)
-        assert "NEGATIVE" not in request.content.decode()
         return httpx.Response(200, json={"image": b64})
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
-        assert await studio.picture(settings, client, "a desk", 7, "") == PNG
-    assert [p.rsplit("/", 1)[-1] for p in seen] == ["flux.2-klein-4b", "stable-diffusion-3-medium"]
+        assert await studio.picture(settings, client, "a desk", "") == PNG
+    assert [p.rsplit("/", 1)[-1] for p in seen] == ["flux.2-klein-4b", "flux-3-image-klein"]
     assert "nvapi-SECRET" not in " ".join(seen)
 
 
 async def test_a_busy_image_service_fails_with_a_fixed_reason(settings):
     async with httpx.AsyncClient(transport=httpx.MockTransport(lambda r: httpx.Response(429))) as client:
         with pytest.raises(studio.Failed, match="busy"):
-            await studio.picture(settings, client, "a desk", 7, "")
+            await studio.picture(settings, client, "a desk", "")
 
 
 async def test_a_stop_between_two_pictures_asks_for_no_more(settings, brief, tmp_path, monkeypatch):
