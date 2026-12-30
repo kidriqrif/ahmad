@@ -574,7 +574,7 @@ class Chat:
         card = hud.Panel(page)
         card.configure(highlightthickness=0)
         card.pack(fill="both", expand=True)
-        self.last_said = ""  # who, in the last line of the transcript
+        self.answer: object = None  # the one in the last line of the transcript, if it can go on
         self.log = tk.Text(
             card.body,
             state="disabled",
@@ -879,15 +879,15 @@ class Chat:
             self.show("you", text)
             asyncio.run_coroutine_threadsafe(self.ask(text), self.loop)
 
-    def show(self, who: str, text: str, more: bool = False) -> None:
+    def show(self, who: str, text: str, answer: object = None) -> None:
         self.log.configure(state="normal")
-        if more and self.last_said == who:  # it goes on in the same paragraph
+        if answer and self.answer is answer:  # it goes on in the same paragraph
             self.log.delete("end-2c")
             self.log.insert("end", f" {text}\n", (who,))
         else:
             self.log.insert("end", f"{who}: ", ("who", who))
             self.log.insert("end", f"{text}\n", (who,))
-        self.last_said = who
+        self.answer = answer
         self.log.configure(state="disabled")
         self.log.see("end")
 
@@ -919,9 +919,9 @@ class Chat:
             if kind == "back":  # core runs again: what the alert said is over
                 self.take_back(STOPPED)
                 continue
-            self.show("ahmad" if kind in ("say", "more", "alert") else "note", text, kind == "more")
+            answer, text = text if isinstance(text, tuple) else (None, text)
+            self.show("ahmad" if kind in ("say", "alert") else "note", text, answer)
             if kind == "alert":
-                self.last_said = ""  # an answer that goes on is not a part of it
                 self.add_message(text)
                 if not self.focused():
                     self.pill.alerts.append(text)
@@ -1035,10 +1035,9 @@ class Chat:
             self.inbox.put(("note", "I couldn't reach Ahmad's background service. Is it running?"))
             return
         try:
-            kind = "say"
+            answer = object()  # it comes a sentence at a time, and another one can come in between
             async for line in self.core.ask(text):
-                self.inbox.put((kind, line))
-                kind = "more"  # an answer comes a sentence at a time
+                self.inbox.put(("say", (answer, line)))
         except OSError:
             self.inbox.put(("note", "I couldn't reach Ahmad's background service. Is it running?"))
 

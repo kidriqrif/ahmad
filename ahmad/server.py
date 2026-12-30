@@ -148,7 +148,8 @@ class Server:
                 # the frontend can only lower it; while Ahmad is working the laptop, what arrives may be its
                 # own typing or clicking, so nothing counts as the owner then
                 verified = msg.get("verified") is not False and not self.a.computer.busy
-                self.touched(0)
+                if not self.a.computer.busy:
+                    self.touched(0)
                 if verified:
                     self.owner_seen = datetime.now().astimezone()
                 if page := intents.page_asked(
@@ -232,7 +233,7 @@ class Server:
         at = t - timedelta(seconds=min(max(ago, 0), 86400))
         if self.used and self.used > t:  # the clock was set back
             self.used = None
-        if not self.a.computer.busy and at > (self.a.computer.ended or at - timedelta(1)):
+        if not self.a.computer.pressing and at > (self.a.computer.ended or at - timedelta(1)):
             self.used = max(at, self.used or at)
 
     def here(self) -> bool:
@@ -243,6 +244,11 @@ class Server:
         if not timedelta(0) <= datetime.now().astimezone() - self.used <= AT_LAPTOP:
             return False
         return self.a.phone_seen is None or self.used > self.a.phone_seen
+
+    def for_phone(self, approval: int) -> bool:
+        """Not while the owner is at the laptop, where it was put to them. One that came by text, or from a
+        program, was not."""
+        return not (approval in self.a.asked_here and self.here())
 
     def _texts(self) -> bool:
         """Whether what is said unasked may be texted."""
@@ -511,8 +517,7 @@ class Server:
             " ORDER BY id",
             (now(-AWAY_AFTER), now(), ALERT_MAX, now(-ALERT_EVERY)),
         ).fetchall()
-        if self.here():  # one that came by text or from a program was not put to them there
-            rows = [r for r in rows if r["id"] not in self.a.asked_here]
+        rows = [r for r in rows if self.for_phone(r["id"])]
         if not rows:
             return 0
         ids = [r["id"] for r in rows]
@@ -522,7 +527,7 @@ class Server:
             async with self.a.sending:
                 # only now: one can be answered, or the phone limited, while this waited
                 waiting = self.a.gate.waiting()
-                if not (left := [i for i in ids if i in waiting]):
+                if not (left := [i for i in ids if i in waiting and self.for_phone(i)]):
                     return False
                 about = {"about": self.a.gate.ask(left[0], call=True)} if self.a.phone_trusted() else {}
                 sent = None
@@ -573,7 +578,8 @@ class Server:
             return [
                 i
                 for i in ids
-                if self.conn.execute(
+                if self.for_phone(i)
+                and self.conn.execute(
                     "SELECT 1 FROM approvals WHERE id=? AND decided IS NULL AND expires > ?", (i, now())
                 ).fetchone()
             ]

@@ -1424,3 +1424,22 @@ def test_closing_hides_the_window_only_behind_an_icon_and_a_second_start_only_wa
     running[0] = True
     window.main()
     assert len(done) == 4
+
+
+async def test_two_answers_at_once_keep_their_own_paragraphs(root, monkeypatch):
+    chat = await opened(root, monkeypatch)
+    first, second = object(), object()
+    said = [
+        (first, "One."),
+        (first, "Two."),
+        (second, "Other."),
+        (first, "Three."),
+        "Reminder.",
+        (first, "Four."),
+    ]
+    for text in said:
+        chat.inbox.put(("alert" if isinstance(text, str) else "say", text))
+    chat.pump()
+    lines = [x.partition("ahmad: ")[2] for x in transcript(chat).splitlines() if x.startswith("ahmad: ")]
+    assert lines[-5:] == ["One. Two.", "Other.", "Three.", "Reminder.", "Four."]
+    chat.close()

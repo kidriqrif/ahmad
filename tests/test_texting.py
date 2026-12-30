@@ -1289,11 +1289,13 @@ async def test_what_ahmad_clicks_himself_is_not_the_owner_at_the_laptop(chat, la
     chat.a.computer.ended = datetime.now().astimezone()
     chat.srv.touched(5)
     assert not chat.srv.here()
-    async with chat.a.computer.lock:
-        chat.srv.touched(0)
-    assert not chat.srv.here()
-    chat.a.computer.ended -= timedelta(seconds=1)
+    chat.a.computer.pressing = True
     chat.srv.touched(0)
+    assert not chat.srv.here()
+    chat.a.computer.pressing = False
+    chat.a.computer.ended -= timedelta(seconds=1)
+    async with chat.a.computer.lock:  # he works on the phone meanwhile
+        chat.srv.touched(0)
     assert chat.srv.here()
 
 
@@ -1319,3 +1321,16 @@ async def test_a_clock_set_back_does_not_put_the_owner_at_the_laptop(chat, lapto
     assert not chat.srv.here()
     chat.srv.touched(1)
     assert chat.srv.here()
+
+
+async def test_an_alert_on_its_way_stays_when_the_owner_sits_down(chat, laptop_says, conn):
+    out = await chat.a.gate.run(Action("message.contact", target="Ben", summary="message Ben"))
+    conn.execute("UPDATE approvals SET urgent=1")
+    chat.a._ask(out.approval, False, None, False)
+    async with chat.a.sending:
+        alert = asyncio.create_task(chat.srv.send_alerts())
+        await asyncio.sleep(0.01)
+        chat.srv.touched(1)
+    assert await alert == 0 and chat.sent == []
+    await chat.srv.ring_owner([out.approval])
+    assert conn.execute("SELECT alerts, rings FROM approvals").fetchone()[:] == (0, 0)

@@ -364,7 +364,8 @@ class Computer:
         self.lock = asyncio.Lock()  # hands does one thing at a time
         self.hands: Hands | None = None
         self.error: HandsError | None = None
-        self.ended: datetime | None = None  # when the laptop was last worked by Ahmad
+        self.ended: datetime | None = None  # when Ahmad last clicked or typed himself
+        self.pressing = False  # he is doing that now
         for kind in KINDS:
             assistant.gate.register(kind, self._perform)
 
@@ -397,7 +398,6 @@ class Computer:
             finally:
                 self.hands.close()
                 self.hands = None
-                self.ended = datetime.now().astimezone()
 
     async def _step(self, kind: str, args: dict) -> str:
         """Identify, let the gate decide, perform. Returns what hands saw or did."""
@@ -441,6 +441,7 @@ class Computer:
         """The gate's handler for every kind of laptop action."""
         if self.hands is None:
             raise policy.Failed(NO_HANDS)
+        self.pressing = action.kind in ON_SCREEN
         try:
             reply = await self.hands.call(
                 "perform",
@@ -453,6 +454,9 @@ class Computer:
         except HandsError as e:
             self.error = e
             raise policy.Failed(str(e)) from e
+        finally:
+            if self.pressing:
+                self.pressing, self.ended = False, datetime.now().astimezone()
         return str(reply.get("text", ""))
 
     # ---- the short requests, with no model -----------------------------------------------------------
