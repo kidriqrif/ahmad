@@ -1,14 +1,15 @@
 """Carousell: the owner's price rule, what is answered and what is asked of them. The app is a stand-in
 with the ids that the real one had on 2026-12-30."""
 
+import asyncio
 import contextlib
 import json
 import re
 
 import pytest
-from conftest import FakeBrain
+from conftest import FakeBrain, until
 
-from ahmad import carousell, intents
+from ahmad import carousell, intents, server
 from ahmad.assistant import LAPTOP_UNVERIFIED, Assistant
 from ahmad.carousell import AVAILABLE, DELIVERY, Chat, Lost, answer, lowest, parse, read_chat, row_key
 from ahmad.computer import NO_HANDS, Stop
@@ -109,6 +110,7 @@ class Means(FakeBrain):
         self.calls += 1
         self.seen.append(messages)
         self.meanwhile()
+        await asyncio.sleep(0)  # where a stop gets in
         return json.dumps({"means": self.next[0], "offer": self.next[1]})
 
 
@@ -296,8 +298,78 @@ async def test_two_cards_of_one_buyer_are_kept_apart(shop):
     which = await say(a, "tell Sam 7 pm friday")
     assert "card 1, Pikachu 1/2" in which and "card 2, Mew 3/4" in which and app.sent == []
     await say(a, "tell Sam card two friday 7pm")
+    assert "Which one?" in await say(a, "tell Sam card 9 sunday")
     await say(a, "tell Sam sunday")  # only one is left to answer
     assert app.sent == [("sam|Mew 3/4", "friday 7pm"), ("sam|Pikachu 1/2", "sunday")]
+
+
+async def test_a_card_keeps_its_number_while_others_are_answered(shop):
+    a, app, brain, _ = shop
+    cards = ["Pikachu 1/2", "Mew 3/4", "Abra 5/6"]
+    for card in cards:
+        app.add("Sam", card)
+    await say(a, "handle my carousell")
+    for card in cards:
+        await new(a, app, brain, f"sam|{card}", "collect?", "collect")
+    await say(a, "tell Sam friday")
+    for n, day in ((1, "friday"), (2, "saturday"), (3, "sunday")):
+        await say(a, f"tell Sam card {n} {day}")
+    assert app.sent == list(zip([f"sam|{x}" for x in cards], ["friday", "saturday", "sunday"], strict=True))
+
+
+async def test_a_look_that_is_turned_away_does_not_revive_one_that_was_stopped(shop, monkeypatch):
+    a, app, brain, _ = shop
+    app.add("Sam", "Pikachu 1/2")
+    await say(a, "handle my carousell")
+    a.carousell.halts = 5
+
+    @contextlib.asynccontextmanager
+    async def busy():
+        raise Stop("busy")
+        yield
+
+    monkeypatch.setattr(a.computer, "_session", busy)
+    with pytest.raises(Stop):
+        await a.carousell._look()
+    assert a.carousell.halts == 5
+
+
+async def test_a_look_that_is_cancelled_still_says_what_was_bought(shop):
+    a, app, brain, told = shop
+    app.add("Sam", "Mew 3/4", (True, "ok"))
+    app.add("Ann", "Abra 5/6")
+    await say(a, "handle my carousell")
+    app.chats["sam|Mew 3/4"] |= {"sold": True, "paid": True}
+    app.chats["ann|Abra 5/6"]["lines"].append((False, "hi"))
+    a.carousell.looked = float("-inf")
+    task = asyncio.create_task(a.carousell.tick())
+    brain.meanwhile = task.cancel
+    with contextlib.suppress(asyncio.CancelledError):
+        await task
+    assert app.sent == [] and "Sam bought on Carousell: Mew 3/4." in told[0]
+
+
+async def test_stop_everything_ends_a_look_but_not_the_loop(settings, conn, monkeypatch):
+    monkeypatch.setattr(server, "CAROUSELL_EVERY", 0)
+    srv = server.Server(settings, conn, Assistant(settings, conn, {}))
+    looks, ended = [], []
+
+    async def tick():
+        looks.append(1)
+        try:
+            await asyncio.sleep(30)
+        finally:
+            ended.append(1)
+
+    monkeypatch.setattr(srv.a.carousell, "tick", tick)
+    loop = asyncio.create_task(srv.carousell_loop())
+    await until(lambda: looks)
+    srv.a.halt()
+    await until(lambda: len(looks) > 1)
+    assert ended and not loop.done()
+    loop.cancel()
+    for t in srv.a.tasks:
+        t.cancel()
 
 
 async def test_two_waiting_buyers_are_not_mixed_up(shop):

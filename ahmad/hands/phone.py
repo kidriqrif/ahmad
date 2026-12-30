@@ -81,7 +81,10 @@ def wipes(command: str) -> bool:
         elif "rm" in words and (whole or (inside and any(_HERE.fullmatch(w) and w for w in words[1:]))):
             return True
         elif words[:1] == ["find"] and (whole or inside) and {"-delete", "rm"} & set(words):
-            if not {"-name", "-iname", "-path"} & set(words):
+            # let through only for one kind of file, such as "*.tmp": not "*", and not all but some
+            named = [w for x, w in zip(words, words[1:], strict=False) if x in ("-name", "-iname")]
+            narrow = named and all(len(re.sub(r"\[.*?\]|\W", "", w)) > 1 for w in named)
+            if not narrow or {"-not", "!", "\\!", "-o", "-or"} & set(words):
                 return True
     return False
 

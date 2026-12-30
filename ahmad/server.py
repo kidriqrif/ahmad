@@ -36,6 +36,7 @@ from ahmad.texting import CALL_FAILED, CALLING, CANT_CALL, FIXED, ON_A_CALL, Say
 MAX_LINE = 64 * 1024
 LATE = timedelta(minutes=2)
 CALL_LATE = timedelta(minutes=15)  # later than this, a call set for a time is not made
+CAROUSELL_EVERY = 60  # seconds between checks for something new there
 UNTEXTED = "phone.untexted"  # what the phone has yet to get: [[when, text, for it alone], ...], oldest first
 UNTEXTED_MAX = 50
 UNSENT = "There's an answer that I couldn't text you. Press the key and ask me again."
@@ -821,9 +822,15 @@ class Server:
     async def carousell_loop(self) -> None:
         self.a.carousell.tell = self.hold
         while True:
-            await asyncio.sleep(60)
+            await asyncio.sleep(CAROUSELL_EVERY)
             try:
-                await self.a.carousell.tick()
+                # a task that a halt cancels: that closes the pipe, so hands stops before its next press
+                task = asyncio.create_task(self.a.carousell.tick())
+                self.a.tasks.add(task)
+                task.add_done_callback(self.a.tasks.discard)
+                await asyncio.wait({task})
+                if not task.cancelled():
+                    task.result()
             except Exception as e:
                 audit(self.conn, "core", "core.error", "failed", error=type(e).__name__, where="carousell")
                 await asyncio.sleep(600)

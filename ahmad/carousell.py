@@ -234,12 +234,12 @@ class Carousell:
 
     def _state(self) -> dict:
         kept = json.loads(get_state(self.a.conn, STATE) or "{}")
-        return {"rows": [], "done": {}, "paid": [], "deals": {}, "chats": [], "asked": []} | kept
+        return {"rows": [], "done": {}, "paid": [], "deals": {}, "chats": [], "asked": [], "menu": {}} | kept
 
     def _keep(self, state: dict) -> None:
         for name in ("rows", "paid", "chats", "asked"):
             state[name] = state[name][-KEEP:]
-        for name in ("done", "deals"):
+        for name in ("done", "deals", "menu"):
             state[name] = dict(list(state[name].items())[-KEEP:])
         set_state(self.a.conn, STATE, json.dumps(state))
 
@@ -274,15 +274,20 @@ class Carousell:
             return self._reply(
                 f'More than one buyer is waiting: {names}. Say "tell", the name and your message.'
             )
-        if len(chats) > 1:
-            who, picked = chats[0].split("|")[0], _CARD.match(what)
-            n = (_ONES.get(picked["n"].lower()) or int(picked["n"])) if picked else 0
-            if not 1 <= n <= len(chats):
+        who = chats[0].split("|")[0] if chats else who
+        menu, picked = state["menu"].get(who), _CARD.match(what)
+        if len(chats) > 1 or (menu and picked):
+            # the numbers are those the owner was last told, also when one of them is answered by now
+            told = menu or chats
+            n = (_ONES.get(picked["n"].lower()) or int(picked["n"])) if picked and menu else 0
+            if not 1 <= n <= len(told):
+                state["menu"][who] = chats
+                self._keep(state)
                 cards = "; ".join(f"card {i}, {k.split('|', 1)[1]}" for i, k in enumerate(chats, 1))
                 return self._reply(
-                    f'{who} has more than one chat: {cards}. Say "tell {who} card 1" and then your message.'
+                    f'Which one? {who} has {cards}. Say "tell {who} card 1" and then your message.'
                 )
-            chats, what = [chats[n - 1]], picked["what"].strip()
+            chats, what = [told[n - 1]], picked["what"].strip()
         return (lambda: self.pass_on(chats[0], what)) if chats else None
 
     @staticmethod
@@ -472,19 +477,33 @@ class Carousell:
 
     async def _look(self, first: bool = False) -> str:
         """Answer what is new. Returns what the owner should hear."""
-        self.looked, self.halts = time.monotonic(), self.a.halts
+        self.looked = time.monotonic()
         told: list[str] = []
         bought: dict[str, list[str]] = defaultdict(list)
         waiting: list[str] = []
         broke = None
         try:
             async with asyncio.timeout(ROUND), self.a.computer._session():
+                self.halts = self.a.halts  # only now: a look that is turned away as busy changes nothing
                 try:
                     await self._answer_all(first, told, bought, waiting)
                 finally:
                     await self._leave()
         except FAILURES as e:
             broke = e
+        except asyncio.CancelledError:  # he was told to stop: what was seen is said all the same
+            if said := self._summary(told, bought, waiting):
+                self.tell(said)
+            raise
+        said = self._summary(told, bought, waiting)
+        if broke and (
+            first or not said
+        ):  # else what was seen before it broke off is told: it is not seen again
+            raise broke
+        return said
+
+    @staticmethod
+    def _summary(told: list[str], bought: dict[str, list[str]], waiting: list[str]) -> str:
         said = [f"{who} bought on Carousell: {', '.join(cards)}." for who, cards in bought.items()] + told
         if waiting:
             said.insert(
@@ -492,10 +511,6 @@ class Carousell:
                 "These Carousell chats were there already or are from an earlier day, so they're yours: "
                 f"{'; '.join(waiting)}.",
             )
-        if broke and (
-            first or not said
-        ):  # else what was seen before it broke off is told: it is not seen again
-            raise broke
         return " ".join(said)
 
     async def _answer_all(

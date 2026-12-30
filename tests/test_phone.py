@@ -165,6 +165,11 @@ def test_what_it_cannot_type_is_refused(phone, text):
             for c in (
                 "cd /sdcard && rm -rf *",
                 "find /sdcard -type f -delete",
+                "find /sdcard/ -name '*' -type f -delete",
+                "find /sdcard -name '?*' -delete",
+                "find /sdcard -not -name 'keep' -delete",
+                "find /sdcard -path '/sdcard/*' -delete",
+                "find /sdcard -name '*.tmp' -o -name '*.jpg' -delete",
                 "rm -rf /sdcard/*/",
                 "rm -rf /mnt/sdcard",
                 "rm -rf $EXTERNAL_STORAGE",
