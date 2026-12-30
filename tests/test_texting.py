@@ -8,7 +8,7 @@ import json
 import logging
 import sys
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
 
 import httpx
 import pytest
@@ -862,7 +862,7 @@ async def test_a_long_piece_for_laree_is_texted_whole(chat, monkeypatch):
     piece = "A post about running. " * 400
 
     async def team(*_a, **_k):
-        return "I've written it.", piece, "whole", "post.md"
+        return "I've written it.", piece, "whole", "post.md", "claude"
 
     async def material(*_a):
         return "documents"
@@ -994,7 +994,7 @@ async def test_a_wording_that_is_missed_is_answered_with_what_to_type(tx, monkey
     """Only a text is told so: the brain would otherwise claim to call, or that it cannot."""
     prompts = []
 
-    async def think(_chain, _msgs, system=None, facts=False):
+    async def think(_chain, _msgs, system=None, facts=False, heard=None):
         prompts.append(system)
         return "ok", "nim"
 
@@ -1245,3 +1245,62 @@ async def test_a_text_that_waited_counts_from_when_it_was_sent(tx, conn):
     await feed(tx, msg("remind me in 20 minutes to eat", date=sent))
     [due] = [r["due"] for r in conn.execute("SELECT due FROM reminders WHERE text='Reminder: eat.'")]
     assert datetime.fromisoformat(due).timestamp() == sent + 1200
+
+
+# ---- one place for each message (the owner, 2026-12-31: not at the laptop and by text as well) ----
+
+
+@pytest.fixture
+def laptop_says(chat, monkeypatch):
+    said = []
+
+    async def frontend(_writer, m):
+        said.append(m["text"])
+        return True
+
+    monkeypatch.setattr(chat.srv, "send", frontend)
+    chat.srv.clients.add(object())
+    return said
+
+
+async def test_what_is_said_at_the_laptop_is_not_texted_too(chat, laptop_says):
+    chat.srv.touched(5)
+    chat.srv.hold("Good morning.")
+    assert await chat.srv.deliver_due() == 1
+    await chat.srv.text_kept()
+    assert laptop_says == ["Good morning."] and chat.sent == []
+
+
+@pytest.mark.parametrize("where", ["left the laptop", "never there", "texted since"])
+async def test_away_from_the_laptop_it_is_only_texted(chat, laptop_says, where):
+    if where == "left the laptop":
+        chat.srv.touched(600)
+    elif where == "texted since":
+        chat.srv.touched(5)
+        await feed(chat, msg("what time is it"))
+        chat.sent.clear()
+    chat.srv.hold("Good morning.")
+    assert await chat.srv.deliver_due() == 1
+    await chat.srv.text_kept()
+    assert laptop_says == [] and chat.sent == ["Good morning."]
+
+
+async def test_what_ahmad_clicks_himself_is_not_the_owner_at_the_laptop(chat, laptop_says):
+    chat.a.computer.ended = datetime.now().astimezone()
+    chat.srv.touched(5)
+    assert not chat.srv.here()
+    async with chat.a.computer.lock:
+        chat.srv.touched(0)
+    assert not chat.srv.here()
+    chat.a.computer.ended -= timedelta(seconds=1)
+    chat.srv.touched(0)
+    assert chat.srv.here()
+
+
+async def test_a_question_put_at_the_laptop_is_not_texted_while_the_owner_is_there(chat, laptop_says, conn):
+    await chat.a.gate.run(Action("message.contact", target="Ben", summary="message Ben"))
+    conn.execute("UPDATE approvals SET urgent=1")
+    chat.srv.touched(5)
+    assert await chat.srv.send_alerts() == 0
+    chat.srv.used -= timedelta(minutes=5)  # they left without answering
+    assert await chat.srv.send_alerts() == 1

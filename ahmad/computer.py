@@ -18,6 +18,7 @@ import string
 import time
 from collections.abc import Sequence
 from dataclasses import dataclass
+from datetime import datetime
 
 from ahmad import policy, quick
 from ahmad.brains import CHAINS, SIMPLE_TASK, TAKEOVER, hide_keys, is_private, route
@@ -363,6 +364,7 @@ class Computer:
         self.lock = asyncio.Lock()  # hands does one thing at a time
         self.hands: Hands | None = None
         self.error: HandsError | None = None
+        self.ended: datetime | None = None  # when the laptop was last worked by Ahmad
         for kind in KINDS:
             assistant.gate.register(kind, self._perform)
 
@@ -395,6 +397,7 @@ class Computer:
             finally:
                 self.hands.close()
                 self.hands = None
+                self.ended = datetime.now().astimezone()
 
     async def _step(self, kind: str, args: dict) -> str:
         """Identify, let the gate decide, perform. Returns what hands saw or did."""

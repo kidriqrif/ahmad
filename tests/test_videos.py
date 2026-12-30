@@ -1,8 +1,6 @@
 """The factory loop: when it makes a video, and the limits it keeps. The studio and YouTube are replaced by
 fakes, so no network, voice or ffmpeg is used; what is checked is the loop's own rules."""
 
-import hashlib
-import json
 import sqlite3
 from datetime import timedelta
 from types import SimpleNamespace
@@ -10,12 +8,13 @@ from types import SimpleNamespace
 import pytest
 from pydantic import SecretStr
 
-from ahmad.core import comfy, crosspost, notify, oauth, studio, videos, youtube
+from ahmad.core import crosspost, notify, oauth, studio, videos, youtube
 from ahmad.core.store import audit, get_state, now, set_state
 
 BRIEF = (
     "# Laree\n## URL\nhttps://laree.example\n## What it is\nA planner.\n## Allowed claims\n- plans\n"
     "## Never say\n- guaranteed\n## Angles\n- one\n- two\n"
+    "## Screens\n- https://laree.example/#/today: the session of today\n"
 )
 
 
@@ -44,25 +43,16 @@ def fakes(monkeypatch):
         "upload_fails": 0,
         "make_fails": None,
         "id": 0,
-        "moving": False,
-        "drawn": 0,
     }
 
     async def write_script(_s, brief, angle, *, transport=None):
         state["log"].append(("script", angle))
         if state["make_fails"]:
             raise studio.Failed(state["make_fails"])
-        return studio.Script("Title", "About", (("Say one thing.", "a desk"),) * 3)
+        return studio.Script("Title", "About", (("Say one thing.", 0),) * 3)
 
-    async def clips(_s, script, brief, folder, *, stop, transport=None):
-        return state["moving"]  # never the real ComfyUI
-
-    async def awake(*a):
-        return True
-
-    async def draw(_s, script, brief, folder, *, stop, transport=None):
-        state["drawn"] += 1
-        return []
+    async def screens(script, brief, folder, *, stop, transport=None):
+        state["log"].append(("screens", len(script.scenes)))
 
     def narrate(models, voice, lines, out):
         state["log"].append(("voice", voice))
@@ -84,9 +74,7 @@ def fakes(monkeypatch):
         state["texts"].append(text)
 
     monkeypatch.setattr(studio, "write_script", write_script)
-    monkeypatch.setattr(comfy, "clips", clips)
-    monkeypatch.setattr(comfy, "awake", awake)
-    monkeypatch.setattr(studio, "draw", draw)
+    monkeypatch.setattr(studio, "screens", screens)
     monkeypatch.setattr(studio, "narrate", narrate)
     monkeypatch.setattr(studio, "render", render)
     monkeypatch.setattr(studio, "ensure_models", lambda source, target: target)
@@ -110,12 +98,17 @@ async def test_a_missing_brief_makes_no_video_and_the_owner_is_told_once(s, conn
     assert len(fakes["texts"]) == 1 and not fakes["log"]
     (s.video_dir / "brief.md").write_text(BRIEF)
     assert await videos.tick(s, conn) == "upload"  # the brief is there now: made and uploaded in one go
-    assert [x[0] for x in fakes["log"]] == ["script", "voice", "upload"]
+    assert [x[0] for x in fakes["log"]] == ["script", "screens", "voice", "upload"]
 
 
 async def test_a_video_is_made_uploaded_and_the_owner_gets_the_link(s, conn, fakes):
     assert await videos.tick(s, conn) == "upload"
-    assert fakes["log"] == [("script", "one"), ("voice", "am_michael"), ("upload", "video.mp4")]
+    assert fakes["log"] == [
+        ("script", "one"),
+        ("screens", 3),
+        ("voice", "am_michael"),
+        ("upload", "video.mp4"),
+    ]
     row = tuple(conn.execute("SELECT state, youtube FROM videos").fetchone())
     assert row == ("uploaded", "vid00000001")
     assert fakes["texts"] == ["A new video is up (private): https://youtu.be/vid00000001"]
@@ -123,49 +116,6 @@ async def test_a_video_is_made_uploaded_and_the_owner_gets_the_link(s, conn, fak
     assert tuple(conn.execute("SELECT decision FROM audit WHERE kind='video.upload'").fetchone()) == (
         "uploaded",
     )
-
-
-@pytest.mark.parametrize(("moving", "drawn"), [(True, 0), (False, 1)])
-async def test_still_pictures_are_drawn_only_when_there_are_no_moving_clips(s, conn, fakes, moving, drawn):
-    fakes["moving"] = moving
-    assert await videos.tick(s, conn) == "upload"
-    assert fakes["drawn"] == drawn
-
-
-async def test_without_comfyui_only_a_new_video_waits_and_the_owner_is_told_once(s, conn, fakes):
-    folder = s.video_dir / "jobs" / "1"
-    folder.mkdir(parents=True)
-    (folder / "video.mp4").write_bytes(b"x")
-    conn.execute(
-        "INSERT INTO videos(created, angle, state, title, sha) VALUES (?,0,'rendered','T','abc')", (now(),)
-    )
-    assert await videos.tick(s, conn, make=False) == "upload"
-    fakes["texts"].clear()
-    for _ in range(5):
-        assert await videos.tick(s, conn, make=False) == "waiting"
-    assert len(fakes["texts"]) == 1 and "ComfyUI" in fakes["texts"][0]
-    assert not [x for x in fakes["log"] if x[0] == "script"]
-    assert await videos.tick(s, conn) == "upload" and get_state(conn, "video.comfy_waits") == "0"
-
-
-async def test_the_text_about_comfyui_is_kept_until_it_goes_out(s, conn, fakes, monkeypatch):
-    async def fails(*_):
-        raise notify.Unsent("no")
-
-    with monkeypatch.context() as m:
-        m.setattr(notify, "send", fails)
-        for _ in range(4):
-            await videos.tick(s, conn, make=False)
-    await videos.tick(s, conn, make=False)
-    await videos.tick(s, conn, make=False)
-    assert len(fakes["texts"]) == 1 and "ComfyUI" in fakes["texts"][0]
-
-
-async def test_a_half_made_video_waits_a_day_for_comfyui_and_no_longer(s, conn, fakes):
-    conn.execute("INSERT INTO videos(created, angle, state) VALUES (?,0,'making')", (now(),))
-    assert await videos.tick(s, conn, make=False) == "waiting"
-    conn.execute("UPDATE videos SET created=?", (now(-timedelta(days=1, minutes=1)),))
-    assert await videos.tick(s, conn, make=False) == "upload" and fakes["drawn"] == 1
 
 
 async def test_there_is_no_daily_limit_and_each_video_takes_the_next_angle(s, conn, fakes):
@@ -210,7 +160,7 @@ async def test_a_render_that_stops_the_service_each_time_is_given_up(s, conn, fa
     async def die(*a, **k):
         raise Died
 
-    monkeypatch.setattr(comfy, "clips", die)
+    monkeypatch.setattr(studio, "screens", die)
     for _ in range(videos.CUT_LAST):
         with pytest.raises(Died):
             await videos.tick(s, conn)
@@ -232,37 +182,6 @@ async def test_an_upload_that_may_have_arrived_is_not_retried(s, conn, fakes, mo
     assert fakes["texts"] == [f"A video did not get made: {youtube.MAYBE}."]
 
 
-@pytest.mark.parametrize("cut", ["stop", "restart"])
-async def test_a_render_cut_off_by_a_restart_or_a_stop_carries_on(s, conn, fakes, monkeypatch, cut):
-    class Died(BaseException):
-        pass
-
-    folder = s.video_dir / "jobs" / "1"
-
-    async def stopped(*a, **k):
-        (folder / "scene0.mp4").write_bytes(b"a clip")
-        if cut == "restart":
-            raise Died
-        set_state(conn, "halt", "1")
-        raise studio.Failed("I was stopped")
-
-    async def clips(*a, **k):
-        assert (folder / "scene0.mp4").read_bytes() == b"a clip"
-        return True
-
-    monkeypatch.setattr(comfy, "clips", stopped)
-    if cut == "restart":
-        with pytest.raises(Died):
-            await videos.tick(s, conn)
-    else:
-        assert await videos.tick(s, conn) == "off" and get_state(conn, "video.cut") == "0"
-        set_state(conn, "halt", "0")
-    monkeypatch.setattr(comfy, "clips", clips)
-    assert await videos.tick(s, conn) == "upload" and "did not" not in " ".join(fakes["texts"])
-    assert [x[0] for x in fakes["log"]] == ["script", "voice", "voice", "upload"]  # one script, one video
-    assert conn.execute("SELECT COUNT(*) FROM videos").fetchone()[0] == 1
-
-
 async def test_a_new_video_does_not_take_over_the_count_of_the_last_one(s, conn, fakes, monkeypatch):
     set_state(conn, "video.cut", str(videos.CUT_LAST))  # a crash between the two writes that end a render
 
@@ -273,43 +192,53 @@ async def test_a_new_video_does_not_take_over_the_count_of_the_last_one(s, conn,
         raise Died
 
     with monkeypatch.context() as patch:
-        patch.setattr(comfy, "clips", dies)
+        patch.setattr(studio, "screens", dies)
         with pytest.raises(Died):
             await videos.tick(s, conn)
     assert await videos.tick(s, conn) == "upload"
 
 
-async def cut_off(s, conn, monkeypatch, n=1):
-    """A video put down with `n` of its 3 clips made."""
-    folder = s.video_dir / "jobs" / "1"
+async def cut_off(s, conn, monkeypatch, cut="stop"):
+    """A video that a stop or a restart broke off."""
 
-    async def paused(*a, **k):
-        for i in range(n):
-            (folder / f"scene{i}.mp4").write_bytes(b"a clip")
-        raise comfy.Paused("I was stopped")
+    class Died(BaseException):
+        pass
+
+    async def broken(script, brief, folder, **k):
+        (folder / "scene0.img").write_bytes(b"an old picture")
+        raise Died if cut == "restart" else studio.Paused("I was stopped")
 
     with monkeypatch.context() as patch:
-        patch.setattr(comfy, "clips", paused)
-        assert await videos.tick(s, conn) == "off" and get_state(conn, "video.cut") == "0"
-    return folder
+        patch.setattr(studio, "screens", broken)
+        if cut == "restart":
+            with pytest.raises(Died):
+                await videos.tick(s, conn)
+        else:
+            assert await videos.tick(s, conn) == "off" and get_state(conn, "video.cut") == "0"
+    return s.video_dir / "jobs" / "1"
 
 
-async def test_a_kept_script_is_thrown_away_with_its_clips_when_the_brief_changes(
+@pytest.mark.parametrize("cut", ["stop", "restart"])
+async def test_a_video_cut_off_by_a_restart_or_a_stop_is_made_anew(s, conn, fakes, monkeypatch, cut):
+    folder = await cut_off(s, conn, monkeypatch, cut)
+
+    async def screens(*a, **k):
+        assert not list(folder.iterdir())
+
+    monkeypatch.setattr(studio, "screens", screens)
+    assert await videos.tick(s, conn) == "upload" and "did not" not in " ".join(fakes["texts"])
+    assert conn.execute("SELECT COUNT(*) FROM videos").fetchone()[0] == 1
+
+
+async def test_without_real_screens_there_is_no_video(s, conn, fakes):
+    (s.video_dir / "brief.md").write_text(BRIEF.partition("## Screens")[0])
+    assert await videos.tick(s, conn) == "no brief"
+    assert "real screens" in fakes["texts"][0] and not fakes["log"]
+
+
+async def test_an_old_picture_that_cannot_be_deleted_never_gets_into_the_new_video(
     s, conn, fakes, monkeypatch
 ):
-    folder = await cut_off(s, conn, monkeypatch)
-    (s.video_dir / "brief.md").write_text(BRIEF.replace("- plans", "- lists"))
-
-    async def clips(*a, **k):
-        assert not list(folder.glob("scene*.mp4"))
-        return True
-
-    monkeypatch.setattr(comfy, "clips", clips)
-    assert await videos.tick(s, conn) == "upload"
-    assert [x[0] for x in fakes["log"]].count("script") == 2
-
-
-async def test_an_old_clip_that_cannot_be_deleted_never_gets_into_the_new_video(s, conn, fakes, monkeypatch):
     await cut_off(s, conn, monkeypatch)
     (s.video_dir / "brief.md").write_text(BRIEF.replace("- plans", "- lists"))
 
@@ -322,43 +251,6 @@ async def test_an_old_clip_that_cannot_be_deleted_never_gets_into_the_new_video(
     assert "upload" not in [x[0] for x in fakes["log"]]
 
 
-async def test_a_stop_while_the_voice_is_made_starts_no_clip(s, conn, fakes, monkeypatch):
-    halted = []
-    monkeypatch.setattr(videos, "is_halted", lambda conn: bool(halted))
-
-    def narrate(*a):
-        halted.append(1)
-        return [1.0] * 4
-
-    async def clips(*a, **k):
-        pytest.fail("stopped before the first clip")
-
-    monkeypatch.setattr(studio, "narrate", narrate)
-    monkeypatch.setattr(comfy, "clips", clips)
-    assert await videos.tick(s, conn) == "off"
-
-
-async def test_a_half_made_video_waits_a_day_for_comfyui_to_be_started(s, conn, fakes, monkeypatch):
-    s = s.model_copy(update={"ahmad_comfy_url": "http://127.0.0.1:8188"})
-    folder = await cut_off(s, conn, monkeypatch)
-
-    async def asleep(*a):
-        return False
-
-    monkeypatch.setattr(comfy, "awake", asleep)
-    assert await videos.tick(s, conn) == "off" and (folder / "scene0.mp4").exists()
-    assert [x[0] for x in fakes["log"]] == ["script", "voice"]  # nothing is made while it waits
-    conn.execute("UPDATE videos SET created=?", (now(-timedelta(days=2)),))
-    assert await videos.tick(s, conn) == "upload"
-
-
-async def test_a_video_with_all_its_clips_needs_no_comfyui(s, conn, fakes, monkeypatch):
-    s = s.model_copy(update={"ahmad_comfy_url": "http://127.0.0.1:8188"})
-    await cut_off(s, conn, monkeypatch, 3)
-    monkeypatch.setattr(comfy, "awake", None)  # not asked
-    assert await videos.tick(s, conn) == "upload"
-
-
 async def test_a_stop_while_the_script_is_written_makes_nothing_more(s, conn, fakes, monkeypatch):
     write = studio.write_script
 
@@ -368,19 +260,7 @@ async def test_a_stop_while_the_script_is_written_makes_nothing_more(s, conn, fa
 
     monkeypatch.setattr(studio, "write_script", stopped)
     assert await videos.tick(s, conn) == "off"
-    assert [x[0] for x in fakes["log"]] == ["script"] and not fakes["drawn"]
-
-
-async def test_a_voice_that_fails_costs_no_clips(s, conn, fakes, monkeypatch):
-    def broken(*a):
-        raise studio.Failed("the voice files are missing")
-
-    async def never(*a, **k):
-        raise AssertionError("clips were made first")
-
-    monkeypatch.setattr(studio, "narrate", broken)
-    monkeypatch.setattr(comfy, "clips", never)
-    assert await videos.tick(s, conn) == "failed" and "voice files" in fakes["texts"][0]
+    assert [x[0] for x in fakes["log"]] == ["script"]
 
 
 async def test_the_next_video_waits_while_something_is_to_be_tried_again(s, conn, fakes):
@@ -939,30 +819,11 @@ async def test_the_owner_hears_of_each_loss_of_the_numbers_even_when_a_text_fail
     assert told == [0, 1, 1, 1, 2]
 
 
-async def test_a_video_begun_by_the_version_before_goes_on(s, conn, fakes, monkeypatch):
-    folder = await cut_off(s, conn, monkeypatch)
-    (saved,) = s.video_dir.rglob("script.json")
-    brief = studio.parse_brief((s.video_dir / "brief.md").read_text("utf-8"))
-    kept = json.loads(saved.read_text("utf-8")) | {"brief": hashlib.sha256(repr(brief).encode()).hexdigest()}
-    saved.write_text(json.dumps(kept), "utf-8")
-    videos.change_angle(s, "three")
-    make, seen = comfy.clips, []
-
-    async def clips(*a, **k):
-        seen.append((folder / "scene0.mp4").read_bytes())
-        return await make(*a, **k)
-
-    monkeypatch.setattr(comfy, "clips", clips)
-    await videos.tick(s, conn)
-    assert len([x for x in fakes["log"] if x[0] == "script"]) == 1
-    assert seen == [b"a clip"]
-
-
 async def test_a_half_made_video_keeps_its_angle_when_the_brief_is_reordered(s, conn, fakes, monkeypatch):
     await cut_off(s, conn, monkeypatch)
     (s.video_dir / "brief.md").write_text(BRIEF.replace("- one\n- two", "- two\n- one"))
     await videos.tick(s, conn)
-    assert [x[1] for x in fakes["log"] if x[0] == "script"] == ["one"]  # its script and clips are kept
+    assert [x[1] for x in fakes["log"] if x[0] == "script"] == ["one", "one"]
     (s.video_dir / "brief.md").write_text(BRIEF.replace("- one\n- two", "- three"))
     conn.execute("UPDATE videos SET state='making'")
     await videos.tick(s, conn)  # its angle is gone from the brief

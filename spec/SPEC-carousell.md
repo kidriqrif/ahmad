@@ -29,7 +29,7 @@ laptop (`see.phone` and `act.phone`, [SPEC-ahmad-hands.md](SPEC-ahmad-hands.md))
 "Handle my Carousell" starts it, "stop handling my Carousell" ends it, "check my Carousell" looks at once. "Tell" and the
 buyer's name (or "tell the buyer" when only one waits) sends the owner's own words, with no limit on them. When that
 buyer has several cards open Ahmad asks which: "tell Sam card 2", then the message. What
-the owner should hear is said at the laptop and texted, like a reminder.
+the owner should hear is texted, wherever they are. It is said at the laptop only when texts are not set up.
 
 ## Limits
 - It looks once a minute for a new notification, and every 15 minutes in any case, and only while Ahmad does nothing

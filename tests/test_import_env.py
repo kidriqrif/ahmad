@@ -37,10 +37,10 @@ def test_result_is_private(env_file):
     assert win32.others_with_access(env_file.parent) == []
 
 
-def test_off_switches_calls_comfy_and_crossposting_off(env_file):
-    assert run(env_file, "AHMAD_CALLS=off\nAHMAD_COMFY_URL=off\nCROSSPOST_TO=off\n").returncode == 0
+def test_off_switches_calls_and_crossposting_off(env_file):
+    assert run(env_file, "AHMAD_CALLS=off\nCROSSPOST_TO=off\n").returncode == 0
     s = Settings(_env_file=env_file)
-    assert not s.ahmad_calls and not s.ahmad_comfy_url
+    assert not s.ahmad_calls
     assert crosspost.wanted(s) == [] and crosspost.enabled(s) == []
 
 

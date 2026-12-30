@@ -318,7 +318,7 @@ async def test_the_next_video_starts_soon_only_when_nothing_waits_for_another_tr
     srv = Server(settings, conn, assistant=SimpleNamespace(), owner_sid=ME)
     waits, settled = [], iter([True, False])
 
-    async def tick(*a, make):
+    async def tick(*a):
         return "upload"
 
     async def quick(seconds):

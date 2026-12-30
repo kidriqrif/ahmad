@@ -636,12 +636,11 @@ async def test_an_answer_with_nothing_to_say_is_didnt_catch(env, monkeypatch):
     assert child.says()[2] == ("didnt_catch", True) and env.held == []
 
 
-async def test_on_it_comes_first_and_a_slow_task_says_it_is_still_going(env, monkeypatch):
+async def test_a_slow_task_says_it_is_still_going(env, monkeypatch):
     monkeypatch.setattr(callctl, "STILL_SECONDS", 0.05)
     release = asyncio.Event()
 
     async def hear(text, verified, trace=None, texted=False, call=False):
-        yield assistant_module.ON_IT
         await release.wait()
         trace["private"] = False
         yield "Opened it."
@@ -650,7 +649,7 @@ async def test_on_it_comes_first_and_a_slow_task_says_it_is_still_going(env, mon
     child = FakeChild(["open notepad", SILENCE])
     child.on_send = lambda cmd: release.set() if child.says().count(("still_on_it", False)) >= 2 else None
     await env.place(child)
-    assert child.says()[2] == ("on_it", False) and child.says()[3] == ("still_on_it", False)
+    assert child.says()[2] == ("still_on_it", False)
     assert child.words() == ["Opened it."] and env.held == []
 
 

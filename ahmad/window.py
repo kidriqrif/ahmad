@@ -574,6 +574,7 @@ class Chat:
         card = hud.Panel(page)
         card.configure(highlightthickness=0)
         card.pack(fill="both", expand=True)
+        self.last_said = ""  # who, in the last line of the transcript
         self.log = tk.Text(
             card.body,
             state="disabled",
@@ -878,10 +879,15 @@ class Chat:
             self.show("you", text)
             asyncio.run_coroutine_threadsafe(self.ask(text), self.loop)
 
-    def show(self, who: str, text: str) -> None:
+    def show(self, who: str, text: str, more: bool = False) -> None:
         self.log.configure(state="normal")
-        self.log.insert("end", f"{who}: ", ("who", who))
-        self.log.insert("end", f"{text}\n", (who,))
+        if more and self.last_said == who:  # it goes on in the same paragraph
+            self.log.delete("end-2c")
+            self.log.insert("end", f" {text}\n", (who,))
+        else:
+            self.log.insert("end", f"{who}: ", ("who", who))
+            self.log.insert("end", f"{text}\n", (who,))
+        self.last_said = who
         self.log.configure(state="disabled")
         self.log.see("end")
 
@@ -913,8 +919,9 @@ class Chat:
             if kind == "back":  # core runs again: what the alert said is over
                 self.take_back(STOPPED)
                 continue
-            self.show("ahmad" if kind in ("say", "alert") else "note", text)
+            self.show("ahmad" if kind in ("say", "more", "alert") else "note", text, kind == "more")
             if kind == "alert":
+                self.last_said = ""  # an answer that goes on is not a part of it
                 self.add_message(text)
                 if not self.focused():
                     self.pill.alerts.append(text)
@@ -1028,8 +1035,10 @@ class Chat:
             self.inbox.put(("note", "I couldn't reach Ahmad's background service. Is it running?"))
             return
         try:
+            kind = "say"
             async for line in self.core.ask(text):
-                self.inbox.put(("say", line))
+                self.inbox.put((kind, line))
+                kind = "more"  # an answer comes a sentence at a time
         except OSError:
             self.inbox.put(("note", "I couldn't reach Ahmad's background service. Is it running?"))
 

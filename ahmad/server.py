@@ -3,6 +3,7 @@ r"""`ahmad run`: the core service. JSON lines over the named pipe \\.\pipe\ahmad
 Frontend -> core:  {"type": "hear", "id": 1, "text": "what time is it"}
 Core -> frontend:  {"type": "say", "id": 1, "text": "It's 9 p.m."} ... then {"type": "done", "id": 1}
 Frontend -> core:  {"type": "hello", "alerts": true}   (subscribe to unprompted speech: reminders)
+                     {"type": "input", "ago": 4.0}      (seconds since the owner used the mouse or keyboard)
 Core -> frontend:  {"type": "say", "id": null, "text": "Reminder: ...", "alert": true}   (subscribers only)
 Core -> frontend:  {"type": "show", "what": "dashboard"}   (subscribers only: a page of intents.PAGES)
 
@@ -25,11 +26,10 @@ from typing import NamedTuple
 
 from ahmad import intents, laptop, nudges
 from ahmad.assistant import Assistant, opening
-from ahmad.computer import HALTED, HandsError, Stop
+from ahmad.computer import HALTED
 from ahmad.core import (
     callctl,
     callproto,
-    comfy,
     dash,
     freebusy,
     notify,
@@ -48,7 +48,6 @@ from ahmad.texting import CALL_FAILED, CALLING, CANT_CALL, FIXED, ON_A_CALL, Say
 MAX_LINE = 64 * 1024
 LATE = timedelta(minutes=2)
 CALL_LATE = timedelta(minutes=15)  # later than this, a call set for a time is not made
-COMFY_TRIES = 36  # looks, 5 seconds apart, for a ComfyUI that was just opened
 CAROUSELL_EVERY = 60  # seconds between checks for something new there
 UNTEXTED = "phone.untexted"  # what the phone has yet to get: [[when, text, for it alone], ...], oldest first
 UNTEXTED_MAX = 50
@@ -64,6 +63,7 @@ ANSWER_PAUSE = 3  # seconds before Ahmad waits for the next call from the owner 
 ANSWER_IDLE = 15  # ... and before it looks again when it is halted, or calls cannot work
 ANSWER_RETRY = 60  # ... and after a wait that broke off by itself, such as a lost connection
 RING_TIMEOUT = 90  # seconds; a call hangs up in about 30, this stops a stuck one from holding the loop
+AT_LAPTOP = timedelta(minutes=3)  # used this recently, the laptop is where the owner is
 AWAY_AFTER = timedelta(minutes=3)  # an approval nobody answered at the laptop for this long goes to the phone
 CALENDAR_TIMEOUT = 20  # seconds to learn whether the owner is busy; a stuck answer must not hold the loop
 SHOW_WAIT = 2  # seconds a window gets to take a "show" line before it is skipped
@@ -97,6 +97,7 @@ class Server:
         self.calling = False  # Ahmad is calling the owner
         self.not_taking: str | None = None  # why the last wait for a call broke off
         self.owner_seen: datetime | None = None  # the last turn that came from the owner at the laptop
+        self.used: datetime | None = None  # when the laptop was last used, or spoken to
         self.phone_failing = False  # whether the last text did not get through
         self.a.show = self.show_all
         self.started = datetime.now(UTC)  # shown as uptime in the dashboard snapshot
@@ -123,6 +124,9 @@ class Server:
                     if msg.get("type") == "hello" and msg.get("alerts") is True:
                         self.clients.add(writer)
                         continue
+                    if msg.get("type") == "input":
+                        self.touched(float(msg["ago"]))
+                        continue
                     if msg.get("type") == "dash":  # read-only and polled often, so it is never audited
                         try:
                             data = dash.snapshot(self.conn, self.s, self.started)
@@ -144,6 +148,7 @@ class Server:
                 # the frontend can only lower it; while Ahmad is working the laptop, what arrives may be its
                 # own typing or clicking, so nothing counts as the owner then
                 verified = msg.get("verified") is not False and not self.a.computer.busy
+                self.touched(0)
                 if verified:
                     self.owner_seen = datetime.now().astimezone()
                 if page := intents.page_asked(
@@ -221,8 +226,21 @@ class Server:
             self.clients.discard(writer)
             return False
 
+    def touched(self, ago: float) -> None:
+        """The laptop was used `ago` seconds back. What Ahmad typed and clicked himself does not count."""
+        at = datetime.now().astimezone() - timedelta(seconds=min(max(ago, 0), 86400))
+        if not self.a.computer.busy and at > (self.a.computer.ended or at - timedelta(1)):
+            self.used = max(at, self.used or at)
+
+    def here(self) -> bool:
+        """The owner is at the laptop: they used it a moment ago, and have not texted or called since. What is
+        said unasked goes to one place only, there or the phone (owner, 2026-12-31)."""
+        if not self.clients or self.used is None or datetime.now().astimezone() - self.used > AT_LAPTOP:
+            return False
+        return self.a.phone_seen is None or self.used > self.a.phone_seen
+
     def _texts(self) -> bool:
-        """Whether what is said unasked is texted too."""
+        """Whether what is said unasked may be texted."""
         return notify.configured(self.s) and self.a.phone_trusted()
 
     def _phone(self) -> bool:
@@ -284,7 +302,8 @@ class Server:
                 self.hold(UNSENT)
 
     async def deliver_due(self) -> int:
-        """Speak due reminders, and text them to a phone that is trusted. Held while halted, or while there is
+        """Speak due reminders, or text them when the owner is not at the laptop. Held while halted, or while
+        there is
         neither a frontend that has subscribed to alerts nor such a phone."""
         if not (self.clients or self._phone()) or is_halted(self.conn):
             return 0
@@ -313,9 +332,10 @@ class Server:
                     ).fetchone()
                 )
 
-            # None: the phone, when nobody is at the laptop. Else it gets its text from text_loop, so that a
-            # slow Telegram never holds up what the laptop says
-            for w in list(self.clients) or ([None] if self._phone() else []):
+            # None: the phone. When it cannot be reached now, the laptop says it, and the text goes later:
+            # better twice than never
+            away, said = not self.here(), False
+            for w in [*([None] if away and self._phone() else []), *self.clients]:
                 if is_halted(self.conn):
                     if took:  # one window has said it: that one is settled
                         break
@@ -324,12 +344,15 @@ class Server:
                 if not due():
                     break
                 if w:
+                    said = True
                     took |= await self.send(w, {"type": "say", "id": None, "text": text, "alert": True})
                     continue
                 left, took, _ = await self._text(text, due)
+                if took:
+                    break
             if took:  # if nobody took it, it stays due for the next frontend that subscribes, or the phone
                 self._settled(i := self._this_time(r))
-                if later := left or (text if w and self._texts() else ""):
+                if later := left or (text if said and away and self._texts() else ""):
                     self.text_later(later)
                 audit(self.conn, "core", "message.owner", "delivered", 1, reminder=i)
                 sent += 1
@@ -471,9 +494,10 @@ class Server:
     async def send_alerts(self, wait: bool = True) -> int:
         """Alert the owner's phone about approvals nobody has answered: the urgent ones at once, any other one
         once it has waited AWAY_AFTER at the laptop. One alert covers all of them, again every ALERT_EVERY, at
-        most ALERT_MAX times each. Held while halted. A failed try counts, so a dead network cannot fill the
-        audit log. `wait`: return only when the call this places is over."""
-        if not notify.configured(self.s) or is_halted(self.conn):
+        most ALERT_MAX times each. Held while halted, and while the
+        owner is at the laptop, where the question was put. A failed try counts, so a dead network cannot
+        fill the audit log. `wait`: return only when the call this places is over."""
+        if not notify.configured(self.s) or is_halted(self.conn) or self.here():
             return 0
         rows = self.conn.execute(
             "SELECT id, alerts, rings, urgent FROM approvals WHERE (urgent=1 OR created <= ?)"
@@ -680,7 +704,8 @@ class Server:
 
     def hold(self, text: str) -> None:
         """Keep an answer for the laptop: it is spoken and shown there like a reminder, now if a frontend is
-        connected, or when one next connects. A trusted phone gets it as well, and a PhoneOnly alone."""
+        connected, or when one next connects. While the owner is not there a trusted phone gets it instead,
+        and a PhoneOnly always."""
         if isinstance(text, notify.PhoneOnly):
             self.text_later(text)
             return
@@ -807,32 +832,11 @@ class Server:
             await asyncio.sleep(pause)
             pause = 600
             try:
-                # without ComfyUI only a new video waits: uploads, posts and what the owner must hear go on
-                make = await self.wake_comfy()
-                if await videos.tick(self.s, self.conn, make=make) == "upload" and videos.settled(self.conn):
+                if await videos.tick(self.s, self.conn) == "upload" and videos.settled(self.conn):
                     pause = 5
             except Exception as e:
                 audit(self.conn, "core", "video.error", "failed", error=type(e).__name__)
                 await asyncio.sleep(600)
-
-    async def wake_comfy(self) -> bool:
-        """Open ComfyUI on the laptop when a video needs it, by its name in the Start menu. False when a
-        new video has to wait for it."""
-        if not await videos.needs_comfy(self.s, self.conn):
-            return True
-        try:
-            async with self.a.computer._session():
-                await self.a.computer._step("act.open", {"target": "ComfyUI"})
-        except (Stop, HandsError) as e:
-            audit(self.conn, "core", "video.comfy", "failed", error=type(e).__name__)
-            return isinstance(
-                e, HandsError
-            )  # no such program: the factory says so. Else busy, or nobody there
-        for _ in range(COMFY_TRIES):  # about 30 seconds; three minutes on a busy laptop
-            await asyncio.sleep(5)
-            if await comfy.awake(self.s):
-                return True
-        return False
 
     async def call_loop(self) -> None:
         self.recover_calls()
@@ -854,7 +858,8 @@ class Server:
                 await asyncio.sleep(60)
 
     async def carousell_loop(self) -> None:
-        self.a.carousell.tell = self.hold
+        # by text wherever the owner is: they asked for these on Telegram (2026-12-30)
+        self.a.carousell.tell = lambda text: self.hold(notify.PhoneOnly(text) if self._texts() else text)
         while True:
             await asyncio.sleep(CAROUSELL_EVERY)
             try:

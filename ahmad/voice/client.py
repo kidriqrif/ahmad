@@ -10,7 +10,9 @@ import json
 import os
 from collections.abc import AsyncIterator, Callable
 
-from ahmad.core import pipes
+from ahmad.core import pipes, win32
+
+LOOK_EVERY = 10  # seconds between looks whether the owner is using the laptop
 
 
 class CoreClient:
@@ -27,6 +29,7 @@ class CoreClient:
         self.on_show: Callable[[str], None] | None = None
         self.writer: asyncio.StreamWriter | None = None
         self.reader_task: asyncio.Task | None = None
+        self.input_task: asyncio.Task | None = None
 
     async def connect(self, alerts: bool = False) -> None:
         """alerts=True subscribes to reminders; only a frontend that will speak them should."""
@@ -34,6 +37,15 @@ class CoreClient:
         self.reader_task = asyncio.create_task(self._read(reader))
         if alerts:
             await self._send({"type": "hello", "alerts": True})
+            self.input_task = asyncio.create_task(self._tell_input())
+
+    async def _tell_input(self) -> None:
+        """Tell core when the mouse or keyboard was used, never how, so that it knows where the owner is."""
+        while self.connected:
+            await asyncio.sleep(LOOK_EVERY)
+            if (ago := win32.idle()) < 2 * LOOK_EVERY:
+                with contextlib.suppress(OSError):  # core went away: the reader sees that too
+                    await self._send({"type": "input", "ago": round(ago, 1)})
 
     async def _send(self, msg: dict) -> None:
         self.writer.write(json.dumps(msg).encode() + b"\n")
@@ -106,3 +118,5 @@ class CoreClient:
             self.writer.close()
         if self.reader_task:
             self.reader_task.cancel()
+        if self.input_task:
+            self.input_task.cancel()

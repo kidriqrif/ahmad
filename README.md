@@ -318,13 +318,11 @@ reminders", "show my videos", "show the chat", "open the Ahmad tab" and "show de
 **Video factory (optional).** Ahmad can make short faceless videos that promote your web app and post them to
 your YouTube channel (spec/SPEC-uploads.md, section 7). Sign in once on your own terminal with
 `uv run python -m ahmad.core.youtube login` (it can upload videos and see how they do, never change or delete one), then `import-env`. Say "make videos for Laree" and he writes the brief for your yes, or put a `brief.md`
-(name, URL, what it is, allowed claims, things never to say, angles) in `%PROGRAMDATA%\Ahmad\work\video`, and
+(name, URL, what it is, allowed claims, things never to say, angles, and the screens to show) in `%PROGRAMDATA%\Ahmad\work\video`, and
 the two Kokoro voice files in its `models` folder; he does nothing until the brief is complete. One after the
 other, with no daily limit of his own (only the platforms' limits), he writes a script that stays inside the
-brief, makes a moving clip per scene on your own
-ComfyUI (he opens it by the name "ComfyUI" in the Start menu; spec section 7), or else draws pictures with your free NVIDIA key, reads it
-in his own voice, burns in captions and uploads it, then texts you the link. With ComfyUI a video takes about 35 to 60
-minutes on a laptop without a GPU. Videos are private until
+brief, takes pictures of the app's real screens (never drawn or stock ones), reads it
+in his own voice, burns in captions and uploads it, then texts you the link. A video takes a few minutes. Videos are private until
 you set `YOUTUBE_PRIVACY=public`. "Stop" halts it. The videos say they are made with AI.
 He learns from the results: 12 days after a public video goes up he reads the views and the share watched of its
 first week, then makes more of the angles that do well and fewer of the others, and texts you a short summary once a
@@ -342,8 +340,9 @@ first one (only TikTok is held private until it is audited), so switch the platf
 in the private chat counts; anything else is ignored without a reply, and a text older than 10 minutes when core
 reads it (core was off) is not acted on. A text counts like the key press at the laptop: you can ask for everything
 Ahmad does, say "yes", "no", "carry on" or "stop everything" (that halts him at once), change his rules, and you get
-the whole answer by text, private ones and what he saw on the screen too. Reminders, warnings and the morning brief are
-texted as well. What Telegram does not take is texted once it works again. On a call you also get by text what you did not
+the whole answer by text, private ones and what he saw on the screen too. An answer comes only where you asked. Reminders,
+warnings and the morning brief are said at the laptop while you are using it, and texted when you are not, never both.
+What Telegram does not take is texted once it works again. On a call you also get by text what you did not
 hear and whatever he writes for Laree. So whoever holds your unlocked phone or your Telegram account holds Ahmad and the laptop: turn on
 Telegram's two-step verification.
 **To limit the phone,** say or text "stop controlling the laptop by text". A text can then no longer work the laptop,

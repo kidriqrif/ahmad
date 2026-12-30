@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
-import json
 import os
 import random
 import shutil
@@ -28,7 +27,7 @@ from statistics import mean, median
 
 import httpx
 
-from ahmad.core import comfy, crosspost, notify, oauth, studio, youtube
+from ahmad.core import crosspost, notify, oauth, studio, youtube
 from ahmad.core.config import Settings
 from ahmad.core.store import audit, get_state, is_halted, now, set_state
 
@@ -36,9 +35,7 @@ AFTER_FAIL = timedelta(hours=8)  # after a failed video, a new one no sooner tha
 PAUSE = timedelta(hours=24)  # ... and this long after three failures in a row
 UPLOAD_TRIES = 3  # one after the other; the video is kept, and later tries are AFTER_FAIL apart
 UPLOAD_LAST = 6  # a day or so in all, long enough for a day's quota to come back; then it is given up
-COMFY_WAIT = timedelta(days=1)  # how long a half-made video waits for ComfyUI to be started again
 CUT_LAST = 3  # a render cut off this many times in a row is a failure: it may be what stops the service
-COMFY_TOLD = 3  # looks, 10 minutes apart, without a ComfyUI before the owner is told, once
 BRIEF = "brief.md"
 READ_AFTER = timedelta(days=12)  # a video's first week, plus the 3 days YouTube may take to count it
 READ_LAST = timedelta(days=30)  # a video that could not be read by then is left out
@@ -52,7 +49,7 @@ SENDER: ContextVar[Callable[[Settings, str], Awaitable[int]] | None] = ContextVa
 
 
 def _stopped(conn) -> bool:
-    """ "Stop everything", or only "stop making videos": a half-made one is carried on with afterwards."""
+    """ "Stop everything", or only "stop making videos": a half-made one is made again afterwards."""
     return is_halted(conn) or get_state(conn, "video.off") == "1"
 
 
@@ -287,51 +284,21 @@ def _summary(s: Settings, conn) -> str:
 
 
 async def _make(
-    s: Settings, conn, job: int, brief: studio.Brief, angle: str, folder: Path, wait: bool, transport
+    s: Settings, conn, job: int, brief: studio.Brief, angle: str, folder: Path, transport
 ) -> None:
-    """Make one video. With `wait`, clips already made are kept for a ComfyUI that is not running yet."""
-
     def go_on() -> None:
         if _stopped(conn):
-            raise comfy.Paused("I was stopped")
+            raise studio.Paused("I was stopped")
 
     models = await asyncio.to_thread(studio.ensure_models, s.video_dir / "models", s.models_dir)
-    saved = (
-        folder / "script.json"
-    )  # there when a stop or a restart cut this video off: its clips are kept too
-    # not the other angles: one more in the list must not throw away the clips of a video being made
-    mark = hashlib.sha256(f"{brief_mark(brief)} {angle}".encode()).hexdigest()
-    try:
-        text = saved.read_text("utf-8", errors="replace")
-        # a video begun before 2026-12-27 has the mark of the whole brief, perhaps before Ahmad added an angle
-        n = len(brief.angles)
-        olds = (repr(replace(brief, angles=brief.angles[:i])) for i in range(1, n + 1))
-        if not any(m in text for m in (mark, *(hashlib.sha256(x.encode()).hexdigest() for x in olds))):
-            raise studio.Failed("the brief changed")
-        script = studio.check_script(text, brief, angle)
-    except (OSError, studio.Failed):  # a new video, or the brief it was written from has changed
-        if folder.exists():
-            shutil.rmtree(folder)  # an error ends this video: an old clip must not get into the new one
-        folder.mkdir(parents=True)
-        script = await studio.write_script(s, brief, angle, transport=transport)
-        scenes = [{"narration": n, "picture": p} for n, p in script.scenes]
-        saved.write_text(
-            json.dumps(
-                {"title": script.title, "description": script.description, "scenes": scenes, "brief": mark}
-            ),
-            "utf-8",
-        )
+    if folder.exists():  # a stop or a restart cut this video off: it takes minutes, so it is made anew
+        shutil.rmtree(folder)
+    folder.mkdir(parents=True)
+    script = await studio.write_script(s, brief, angle, transport=transport)
     go_on()
-    made = len(list(folder.glob("scene*.mp4")))
-    if wait and s.ahmad_comfy_url and 0 < made < len(script.scenes) and not await comfy.awake(s, transport):
-        raise comfy.Paused("ComfyUI is not running")
-    # the voice first: a problem with it then shows before an hour of clips, not after
     lines = [n for n, _ in script.scenes]
+    await studio.screens(script, brief, folder, stop=lambda: _stopped(conn), transport=transport)
     lengths = await asyncio.to_thread(studio.narrate, models, s.ahmad_voice, lines, folder / "voice.wav")
-    go_on()
-    moving = await comfy.clips(s, script, brief, folder, stop=lambda: _stopped(conn), transport=transport)
-    if not moving:
-        await studio.draw(s, script, brief, folder, stop=lambda: _stopped(conn), transport=transport)
     go_on()
     video = await asyncio.to_thread(studio.render, folder, lines, lengths)
     sha = await asyncio.to_thread(lambda: hashlib.sha256(video.read_bytes()).hexdigest())
@@ -349,7 +316,6 @@ async def _make(
         job=job,
         scenes=len(lines),
         seconds=round(sum(lengths)),
-        moving=moving,
     )
 
 
@@ -422,11 +388,9 @@ async def tick(
     conn,
     *,
     transport: httpx.AsyncBaseTransport | None = None,
-    make: bool = True,
     _again: bool = False,
 ) -> str:
-    """One look at the factory. Returns a short word for what it did (tests read it). Without `make` a
-    video waits, for a day at most: ComfyUI could not be started."""
+    """One look at the factory. Returns a short word for what it did (tests read it)."""
     if not youtube.configured(s) or is_halted(conn):
         return "off"
     await _tell_kept(s, conn)
@@ -460,38 +424,30 @@ async def tick(
         return "upload"
     if _just_failed(conn):
         return "waiting"
-    waits = 0 if make else int(get_state(conn, "video.comfy_waits", "0")) + 1
-    set_state(conn, "video.comfy_waits", str(waits))
-    if waits == COMFY_TOLD:
-        _keep(conn, "A video is waiting: ComfyUI isn't running on the laptop, and I couldn't start it.")
-        await _tell_kept(s, conn)
-    # one that has waited for a day goes on without it, as pictures
-    old = conn.execute("SELECT 1 FROM videos WHERE state='making' AND created <= ?", (now(-COMFY_WAIT),))
-    if not make and not old.fetchone():
-        return "waiting"
     brief = studio.parse_brief(_read(s))
     if _flag(conn, "video.no_brief", brief is None):
         await tell(
             s,
-            "I can't make videos yet: I have no brief. Say \"make videos for Laree\" and I'll write it.",
+            "I can't make videos yet: I have no brief with real screens of the app. Say \"make videos for "
+            "Laree\" and I'll write it.",
         )
     if brief is None:
         return "no brief"
-    if row := conn.execute("SELECT id, angle, about, created FROM videos WHERE state='making'").fetchone():
-        job, n, about, created = row
+    if row := conn.execute("SELECT id, angle, about FROM videos WHERE state='making'").fetchone():
+        job, n, about = row
     else:
-        created, about, n = now(), "", _pick(conn, brief.angles)
+        about, n = "", _pick(conn, brief.angles)
         set_state(conn, "video.cut", "0")  # a crash right after the last video was made can leave its count
         job = conn.execute(
-            "INSERT INTO videos(created, angle, state) VALUES (?,?,'making')", (created, n)
+            "INSERT INTO videos(created, angle, state) VALUES (?,?,'making')", (now(), n)
         ).lastrowid
     angle = about if about in brief.angles else brief.angles[n % len(brief.angles)]
     conn.execute("UPDATE videos SET about=? WHERE id=?", (angle, job))  # its place changes with the brief
     set_state(conn, "video.cut", str(int(get_state(conn, "video.cut", "0")) + 1))  # 0 again once it ends
     try:
-        await _make(s, conn, job, brief, angle, jobs / str(job), created > now(-COMFY_WAIT), transport)
+        await _make(s, conn, job, brief, angle, jobs / str(job), transport)
     except (studio.Failed, OSError) as e:
-        if _stopped(conn) or isinstance(e, comfy.Paused):
+        if _stopped(conn) or isinstance(e, studio.Paused):
             set_state(conn, "video.cut", "0")
             return "off"  # the row stays "making", so a later pass carries on with it
         reason = str(e) if isinstance(e, studio.Failed) else "a file could not be written or read"
@@ -538,16 +494,6 @@ def change_angle(s: Settings, angle: str, add: bool = True, mark: str | None = N
     if path.read_bytes() != raw:
         return change_angle(s, angle, add, mark)  # the owner saved it just now: again, from what is there
     os.replace(tmp, path)
-
-
-async def needs_comfy(s: Settings, conn) -> bool:
-    """Whether there is a video to make, and the ComfyUI that draws it is not running."""
-    ready = s.ahmad_comfy_url and youtube.configured(s) and not _stopped(conn)
-    if not ready or _just_failed(conn) or not studio.parse_brief(_read(s)):
-        return False
-    if conn.execute("SELECT 1 FROM videos WHERE state='rendered'").fetchone():  # that one only has to go up
-        return False
-    return not await comfy.awake(s)
 
 
 def raw_brief(s: Settings) -> str | None:

@@ -1,24 +1,27 @@
 """Make one short vertical video (spec/SPEC-uploads.md, section 7): a script written from the owner's brief,
-pictures from NVIDIA's free image models, the owner's own Kokoro voice, burned-in captions, and ffmpeg to join
-them. Nothing here uploads or decides when to make a video (videos.py does). Nothing is logged or kept in an
-error except fixed reasons, so a prompt, a script or a key never reaches a log."""
+real screens of the product (never a drawn or stock picture: owner, 2026-12-31), the owner's own Kokoro voice,
+burned-in captions, and ffmpeg to join them. Nothing here uploads or decides when to make a video (videos.py
+does). Nothing is logged or kept in an error except fixed reasons, so a prompt, a script or a key never
+reaches a log."""
 
 from __future__ import annotations
 
-import base64
+import asyncio
 import hashlib
 import json
+import os
 import re
 import shutil
 import subprocess
+import tempfile
 import wave
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Any
 
 import httpx
 
+from ahmad.brains import scrubbed_env
 from ahmad.core.config import Settings
 
 WIDTH, HEIGHT, FPS = 1080, 1920, 30
@@ -32,14 +35,24 @@ MODEL_FILES = {
     "kokoro-v1.0.int8.onnx": "6e742170d309016e5891a994e1ce1559c702a2ccd0075e67ef7157974f6406cb",
     "voices-v1.0.bin": "bca610b8308e8d99f32e6fe4197e7ec01679264efed0cac9140fe9c29f1fbf7d",
 }
-PICTURE_RULES = "no text, no letters, no logos, no watermark, no real people, no faces"
-NEGATIVE = "text, letters, logo, watermark, face, person, hands, blurry, low quality"
+SHOT_SECONDS = 60  # for one screen of the product
+# Edge draws the page at half the size of the video and twice as sharp: the size of a phone's screen
+SHOT = ("--headless=new", "--disable-gpu", "--hide-scrollbars", "--no-first-run", "--window-size=540,960",
+        "--force-device-scale-factor=2", "--virtual-time-budget=8000")  # fmt: skip
+EDGE = (
+    Path(os.environ.get("PROGRAMFILES(X86)", r"C:\Program Files (x86)"))
+    / r"Microsoft\Edge\Application\msedge.exe"
+)
 _DIGITS = re.compile(r"\d+")
 MARKUP = re.compile(r"[<>*#_`\[\]{}\\]|https?:|www\.", re.IGNORECASE)
 
 
 class Failed(Exception):
     """A step did not work. The message is a fixed short reason: never a prompt, a script or server text."""
+
+
+class Paused(Failed):
+    """The owner said stop. The video is put down, not failed."""
 
 
 @dataclass(frozen=True)
@@ -50,19 +63,20 @@ class Brief:
     allowed: tuple[str, ...]
     never: tuple[str, ...]
     angles: tuple[str, ...]
-    style: str
+    screens: tuple[tuple[str, str], ...]  # (its address, what it shows)
 
 
 @dataclass(frozen=True)
 class Script:
     title: str
     description: str
-    scenes: tuple[tuple[str, str], ...]  # (what is said, what the picture shows)
+    scenes: tuple[tuple[str, int], ...]  # (what is said, the place of its screen in the brief)
 
 
 def parse_brief(text: str) -> Brief | None:
     """The owner's brief file, or None while it is missing a part: `# Name`, then `## URL`, `## What it is`,
-    `## Allowed claims` (a list), `## Never say` (a list), `## Angles` (a list) and optionally `## Style`."""
+    `## Allowed claims` (a list), `## Never say` (a list), `## Angles` (a list) and `## Screens`, a list of
+    `address: what it shows` with real screens of the product."""
     if "REPLACE" in text:  # the template's placeholders were not all filled in
         return None
     parts: dict[str, list[str]] = {}
@@ -96,11 +110,12 @@ def parse_brief(text: str) -> Brief | None:
         allowed=items("allowed claims"),
         never=items("never say"),
         angles=items("angles"),
-        style=block("style"),
+        screens=tuple(
+            (m[1], m[2]) for x in items("screens") if (m := re.fullmatch(r"(https://[^\s\"]+): (.+)", x))
+        ),
     )
-    if not (
-        brief.name and brief.url.startswith("https://") and brief.what and brief.allowed and brief.angles
-    ):
+    facts = brief.name and brief.url.startswith("https://") and brief.what and brief.allowed
+    if not (facts and brief.angles and brief.screens):
         return None
     return brief
 
@@ -155,19 +170,21 @@ def without_angle(text: str, angle: str) -> str:
 
 
 SYSTEM = """You write the script for a short vertical video that promotes the web app {name} ({url}). \
-It is a faceless video: a voice reads the narration over pictures.
+A voice reads the narration over real screens of it, one for each scene.
 What it is: {what}
 You may state only these facts about it:
 {allowed}
 Never say or hint at: {never}
+The screens there are:
+{screens}
 Do not invent numbers, prices, ratings, awards, user counts, quotes or results. Plain spoken English, \
 no hashtags, no emoji, no web addresses, no markdown.
 Reply with JSON only, in this shape: {{"title": "under 70 characters", "description": "one or two \
-sentences", "scenes": [{{"narration": "one or two short sentences", "picture": "what the picture \
-shows"}}]}}
+sentences", "scenes": [{{"narration": "one or two short sentences", "screen": 1}}]}}
 Write {low} to {high} scenes. Each narration is under 150 characters. The first scene is a hook that makes \
-someone keep watching, and the last invites them to try {name}. Each picture is a calm, simple scene or \
-object, never text, never a person's face."""
+someone keep watching, and the last invites them to try {name}. "screen" is the \
+number of the screen that fits what is said then: say nothing about a screen that it does not show. \
+Use a different screen for each scene; at most one may come twice."""
 
 
 def script_prompt(brief: Brief, angle: str) -> tuple[str, str]:
@@ -177,6 +194,7 @@ def script_prompt(brief: Brief, angle: str) -> tuple[str, str]:
         what=brief.what,
         allowed="\n".join(f"- {a}" for a in brief.allowed),
         never="; ".join(brief.never) or "anything the facts above do not say",
+        screens="\n".join(f"{i}. {shows}" for i, (_, shows) in enumerate(brief.screens, 1)),
         low=4,
         high=6,
     )
@@ -189,7 +207,7 @@ def check_script(raw: str, brief: Brief, angle: str) -> Script:
     try:
         data = json.loads(raw[start : end + 1])
         title, blurb, scenes = data["title"], data["description"], data["scenes"]
-        pairs = tuple((str(x["narration"]).strip(), str(x["picture"]).strip()) for x in scenes)
+        pairs = tuple((str(x["narration"]).strip(), int(x["screen"]) - 1) for x in scenes)
     except (ValueError, KeyError, TypeError):
         raise Failed("the script was not in the expected shape") from None
     if not (isinstance(title, str) and isinstance(blurb, str) and MIN_SCENES <= len(pairs) <= MAX_SCENES):
@@ -197,8 +215,12 @@ def check_script(raw: str, brief: Brief, angle: str) -> Script:
     spoken = [title, blurb, *(n for n, _ in pairs)]
     if any(MARKUP.search(t) for t in spoken):
         raise Failed("the script had markup or a web address in it")
-    if not all(10 <= len(n) <= MAX_NARRATION and 5 <= len(p) <= 300 for n, p in pairs):
+    if not all(10 <= len(n) <= MAX_NARRATION for n, _ in pairs):
         raise Failed("a scene was too short or too long")
+    if not all(0 <= at < len(brief.screens) for _, at in pairs):
+        raise Failed("a scene had no screen of the product")
+    if len({at for _, at in pairs}) < min(len(brief.screens), len(pairs) - 1):
+        raise Failed("the script showed the same screen again and again")
     if sum(len(n) for n, _ in pairs) > MAX_TOTAL or not 3 <= len(title) <= 100 or len(blurb) > 400:
         raise Failed("the script was too long")
     alltext = " ".join(spoken).casefold()
@@ -243,108 +265,55 @@ async def write_script(
     raise Failed(reason)
 
 
-# --- pictures -----------------------------------------------------------------------------------------
+# --- the screens --------------------------------------------------------------------------------------
 
 
-def _image_in(body: Any) -> bytes | None:
-    """The picture in an NVIDIA answer, whichever of the known shapes it comes in; None if it is not one."""
-    found: Any = None
-    if isinstance(body, dict):
-        art = body.get("artifacts")
-        # a refused prompt comes back as HTTP 200 with a black picture (seen live, 2026-12-22)
-        if isinstance(art, list) and art and isinstance(art[0], dict):
-            if art[0].get("finishReason") in ("CONTENT_FILTERED", "ERROR"):
-                return None
-        for get in (
-            lambda b: b["image"],
-            lambda b: b["artifacts"][0]["base64"],
-            lambda b: b["data"][0]["b64_json"],
-            lambda b: b["images"][0],
-        ):
-            try:
-                found = get(body)
-                break
-            except (KeyError, IndexError, TypeError):
-                continue
-    if not isinstance(found, str):
-        return None
-    try:
-        data = base64.b64decode(found.split(",", 1)[-1], validate=True)
-    except ValueError:
-        return None
-    ok = data[:4] == b"\x89PNG" or data[:2] == b"\xff\xd8" or (data[:4] == b"RIFF" and data[8:12] == b"WEBP")
-    return data if ok and len(data) > 1000 else None
-
-
-def _picture_body(model: str, prompt: str) -> dict[str, Any]:
-    # nothing more: since December 2026 the service refuses a request with a field it does not know
-    body = {"prompt": prompt, "width": 768, "height": 1344}
-    return body | {"steps": 4} if "flux.2" in model else body
-
-
-async def picture(
-    s: Settings,
-    client: httpx.AsyncClient,
-    prompt: str,
-    style: str,
-) -> bytes:
-    """One picture. Tries the configured model, then the other one if that is refused."""
-    if s.nvidia_api_key is None:
-        raise Failed("no NVIDIA key")
-    headers = {"Authorization": f"Bearer {s.nvidia_api_key.get_secret_value()}", "Accept": "application/json"}
-    text = f"{prompt}. {style or 'clean modern illustration, soft light, calm colours'}. {PICTURE_RULES}"
-    models = [
-        s.ahmad_image_model,
-        *(
-            m
-            for m in ("black-forest-labs/flux.2-klein-4b", "black-forest-labs/flux-3-image-klein")
-            if m != s.ahmad_image_model
-        ),
-    ]
-    for model in models:
+def _shoot(url: str, path: Path) -> None:
+    """Save the page as a picture. Edge gets a profile of its own that is deleted, and none of core's keys."""
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as profile:
         try:
-            r = await client.post(
-                f"{s.ahmad_image_url.rstrip('/')}/{model}",
-                json=_picture_body(model, text),
-                headers=headers,
+            subprocess.run(  # noqa: S603  (our own arguments, and an https address without spaces or quotes)
+                [str(EDGE), *SHOT, f"--user-data-dir={profile}", f"--screenshot={path}", url],
+                env=scrubbed_env(),
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=SHOT_SECONDS,
+                creationflags=BELOW_NORMAL,
+                check=False,
             )
-        except httpx.HTTPError:
-            continue
-        if r.status_code == 200:
-            try:
-                data = _image_in(r.json())
-            except ValueError:
-                data = None
-            if data:
-                return data
-        elif r.status_code in (429, 500, 502, 503, 504):
-            raise Failed("the image service is busy")
-    raise Failed("NVIDIA gave no usable picture, and ComfyUI made no clips")
+        except (OSError, subprocess.TimeoutExpired):
+            raise Failed("I couldn't take a picture of the app") from None
+    # an empty page is one colour, which is a very small file
+    if not path.exists() or path.stat().st_size < 20_000:
+        raise Failed("I couldn't take a picture of the app")
 
 
-def seed_of(script: Script) -> int:
-    return int.from_bytes(hashlib.sha256(script.title.encode()).digest()[:3], "big")
-
-
-async def draw(
-    s: Settings,
+async def screens(
     script: Script,
     brief: Brief,
     folder: Path,
     *,
     stop: Callable[[], bool] = lambda: False,
     transport: httpx.AsyncBaseTransport | None = None,
-) -> list[Path]:
-    """Save one picture file per scene in folder. Raises Failed when `stop()` says so."""
-    files = []
-    async with httpx.AsyncClient(timeout=120, transport=transport) as client:
-        for i, (_, shows) in enumerate(script.scenes):
+) -> None:
+    """Save each scene's real screen in folder, as it looks today. Raises Paused when `stop()` says so."""
+    taken: dict[int, Path] = {}
+    async with httpx.AsyncClient(timeout=30, transport=transport, follow_redirects=True) as client:
+        for i, (_, at) in enumerate(script.scenes):
             if stop():
-                raise Failed("I was stopped")
+                raise Paused("I was stopped")
             path = folder / f"scene{i}.img"
-            path.write_bytes(await picture(s, client, shows, brief.style))
-            files.append(path)
-    return files
+            if at in taken:
+                shutil.copyfile(taken[at], path)
+                continue
+            url = brief.screens[at][0]
+            try:  # else Edge would take a picture of its own error page
+                (await client.get(url)).raise_for_status()
+            except httpx.HTTPError:
+                raise Failed("the app did not answer, so I couldn't take pictures of it") from None
+            shot = folder / f"screen{at}.png"
+            await asyncio.to_thread(_shoot, url, shot)
+            taken[at] = shot.replace(path)
 
 
 # --- voice, captions, render --------------------------------------------------------------------------
@@ -418,7 +387,7 @@ def captions(lines: list[str], lengths: list[float]) -> str:
         "[V4+ Styles]\nFormat: Name,Fontname,Fontsize,PrimaryColour,SecondaryColour,OutlineColour,BackColour,"
         "Bold,Italic,Underline,StrikeOut,ScaleX,ScaleY,Spacing,Angle,BorderStyle,Outline,Shadow,Alignment,"
         "MarginL,MarginR,MarginV,Encoding\n"
-        "Style: Default,Arial,78,&H00FFFFFF,&H000000FF,&H00000000,&H64000000,-1,0,0,0,100,100,0,0,1,7,2,2,"
+        "Style: Default,Arial,74,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,-1,0,0,0,100,100,0,0,3,16,0,2,"
         "70,70,420,1\n",
         "[Events]\nFormat: Layer,Start,End,Style,Name,MarginL,MarginR,MarginV,Effect,Text",
     ]
@@ -456,30 +425,19 @@ def _ffmpeg(args: list[str], cwd: Path) -> None:
 
 def render(folder: Path, lines: list[str], lengths: list[float]) -> Path:
     """Turn the scenes, voice.wav and the captions into video.mp4 (1080x1920, H.264 and AAC). A scene is a
-    moving clip (scene0.mp4, from comfy.py) or else a still picture (scene0.img), which is slowly zoomed."""
+    still picture (scene0.img), which is slowly zoomed."""
     (folder / "captions.ass").write_text(captions(lines, lengths), "utf-8")
     listing, start = [], 0
     for i, length in enumerate(lengths):
         frames = max(int(length * FPS), 1)
         centre = "x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)'"
-        zoom = f"zoompan=z='min(1+0.0006*on,1.12)':{centre}:d=1:s={WIDTH}x{HEIGHT}:fps={FPS}"
+        zoom = f"zoompan=z='min(1+0.0002*on,1.04)':{centre}:d=1:s={WIDTH}x{HEIGHT}:fps={FPS}"
         source = ("-loop", "1", "-framerate", str(FPS), "-i", f"scene{i}.img")
         # a JPEG uses the full brightness range, and a video does not
         look = (
             "scale=1296:2304:force_original_aspect_ratio=increase:out_range=tv,format=yuv420p,"
             f"crop=1296:2304,{zoom},format=yuv420p"
         )
-        if (folder / f"scene{i}.mp4").exists():
-            source = ("-i", f"scene{i}.mp4")
-            # 16 frames are two seconds: forward, then back. That 4 s cycle is smoothed from 8 to 30 a second
-            # once (plus 4 frames of the next, for the smoothing to look ahead at), then its 120 frames repeat
-            look = (
-                "split[a][b];[b]reverse[r];[a][r]concat,loop=loop=1:size=32,trim=end_frame=36,setpts=N/(8*TB),"
-                f"minterpolate=fps={FPS}:mi_mode=mci,"
-                f"trim=end_frame={4 * FPS},loop=loop=-1:size={4 * FPS},setpts=N/({FPS}*TB),"
-                f"scale={WIDTH}:{HEIGHT}:force_original_aspect_ratio=increase:flags=lanczos,"
-                f"crop={WIDTH}:{HEIGHT},setsar=1,format=yuv420p"
-            )
         # captions are burned in here, at the scene's place in the whole video, so the picture is encoded once
         look += f",setpts=PTS+{start}/({FPS}*TB),subtitles=captions.ass,setpts=PTS-STARTPTS"
         # the video is copied below, not encoded again, so every scene must carry the same colour tags

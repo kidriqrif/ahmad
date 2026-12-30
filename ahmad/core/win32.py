@@ -50,6 +50,18 @@ def api(dll, name: str, restype, *argtypes):
     return f
 
 
+class _LastInput(ctypes.Structure):
+    _fields_ = [("size", wt.UINT), ("tick", wt.DWORD)]
+
+
+def idle() -> float:
+    """Seconds since the mouse or keyboard was last used on this desktop."""
+    last = _LastInput(ctypes.sizeof(_LastInput))
+    if not ctypes.windll.user32.GetLastInputInfo(ctypes.byref(last)):
+        return float("inf")
+    return ((_kernel.GetTickCount() - last.tick) & 0xFFFFFFFF) / 1000  # the count starts over at 49 days
+
+
 _P = ctypes.POINTER
 _V = ctypes.c_void_p
 _free = api(_kernel, "LocalFree", _V, _V)

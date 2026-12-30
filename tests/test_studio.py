@@ -1,8 +1,7 @@
-"""The studio: the brief, the checks that throw a bad script away, the picture answers, the voice-file hash
+"""The studio: the brief, the checks that throw a bad script away, the screens, the voice-file hash
 check and the captions. Every request goes to a fake transport; the one real ffmpeg run is skipped when the
 video extra is not installed."""
 
-import base64
 import hashlib
 import json
 import subprocess
@@ -29,8 +28,10 @@ A web app that keeps plans in one calm place.
 ## Angles
 - why plans never stick
 - a calm morning
-## Style
-soft watercolour
+## Screens
+- https://laree.example/#/today: the session of today
+- https://laree.example/#/week: the week
+- file:///C:/secret: not a page
 """
 PNG = b"\x89PNG\r\n\x1a\n" + b"x" * 2000
 
@@ -40,9 +41,9 @@ def good(**over):
         "title": "Plans that stick",
         "description": "A calmer way to plan.",
         "scenes": [
-            {"narration": "Tired of plans that never stick?", "picture": "a messy desk in soft light"},
-            {"narration": "Laree keeps all your plans in one place.", "picture": "a tidy notebook"},
-            {"narration": "It is free to start, so try it today.", "picture": "a sunrise over a desk"},
+            {"narration": "Tired of plans that never stick?", "screen": 1},
+            {"narration": "Laree keeps all your plans in one place.", "screen": 2},
+            {"narration": "It is free to start, so try it today.", "screen": "1"},
         ],
     }
     data.update(over)
@@ -58,7 +59,11 @@ def test_the_brief_is_read_and_an_incomplete_one_is_not(brief):
     assert brief.name == "Laree" and brief.url == "https://laree.example"
     assert brief.allowed == ("keeps all your plans in one place", "free to start")
     assert brief.never == ("guaranteed", "best in the world") and len(brief.angles) == 2
-    assert brief.style == "soft watercolour"
+    assert brief.screens == (
+        ("https://laree.example/#/today", "the session of today"),
+        ("https://laree.example/#/week", "the week"),
+    )
+    assert studio.parse_brief(BRIEF.replace("## Screens", "## Style")) is None  # no real pictures, no video
     assert studio.parse_brief("") is None
     assert studio.parse_brief(BRIEF).never == ("guaranteed", "best in the world")
     assert (
@@ -87,7 +92,11 @@ def test_a_good_script_passes(brief):
         good(title="Plan 10x faster"),  # a number the brief does not hold
         good(description="Visit https://evil.example now"),  # an address
         good(title="Use **Laree** today"),  # markdown
-        good(scenes=[{"narration": "x" * 300, "picture": "a desk"}] * 3),  # too long a scene
+        good(scenes=[{"narration": "x" * 300, "screen": 1}] * 3),  # too long a scene
+        good(scenes=[{"narration": "Laree keeps your plans.", "screen": 3}] * 3),  # no such screen
+        good(scenes=[{"narration": "Laree keeps your plans.", "screen": 1}] * 3),  # one screen all along
+        good(scenes=[{"narration": "Laree keeps your plans.", "screen": 0}] * 3),
+        good(scenes=[{"narration": "Laree keeps your plans.", "picture": "a sunrise"}] * 3),  # a drawn one
     ],
 )
 def test_a_script_that_breaks_the_brief_is_thrown_away(brief, raw):
@@ -112,53 +121,43 @@ async def test_a_bad_script_is_asked_for_again_then_given_up(settings, brief):
         await studio.write_script(settings, brief, "a calm morning", transport=never)
 
 
-def test_a_picture_is_found_in_each_known_answer_shape_and_nothing_else():
-    b64 = base64.b64encode(PNG).decode()
-    assert studio._image_in({"image": b64}) == PNG
-    assert studio._image_in({"artifacts": [{"base64": f"data:image/png;base64,{b64}"}]}) == PNG
-    assert studio._image_in({"data": [{"b64_json": b64}]}) == PNG
-    assert studio._image_in({"image": base64.b64encode(b"not a picture" * 200).decode()}) is None
-    assert studio._image_in({"image": "!!!"}) is None and studio._image_in("text") is None
+SCRIPT = studio.Script("Title", "About", (("One.", 0), ("Two.", 1), ("Three.", 0)))
 
 
-@pytest.mark.parametrize(("reason", "found"), [("CONTENT_FILTERED", None), ("ERROR", None), ("SUCCESS", PNG)])
-def test_a_refused_picture_is_not_taken_for_a_picture(reason, found):
-    art = {"base64": base64.b64encode(PNG).decode(), "finishReason": reason}
-    assert studio._image_in({"artifacts": [art]}) == found
+async def test_each_scene_gets_the_real_screen_and_each_page_is_opened_once(brief, tmp_path, monkeypatch):
+    shot = []
+    monkeypatch.setattr(studio, "_shoot", lambda url, path: (shot.append(url), path.write_text(url)))
+    up = httpx.MockTransport(lambda r: httpx.Response(200))
+    await studio.screens(SCRIPT, brief, tmp_path, transport=up)
+    today, week = (url for url, _ in brief.screens)
+    assert shot == [today, week]
+    assert [(tmp_path / f"scene{i}.img").read_text() for i in range(3)] == [today, week, today]
 
 
-async def test_the_other_image_model_is_tried_when_the_first_is_refused(settings):
-    seen = []
-    b64 = base64.b64encode(PNG).decode()
-
-    def handler(request):
-        seen.append(request.url.path)
-        assert not {"seed", "mode"} & set(json.loads(request.content))  # refused since December 2026
-        if "flux.2" in request.url.path:
-            return httpx.Response(404)
-        return httpx.Response(200, json={"image": b64})
-
-    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
-        assert await studio.picture(settings, client, "a desk", "") == PNG
-    assert [p.rsplit("/", 1)[-1] for p in seen] == ["flux.2-klein-4b", "flux-3-image-klein"]
-    assert "nvapi-SECRET" not in " ".join(seen)
+async def test_a_page_that_is_down_is_no_picture_and_a_stop_takes_no_more(brief, tmp_path, monkeypatch):
+    monkeypatch.setattr(studio, "_shoot", None)  # not asked
+    down = httpx.MockTransport(lambda r: httpx.Response(503))
+    with pytest.raises(studio.Failed, match="did not answer"):
+        await studio.screens(SCRIPT, brief, tmp_path, transport=down)
+    with pytest.raises(studio.Paused):
+        await studio.screens(SCRIPT, brief, tmp_path, stop=lambda: True, transport=down)
 
 
-async def test_a_busy_image_service_fails_with_a_fixed_reason(settings):
-    async with httpx.AsyncClient(transport=httpx.MockTransport(lambda r: httpx.Response(429))) as client:
-        with pytest.raises(studio.Failed, match="busy"):
-            await studio.picture(settings, client, "a desk", "")
+def test_edge_sees_no_key_and_an_empty_page_is_no_picture(tmp_path, monkeypatch):
+    seen, size = [], [50_000]
 
+    def run(argv, **k):
+        seen.append((argv, k["env"]))
+        (tmp_path / "s.png").write_bytes(b"x" * size[0])
 
-async def test_a_stop_between_two_pictures_asks_for_no_more(settings, brief, tmp_path, monkeypatch):
-    async def picture(*a):
-        return b"a picture"
-
-    monkeypatch.setattr(studio, "picture", picture)
-    script, said = studio.Script("Title", "About", (("One.", "a desk"),) * 3), iter([False, True])
-    with pytest.raises(studio.Failed, match="stopped"):
-        await studio.draw(settings, script, brief, tmp_path, stop=lambda: next(said))
-    assert [p.name for p in tmp_path.glob("scene*")] == ["scene0.img"]
+    monkeypatch.setenv("NVIDIA_API_KEY", "nvapi-SECRET")
+    monkeypatch.setattr(studio.subprocess, "run", run)
+    studio._shoot("https://laree.example/#/today", tmp_path / "s.png")
+    argv, env = seen[0]
+    assert argv[-1] == "https://laree.example/#/today" and "NVIDIA_API_KEY" not in env
+    size[0] = 9_000
+    with pytest.raises(studio.Failed, match="picture of the app"):
+        studio._shoot("https://laree.example/#/today", tmp_path / "s.png")
 
 
 def test_voice_files_are_copied_only_when_their_hash_matches(tmp_path, monkeypatch):
@@ -257,11 +256,12 @@ def test_a_real_render_makes_a_vertical_video_with_sound(tmp_path):
 
 def test_a_real_render_of_a_moving_clip_lasts_as_long_as_the_narration(tmp_path):
     ffmpeg = pytest.importorskip("imageio_ffmpeg").get_ffmpeg_exe()
-    subprocess.run(  # noqa: S603
-        [ffmpeg, "-y", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc=s=96x168:r=8"]
-        + ["-frames:v", "16", "-pix_fmt", "yuv420p", str(tmp_path / "scene0.mp4")],
-        check=True,
-    )
+    for i in range(2):
+        subprocess.run(  # noqa: S603
+            [ffmpeg, "-y", "-loglevel", "error", "-f", "lavfi", "-i", "color=c=0x3355aa:s=1080x1920"]
+            + ["-frames:v", "1", "-f", "image2", "-c:v", "png", str(tmp_path / f"scene{i}.img")],
+            check=True,
+        )
     with wave.open(str(tmp_path / "voice.wav"), "wb") as w:
         w.setnchannels(1)
         w.setsampwidth(2)
@@ -285,18 +285,14 @@ def test_a_number_must_be_a_whole_number_the_brief_holds():
         studio.check_script(good(title="Ready in 1 minute"), brief, "a calm morning")
 
 
-def test_a_render_past_two_cycles_with_a_still_scene_keeps_every_frame(tmp_path, monkeypatch):
+def test_a_render_keeps_every_frame(tmp_path, monkeypatch):
     ffmpeg = pytest.importorskip("imageio_ffmpeg").get_ffmpeg_exe()
-    subprocess.run(  # noqa: S603
-        [ffmpeg, "-y", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc=s=96x168:r=8"]
-        + ["-frames:v", "16", "-pix_fmt", "yuv420p", str(tmp_path / "scene0.mp4")],
-        check=True,
-    )
-    subprocess.run(  # noqa: S603
-        [ffmpeg, "-y", "-loglevel", "error", "-f", "lavfi", "-i", "color=c=0x3355aa:s=752x1392"]
-        + ["-frames:v", "1", "-f", "image2", "-c:v", "png", str(tmp_path / "scene1.img")],
-        check=True,
-    )
+    for i in range(2):
+        subprocess.run(  # noqa: S603
+            [ffmpeg, "-y", "-loglevel", "error", "-f", "lavfi", "-i", "color=c=0x3355aa:s=1080x1920"]
+            + ["-frames:v", "1", "-f", "image2", "-c:v", "png", str(tmp_path / f"scene{i}.img")],
+            check=True,
+        )
     with wave.open(str(tmp_path / "voice.wav"), "wb") as w:
         w.setnchannels(1)
         w.setsampwidth(2)

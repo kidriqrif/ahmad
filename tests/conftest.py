@@ -67,7 +67,7 @@ class FakeBrain:
         self.calls = 0
         self.seen: list[list[dict]] = []  # the messages of every call
 
-    async def ask(self, system, messages):
+    async def ask(self, system, messages, heard=None):
         self.calls += 1
         self.seen.append(messages)
         if self.hang:

@@ -203,12 +203,12 @@ async def test_unknown_commands_are_refused_without_effect(settings):
         b"{" * 5000 + b"\n",
     ):
         call.commands.put_nowait(junk)
-    call.send({"say": "on_it"})
+    call.send({"say": "still_on_it"})
     call.send({"hangup": True})
     await call.finish()
     # none of the junk was spoken, none ended the call, none got an answer, and the call went on
     assert call.names == ["ready", "ringing", "connected", "spoke", "ended"]
-    assert call.events[3]["key"] == "on_it" and len(call.phone.sent) == 3
+    assert call.events[3]["key"] == "still_on_it" and len(call.phone.sent) == 3
 
 
 async def test_hangup_command_waits_for_the_goodbye_before_ending(settings):

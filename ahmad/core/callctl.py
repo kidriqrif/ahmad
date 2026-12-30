@@ -32,7 +32,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
 
 from ahmad import brains, intents
-from ahmad.assistant import MAIL_UNVERIFIED, ON_IT, YES_UNVERIFIED
+from ahmad.assistant import MAIL_UNVERIFIED, YES_UNVERIFIED
 from ahmad.core import callproto as cp
 from ahmad.core import calltext, notify, ringer, studio
 from ahmad.core.config import Settings
@@ -521,10 +521,7 @@ class _Call:
         self.a.open = ("approval", asked) if asked is not None else ("offer", offer) if offer else None
         try:
             async for line in self.a.hear(text, verified=False, trace=trace, call=True):
-                if line == ON_IT:
-                    if not self.over:
-                        self._say("on_it", listen=False)
-                elif line:
+                if line:
                     lines.append(line)
         except Exception as e:  # one bad turn must not end the call. Never repr(e): it may hold text
             audit(self.a.conn, "core", "core.error", "failed", error=type(e).__name__)

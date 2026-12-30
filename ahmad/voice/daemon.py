@@ -192,10 +192,12 @@ class Voice:
                 if not self.core.connected:
                     await q.put(await self.speak(CANT_REACH))
                     return
+                first = True
                 async for line in self.core.ask(text, verified):
                     self.on_said(line)
-                    for s in chunks(line):
+                    for s in chunks(line, soon=first):
                         await q.put(await self.speak(s))
+                    first = False
             except ConnectionError:  # core went away: half an answer must not pass for a whole one
                 await q.put(await self.speak(CANT_REACH))
             finally:

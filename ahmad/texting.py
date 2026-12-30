@@ -35,7 +35,6 @@ from ahmad.assistant import (
     NAME_FORGOTTEN,
     NAME_UNVERIFIED,
     NOT_VERIFIED,
-    ON_IT,
     YES_UNVERIFIED,
     Assistant,
 )
@@ -334,9 +333,7 @@ class Texting:
             lines: list[str] = []
             try:
                 async for line in self.a.hear(text, verified=False, trace=trace, texted=True, at=at):
-                    if line == ON_IT:
-                        await self._say(ON_IT)
-                    elif line:
+                    if line:
                         lines.append(line)
             except Exception as e:  # like respond() in server.py: one bad request must not stop the service
                 audit(self.conn, "core", "core.error", "failed", error=type(e).__name__, where="text")

@@ -312,7 +312,6 @@ Child to core:
 | `alert_calm` | Hey, it's Ahmad. I've got a quick one for you. |
 | `hello` | Hey, it's Ahmad. What do you need? (the owner called him) |
 | `sorted` | Never mind, that one's been answered already. Anything else? |
-| `on_it` | Sure, give me a moment. (same as `assistant.ON_IT`) |
 | `still_on_it` | Still working on it. |
 | `result_later` | I'm still working on that. I'll leave the result on the laptop. |
 | `text_later` | I'm still working on that. I'll text you the result. |
@@ -367,8 +366,7 @@ other phone, with `result_later` and with unheard answers held at the laptop.
 A
 refusal is spoken as the refusal: saving a name, saving or listing personal facts, the email skill, resuming, relaxing a rule, turning on text control and
 a request to stop asking are refused on a call, as they are by text. The mail refusal is replaced by a call sentence
-(`_CALL_LINES`). `on_it` is spoken with `listen` false when the assistant yields its ON_IT line, unless the call is
-already closing. A turn that raises is audited as `core.error` with the exception class only; Ahmad says that something
+(`_CALL_LINES`). A turn that raises is audited as `core.error` with the exception class only; Ahmad says that something
 went wrong (held for the laptop if the call is over), and the call goes on.
 
 ### 6.3 Which approvals a spoken yes or no can answer
@@ -492,7 +490,7 @@ Two-way calls add a `call` flag (owner, 2026-12-21):
   a. `_may_laptop` is true, whatever `computer.by_text` says;
   b. `_reply` accepts a yes for `("approval", id)` (section 6.3). A yes for `("offer", kind)` stays
      `YES_UNVERIFIED`. Resume, relaxing a rule, text control, name, facts and mail stay refused, as before;
-  c. ON_IT yields as it does for a text, in both places (`chain[0] == "claude"` and before the laptop plan);
+  c. (taken out 2026-12-31: the owner wants no "give me a moment" line);
   d. private turns are left out of the history, as they are for a text, except those of the same call: callctl passes
      a mark of the call as `trace["call"]`, and each history entry keeps it;
   e. `_reply` does not propose learning: `offer_due` is not asked and `offered` is not called.
