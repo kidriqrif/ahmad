@@ -372,6 +372,37 @@ async def test_stop_everything_ends_a_look_but_not_the_loop(settings, conn, monk
         t.cancel()
 
 
+async def test_a_start_that_is_cancelled_leaves_it_off(shop, monkeypatch):
+    a, *_ = shop
+
+    async def cancelled(first=False):
+        raise asyncio.CancelledError
+
+    monkeypatch.setattr(a.carousell, "_look", cancelled)
+    with pytest.raises(asyncio.CancelledError):
+        await a.carousell.start()
+    assert not a.carousell.on
+
+
+async def test_the_list_of_cards_is_kept_only_for_the_owner_and_through_a_look(shop):
+    a, app, brain, _ = shop
+    app.add("Sam", "Pikachu 1/2")
+    app.add("Sam", "Mew 3/4")
+    app.add("Ann", "Abra 5/6")
+    await say(a, "handle my carousell")
+    assert await say(a, "tell Sam friday", verified=False) == LAPTOP_UNVERIFIED
+    assert a.carousell._state()["menu"] == {}
+    choose = a.carousell.match("tell sam friday", "tell Sam friday")
+
+    def asked():  # the owner is told the numbers while a buyer's message is judged
+        with contextlib.suppress(StopIteration):
+            choose().send(None)
+
+    brain.meanwhile = asked
+    await new(a, app, brain, "ann|Abra 5/6", "collect?", "collect")
+    assert a.carousell._state()["menu"]["sam"] == ["sam|Pikachu 1/2", "sam|Mew 3/4"]
+
+
 async def test_two_waiting_buyers_are_not_mixed_up(shop):
     a, app, brain, _ = shop
     for who in ("Sam", "Ann"):

@@ -170,6 +170,13 @@ def test_what_it_cannot_type_is_refused(phone, text):
                 "find /sdcard -not -name 'keep' -delete",
                 "find /sdcard -path '/sdcard/*' -delete",
                 "find /sdcard -name '*.tmp' -o -name '*.jpg' -delete",
+                "find /sdcard -type f | xargs rm",
+                "find /sdcard -type f -print0 | xargs -0 rm -f",
+                "find /sdcard -type f -exec /system/bin/rm {} +",
+                "find /sdcard -type f -exec sh -c 'rm \"$1\"' _ {} \\;",
+                "for f in /sdcard/*; do rm -rf $f; done",
+                "ls /sdcard | xargs rm -rf",
+                "cd /sdcard; find . -delete",
                 "rm -rf /sdcard/*/",
                 "rm -rf /mnt/sdcard",
                 "rm -rf $EXTERNAL_STORAGE",
@@ -182,6 +189,9 @@ def test_what_it_cannot_type_is_refused(phone, text):
             for c in (
                 "rm /sdcard/a.txt; ls /sdcard/",
                 "ls /sdcard/Recovery",
+                "find /sdcard -type f | head",
+                "find /sdcard -name '*.tmp' | xargs rm",
+                "cd /sdcard && rm old.txt",
                 "cd /sdcard/Download && rm *",
                 "find /sdcard -name '*.tmp' -delete",
             )

@@ -281,18 +281,18 @@ class Carousell:
             told = menu or chats
             n = (_ONES.get(picked["n"].lower()) or int(picked["n"])) if picked and menu else 0
             if not 1 <= n <= len(told):
-                state["menu"][who] = chats
-                self._keep(state)
                 cards = "; ".join(f"card {i}, {k.split('|', 1)[1]}" for i, k in enumerate(chats, 1))
-                return self._reply(
-                    f'Which one? {who} has {cards}. Say "tell {who} card 1" and then your message.'
-                )
+                ask = f'Which one? {who} has {cards}. Say "tell {who} card 1" and then your message.'
+                return self._reply(ask, {who: chats})
             chats, what = [told[n - 1]], picked["what"].strip()
         return (lambda: self.pass_on(chats[0], what)) if chats else None
 
-    @staticmethod
-    def _reply(text: str) -> Callable:
+    def _reply(self, text: str, menu: dict | None = None) -> Callable:
         async def reply() -> str:
+            if menu:  # only now: who asked may have been turned away
+                state = self._state()
+                state["menu"] |= menu
+                self._keep(state)
             return text
 
         return reply
@@ -309,6 +309,9 @@ class Carousell:
         except FAILURES as e:
             self._switch(False)
             return NOT_NOW.format(why=self._why(e))
+        except asyncio.CancelledError:  # what is there was not all noted, so nothing may be answered
+            self._switch(False)
+            raise
         return f"{ON} {waiting}".strip() if self.on else OFF
 
     async def check(self) -> str:
@@ -341,16 +344,18 @@ class Carousell:
             if said and state["done"].get(key) != _mark(said)
             else ""
         )
-        self._forget(state, chat)
+        state["done"].pop(key, None)
         state["asked"] = [k for k in state["asked"] if k != key]
         self._keep(state)
+        self._forget(chat)
         return f"Sent to {chat.buyer} about {chat.item}.{more}"
 
-    @staticmethod
-    def _forget(state: dict, chat: Chat) -> None:
+    def _forget(self, chat: Chat) -> None:
         """Look at this chat again: the buyer may write the same words once more."""
+        state = self._state()
         state["done"].pop(chat.key, None)
         state["rows"] = [x for x in state["rows"] if not x.startswith(f"{chat.buyer} ")]
+        self._keep(state)
 
     @staticmethod
     def _why(e: Exception) -> str:
@@ -591,10 +596,10 @@ class Carousell:
         if not self.on:
             return
         if read_chat(await self._see()).new != chat.new:  # more came in meanwhile: judge it all together
-            self._forget(state, chat)
-            self._keep(state)
+            self._forget(chat)
             self.looked = float("-inf")  # soon again
             return
+        state = self._state()  # again: the owner may have asked for something meanwhile
         if deal is not None:  # first: if it can't be told whether this went out, the price still holds
             state["deals"][chat.key] = deal
         if news:
@@ -604,8 +609,7 @@ class Carousell:
             try:
                 await self._write(chat, reply, own=True)
             except Newer:
-                self._forget(state, chat)
-                self._keep(state)
+                self._forget(chat)
                 self.looked = float("-inf")  # soon again
                 return
             except (*FAILURES, asyncio.CancelledError):

@@ -72,15 +72,24 @@ def wipes(command: str) -> bool:
     """Whether it would empty the phone, or all of its storage. By its wording, so a script can hide it."""
     if _RESETS.search(command):
         return True
+    # wherever it stands: "find /sdcard | xargs rm" and "for f in /sdcard/*; do rm $f" delete as well
+    deletes = re.search(r"-delete\b|(?:^|[\s/'\"(`;|&])(?:rm|unlink)(?=\s|$)", command)
+    if not deletes:
+        return False
     inside = False  # an earlier part went to the top of the storage
     for part in re.split(r"[;&|\n]+", command):
         words = [w.strip("\"'") for w in part.split()]
         whole = [w for w in words[1:] if _WHOLE.fullmatch(w)]
+        here = inside and any(w and _HERE.fullmatch(w) for w in words[1:])
         if words[:1] == ["cd"]:
             inside = bool(whole)
-        elif "rm" in words and (whole or (inside and any(_HERE.fullmatch(w) and w for w in words[1:]))):
+        elif any(w.rsplit("/", 1)[-1] == "rm" for w in words) and "find" not in words and (whole or here):
             return True
-        elif words[:1] == ["find"] and (whole or inside) and {"-delete", "rm"} & set(words):
+        elif words[:1] == ["for"] and (whole or here):
+            return True
+        elif "xargs" in command and words[:1] == ["ls"] and (whole or inside):
+            return True
+        elif "find" in words and (whole or inside):
             # let through only for one kind of file, such as "*.tmp": not "*", and not all but some
             named = [w for x, w in zip(words, words[1:], strict=False) if x in ("-name", "-iname")]
             narrow = named and all(len(re.sub(r"\[.*?\]|\W", "", w)) > 1 for w in named)
