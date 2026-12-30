@@ -82,6 +82,36 @@ _BILLING_TOOLS = {
 }  # fmt: skip
 
 
+# On the phone the app says it: in one that moves money nothing is pressed, whatever the button is called.
+_MONEY_APPS = re.compile(
+    r"^\S*(?:dbs|posb|ocbc|uob|bank|wallet|paylah|paynow|paypal|hsbc|alipay|\.scb\b|\.s?pay\b|\.nfc\.payment|revolut|"
+    r"transferwise|youtrip|binance|coinbase|crypto)",
+    re.I,
+)
+_PRICE = re.compile(
+    r"\s*(?:buy |get )?(?:s?\$|sgd|usd|us\$|rm|€|£)\s?\d[\d.,]*\s*", re.I
+)  # a button that is a price
+_PHONE_VAULT = re.compile(
+    r"onepassword|samsungpass|bitwarden|proton\.android\.pass|keepass|lastpass|dashlane|nordpass|protonpass",
+    re.I,
+)
+
+
+def is_price(label: str) -> bool:
+    return bool(_PRICE.fullmatch(label))
+
+
+def typeable(text: str) -> str:
+    """The text as it is typed on the phone: on one line, with the quotes that a keyboard has."""
+    for curly, plain in (("\u2019", "'"), ("\u2018", "'"), ("\u201c", '"'), ("\u201d", '"')):
+        text = text.replace(curly, plain)
+    return " ".join(text.split())
+
+
+def phone_vault(name: str) -> bool:
+    return bool(_MANAGERS.search(name) or _PHONE_VAULT.search(name))
+
+
 def file_name(path: str) -> str:
     return path.replace("/", "\\").rsplit("\\", 1)[-1].lower()
 
@@ -131,6 +161,10 @@ def classify(kind: str, *, name: str = "", place: str = "", program: str = "") -
         # `name` is the whole command line: a shell can start `az` or `aws` as an argument
         words = {tool_name(word) for word in re.split(r"[\s;&|()\"'`,]+", name.lower())}
         return "spend" if _BILLING_TOOLS & ({tool_name(program)} | words) else "change"
+    if kind == "act.phone":  # sending there is the owner's to ask for (2026-12-30); paying is not
+        paying = _PAYMENT_PLACE.search(place) or _MONEY_APPS.search(place)
+        named = _SPEND.search(name) or _CARD_FIELD.search(name) or is_price(name)
+        return "spend" if paying or named else "change"
     if kind in ("act.click", "act.type"):
         if _PAYMENT_PLACE.search(place) or (kind == "act.type" and _CARD_FIELD.search(name)):
             return "spend"

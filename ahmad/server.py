@@ -36,6 +36,7 @@ from ahmad.texting import CALL_FAILED, CALLING, CANT_CALL, FIXED, ON_A_CALL, Say
 MAX_LINE = 64 * 1024
 LATE = timedelta(minutes=2)
 CALL_LATE = timedelta(minutes=15)  # later than this, a call set for a time is not made
+CAROUSELL_EVERY = 60  # seconds between checks for something new there
 UNTEXTED = "phone.untexted"  # what the phone has yet to get: [[when, text, for it alone], ...], oldest first
 UNTEXTED_MAX = 50
 UNSENT = "There's an answer that I couldn't text you. Press the key and ask me again."
@@ -818,6 +819,22 @@ class Server:
                 audit(self.conn, "core", "core.error", "failed", error=type(e).__name__, where="text later")
                 await asyncio.sleep(60)
 
+    async def carousell_loop(self) -> None:
+        self.a.carousell.tell = self.hold
+        while True:
+            await asyncio.sleep(CAROUSELL_EVERY)
+            try:
+                # a task that a halt cancels: that closes the pipe, so hands stops before its next press
+                task = asyncio.create_task(self.a.carousell.tick())
+                self.a.tasks.add(task)
+                task.add_done_callback(self.a.tasks.discard)
+                await asyncio.wait({task})
+                if not task.cancelled():
+                    task.result()
+            except Exception as e:
+                audit(self.conn, "core", "core.error", "failed", error=type(e).__name__, where="carousell")
+                await asyncio.sleep(600)
+
     async def reminder_loop(self) -> None:
         while True:
             await asyncio.sleep(1)
@@ -858,7 +875,7 @@ async def serve(s: Settings) -> None:
     audit(conn, "core", "core.start", "started")
     async with srv:
         jobs = [srv.serve_forever(), server.reminder_loop(), server.call_loop()]
-        jobs += [server.alert_loop(), server.nudge_loop(), server.text_loop()]
+        jobs += [server.alert_loop(), server.nudge_loop(), server.text_loop(), server.carousell_loop()]
         if youtube.configured(s):  # the video factory runs only once the channel is signed in
             jobs.append(server.video_loop())
         if notify.configured(s):  # the same bot that alerts also takes texts

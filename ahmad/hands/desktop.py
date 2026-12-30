@@ -8,6 +8,7 @@ import ctypes.wintypes as w
 import os
 import re
 import shutil
+import socket
 import subprocess
 import sys
 import threading
@@ -391,8 +392,36 @@ class Desktop:
         if _file_operation(ctypes.byref(op)) or op.fAnyOperationsAborted or path.exists():
             raise OSError("Windows would not move it to the Recycle Bin")
 
+    def adb(self) -> str | None:
+        """Google's adb, with its helper running, or None. The helper is started here and not by the first
+        command: run() ends everything a command starts, and waits for all of it to let go of the output."""
+        packages = Path(os.environ["LOCALAPPDATA"]) / "Microsoft" / "WinGet" / "Packages"
+        program = shutil.which("adb") or next(
+            map(str, packages.glob("Google.PlatformTools_*/platform-tools/adb.exe")), None
+        )
+        if program is None:
+            return None
+        for wait in range(20):
+            with socket.socket() as s:
+                s.settimeout(0.5)
+                if s.connect_ex(("127.0.0.1", 5037)) == 0:
+                    return program
+            if wait == 0:
+                nothing = subprocess.DEVNULL
+                subprocess.Popen(  # noqa: S603
+                    [program, "start-server"], stdin=nothing, stdout=nothing, stderr=nothing,
+                    creationflags=0x08000000,
+                )  # fmt: skip
+            time.sleep(0.3)
+        return program
+
     def run(
-        self, argv: list[str], cwd: Path, seconds: float, stop: threading.Event
+        self,
+        argv: list[str],
+        cwd: Path,
+        seconds: float,
+        stop: threading.Event,
+        limit: int = MAX_OUTPUT,
     ) -> tuple[int | None, str]:
         """(exit code, output). The code is None if it was stopped, with everything it had started."""
         job = _create_job(None, None)
@@ -408,6 +437,10 @@ class Desktop:
                 creationflags=0x08000000 | 0x4,  # no console window; suspended until it is in the job
             )
             handle = int(process._handle)
+            if stop.is_set():  # it has not begun, so it need not
+                process.kill()
+                process.wait(5)
+                return None, ""
             if not _assign_job(job, handle) or _resume(handle) < 0:  # outside the job it could not be stopped
                 process.kill()
                 process.wait(5)
@@ -417,7 +450,7 @@ class Desktop:
             def drain() -> None:
                 while chunk := process.stdout.read1(65536):
                     tail.extend(chunk)
-                    del tail[: -4 * MAX_OUTPUT]  # a character is at most 4 bytes
+                    del tail[: -4 * limit]  # a character is at most 4 bytes
 
             reader = threading.Thread(target=drain, daemon=True)
             reader.start()
@@ -434,7 +467,7 @@ class Desktop:
                 _end_job(job, 1)
                 give_up = end
             code = None if give_up else process.returncode
-            return code, bytes(tail).decode("utf-8", errors="replace")[-MAX_OUTPUT:]
+            return code, bytes(tail).decode("utf-8", errors="replace")[-limit:]
         finally:
             _close_handle(job)
 

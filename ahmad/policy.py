@@ -90,6 +90,12 @@ ALIASES: dict[str, list[str]] = {
     "money.*": ["money", "payments", "paying", "buying things"],
     "see.*": ["reading the screen", "looking at my screen"],
     "act.*": ["controlling the laptop", "controlling my laptop", "using the laptop"],
+    "act.phone": [
+        "controlling the android",
+        "controlling my android",
+        "using the android",
+        "using my android",
+    ],
     "act.shell": ["running programs", "running commands"],
     "act.delete": ["deleting things", "deleting", "deleting files"],
     "delete.irreversible": ["deleting for good", "permanent deletes"],

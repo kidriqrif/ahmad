@@ -85,6 +85,17 @@ action passes one policy gate and lands in an append-only audit log. See
   the result before he says a longer job is done, and says so if he can't tell. For that the titles of your open windows
   go to the same models more often. The details are in
   [spec/SPEC-ahmad-hands.md](spec/SPEC-ahmad-hands.md).
+- **The Android phone:** plug it into the laptop with USB debugging on, and say what you want with the word Android in
+  it: "what's on my Android", "open maps on my Android", "message Sam on my Android that I'm late". Ahmad reads its
+  screen as text and taps, types, scrolls, changes settings and copies files. He sends a message there when you ask
+  for it, but leaves paying, and bank and wallet apps, to you. What is on its screen goes to the same models as the
+  laptop's. It needs Google's tools once: `winget install Google.PlatformTools`. To keep the screen on while it is
+  plugged in: Developer options, Stay awake.
+- **Carousell:** say "handle my Carousell" and Ahmad answers buyers in the app on the plugged-in phone. He asks whether
+  they want self collect or delivery, takes at most 15% off (S$1 off a card of S$10 or less) when asked, tells you when
+  someone wants to meet or asks something he can't answer, and tells you what was bought. Answer him with "tell", the
+  buyer's name and your message. "Stop handling my Carousell" ends it. See
+  [spec/SPEC-carousell.md](spec/SPEC-carousell.md).
 - **Lessons from laptop jobs:** when a step of a longer job fails and another way then works, Ahmad may keep a one-line
   note, such as "In Notepad, Save is under the File menu", and he says it when he keeps it ("Noted for next time").
   The notes (at most 20, the oldest makes room) go with every later planned job to whichever model plans it, online

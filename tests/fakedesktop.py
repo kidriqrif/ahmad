@@ -44,10 +44,27 @@ class FakeDesktop:
         self.clipboard = "copied text"
         self.output = (0, "ok")
         self.run_blocks = False
+        self.phone_error: tuple[int, str] | None = None
+        self.phone_screens = [""]
         self.started = threading.Event()
         self.ended = threading.Event()  # a blocked run() came back
         self.saw_stop = False
         self.threads = 0
+
+    def phone(self, argv):
+        """What the phone answers: its screen for a read of it, and nothing for the rest."""
+        command = argv[-1]
+        if self.phone_error:
+            return self.phone_error
+        if "uiautomator" in command:
+            return 0, self.phone_screens.pop(0) if len(self.phone_screens) > 1 else self.phone_screens[0]
+        if "query-activities" in command:
+            return 0, "Activity #0:\n  com.whatsapp/.Main\n  com.dbs.sg.dbsmbanking/.Splash\n"
+        if "cur=" in command:
+            return 0, "  init=1440x2960 cur=1440x2960 app=1440x2792\n  mCurrentFocus=Window{1 u0 a/b}"
+        if command.startswith("test -e"):
+            return 1, ""
+        return 0, ""
 
     # the worker thread
     def start_thread(self):
@@ -96,8 +113,13 @@ class FakeDesktop:
         if path.exists():  # moved aside, as the real one does: it is no longer where it was
             path.rename(path.with_name(f"{path.name}.recycled{len(self.log)}"))
 
-    def run(self, argv, cwd, seconds, stop):
+    def adb(self):
+        return "adb"
+
+    def run(self, argv, cwd, seconds, stop, limit=20000):
         self.log.append(("run", argv))
+        if argv[0] == "adb":
+            return self.phone(argv[2:])
         self.started.set()
         if self.run_blocks:
             self.saw_stop = stop.wait(5)
