@@ -13,6 +13,7 @@ import time
 from collections import deque
 from collections.abc import AsyncIterator, Callable, Coroutine
 from datetime import UTC, datetime
+from functools import partial
 
 from ahmad import intents, laptop, laree, policy, quick, skills
 from ahmad.brains import (
@@ -24,6 +25,7 @@ from ahmad.brains import (
     Nim,
     NimJudge,
     NimPlanner,
+    RateLimited,
     footer,
     hide_keys,
     is_private,
@@ -1100,8 +1102,9 @@ class Assistant:
                 continue
             try:
                 return await self.brains[brain].ask(prompt, messages), name
-            except BrainError:
-                if name == "nim":  # one wait a minute, not one a turn
+            except BrainError as e:
+                # one wait a minute, not one a turn; our own limit costs no wait
+                if name == "nim" and not isinstance(e, RateLimited):
                     self.judge_paused_until = time.monotonic() + JUDGE_PAUSE
                 audit(self.conn, name, "brain.laptop", "failed")
         return None
@@ -1121,9 +1124,9 @@ class Assistant:
             needed = word.startswith("laptop")
             audit(self.conn, got[1], "brain.laptop", "laptop" if needed else "laree")
             return needed
-        judge = self._judge(LAPTOP_PROMPT, [*LAPTOP_EXAMPLES, said])
+        ask = partial(self._judge, LAPTOP_PROMPT, [*LAPTOP_EXAMPLES, said])
         if replying:  # side by side, so that the second question adds no wait
-            judge = asyncio.ensure_future(judge)
+            judge = asyncio.ensure_future(ask())
             try:
                 reply = await self._judge(REPLY_PROMPT, [*REPLY_EXAMPLES, said])
                 if reply is None:
@@ -1132,10 +1135,12 @@ class Assistant:
                     audit(self.conn, reply[1], "brain.laptop", "answer")
                     return False
                 got = await judge
+                if got is None:  # the first question can have taken the last free request
+                    got = await ask()
             finally:
                 judge.cancel()
         else:
-            got = await judge
+            got = await ask()
         if got is None:
             return False
         needed = got[0].strip().lower().startswith("yes")

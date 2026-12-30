@@ -33,6 +33,10 @@ class BrainError(Exception):
     pass
 
 
+class RateLimited(BrainError):
+    """Not asked: our own count of requests is used up for a few seconds."""
+
+
 def _why(e: Exception) -> str:
     """Error name plus HTTP status: what the audit log keeps of a failed request, so a 429 shows as one."""
     if isinstance(e, httpx.HTTPStatusError):
@@ -82,7 +86,7 @@ class Nim:
         if self.s.nvidia_api_key is None:
             raise BrainError("no NVIDIA key")
         if (wait := self.bucket.try_take()) > 0:
-            raise BrainError(f"rate limit, next slot in {wait:.0f}s")
+            raise RateLimited(f"rate limit, next slot in {wait:.0f}s")
         body = {
             "model": self.s.ahmad_nim_model,
             "messages": [{"role": "system", "content": system}, *messages],
