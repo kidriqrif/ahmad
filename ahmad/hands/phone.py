@@ -52,8 +52,9 @@ _RESETS = re.compile(
 )
 # deletes for good, wherever it stands in a command, once quotes and backslashes are out of it
 _DELETES = re.compile(r"(?<![\w-])(?:rm|rmdir|unlink|shred|truncate|dd)(?![\w-])|-delete\b")
-_ROOTS = re.compile(
-    r"(?:/mnt)?/(?:sdcard|storage(?:/[^/]+(?:/\d+|/primary)?)?|data(?:/media(?:/\d+)?|/data)?|system|mnt)?"
+# where files may be deleted, spelled out in full, and what is named inside it
+_STORAGE = re.compile(
+    r"/(?:sdcard|storage/(?:emulated/\d+|self/primary|[\dA-Fa-f]{4}-[\dA-Fa-f]{4})|data/local/tmp)/(.+)"
 )
 # a page to pay on, by a title of its own: "Payment received thanks" in a chat is none
 _PAY_PAGE = re.compile(
@@ -82,18 +83,15 @@ def plain_delete(command: str) -> bool:
 
 def _named(path: str) -> bool:
     """Something inside the storage, not all of it: "/sdcard/Download/*" but not "/sdcard/*"."""
-    parts = [x for x in path.split("/") if x]
-    # a wildcard with less than two letters or digits beside it matches nearly anything
-    loose = [bool(re.search(r"[*?\[]", x)) and len(re.sub(r"\[.*?\]|\W", "", x)) < 2 for x in parts]
+    inside = _STORAGE.fullmatch(re.sub(r"/+", "/", path).rstrip("/"))
+    parts = inside[1].split("/") if inside else []
+    # a wildcard without two letters or digits together beside it matches nearly anything
+    loose = [
+        bool(re.search(r"[*?\[]", x)) and not re.search(r"\w\w", re.sub(r"\[.*?\]", "*", x)) for x in parts
+    ]
     while loose and loose[-1]:
-        loose.pop(), parts.pop()
-    fixed = "/" + "/".join(parts)
-    return (
-        path.startswith("/")
-        and not any(loose)
-        and not {".", ".."} & set(parts)
-        and not _ROOTS.fullmatch(fixed)
-    )
+        loose.pop()
+    return bool(loose) and not any(loose) and not {".", ".."} & set(parts)
 
 
 @dataclass(frozen=True)
