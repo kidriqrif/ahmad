@@ -25,8 +25,20 @@ from typing import NamedTuple
 
 from ahmad import intents, laptop, nudges
 from ahmad.assistant import Assistant, opening
-from ahmad.computer import HALTED
-from ahmad.core import callctl, callproto, dash, freebusy, notify, pipes, ringer, videos, win32, youtube
+from ahmad.computer import HALTED, HandsError, Stop
+from ahmad.core import (
+    callctl,
+    callproto,
+    comfy,
+    dash,
+    freebusy,
+    notify,
+    pipes,
+    ringer,
+    videos,
+    win32,
+    youtube,
+)
 from ahmad.core.config import Settings
 from ahmad.core.store import audit, get_state, is_halted, is_paused, now, open_store, set_state, turns
 from ahmad.policy import Action
@@ -36,6 +48,7 @@ from ahmad.texting import CALL_FAILED, CALLING, CANT_CALL, FIXED, ON_A_CALL, Say
 MAX_LINE = 64 * 1024
 LATE = timedelta(minutes=2)
 CALL_LATE = timedelta(minutes=15)  # later than this, a call set for a time is not made
+COMFY_TRIES = 36  # looks, 5 seconds apart, for a ComfyUI that was just opened
 CAROUSELL_EVERY = 60  # seconds between checks for something new there
 UNTEXTED = "phone.untexted"  # what the phone has yet to get: [[when, text, for it alone], ...], oldest first
 UNTEXTED_MAX = 50
@@ -794,11 +807,32 @@ class Server:
             await asyncio.sleep(pause)
             pause = 600
             try:
-                if await videos.tick(self.s, self.conn) == "upload" and videos.settled(self.conn):
+                # without ComfyUI only a new video waits: uploads, posts and what the owner must hear go on
+                make = await self.wake_comfy()
+                if await videos.tick(self.s, self.conn, make=make) == "upload" and videos.settled(self.conn):
                     pause = 5
             except Exception as e:
                 audit(self.conn, "core", "video.error", "failed", error=type(e).__name__)
                 await asyncio.sleep(600)
+
+    async def wake_comfy(self) -> bool:
+        """Open ComfyUI on the laptop when a video needs it, by its name in the Start menu. False when a
+        new video has to wait for it."""
+        if not await videos.needs_comfy(self.s, self.conn):
+            return True
+        try:
+            async with self.a.computer._session():
+                await self.a.computer._step("act.open", {"target": "ComfyUI"})
+        except (Stop, HandsError) as e:
+            audit(self.conn, "core", "video.comfy", "failed", error=type(e).__name__)
+            return isinstance(
+                e, HandsError
+            )  # no such program: the factory says so. Else busy, or nobody there
+        for _ in range(COMFY_TRIES):  # about 30 seconds; three minutes on a busy laptop
+            await asyncio.sleep(5)
+            if await comfy.awake(self.s):
+                return True
+        return False
 
     async def call_loop(self) -> None:
         self.recover_calls()

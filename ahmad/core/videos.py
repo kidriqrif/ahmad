@@ -38,6 +38,7 @@ UPLOAD_TRIES = 3  # one after the other; the video is kept, and later tries are 
 UPLOAD_LAST = 6  # a day or so in all, long enough for a day's quota to come back; then it is given up
 COMFY_WAIT = timedelta(days=1)  # how long a half-made video waits for ComfyUI to be started again
 CUT_LAST = 3  # a render cut off this many times in a row is a failure: it may be what stops the service
+COMFY_TOLD = 3  # looks, 10 minutes apart, without a ComfyUI before the owner is told, once
 BRIEF = "brief.md"
 READ_AFTER = timedelta(days=12)  # a video's first week, plus the 3 days YouTube may take to count it
 READ_LAST = timedelta(days=30)  # a video that could not be read by then is left out
@@ -48,6 +49,11 @@ READ_SECONDS = 120  # a slow reading waits for the next day, so it never holds u
 
 # how a text goes out: the server puts its own way here for the video loop, which remembers what was sent
 SENDER: ContextVar[Callable[[Settings, str], Awaitable[int]] | None] = ContextVar("SENDER", default=None)
+
+
+def _stopped(conn) -> bool:
+    """ "Stop everything", or only "stop making videos": a half-made one is carried on with afterwards."""
+    return is_halted(conn) or get_state(conn, "video.off") == "1"
 
 
 async def tell(s: Settings, text: str) -> bool:
@@ -141,7 +147,7 @@ async def _crosspost(s: Settings, conn, transport, video: int | None = None) -> 
     on = crosspost.enabled(s)  # still listed in CROSSPOST_TO and still set up
     public = youtube.privacy(s) == "public"
     for vid, platform, tries in rows:
-        if is_halted(conn):  # "stop" can arrive during an earlier post; the rest wait, with no try spent
+        if _stopped(conn):  # "stop" can arrive during an earlier post; the rest wait, with no try spent
             return
         known = crosspost.platforms().get(platform)
         if known is None or platform not in on:  # dropped even while YouTube is not public
@@ -164,7 +170,7 @@ async def _crosspost(s: Settings, conn, transport, video: int | None = None) -> 
             await _post_fail(s, conn, vid, platform, str(e), look=True)
             continue
         except (oauth.Unreadable, OSError) as e:
-            if is_halted(conn):  # nothing went out, so it waits with no try spent
+            if _stopped(conn):  # nothing went out, so it waits with no try spent
                 conn.execute(
                     "UPDATE posts SET state='waiting', tries=? WHERE video=? AND platform=?",
                     (tries, vid, platform),
@@ -243,7 +249,7 @@ async def _learn(s: Settings, conn, transport) -> None:
         found = await youtube.results(
             s,
             [(r["youtube"], datetime.fromisoformat(r["uploaded"])) for r in due],
-            stop=lambda: is_halted(conn) or time.monotonic() > end,
+            stop=lambda: _stopped(conn) or time.monotonic() > end,
             transport=transport,
         )
     except Exception as e:  # type only, unless it is a fixed reason
@@ -261,7 +267,7 @@ async def _learn(s: Settings, conn, transport) -> None:
         if r["youtube"] in found:
             conn.execute("UPDATE videos SET views=?, watched=? WHERE id=?", (*found[r["youtube"]], r["id"]))
     audit(conn, "core", "video.learn", "read", 1, videos=len(found), asked=len(due))
-    if found and not is_halted(conn) and get_state(conn, "video.told_at") < now(-timedelta(days=7)):
+    if found and not _stopped(conn) and get_state(conn, "video.told_at") < now(-timedelta(days=7)):
         if await tell(s, _summary(s, conn)):
             set_state(conn, "video.told_at", now())
 
@@ -286,7 +292,7 @@ async def _make(
     """Make one video. With `wait`, clips already made are kept for a ComfyUI that is not running yet."""
 
     def go_on() -> None:
-        if is_halted(conn):
+        if _stopped(conn):
             raise comfy.Paused("I was stopped")
 
     models = await asyncio.to_thread(studio.ensure_models, s.video_dir / "models", s.models_dir)
@@ -323,9 +329,9 @@ async def _make(
     lines = [n for n, _ in script.scenes]
     lengths = await asyncio.to_thread(studio.narrate, models, s.ahmad_voice, lines, folder / "voice.wav")
     go_on()
-    moving = await comfy.clips(s, script, brief, folder, stop=lambda: is_halted(conn), transport=transport)
+    moving = await comfy.clips(s, script, brief, folder, stop=lambda: _stopped(conn), transport=transport)
     if not moving:
-        await studio.draw(s, script, brief, folder, stop=lambda: is_halted(conn), transport=transport)
+        await studio.draw(s, script, brief, folder, stop=lambda: _stopped(conn), transport=transport)
     go_on()
     video = await asyncio.to_thread(studio.render, folder, lines, lengths)
     sha = await asyncio.to_thread(lambda: hashlib.sha256(video.read_bytes()).hexdigest())
@@ -405,10 +411,22 @@ async def _upload(s: Settings, conn, row, name: str, folder: Path, transport) ->
     await tell(s, f"A new video is up ({privacy}): https://youtu.be/{video_id}")
 
 
+def _just_failed(conn) -> bool:
+    recent = [r[0] for r in conn.execute("SELECT state FROM videos ORDER BY id DESC LIMIT 3")]
+    gap = PAUSE if len(recent) == 3 and set(recent) == {"failed"} else AFTER_FAIL
+    return bool(recent) and recent[0] == "failed" and get_state(conn, "video.failed_at") > now(-gap)
+
+
 async def tick(
-    s: Settings, conn, *, transport: httpx.AsyncBaseTransport | None = None, _again: bool = False
+    s: Settings,
+    conn,
+    *,
+    transport: httpx.AsyncBaseTransport | None = None,
+    make: bool = True,
+    _again: bool = False,
 ) -> str:
-    """One look at the factory. Returns a short word for what it did (tests read it)."""
+    """One look at the factory. Returns a short word for what it did (tests read it). Without `make` a
+    video waits, for a day at most: ComfyUI could not be started."""
     if not youtube.configured(s) or is_halted(conn):
         return "off"
     await _tell_kept(s, conn)
@@ -423,10 +441,12 @@ async def tick(
         name = crosspost.NAMES.get(platform, platform)
         reason = f"a post was cut off, so check {name} before anything else"
         await _post_fail(s, conn, vid, platform, reason, look=True)
+    if _stopped(conn):  # what the owner has to check is told all the same
+        return "off"
     if not _again:  # the pass after a new render must not try the same waiting posts a second time
         await _learn(s, conn, transport)
         await _crosspost(s, conn, transport)
-    if is_halted(conn):  # "stop" arrived during those posts or this render: start no upload and no new video
+    if _stopped(conn):  # "stop" arrived during those posts or this render: start no upload and no new video
         return "off"
     jobs = s.video_dir / "jobs"
     if row := conn.execute(
@@ -438,14 +458,22 @@ async def tick(
         await _upload(s, conn, row, brief.name if brief else "Video", jobs / str(row[0]), transport)
         await _crosspost(s, conn, transport, video=row[0])
         return "upload"
-    recent = [r[0] for r in conn.execute("SELECT state FROM videos ORDER BY id DESC LIMIT 3")]
-    gap = PAUSE if len(recent) == 3 and set(recent) == {"failed"} else AFTER_FAIL
-    if recent and recent[0] == "failed" and get_state(conn, "video.failed_at") > now(-gap):
+    if _just_failed(conn):
+        return "waiting"
+    waits = 0 if make else int(get_state(conn, "video.comfy_waits", "0")) + 1
+    set_state(conn, "video.comfy_waits", str(waits))
+    if waits == COMFY_TOLD:
+        _keep(conn, "A video is waiting: ComfyUI isn't running on the laptop, and I couldn't start it.")
+        await _tell_kept(s, conn)
+    # one that has waited for a day goes on without it, as pictures
+    old = conn.execute("SELECT 1 FROM videos WHERE state='making' AND created <= ?", (now(-COMFY_WAIT),))
+    if not make and not old.fetchone():
         return "waiting"
     brief = studio.parse_brief(_read(s))
     if _flag(conn, "video.no_brief", brief is None):
         await tell(
-            s, "I can't make videos yet: the brief file is missing or incomplete (spec/SPEC-uploads.md)."
+            s,
+            "I can't make videos yet: I have no brief. Say \"make videos for Laree\" and I'll write it.",
         )
     if brief is None:
         return "no brief"
@@ -463,7 +491,7 @@ async def tick(
     try:
         await _make(s, conn, job, brief, angle, jobs / str(job), created > now(-COMFY_WAIT), transport)
     except (studio.Failed, OSError) as e:
-        if is_halted(conn) or isinstance(e, comfy.Paused):
+        if _stopped(conn) or isinstance(e, comfy.Paused):
             set_state(conn, "video.cut", "0")
             return "off"  # the row stays "making", so a later pass carries on with it
         reason = str(e) if isinstance(e, studio.Failed) else "a file could not be written or read"
@@ -509,6 +537,38 @@ def change_angle(s: Settings, angle: str, add: bool = True, mark: str | None = N
     tmp.write_bytes((bom + new).encode("utf-8", errors="surrogateescape"))
     if path.read_bytes() != raw:
         return change_angle(s, angle, add, mark)  # the owner saved it just now: again, from what is there
+    os.replace(tmp, path)
+
+
+async def needs_comfy(s: Settings, conn) -> bool:
+    """Whether there is a video to make, and the ComfyUI that draws it is not running."""
+    ready = s.ahmad_comfy_url and youtube.configured(s) and not _stopped(conn)
+    if not ready or _just_failed(conn) or not studio.parse_brief(_read(s)):
+        return False
+    if conn.execute("SELECT 1 FROM videos WHERE state='rendered'").fetchone():  # that one only has to go up
+        return False
+    return not await comfy.awake(s)
+
+
+def raw_brief(s: Settings) -> str | None:
+    """The brief file exactly as it is, None when there is none. Raises OSError."""
+    try:
+        return (s.video_dir / BRIEF).read_bytes().decode("utf-8", errors="surrogateescape")
+    except FileNotFoundError:
+        return None
+
+
+def save_brief(s: Settings, new: str | None, old: str | None) -> None:
+    """Put `new` in place of `old` (None: no file). Raises studio.Failed when the file is no longer `old`."""
+    if raw_brief(s) != old:
+        raise studio.Failed("it has changed since")
+    path = s.video_dir / BRIEF
+    if new is None:
+        path.unlink(missing_ok=True)
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_bytes(new.encode("utf-8", errors="surrogateescape"))
     os.replace(tmp, path)
 
 

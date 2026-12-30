@@ -61,4 +61,14 @@ byte of the file changes. The yes counts only for the brief as it was: when anyt
 the list of angles has changed, or it is about another product, it is refused, and so is taking the angle out again.
 "Undo that" looks only in the list of angles, and needs the owner like keeping a decision does.
 
-He drafts only. Posting, sending, hiring and changing Laree itself are not part of this.
+## Videos on request
+
+"Start making promo videos for Laree, aimed at a global audience" goes to the video factory (SPEC-uploads.md, section 7), not
+to the one who drafts for Laree. Without a brief, or with a new wish, he writes `brief.md` from Laree's public documents, never
+from the owner's own notes. `laree.check_brief` writes it out again from its parts: only Laree's own two addresses, plain lines,
+and no number that the documents or the request do not hold. All that the videos may claim is told with the question, whatever
+rule the owner has set, and nothing is saved before the yes. "Undo that" brings the old brief back; with none before, it stops the
+videos. "Stop making videos" also puts down a video that is being made; it goes on when they are turned on again. Starting
+them needs the owner like keeping a decision does. A brief about another product is left alone.
+
+Apart from those videos he drafts only. Posting, sending, hiring and changing Laree itself are not part of this.

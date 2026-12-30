@@ -14,7 +14,8 @@ from ahmad.core import crosspost, freebusy, notify, ringer, youtube
 from ahmad.core.config import Settings
 from ahmad.core.store import get_state, is_halted, now, repeat_words
 
-HABITS = ("brief", "checkin", "plan", "warnings")  # what he does unasked: skills.py turns each on and off
+# what he does unasked: skills.py turns each on and off
+HABITS = ("brief", "checkin", "plan", "warnings", "video")
 
 
 def _cut(text, n: int) -> str:

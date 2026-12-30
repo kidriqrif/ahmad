@@ -1338,11 +1338,11 @@ async def test_asking_for_a_page_puts_it_in_front(root, monkeypatch):
 async def test_the_ahmad_page_shows_what_he_does_unasked_and_closes(root, monkeypatch):
     chat = await opened(root, monkeypatch)
     assert chat.about.shown["title"] == window.WAITING
-    habits = {"brief": True, "checkin": True, "plan": False, "warnings": True}
+    habits = {"brief": True, "checkin": True, "plan": False, "warnings": True, "video": False}
     answer(chat, {**waiting(0), "ahmad": {"habits": habits, "lessons": 3}})
     chat.pick(str(chat.about))
     assert chat.about.shown["title"] == "Ahmad is running"
-    assert [r[1] for r in chat.about.shown["rows"]] == ["On", "On", "Off", "On", "3"]
+    assert [r[1] for r in chat.about.shown["rows"]] == ["On", "On", "Off", "On", "Off", "3"]
     for data in (waiting(0), None):  # a core from before this page, and none at all: nothing is made up
         answer(chat, data)
         assert {r[1] for r in chat.about.shown["rows"]} == {"-"}

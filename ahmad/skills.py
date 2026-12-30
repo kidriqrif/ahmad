@@ -163,13 +163,28 @@ _SWITCH = re.compile(
     r"^(?:turn|switch) (on|off) (?:my |the )?"
     r"(?:(morning brief(?:ing)?)|(evening check ?-?ins?)"
     r"|((?:(?:laree )?weekly|laree|monday) plan(?: for laree)?)"
-    r"|(?:battery |laptop )?(?:warnings|nudges))$"
+    r"|(?:battery |laptop )?(?:warnings|nudges)"
+    r"|((?:(?:laree|promo) )?(?:videos|vids|video making)(?: for laree)?))$"
+)
+# not "pause the videos": that can be what is playing
+_THESE = (
+    r"(?:(?:the|any|more|my|new|short|promo|promotional|promotion|marketing|laree|laree s|larees|youtube) )*"
+    r"(?:videos|vids|reels|shorts)"
+)
+_NO_VIDEOS = re.compile(
+    r"^(?:(?:please|can you|could you|ok|okay|now) )*"
+    rf"(?:(?:stop|pause|quit|dont|do not) (?:making|make|creating|create|posting|post|uploading|upload)"
+    rf" {_THESE}"
+    rf"|(?:stop|no more) {_THESE}(?= (?:for|about) laree)|no more {_THESE}"
+    rf"|(?:turn|switch) (?:{_THESE}|(?:the )?video making) off|stop (?:the )?video making)"
+    r"(?: (?:for|about) (?:laree|me))*(?: (?:please|now|for now|today|any ?more))*$"
 )
 _SWITCHES = {  # what the owner can turn off: its note in the state table, and what it is called aloud
     "brief": "morning brief",
     "checkin": "evening check-in",
     "plan": "weekly plan for Laree",
     "warnings": "battery and drive warnings",
+    "video": "video making",
 }
 NO_WEATHER = "I couldn't get the weather just now."
 _ASK = r"(?:(?:can you|could you|please) )*"  # "can you check my email"
@@ -870,12 +885,12 @@ MAIL_KINDS = {"read.email", "draft"}  # read aloud or sent to a model only when 
 
 def owners_word(a: Action) -> bool:
     """Whether this needs the owner's own word: a decision for Laree kept or taken back, a video idea taken
-    back, or the weekly plan turned on."""
+    back, or the weekly plan or the videos turned on."""
     return (
         (a.kind, a.target) == ("self.note", "laree")
         or a.details.get("file") == "about.md"
-        or (a.kind, a.target) == ("organise.video", "remove")
-        or (a.target == "plan" and a.details.get("on") is True)
+        or (a.kind == "organise.video" and a.target in ("remove", "unbrief"))
+        or (a.target in ("plan", "video") and a.details.get("on") is True)
     )
 
 
@@ -1004,13 +1019,15 @@ def match(n: str, base: datetime | None = None, raw: str = "") -> Action | None:
     if _EVENING.match(n):
         return Action("read.brief", target="evening", summary="check in with you")
     if m := _SWITCH.match(n):
-        what = "brief" if m[2] else "checkin" if m[3] else "plan" if m[4] else "warnings"
+        what = "brief" if m[2] else "checkin" if m[3] else "plan" if m[4] else "video" if m[5] else "warnings"
         return Action(
             "organise.brief",
             target=what,
             details={"on": m[1] == "on"},
             summary=f"turn the {_SWITCHES[what]} {m[1]}",
         )
+    if _NO_VIDEOS.match(n):
+        return Action("organise.brief", target="video", details={"on": False}, summary="stop making videos")
     return None
 
 
@@ -1294,6 +1311,8 @@ class Skills:
 
     async def change_video(self, a: Action) -> str:
         """Add an angle to the video brief (the owner said yes to it), or take it out for "undo that"."""
+        if a.target in ("brief", "unbrief"):
+            return self.change_brief(a)
         angle, add = a.details["angle"], a.target == "add"
         try:
             videos.change_angle(self.s, angle, add, a.details.get("brief"))
@@ -1313,6 +1332,39 @@ class Skills:
         )
         journal(self.conn, undo)
         return "Okay, it's in your video ideas. A coming video will try it."
+
+    def change_brief(self, a: Action) -> str:
+        """Start making videos from a new brief (the owner said yes to it), or go back for "undo that"."""
+        new, old, undoing = a.details["new"], a.details["old"], a.target == "unbrief"
+        off = get_state(self.conn, "video.off") == "1"
+        try:
+            videos.save_brief(self.s, new, old)
+        except studio.Failed as e:
+            if undoing:
+                return f"I've left your video brief as it is: {e}."
+            raise Failed(f"I haven't changed your video brief: {e}. Ask me for the videos again.") from None
+        except (OSError, UnicodeError):
+            raise Failed("I couldn't write to your video brief, so nothing's changed.") from None
+        # undoing never starts videos that were off before, or that the owner has stopped since
+        stay = undoing and (new is None or off or a.details["off"])
+        set_state(self.conn, "video.off", "1" if stay else "0")
+        if undoing:
+            return (
+                "Okay, I've stopped making videos." if new is None else "Okay, your old video brief is back."
+            )
+        journal(
+            self.conn,
+            Action(
+                "organise.video",
+                "unbrief",
+                {"new": old, "old": new, "off": off},
+                summary="take that brief back",
+            ),
+        )
+        return (
+            "Okay, I'm on it. I start within ten minutes, make one after the other and text you each link. "
+            "Say stop making videos when you've had enough."
+        )
 
     async def switch(self, a: Action) -> str:
         on = a.details["on"]

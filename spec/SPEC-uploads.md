@@ -132,7 +132,7 @@ that draft is dropped.
    must appear in the brief's name, "What it is" text, allowed claims or the chosen angle.
 2. **Clips or pictures.** One moving clip per scene from the owner's ComfyUI (see "Moving clips" below). If that
    fails, or ComfyUI is not running, one picture per scene from the NVIDIA NIM image model. The default is
-   `black-forest-labs/flux.2-klein-4b`, and if it refuses, `stabilityai/stable-diffusion-3-medium` is tried.
+   `black-forest-labs/flux.2-klein-4b`, and if it refuses, `black-forest-labs/flux-3-image-klein` is tried.
    Every picture prompt ends with a rule against text, letters, logos, watermarks, real people and faces.
    A busy image service (HTTP 429 or 5xx) fails the job with a fixed reason. A black picture marked
    `CONTENT_FILTERED` counts as no picture, so it is never used.
@@ -152,20 +152,21 @@ that draft is dropped.
 
 Why: on 2026-12-22 NVIDIA's free FLUX.2 klein endpoint answered HTTP 200 with a black picture marked
 `CONTENT_FILTERED` for every harmless prompt tried. So the owner's own ComfyUI on this laptop makes the clips, and
-NVIDIA pictures are the fallback. Whether NVIDIA pictures work at all now is unverified.
+NVIDIA pictures are the fallback. On 2026-12-30 both of its models still blocked every prompt (others report the
+same since about 19 December), so for now a video needs ComfyUI.
 
 - Code: `ahmad/core/comfy.py`. Setting `AHMAD_COMFY_URL`, default `http://127.0.0.1:8188`. The value `off` turns it
   off (a blank line in the staging file leaves the imported value as it was). Only an `http://127.0.0.1:<port>` address is accepted; any other value counts as blank. Core uses `httpx`
   only, with no proxy and no key, and nothing leaves the laptop.
-- ComfyUI lives in `C:\ComfyUI` on the owner's account. Ahmad does not start it: the owner starts
-  `run_comfyui.bat`. It needs the custom nodes ComfyUI-AnimateDiff-Evolved and ComfyUI-VideoHelperSuite.
+- ComfyUI lives in `C:\ComfyUI` on the owner's account. When there is a video to make and it is not running, core has
+  hands open "ComfyUI" from the Start menu: a shortcut that starts it at low priority, minimised, with the options below. It needs the custom nodes ComfyUI-AnimateDiff-Evolved and ComfyUI-VideoHelperSuite.
 - One clip per scene: SD 1.5 (DreamShaper 8) with AnimateDiff and the LCM LoRA, 384x672, 16 frames at 8 a second.
   The clip is played forward and back, and ffmpeg smooths it to 30 frames per second (step 5).
 - A character is not the same from one scene to the next.
 - It is slow without a GPU. With 4 steps and the two start options below, a scene took 8 to 10 minutes on
   2026-12-24, so a video of 4 to 6 scenes takes roughly 35 to 60 minutes. With 6 steps it was 14 to 17, and the
   owner's earlier script measured 18 to 21 with neither option. Memory is tight: 0.35 to 0.9 GB stayed free.
-- Start options for `run_comfyui.bat`, after `--cpu`: `--fp16-unet` (the model takes half the memory; without it
+- Start options in that shortcut, after `--cpu --disable-auto-launch`: `--fp16-unet` (the model takes half the memory; without it
   a small test left 0.04 GB free) and `--use-pytorch-cross-attention` (about 20% less time per step).
 - One clip may take at most 45 minutes. "Stop" cancels the running clip.
 - If ComfyUI is not running, or a clip fails, the whole video is drawn as pictures with NVIDIA, as before. But when
@@ -180,7 +181,7 @@ The flow does nothing until `brief.md` exists and is complete, and the owner is 
 or incomplete brief. The file has a first-level heading holding the app's name (`# Name`), then `## URL`
 (must start with `https://`), `## What it is`, `## Allowed claims` (a list), `## Never say` (a list),
 `## Angles` (a list; "Learning from results" below says which one a video takes) and optionally `## Style` (for the pictures).
-The script may use only the allowed claims.
+The script may use only the allowed claims. "Make videos for Laree" has Ahmad write this file (SPEC-laree.md).
 
 ### Rules the code keeps
 

@@ -108,6 +108,7 @@ HABITS = (  # what he does unasked, as he calls it when he is told to turn it on
     ("checkin", "Evening check-in"),
     ("plan", "Weekly plan for Laree"),
     ("warnings", "Battery and drive warnings"),
+    ("video", "Video making"),
 )
 
 
