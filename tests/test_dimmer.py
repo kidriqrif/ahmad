@@ -127,6 +127,15 @@ async def test_a_touch_right_after_the_dimming_or_during_a_restart_counts(room):
     assert await room.wait(5) == [80, 60]
 
 
+async def test_a_touch_while_core_is_asked_stops_the_dimming(room):
+    async def slow():
+        room.input += 1
+        return True
+
+    room.d.wanted = slow
+    assert await room.wait(600) == [80, 60]
+
+
 async def test_turning_it_off_brings_the_screens_back_and_no_answer_does_not(room):
     await room.wait(600)
     room.on = None  # core is restarting

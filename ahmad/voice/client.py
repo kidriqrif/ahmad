@@ -44,14 +44,14 @@ class CoreClient:
 
     async def _tell_input(self) -> None:
         """Tell core when the mouse or keyboard was used, never how, so that it knows where the owner is."""
-        told, last = float("-inf"), float("-inf")  # when core was told, and of which input
+        told, last = float("-inf"), None  # when core was told, and of which input
         while self.connected:
-            ago, t = win32.idle(), time.monotonic()
+            tick, t = win32.last_input(), time.monotonic()
             # at once after a quiet spell, such as a sleep: reminders that came due meanwhile go out just then
-            if ago < 180 and t - ago > last + 1 and t - told >= TELL_EVERY:
+            if tick not in (None, last) and win32.idle() < 180 and t - told >= TELL_EVERY:
                 with contextlib.suppress(OSError):  # core went away: the reader sees that too
-                    await self._send({"type": "input", "ago": round(ago, 1)})
-                told, last = t, t - ago
+                    await self._send({"type": "input", "tick": tick})
+                told, last = t, tick
             await asyncio.sleep(1)
 
     async def _send(self, msg: dict) -> None:

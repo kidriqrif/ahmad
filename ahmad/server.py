@@ -3,7 +3,7 @@ r"""`ahmad run`: the core service. JSON lines over the named pipe \\.\pipe\ahmad
 Frontend -> core:  {"type": "hear", "id": 1, "text": "what time is it"}
 Core -> frontend:  {"type": "say", "id": 1, "text": "It's 9 p.m."} ... then {"type": "done", "id": 1}
 Frontend -> core:  {"type": "hello", "alerts": true}   (subscribe to unprompted speech: reminders)
-                     {"type": "input", "ago": 4.0}      (seconds since the owner used the mouse or keyboard)
+                     {"type": "input", "tick": 81234}   (win32.last_input() of the owner's desktop)
 Core -> frontend:  {"type": "say", "id": null, "text": "Reminder: ...", "alert": true}   (subscribers only)
 Core -> frontend:  {"type": "show", "what": "dashboard"}   (subscribers only: a page of intents.PAGES)
 
@@ -125,7 +125,7 @@ class Server:
                         self.clients.add(writer)
                         continue
                     if msg.get("type") == "input":
-                        self.touched(float(msg["ago"]))
+                        self.touched(int(msg["tick"]))
                         continue
                     if msg.get("type") == "dash":  # read-only and polled often, so it is never audited
                         try:
@@ -149,7 +149,7 @@ class Server:
                 # own typing or clicking, so nothing counts as the owner then
                 verified = msg.get("verified") is not False and not self.a.computer.busy
                 if not self.a.computer.busy:
-                    self.touched(0)
+                    self.touched(win32.ticks())
                 if verified:
                     self.owner_seen = datetime.now().astimezone()
                 if page := intents.page_asked(
@@ -227,17 +227,17 @@ class Server:
             self.clients.discard(writer)
             return False
 
-    def touched(self, ago: float) -> None:
-        """The laptop was used `ago` seconds back. What Ahmad typed and clicked himself does not count."""
-        t = datetime.now().astimezone()
-        at = t - timedelta(seconds=min(max(ago, 0), 86400))
+    def touched(self, tick: int) -> None:
+        """The laptop was used at `tick`, of which Windows keeps 32 bits. What Ahmad typed and clicked himself
+        does not count: Windows' own count tells the two apart to the millisecond, however late this comes."""
+        t, count = datetime.now().astimezone(), win32.ticks()
+        ago = (count - tick) & 0xFFFFFFFF
+        at = t - timedelta(milliseconds=ago)
         if self.used and self.used > t:  # the clock was set back, here and below
             self.used = None
-        if self.a.computer.ended and self.a.computer.ended > t:
-            self.a.computer.ended = None
         if self.a.phone_seen and self.a.phone_seen > t:
             self.a.phone_seen = None
-        if not self.a.computer.pressing and at > (self.a.computer.ended or at - timedelta(1)):
+        if not self.a.computer.pressing and count - ago > self.a.computer.ended:
             self.used = max(at, self.used or at)
 
     def here(self) -> bool:

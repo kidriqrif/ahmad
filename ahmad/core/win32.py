@@ -50,8 +50,16 @@ def api(dll, name: str, restype, *argtypes):
     return f
 
 
+_ticks = api(_kernel, "GetTickCount64", ctypes.c_ulonglong)
+
+
 class _LastInput(ctypes.Structure):
     _fields_ = [("size", wt.UINT), ("tick", wt.DWORD)]
+
+
+def ticks() -> int:
+    """Milliseconds since Windows started: one count for every program on the laptop."""
+    return _ticks()
 
 
 def last_input() -> int | None:
@@ -65,7 +73,7 @@ def idle() -> float:
     """Seconds since then."""
     if (tick := last_input()) is None:
         return float("inf")
-    return ((_kernel.GetTickCount() - tick) & 0xFFFFFFFF) / 1000  # the count starts over at 49 days
+    return ((ticks() - tick) & 0xFFFFFFFF) / 1000  # the count starts over at 49 days
 
 
 _P = ctypes.POINTER

@@ -18,7 +18,6 @@ import string
 import time
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import datetime
 
 from ahmad import policy, quick
 from ahmad.brains import CHAINS, SIMPLE_TASK, TAKEOVER, hide_keys, is_private, route
@@ -364,7 +363,7 @@ class Computer:
         self.lock = asyncio.Lock()  # hands does one thing at a time
         self.hands: Hands | None = None
         self.error: HandsError | None = None
-        self.ended: datetime | None = None  # when Ahmad last clicked or typed himself
+        self.ended = 0  # when Ahmad last clicked or typed himself, in win32.ticks()
         self.pressing = False  # he is doing that now
         for kind in KINDS:
             assistant.gate.register(kind, self._perform)
@@ -457,7 +456,7 @@ class Computer:
             raise policy.Failed(str(e)) from e
         finally:
             if self.pressing:
-                self.pressing, self.ended = False, datetime.now().astimezone()
+                self.pressing, self.ended = False, win32.ticks()
         return str(reply.get("text", ""))
 
     # ---- the short requests, with no model -----------------------------------------------------------

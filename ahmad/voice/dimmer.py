@@ -172,6 +172,7 @@ class Dimmer:
         t, at = time.monotonic(), datetime.now()
         if self.input is not None and win32.last_input() != self.input:
             self._back()
+        last = win32.last_input()  # before all that is waited for: whoever comes meanwhile stops the dimming
         # ten quiet minutes that are all in the night
         quiet = win32.idle() >= QUIET and night(at) and night(at - timedelta(seconds=QUIET))
         if (quiet or self.input is not None) and t >= self.ask_at:
@@ -181,7 +182,7 @@ class Dimmer:
                 self._back()
             elif on and quiet and t >= self.dim_at:
                 self.dim_at = t + AGAIN
-                await self._dim()
+                await self._dim(last)
         if self.before and self.input is None and t >= self.back_at:
             await self._restore(t)
 
@@ -189,12 +190,11 @@ class Dimmer:
         self.input, self.back_at, self.dim_at = None, float("-inf"), float("-inf")
         self.log("screens: back to their brightness")
 
-    async def _dim(self) -> None:
+    async def _dim(self, last: int | None) -> None:
         """Dim each screen that is not dark, also one that came or did not listen the last time."""
-        last = win32.last_input()
         found = await asyncio.to_thread(read)
         bright = {k: (now, low) for k, (now, low) in found.items() if now > low}
-        if not bright or win32.last_input() != last:  # or someone came while the screens were asked
+        if not bright or win32.last_input() != last:  # or someone came since `last`
             return
         self.before = {k: now for k, (now, _) in bright.items()} | self.before
         if self.input is None:
