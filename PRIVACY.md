@@ -14,7 +14,7 @@ program without one, because it is on this computer; if the settings name one el
 | Anthropic (Claude) | the same, except for making videos | complex requests, "use Claude", Laree questions, video ideas, the weekly plan, and whenever NVIDIA does not answer or its answer to a laptop job cannot be used |
 | Search engines | the search words, sent by a search program on this computer; what they find then goes to NVIDIA or Anthropic with the question | a web search |
 | Google Search, and any website Ahmad opens in Chrome | the address with the search words in it, as if the owner had opened it | a laptop job that needs a website or a web search |
-| Telegram | texts, voice notes and calls between Ahmad and the owner, and alerts | if the owner sets up the bot or the calls |
+| Telegram | texts, voice notes and calls between Ahmad and the owner, with whole answers: also private ones, such as mail, calendar, notes and what is on the laptop's screen; reminders, warnings, the morning brief, and alerts with what they are about. Less once the owner limits the phone ("stop controlling the laptop by text"): then private answers stay on the laptop and alerts are a fixed sentence | if the owner sets up the bot or the calls |
 | Open-Meteo | the coordinates of the place in the settings | the weather |
 | The news feed (the BBC unless changed) | nothing but the request for it | the news |
 | Google | see the next section | if the owner connects it |
@@ -35,8 +35,8 @@ or free only. That sign-in cannot read event titles, attendees, places or notes,
 
 Separately, if the owner gives Ahmad the calendar's secret iCal address, Ahmad downloads the calendar from
 Google when the owner asks what is on it, and says the times and titles. It can only read. No AI model is
-sent any of it, and it is not logged. The answer is spoken at the computer or on a call with the owner; an
-answer to a text stays on the owner's computer.
+sent any of it, and it is not logged. The answer is spoken at the computer or on a call with the owner, or
+sent to the owner as a Telegram text; on a phone the owner has limited, an answer to a text stays on the computer.
 
 If the owner connects YouTube, a separate sign-in lets Ahmad upload videos to the owner's channel and read how they do.
 If the owner gives an app password for Gmail, Ahmad reads the inbox when asked. He never sends, moves or deletes a mail:
@@ -48,7 +48,7 @@ The sign-in details Google gives back are stored on the owner's own computer, in
 account running Ahmad can read. They are never sent anywhere except to Google.
 
 An answer kept for the owner at the computer (one to a text, or one not heard on a call), event titles included,
-is stored in Ahmad's own database there.
+is stored in Ahmad's own database there. So is what Telegram did not take for a phone that is not limited, until it is sent.
 
 The audit log in that database is never erased. It holds what kind of thing was done, when, how it ended and often its
 target, such as a program or a place. The version of 2026-12-29 and later ones leave out the words
@@ -62,7 +62,7 @@ search or other private words.
 
 Of the calendar: nothing. Ahmad does not sell or share calendar information, and no event is logged. Only when he does not ring
 the owner because the calendar says busy does the audit log keep that, with the time. When the owner asks for it
-on a call, it is spoken to the owner, and Telegram carries that audio.
+on a call or by text, it goes to the owner through Telegram, which carries that audio or text.
 
 ## Speech at the computer
 
@@ -84,8 +84,8 @@ can hear what Ahmad says, and Telegram carries the call audio. That includes pri
 things he is asked about, such as notes, reminders, the calendar and what is on the screen. No recording or transcript is
 written to disk, to the audit log or to `core.log`. The audit log records the call's start, its answer and its end,
 with the length and the number of turns. What a request does (a reminder, a note, a rule, an approval) is stored and
-audited like any other request. An answer that cannot be spoken before the call ends is kept on the laptop as a
-reminder, as a text answer is.
+audited like any other request. An answer that cannot be spoken before the call ends goes to the owner's
+Telegram chat as a text; it is kept on the laptop as a reminder when the owner has limited the phone or the bot is not set up.
 
 ## Laree, the owner's product
 
@@ -95,8 +95,8 @@ weekly plan it also downloads the public documents, about once a day; while that
 
 The question, or last week's plan, the parts of the documents that fit it, and the owner's own `about.md` go to the
 online model that answers. `about.md` is used for the weekly plan, which nobody has to ask for ("turn off the weekly
-plan" stops it), and otherwise only when Ahmad is sure who asks (the key, or a call) and that the question
-itself names Laree or a team of his ("my HR"), and never for a text. The plan he wrote
+plan" stops it), and otherwise only when Ahmad is sure who asks (the key, a call, or a text from a phone the owner has not limited) and that the question
+itself names Laree or a team of his ("my HR"). The answer to such a text goes through Telegram. The plan he wrote
 last goes along with such a question on the same terms, since it can repeat those notes. An answer
 that used it is not sent along with a later question unless he is sure again, and a written piece goes along whole for
 ten minutes only. If the owner sets a key for it, Ahmad also

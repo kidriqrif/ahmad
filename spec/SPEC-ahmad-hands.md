@@ -306,10 +306,9 @@ The first version is a strict subset of the design above. Each limit below only 
 
 ### The planner (how a request becomes actions)
 - **Who may drive the laptop:** a verified turn (a key press or the window). A voice follow-up with no key
-  press cannot. The owner's text from Telegram can only after the owner has said "let me control the laptop by
-  text" at the laptop (off to start: whoever holds the Telegram account would otherwise hold the laptop, so turn
-  on two-step verification first). A texted task answers with one fixed line (done, not done, or can't tell); what it read
-  is not sent to Telegram.
+  press cannot. The owner's texts and calls count like the key press, and a texted task is answered in full (owner,
+  2026-12-30: that phone is only for Ahmad). "Stop controlling the laptop by text" limits the phone, and only the
+  laptop lifts that (`Assistant.phone_trusted`).
 - **No special wording.** A request that starts with a laptop word ("open", "click", "type") or names the screen goes
   to the laptop as it is. Any other request that is not a command, a reminder or a note is put to NIM, or
   to Claude's Haiku model while NIM is down (owner, 2026-12-14), as one yes/no question: does it need the laptop? Yes sends it to the planner, under the same checks on who

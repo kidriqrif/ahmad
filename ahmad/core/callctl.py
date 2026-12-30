@@ -4,13 +4,14 @@ lines (ahmad.core.callproto), reads out the question, gives what the owner says 
 answer, and keeps the audit rows.
 
 The rules this code exists to keep:
-- The call is not a verified speaker. A yes approves only the one approval that Ahmad has just read out on
-  this call; no other question, and nothing the laptop has open, can be answered by it.
+- The call counts as the owner while Assistant.phone_trusted(), else it is no verified speaker. A yes answers
+  only what Ahmad has just asked on this call: one approval or, on a trusted phone, his offer to stop asking.
+  Nothing the laptop has open can be answered by it.
 - A turn runs in a task of its own. If the call ends first, the task still finishes and its answer is held for
   the laptop. An answer is either heard through or held. A halt from outside cancels both.
 - This module never logs, audits or puts in an exception what was said by either side, and writes it down only
   when an answer is held for the laptop. What a request does, the assistant stores and audits as usual.
-- Every answer is said on the call, private ones too (owner, 2026-12-23). Texts still keep those off Telegram.
+- Every answer is said on the call, private ones too (owner, 2026-12-23).
 - One process holds the ringer session at a time: place() holds ringer.lock until the child is gone, and the
   fallback ring runs inside that same lock. Core imports no speech, telephony or Telegram-call module here
   (the heavy parts live in the child)."""
@@ -33,7 +34,7 @@ from typing import TYPE_CHECKING, Protocol
 from ahmad import brains, intents
 from ahmad.assistant import MAIL_UNVERIFIED, ON_IT, YES_UNVERIFIED
 from ahmad.core import callproto as cp
-from ahmad.core import calltext, ringer, studio
+from ahmad.core import calltext, notify, ringer, studio
 from ahmad.core.config import Settings
 from ahmad.core.store import audit, is_halted
 from ahmad.speakable import sentences
@@ -343,11 +344,16 @@ class _Call:
         self.turn: asyncio.Task | None = None  # the turn whose answer has not been taken yet
         self.over = False  # nothing more is to be said
         self.asked: int | None = None  # the approval a yes or no now answers: the one just read out
+        self.offer: str | None = None  # the kind he just offered to stop asking about
         self.reasked: set[int] = set()
         self.said = ""  # the last free text sent, normalised, to know its echo
         self.asks_back = False  # that text ended with a question of his own, as "Want more?"
         # one entry for each "speak" not yet heard through: what to hold if it never is
         self.unsaid: collections.deque[str | None] = collections.deque()
+
+    def _texts(self) -> bool:
+        """Whether the owner's phone may be texted what the call did not tell."""
+        return self.a.phone_trusted() and notify.configured(self.s)
 
     def _audit(self, decision: str, **detail) -> None:
         audit(self.conn, "core", "message.owner", decision, 1, **detail)
@@ -493,6 +499,7 @@ class _Call:
             raise _End("said_bye", lines=("goodbye",))
         elif (
             self.asked is None
+            and self.offer is None
             and intents.match_reply(text)
             and (still := self._first(self.reasked))
             and not (self.asks_back and intents.match_reply(text) == "yes")  # that yes is for "Want more?"
@@ -509,8 +516,9 @@ class _Call:
         """Give one utterance to the assistant: (the answer, what to hold if it is not heard, a question to
         put again)."""
         asked, trace, lines = self.asked, {"call": self.mark}, []
+        offer, self.offer = self.offer, None
         # no await between this and hear() reading it, so a yes can only land on the question just read out
-        self.a.open = None if asked is None else ("approval", asked)
+        self.a.open = ("approval", asked) if asked is not None else ("offer", offer) if offer else None
         try:
             async for line in self.a.hear(text, verified=False, trace=trace, call=True):
                 if line == ON_IT:
@@ -524,8 +532,10 @@ class _Call:
             return WENT_WRONG, f"Answer to your call: {WENT_WRONG}", ""
         finally:  # a question put on a call is not left open for a yes at the laptop to land on
             ours = [("approval", i) for i in (asked, trace.get("asked")) if i is not None]
+            ours += [("offer", kind) for kind in (offer, trace.get("offer")) if kind]
             if self.a.open in ours:
                 self.a.open = None
+        self.offer = trace.get("offer")
         new = self.asked = trace.get("asked")
         if YES_UNVERIFIED in lines:  # the question stays open: a no still answers it
             self.asked = asked
@@ -544,12 +554,19 @@ class _Call:
             if still := self._first(self.reasked):
                 self.asked = still
                 question = self.a.gate.ask(self.asked, call=True)
-        answer = "\n".join(_CALL_LINES.get(line, line) for line in lines)
+        if piece := trace.get("piece"):  # something he wrote for Laree
+            self.hold(notify.PhoneOnly(piece))
+        reworded = {} if self.a.phone_trusted() else _CALL_LINES
+        answer = "\n".join(reworded.get(line, line) for line in lines)
         ask = "" if new is None else self.a.gate.ask(new, call=True)
+        if self.offer:
+            ask = self.a.put(("offer", self.offer))
         # held if it is not heard through: without the question, which stays waiting anyway
         body = answer.removesuffix(ask).strip().removesuffix("Next one.").strip()
         keep = f"Answer to your call: {body}" if body else None
-        if keep and trace.get("owner_only"):  # the laptop says it to whoever is there
+        if keep and self._texts():
+            keep = notify.PhoneOnly(keep)
+        elif keep and trace.get("owner_only"):  # the laptop says it to whoever is there
             keep = UNHEARD
         return answer, keep, question
 
@@ -595,7 +612,8 @@ class _Call:
         still_at = 0.0
         while True:
             if self.loop.time() >= max_at:
-                last = ("result_later", "goodbye") if self.turn else ("goodbye",)
+                later = "text_later" if self._texts() else "result_later"
+                last = (later, "goodbye") if self.turn else ("goodbye",)
                 raise _End("max_time", lines=last)
             if self.turn and self.turn.done():
                 answer, keep, question = self.turn.result()

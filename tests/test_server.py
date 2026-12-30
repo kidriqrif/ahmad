@@ -3,6 +3,7 @@ import contextlib
 import json
 import time
 import uuid
+from types import SimpleNamespace
 
 import pytest
 from conftest import FakeBrain
@@ -187,7 +188,7 @@ def _due(conn, *texts):
 async def test_reminder_cancelled_mid_delivery_is_not_spoken(settings, conn):
     delivered = _due(conn, "Reminder: stretch.", "Reminder: eat.")
     cancel = "UPDATE reminders SET cancelled=? WHERE text='Reminder: eat.'"
-    srv = Server(settings, conn, assistant=object(), owner_sid=ME)
+    srv = Server(settings, conn, assistant=SimpleNamespace(), owner_sid=ME)
     fe = Frontend(lambda: conn.execute(cancel, (now(),)))  # "cancel my reminders" lands while one is sent
     srv.clients.add(fe)
     assert await srv.deliver_due() == 1
@@ -197,7 +198,7 @@ async def test_reminder_cancelled_mid_delivery_is_not_spoken(settings, conn):
 
 async def test_halt_mid_delivery_holds_the_rest(settings, conn):
     delivered = _due(conn, "Reminder: stretch.", "Reminder: eat.")
-    srv = Server(settings, conn, assistant=object(), owner_sid=ME)
+    srv = Server(settings, conn, assistant=SimpleNamespace(), owner_sid=ME)
     fe = Frontend(lambda: set_state(conn, "halt", "1"))
     srv.clients.add(fe)
     assert await srv.deliver_due() == 1
@@ -264,7 +265,7 @@ async def test_client_drops_replies_it_gave_up_on():
 
 
 async def test_one_failed_delivery_does_not_stop_the_reminder_loop(settings, conn, monkeypatch):
-    srv = Server(settings, conn, assistant=object(), owner_sid=ME)
+    srv = Server(settings, conn, assistant=SimpleNamespace(), owner_sid=ME)
     calls = []
 
     async def deliver_due():
@@ -314,7 +315,7 @@ async def test_an_error_while_answering_is_recorded_without_its_words(settings, 
 async def test_the_next_video_starts_soon_only_when_nothing_waits_for_another_try(
     settings, conn, monkeypatch
 ):
-    srv = Server(settings, conn, assistant=object(), owner_sid=ME)
+    srv = Server(settings, conn, assistant=SimpleNamespace(), owner_sid=ME)
     waits, settled = [], iter([True, False])
 
     async def tick(*a):

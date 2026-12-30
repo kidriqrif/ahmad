@@ -667,7 +667,7 @@ async def test_chat_is_told_what_he_can_do_here_whatever_the_persona(settings, c
     brains["nim"].ask = ask
     for how in ({"call": True}, {"texted": True}, {}):
         assert [line async for line in a.hear("how are you", False, **how)]
-    set_state(conn, "computer.by_text", "1")
+    set_state(conn, "phone.limited", "0")
     assert [line async for line in a.hear("how are you", False, texted=True)]
     call, text, spoken, allowed = seen
     assert all("weather" in p and "Search the web" in p and "See its screen" in p for p in seen)
@@ -676,7 +676,8 @@ async def test_chat_is_told_what_he_can_do_here_whatever_the_persona(settings, c
     assert "mishears" not in text + spoken + allowed
     assert "on a phone call" not in text + spoken + allowed and "by text now, with no key" in allowed
     assert "let me control the laptop by text" in text and "let me control" not in call + spoken + allowed
-    assert "draft my replies" in spoken and "draft my replies" not in call + text + allowed  # refused there
+    assert "draft my replies" in spoken and "draft my replies" in allowed
+    assert "draft my replies" not in call + text  # refused there
 
 
 def test_the_words_chat_tells_the_owner_to_say_do_work(settings, conn, brains):
@@ -695,10 +696,10 @@ def test_the_words_chat_tells_the_owner_to_say_do_work(settings, conn, brains):
 async def test_a_text_asking_what_he_can_do_hears_nothing_it_would_be_refused(
     settings, conn, brains, allowed
 ):
-    set_state(conn, "computer.by_text", "1" if allowed else "0")
+    set_state(conn, "phone.limited", "0" if allowed else "1")
     a = Assistant(settings, conn, brains)
     (line,) = [x async for x in a.hear("what are your capabilities", False, texted=True)]
-    assert "email" not in line and "your key" not in line and ("by text" in line) is not allowed
+    assert ("email" in line) is allowed and "your key" not in line and ("by text" in line) is not allowed
 
 
 async def test_the_laptop_answers_for_itself_and_is_no_secret(settings, conn, brains):
@@ -919,13 +920,13 @@ async def test_a_call_loosens_nothing(settings, conn, brains, said, want):
     set_state(conn, "autonomy_paused", "1")
     assert [line async for line in a.hear(said, False, call=True)] == [want]
     assert is_halted(conn) == (said == "carry on") and is_paused(conn)
-    assert get_state(conn, "computer.by_text") != "1" and not get_state(conn, "owner.name")
+    assert get_state(conn, "phone.limited") != "0" and not get_state(conn, "owner.name")
     assert a.told() == [] and not a.gate.rules_path.exists()
 
 
 async def test_a_call_works_the_laptop_with_text_control_off(settings, conn, brains, monkeypatch):
     a = Assistant(settings, conn, brains)
-    set_state(conn, "computer.by_text", "0")
+    set_state(conn, "phone.limited", "1")
     planned = []
 
     async def direct(request):

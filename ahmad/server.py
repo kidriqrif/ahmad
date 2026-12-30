@@ -18,11 +18,13 @@ from __future__ import annotations
 import asyncio
 import json
 import sqlite3
-from collections.abc import Coroutine
+import time
+from collections.abc import Callable, Coroutine
 from datetime import UTC, datetime, timedelta
+from typing import NamedTuple
 
 from ahmad import intents, laptop, nudges
-from ahmad.assistant import Assistant
+from ahmad.assistant import Assistant, opening
 from ahmad.computer import HALTED
 from ahmad.core import callctl, callproto, dash, freebusy, notify, pipes, ringer, videos, win32, youtube
 from ahmad.core.config import Settings
@@ -34,6 +36,9 @@ from ahmad.texting import CALL_FAILED, CALLING, CANT_CALL, FIXED, ON_A_CALL, Say
 MAX_LINE = 64 * 1024
 LATE = timedelta(minutes=2)
 CALL_LATE = timedelta(minutes=15)  # later than this, a call set for a time is not made
+UNTEXTED = "phone.untexted"  # what the phone has yet to get: [[when, text, for it alone], ...], oldest first
+UNTEXTED_MAX = 50
+UNSENT = "There's an answer that I couldn't text you. Press the key and ask me again."
 TELL_AGAIN = (60, 600)  # seconds before the text about a missed call is tried again
 ALERT_EVERY = timedelta(minutes=10)  # an unanswered urgent approval is alerted again
 ALERT_MAX = 12  # two hours of that, then it stops; the approval still waits at the laptop
@@ -48,6 +53,14 @@ RING_TIMEOUT = 90  # seconds; a call hangs up in about 30, this stops a stuck on
 AWAY_AFTER = timedelta(minutes=3)  # an approval nobody answered at the laptop for this long goes to the phone
 CALENDAR_TIMEOUT = 20  # seconds to learn whether the owner is busy; a stuck answer must not hold the loop
 SHOW_WAIT = 2  # seconds a window gets to take a "show" line before it is skipped
+
+
+class Tried(NamedTuple):
+    """How one try to text the owner went."""
+
+    rest: str  # what did not get through
+    some: bool  # whether anything did
+    bad: bool = False  # Telegram takes no such text, now or later
 
 
 class Server:
@@ -70,6 +83,8 @@ class Server:
         self.calling = False  # Ahmad is calling the owner
         self.not_taking: str | None = None  # why the last wait for a call broke off
         self.owner_seen: datetime | None = None  # the last turn that came from the owner at the laptop
+        self.phone_failing = False  # whether the last text did not get through
+        self.a.show = self.show_all
         self.started = datetime.now(UTC)  # shown as uptime in the dashboard snapshot
 
     async def start(self) -> pipes.Listener:
@@ -148,14 +163,18 @@ class Server:
         await asyncio.sleep(0)
         self.a.close_question()
         if verified:
-            for w in list(self.clients):
-                self._start(self._show(w, {"type": "show", "what": page}))
-            named = "Ahmad page" if page == "ahmad" else page
-            text = f"Opening {'your' if page in ('reminders', 'videos') else 'the'} {named}."
+            self.show_all(page)
+            text = opening(page)
         else:
             text = "I can only show that to you, and I could not confirm it is you."
         await self.send(writer, {"type": "say", "id": mid, "text": text})
         await self.send(writer, {"type": "done", "id": mid})
+
+    def show_all(self, page: str) -> bool:
+        """Open a page in every window. False when there is none."""
+        for w in list(self.clients):
+            self._start(self._show(w, {"type": "show", "what": page}))
+        return bool(self.clients)
 
     async def _show(self, writer: asyncio.StreamWriter, msg: dict) -> None:
         """Send one line, giving up on a window that does not take it within SHOW_WAIT seconds."""
@@ -188,9 +207,72 @@ class Server:
             self.clients.discard(writer)
             return False
 
+    def _texts(self) -> bool:
+        """Whether what is said unasked is texted too."""
+        return notify.configured(self.s) and self.a.phone_trusted()
+
+    def _phone(self) -> bool:
+        """The same, and Telegram may be tried now."""
+        return self._texts() and time.monotonic() >= self.a.phone_again
+
+    async def _text(self, text: str, wanted: Callable[[], bool] = lambda: True) -> Tried:
+        """Text the owner something unasked."""
+        async with self.a.sending:
+            # looked at again: it can have waited for an alert that a halt then cancelled
+            if is_halted(self.conn) or not self._phone() or not wanted():
+                return Tried(text, False)
+            try:
+                sent = await notify.send_all(self.s, text)
+            except (notify.Unsent, notify.Refused) as e:
+                self.a.pause_phone(e)
+                if not self.phone_failing:  # one row when it starts failing, not one per try
+                    audit(self.conn, "core", "message.owner", "failed", 1, via="telegram", error=str(e))
+                self.phone_failing = True
+                self.a.note_text(None, unasked=True)  # it may have got there all the same
+                return Tried(e.rest, e.some, str(e) == "HTTP 400")
+            self.phone_failing = False
+            self.a.note_text(sent, unasked=True)
+            return Tried("", True)
+
+    def _untexted(self) -> list[list]:
+        # a row of two fields is from an older version
+        return [[*row, False][:3] for row in json.loads(get_state(self.conn, UNTEXTED) or "[]")]
+
+    def text_later(self, text: str) -> None:
+        kept = [*self._untexted(), [now(), text, isinstance(text, notify.PhoneOnly)]]
+        set_state(self.conn, UNTEXTED, json.dumps(kept[-UNTEXTED_MAX:]))
+        if any(only for *_, only in kept[:-UNTEXTED_MAX]):
+            self.hold(UNSENT)
+
+    async def text_kept(self) -> None:
+        """Text what waits for the phone, oldest first. Once the phone is limited nothing may go there."""
+        if not self._texts():
+            if kept := self._untexted():
+                set_state(self.conn, UNTEXTED, "[]")
+                if any(only for *_, only in kept):
+                    self.hold(UNSENT)
+            return
+        while self._phone() and not is_halted(self.conn) and (kept := self._untexted()):
+            first = at, text, only = kept[0]
+            said = datetime.fromisoformat(at)
+            late = datetime.now(UTC) - said > LATE
+            from_then = f"This was for you {spoken_when(said.astimezone())}: " if late else ""
+            tried = await self._text(from_then + text)
+            left, bad = tried.rest.removeprefix(from_then), tried.bad
+            if bad:  # this message, not the chat: it must not hold up all the others
+                self.a.phone_again = float("-inf")
+            kept = self._untexted()  # more can have come meanwhile
+            if first in kept:
+                i = kept.index(first)
+                kept[i : i + 1] = [[at, left, only]] if left and not bad else []
+                set_state(self.conn, UNTEXTED, json.dumps(kept))
+            if bad and only:
+                self.hold(UNSENT)
+
     async def deliver_due(self) -> int:
-        """Speak due reminders. Held while halted or while no frontend has subscribed to alerts."""
-        if not self.clients or is_halted(self.conn):
+        """Speak due reminders, and text them to a phone that is trusted. Held while halted, or while there is
+        neither a frontend that has subscribed to alerts nor such a phone."""
+        if not (self.clients or self._phone()) or is_halted(self.conn):
             return 0
         rows = self.conn.execute(
             "SELECT * FROM reminders WHERE delivered IS NULL AND cancelled IS NULL AND call=0 AND due <= ?"
@@ -203,20 +285,38 @@ class Server:
             text = r["text"]
             if datetime.now(UTC) - datetime.fromisoformat(r["due"]) > LATE:
                 text = f"I missed this one earlier. {text}"
-            took = False
-            for w in list(self.clients):
+            took, left = False, ""
+
+            def due(r=r) -> bool:
+                return bool(
+                    self.conn.execute(
+                        "SELECT 1 FROM reminders WHERE id=? AND due=? AND delivered IS NULL"
+                        " AND cancelled IS NULL",
+                        (
+                            r["id"],
+                            r["was"],
+                        ),  # cancelled and brought back meanwhile: a repeat is due later now
+                    ).fetchone()
+                )
+
+            # None: the phone, when nobody is at the laptop. Else it gets its text from text_loop, so that a
+            # slow Telegram never holds up what the laptop says
+            for w in list(self.clients) or ([None] if self._phone() else []):
                 if is_halted(self.conn):
+                    if took:  # one window has said it: that one is settled
+                        break
                     return sent  # whatever is left stays due for after the resume
                 # sending can wait on a slow frontend, so check again before each one
-                if not self.conn.execute(
-                    "SELECT 1 FROM reminders WHERE id=? AND due=? AND delivered IS NULL"
-                    " AND cancelled IS NULL",
-                    (r["id"], r["was"]),  # cancelled and brought back meanwhile: a repeat is due later now
-                ).fetchone():
+                if not due():
                     break
-                took |= await self.send(w, {"type": "say", "id": None, "text": text, "alert": True})
-            if took:  # if no frontend took it, it stays due for the next one that subscribes
+                if w:
+                    took |= await self.send(w, {"type": "say", "id": None, "text": text, "alert": True})
+                    continue
+                left, took, _ = await self._text(text, due)
+            if took:  # if nobody took it, it stays due for the next frontend that subscribes, or the phone
                 self._settled(i := self._this_time(r))
+                if later := left or (text if w and self._texts() else ""):
+                    self.text_later(later)
                 audit(self.conn, "core", "message.owner", "delivered", 1, reminder=i)
                 sent += 1
         return sent
@@ -318,7 +418,8 @@ class Server:
                         return
                 await asyncio.sleep(pause)
 
-        if notify.configured(self.s):
+        # a trusted phone gets the line itself, like all that is held (deliver_due)
+        if notify.configured(self.s) and not self.a.phone_trusted():
             self._start(send())  # not awaited: a slow text must not count as a call still going on
 
     async def _ring_at_time(self, why: tuple[str, str], text: str, begun: list[bool]) -> None:
@@ -371,11 +472,30 @@ class Server:
             return 0
         ids = [r["id"] for r in rows]
         tries = {r["id"]: r["alerts"] + 1 for r in rows}
-        push = asyncio.ensure_future(notify.push(self.s, urgent=any(r["urgent"] for r in rows)))
+
+        async def alert() -> bool:
+            async with self.a.sending:
+                # only now: one can be answered, or the phone limited, while this waited
+                waiting = self.a.gate.waiting()
+                if not (left := [i for i in ids if i in waiting]):
+                    return False
+                about = {"about": self.a.gate.ask(left[0], call=True)} if self.a.phone_trusted() else {}
+                sent = None
+                try:
+                    sent = await notify.push(self.s, urgent=any(r["urgent"] for r in rows), **about)
+                finally:
+                    if about:
+                        self.a.note_text(sent, ("approval", left[0]), unasked=True)
+                        if not sent:  # it may not have got there, so a yes to it is not sure
+                            self.a.note_text(None, unasked=True)
+                return True
+
+        push = asyncio.ensure_future(alert())
         self.a.track(push)  # a halt cancels an alert that has not gone out yet
         refused = False
         try:
-            await push
+            if not await push:
+                return 0
             audit(self.conn, "core", "message.owner", "alerted", 1, approvals=ids)
         except asyncio.CancelledError:
             if asyncio.current_task().cancelling():
@@ -482,7 +602,7 @@ class Server:
         """The owner texted "call me": start the call and return the answer to that text. The calendar and the
         ring caps are for calls nobody asked for. `say` texts the owner if the call fails."""
         if is_halted(self.conn):
-            return FIXED[HALTED]
+            return HALTED if self.a.phone_trusted() else FIXED[HALTED]
         if self.on_call or self.calling:
             return ON_A_CALL
         if not callctl.can_answer(self.s):  # the pause after failed calls does not hold for a call asked for
@@ -546,16 +666,21 @@ class Server:
 
     def hold(self, text: str) -> None:
         """Keep an answer for the laptop: it is spoken and shown there like a reminder, now if a frontend is
-        connected, or when one next connects. Used for answers that must not go through Telegram."""
+        connected, or when one next connects. A trusted phone gets it as well, and a PhoneOnly alone."""
+        if isinstance(text, notify.PhoneOnly):
+            self.text_later(text)
+            return
         at = now()  # one reading: dash.py knows a held answer by due == created
         self.conn.execute("INSERT INTO reminders(due, text, created) VALUES (?,?,?)", (at, text, at))
 
     async def nudge(self, t: datetime | None = None) -> int:
         """Say what is worth saying unasked (nudges.py), kept for the laptop like a reminder. Held while
-        halted or while no frontend has subscribed, and nothing is noted as said until one has."""
-        if not self.clients or is_halted(self.conn):
+        halted or while there is no frontend that has subscribed and no phone that is trusted, and nothing is
+        noted as said until there is."""
+        if not (self.clients or self._phone()) or is_halted(self.conn):
             return 0
         t = t or datetime.now().astimezone()
+        seen = max(filter(None, (self.owner_seen, self.a.phone_seen)), default=None)
         said = nudges.warnings(self.conn, laptop.charge(), laptop.free_space(), t)
         for text in said:  # they already noted themselves as said: keep them before anything is awaited
             self.hold(text)
@@ -568,7 +693,7 @@ class Server:
                 break
             if target == "laree" and is_paused(self.conn):  # "I won't do anything on my own"
                 continue
-            if due(self.conn, t, self.owner_seen):
+            if due(self.conn, t, seen):
                 set_state(self.conn, f"{part}.tried", t.isoformat())  # a failure waits before the next try
                 if target == "laree":
                     plan = self.a.plan = asyncio.ensure_future(self.a.laree_plan())
@@ -651,7 +776,18 @@ class Server:
             return ANSWER_RETRY
         return ANSWER_PAUSE
 
+    async def _send_noted(self, s: Settings, text: str) -> int:
+        """notify.send for the video factory: a yes after it may be meant for it, and not for a question."""
+        async with self.a.sending:
+            sent = None
+            try:
+                sent = await notify.send(s, text)
+            finally:
+                self.a.note_text(sent, unasked=True)
+            return sent
+
     async def video_loop(self) -> None:
+        videos.SENDER.set(self._send_noted)
         pause = 600
         while True:  # its own loop: a render takes minutes and must never hold up anything else
             await asyncio.sleep(pause)
@@ -671,6 +807,15 @@ class Server:
                 self.ring_due()
             except Exception as e:
                 audit(self.conn, "core", "core.error", "failed", error=type(e).__name__, where="call due")
+                await asyncio.sleep(60)
+
+    async def text_loop(self) -> None:
+        while True:
+            await asyncio.sleep(1)
+            try:
+                await self.text_kept()
+            except Exception as e:
+                audit(self.conn, "core", "core.error", "failed", error=type(e).__name__, where="text later")
                 await asyncio.sleep(60)
 
     async def reminder_loop(self) -> None:
@@ -713,7 +858,7 @@ async def serve(s: Settings) -> None:
     audit(conn, "core", "core.start", "started")
     async with srv:
         jobs = [srv.serve_forever(), server.reminder_loop(), server.call_loop()]
-        jobs += [server.alert_loop(), server.nudge_loop()]
+        jobs += [server.alert_loop(), server.nudge_loop(), server.text_loop()]
         if youtube.configured(s):  # the video factory runs only once the channel is signed in
             jobs.append(server.video_loop())
         if notify.configured(s):  # the same bot that alerts also takes texts

@@ -6,6 +6,7 @@ import sys
 import threading
 import time
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -114,7 +115,7 @@ async def test_reminder_lifecycle(settings, conn):
     await gate.run(skills.match("remind me in 1 hour to eat"))
     assert "2" in (await gate.run(skills.match("what reminders do i have"))).text
 
-    srv = Server(settings, conn, assistant=object(), owner_sid="S-1-0-0")
+    srv = Server(settings, conn, assistant=SimpleNamespace(), owner_sid="S-1-0-0")
     assert await srv.deliver_due() == 0  # no frontend connected: held
 
     class Closed:
@@ -215,7 +216,7 @@ async def test_cancelling_keeps_timers_and_reminders_apart(settings, conn):
 
 
 async def test_held_answers_are_not_reminders(settings, conn):
-    srv = Server(settings, conn, assistant=object(), owner_sid="S-1-0-0")
+    srv = Server(settings, conn, assistant=SimpleNamespace(), owner_sid="S-1-0-0")
     srv.hold("Answer to your text: the pin")
     srv.hold("Your main drive is nearly full: only 3 gigabytes are free.")
     sk = skills.Skills(settings, conn, None)
@@ -521,7 +522,7 @@ def repeats(conn, text="Reminder: run.", ago=timedelta(minutes=1), call=0, repea
     ],
 )
 async def test_a_repeat_is_said_once_and_comes_again(settings, conn, monkeypatch, ago, spoken):
-    srv = Server(settings, conn, assistant=object(), owner_sid="S-1-0-0")
+    srv = Server(settings, conn, assistant=SimpleNamespace(), owner_sid="S-1-0-0")
     lines = []
 
     async def send(_writer, msg):
@@ -545,7 +546,7 @@ async def test_a_repeat_is_said_once_and_comes_again(settings, conn, monkeypatch
 
 
 async def test_a_repeat_said_slowly_does_not_skip_the_one_that_came_due_meanwhile(settings, conn):
-    srv = Server(settings, conn, assistant=object(), owner_sid="S-1-0-0")
+    srv = Server(settings, conn, assistant=SimpleNamespace(), owner_sid="S-1-0-0")
     n = repeats(conn, ago=timedelta(days=1, minutes=1))
     yesterday = conn.execute("SELECT * FROM reminders").fetchone()
     srv._this_time(
@@ -557,7 +558,7 @@ async def test_a_repeat_said_slowly_does_not_skip_the_one_that_came_due_meanwhil
 async def test_a_repeat_brought_back_while_another_was_said_waits_for_its_next_time(
     settings, conn, monkeypatch
 ):
-    srv = Server(settings, conn, assistant=object(), owner_sid="S-1-0-0")
+    srv = Server(settings, conn, assistant=SimpleNamespace(), owner_sid="S-1-0-0")
     srv.clients.add(object())
     repeats(conn, "Reminder: first.", timedelta(seconds=90), repeat="")
     n, said = repeats(conn, "Reminder: second."), []
@@ -578,7 +579,7 @@ async def test_a_repeat_brought_back_while_another_was_said_waits_for_its_next_t
 
 
 async def test_a_repeat_said_just_before_a_crash_is_not_said_again(settings, conn, monkeypatch):
-    srv = Server(settings, conn, assistant=object(), owner_sid="S-1-0-0")
+    srv = Server(settings, conn, assistant=SimpleNamespace(), owner_sid="S-1-0-0")
     srv.clients.add(object())
     said = []
 

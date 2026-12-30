@@ -19,6 +19,8 @@ import os
 import random
 import shutil
 import time
+from collections.abc import Awaitable, Callable
+from contextvars import ContextVar
 from dataclasses import replace
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -44,11 +46,15 @@ ENOUGH = 5  # results an angle needs before they count
 READ_SECONDS = 120  # a slow reading waits for the next day, so it never holds up an upload for long
 
 
+# how a text goes out: the server puts its own way here for the video loop, which remembers what was sent
+SENDER: ContextVar[Callable[[Settings, str], Awaitable[int]] | None] = ContextVar("SENDER", default=None)
+
+
 async def tell(s: Settings, text: str) -> bool:
     """Text the owner; True when it went out. A failed text is not a failed video."""
     if notify.configured(s):
         try:
-            await notify.send(s, text)
+            await (SENDER.get() or notify.send)(s, text)
             return True
         except (notify.Unsent, notify.Refused):
             pass
