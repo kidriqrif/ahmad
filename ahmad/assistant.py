@@ -522,7 +522,7 @@ class Assistant:
         trusted = (texted or call) and self.phone_trusted()
         verified = verified or trusted
         away = (texted or call) and not trusted  # gets only what the phone may hear
-        if trusted:
+        if trusted and call:  # a text was noted when it came (texting.py): it can have waited since
             self.phone_seen = datetime.now().astimezone()
         self.turns[texted] += 1
         said = intents.match_reply(text)

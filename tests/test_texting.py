@@ -893,6 +893,16 @@ async def test_a_call_me_text_counts_as_the_owner_being_at_the_phone(chat, lapto
     assert not chat.srv.here()
 
 
+async def test_a_text_that_waited_does_not_take_the_owner_away_from_the_laptop(chat, laptop_says):
+    chat.srv.touched(win32.ticks() - 5000)
+    async for _ in chat.a.hear("what time is it", texted=True):  # its turn comes; it was noted long before
+        pass
+    assert chat.srv.here()
+    async for _ in chat.a.hear("what time is it", call=True):
+        pass
+    assert not chat.srv.here()
+
+
 async def test_a_long_piece_for_laree_is_texted_whole(chat, monkeypatch):
     piece = "A post about running. " * 400
 
