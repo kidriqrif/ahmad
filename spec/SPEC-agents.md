@@ -67,3 +67,5 @@ twice. For the data analyst code adds up each CSV column by week.
 - The data analyst draws no chart.
 - Known limit: a piece that could not be saved as a file is lost when the phone is limited during that same job. He says that it
   was not saved, and the owner asks again.
+- Known limit: sent files that an agent refused can be used again within a day if Ahmad starts again and Windows had refused both
+  to rename their folder and to mark it.
