@@ -1,12 +1,13 @@
 """The owner's 20 agents: who is asked, what each may see, and what is done with what they write."""
 
+import asyncio
 import json
 import time
 from datetime import date, datetime
 
 import pytest
 from conftest import FakeBrain
-from test_mail import FakeImap
+from test_mail import LIST, PEOPLE, FakeImap
 
 from ahmad import agents, mail, skills
 from ahmad.assistant import AGENT_SILENT, AGENT_UNVERIFIED, Assistant
@@ -279,13 +280,95 @@ def test_recent_mail_is_only_looked_at():
     imap = FakeImap(folders=[b'(\\HasNoChildren \\Sent) "/" "[Gmail]/Gesendet"'])
     got = mail.Mail("me@example.com", "pw", connect=imap).recent(3, 5)
     # a list and a robot are left out of what came in, not of what the owner sent
-    assert len(got) == 4 and got[0].startswith("From: Sam Lee") and "Are you free at noon?" in got[0]
+    got, more = got
+    assert (
+        more is False
+        and len(got) == 4
+        and got[0].startswith("From: Sam Lee")
+        and "Are you free at noon?" in got[0]
+    )
     assert all(x.startswith("Sent by the owner to") for x in got[1:])
     assert [s for s in imap.said if s[0] == "select"] == [
         ("select", "INBOX", True),
         ("select", '"[Gmail]/Gesendet"', True),
     ]
     assert {s[0] for s in imap.said} == {"connect", "login", "select", "uid", "logout"}
+
+
+def test_a_mail_behind_newsletters_is_found_and_a_failed_look_is_said():
+    many = {b"1": PEOPLE} | {str(i).encode(): LIST for i in range(2, 90)}
+    got, more = mail.Mail("me@example.com", "pw", connect=FakeImap(mail_in=many)).recent(3, 5)
+    assert got[0].startswith("From: Sam Lee") and more  # more were sent than are shown
+    with pytest.raises(mail.MailError):
+        mail.Mail("me@example.com", "pw", connect=FakeImap(body_fails=["11"])).recent(3, 5)
+
+
+@pytest.fixture
+def inbox(a, monkeypatch):
+    class Box:
+        looks = 0
+
+        def recent(self, days, limit):
+            self.looks += 1
+            return ["From: Sam\n\nSECRET-MAIL"], False
+
+    box = Box()
+    monkeypatch.setattr(a.skills, "mailbox", lambda: box)
+    return box
+
+
+async def test_a_rule_to_ask_about_email_holds_for_agents(a, inbox):
+    brain = hire(a, "Sam waits for you.")
+    await ask(a, "always ask me about my email")
+    said, _ = await ask(a, "ask my promise keeper what is late")
+    assert "I need your okay to give your recent mail" in said and inbox.looks == brain.calls == 0
+    assert (await ask(a, "yes"))[0] == skills.AGENT_READY  # not the mails themselves
+    assert (await ask(a, "ask my promise keeper what is late"))[0] == "Sam waits for you."
+    assert inbox.looks == 1 and "SECRET-MAIL" in brain.seen[0][-1]["content"]
+
+
+async def test_what_an_agent_said_goes_to_no_other_model(a, brains, inbox):
+    brain = hire(a, "SECRET-MAIL says noon. Is that fine?", "Good.")
+    await ask(a, "ask my promise keeper what is late")
+    assert not a.skills.for_agents  # used up
+    await ask(a, "noon is good")
+    assert "SECRET-MAIL says noon" in str(brain.seen[1])  # the agent itself still knows
+    a.history[-1]["agent_at"] = 0
+    await ask(a, "how are you")
+    assert brains["nim"].calls == 1 and "SECRET-MAIL" not in str(brains["nim"].seen)
+
+
+async def test_two_jobs_of_one_agent_do_not_overlap(a):
+    put(a, "competitor-watcher", "list.txt", "Acme https://acme.example")
+    brain = hire(a, f"One.\n{agents.KEEP_MARK}\nfirst", f"Two.\n{agents.KEEP_MARK}\nsecond", web=agents.WEB)
+    await asyncio.gather(*(ask(a, "ask my competitor watcher what changed") for _ in range(2)))
+    assert "first" in brain.seen[1][-1]["content"]
+
+
+async def test_the_check_sees_the_talk_before(a):
+    a._remember(a.epoch, "my budget is 700", "okay", False)
+    brain = hire(a, f"Weak.\n{agents.DRAFT_MARK}\n# Plan\n700 is thin.", "PASS")
+    await ask(a, "red team my plan")
+    assert "my budget is 700" in str(brain.seen[1])
+
+
+async def test_open_to_dos_are_not_lost_behind_done_ones(a):
+    folder = a.s.ahmad_work / "notes"
+    folder.mkdir()
+    (folder / "todo.md").write_text("- [ ] pay rent\n" + "- [x] done\n" * 120, encoding="utf-8")
+    assert a.skills.lists()["Open to-dos"] == "- [ ] pay rent"
+
+
+async def test_numbers_said_aloud_are_added_up_too(a):
+    got = {"balance": 9, "items": [{"date": date.today().isoformat(), "amount": -4, "who": "x", "what": "y"}]}
+    brain = hire(a, json.dumps(got), "Fine.")
+    await ask(a, "ask my finance chief for a forecast " + "with nine dollars in the bank " * 7)
+    assert "nine dollars" in brain.seen[0][-1]["content"] and "| 5.00 |" in brain.seen[1][-1]["content"]
+
+
+def test_odd_cells_do_not_spoil_the_sums():
+    got = agents.by_week("s.csv", "Empty,Date,Sales\n ,2027-01-04,100\n ,2027-01-05,NaN\n")
+    assert "total 100.00" in got and "1 not a number" in got and "- week of 2027-01-04: 100.00" in got
 
 
 def test_only_the_web_ones_get_tools(settings, monkeypatch):

@@ -46,6 +46,9 @@ _UID = re.compile(rb"UID (\d+)")
 _FOLDER = re.compile(rb'^\(([^)]*)\) (?:"[^"]*"|NIL) (.+)$')
 
 
+HALF = "Gmail gave me only part of your mail, so I stopped. Ask me again in a bit."
+
+
 class MailError(Exception):
     """Said to the owner as it is, so it holds no server text."""
 
@@ -201,12 +204,15 @@ class Mail:
                     shown = [x for x in shown if x is not letter]
             return len(people), len(uids) > SCAN, shown
 
-    def _people(self, imap: imaplib.IMAP4, uids: list[bytes]) -> list[Letter]:
-        """Those of the newest SCAN mails that are from people, the newest first, without what they say."""
+    def _people(self, imap: imaplib.IMAP4, uids: list[bytes], sure: bool = False) -> list[Letter]:
+        """Those of the newest SCAN mails that are from people, the newest first, without what they say.
+        `sure`: a look that failed is an error, not an empty inbox."""
         newest = [u.decode() for u in uids[-SCAN:]][::-1]
         people = []
         if newest:
             typ, rows = imap.uid("FETCH", ",".join(newest), HEADERS)
+            if sure and typ != "OK":
+                raise MailError(HALF)
             got = []  # [uid, headers]; the server may put the uid after the headers
             for row in rows if typ == "OK" else []:
                 if isinstance(row, tuple):
@@ -218,13 +224,13 @@ class Mail:
             people = [x for u in newest if u in seen and (x := _letter(u, seen[u]))]
         return people
 
-    def recent(self, days: int, limit: int) -> list[str]:
+    def recent(self, days: int, limit: int) -> tuple[list[str], bool]:
         """The newest mails from people and the newest sent ones, `limit` of each, of the last `days` days, as
-        text for a model. Nothing is marked as read."""
+        text for a model, and whether there were more. A failed look is a MailError. Nothing is marked."""
         month = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split()
         first = date.today() - timedelta(days=days)
         since = f"{first.day:02}-{month[first.month - 1]}-{first.year}"
-        out = []
+        out, more = [], False
         with self.session() as imap:
             for folder, sent in (("INBOX", False), (self.folder(imap, b"\\Sent", "Sent Mail"), True)):
                 if imap.select(folder, readonly=True)[0] != "OK":
@@ -233,16 +239,17 @@ class Mail:
                 if typ != "OK":
                     raise MailError("Gmail wouldn't search your mail just now.")
                 uids = (found[0] or b"").split()
-                newest = (
-                    [u.decode() for u in uids[-limit:]][::-1]
-                    if sent
-                    else [x.uid for x in self._people(imap, uids)[:limit]]
-                )
-                for uid in newest:
+                newest = [u.decode() for u in reversed(uids)] if sent else []
+                while uids and not sent and len(newest) <= limit:  # past any number of newsletters
+                    newest += [x.uid for x in self._people(imap, uids[-SCAN:], sure=True)]
+                    uids = uids[:-SCAN]
+                more = more or len(newest) > limit
+                for uid in newest[:limit]:
                     typ, rows = imap.uid("FETCH", uid, f"(BODY.PEEK[]<0.{BODY_BYTES}>)")
-                    if typ == "OK" and rows and isinstance(rows[0], tuple):
-                        out.append(_told(rows[0][1], sent))
-        return out
+                    if typ != "OK" or not rows or not isinstance(rows[0], tuple):
+                        raise MailError(HALF)
+                    out.append(_told(rows[0][1], sent))
+        return out, more
 
     def save_drafts(self, drafts: list[tuple[Letter, str]]) -> tuple[list[str], list[str], bool]:
         """Put each reply in the Drafts folder, unsent. Returns the keys of the mails now answered, the keys

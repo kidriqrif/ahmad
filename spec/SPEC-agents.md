@@ -13,11 +13,15 @@ written for Ahmad. Code: one table and one folder in `ahmad/agents.py`, one path
 
 ## What it sees
 - All: the request and the files in its own folder. All but the two that open web pages: `profile.md`.
-- Mail: chief of staff, meeting strategist, promise keeper, deal coach. The newest 25 from people and the newest 25 sent, of
-  the last 14 days or since the promise keeper's last run. Read with EXAMINE and BODY.PEEK.
-- Calendar, today and tomorrow: chief of staff and meeting strategist. It passes the gate as `read.calendar`.
+- Mail: chief of staff, meeting strategist, promise keeper, deal coach. The newest 40 from people and the newest 40 sent, of
+  the last 14 days or since the promise keeper's last run. When there are more it is told so, and when Gmail gives only
+  part, the run stops. Read with EXAMINE and BODY.PEEK.
+- Calendar, today and tomorrow: chief of staff and meeting strategist.
+- Mail and calendar pass the gate as `read.email` and `read.calendar`. Where the owner wants to be asked, the agent stops
+  and he asks. After the yes they lie ready for ten minutes, and the owner asks the agent again.
 - Reminders, to-dos and notes: chief of staff, meeting strategist, promise keeper.
 - The conversation: agent coach, red team, quality controller.
+- What an agent said is not in the ordinary history, which later goes to any model: only that it answered.
 - Only Claude is asked. When it does not answer, he says so: no other model gets this, or makes up a search.
 
 ## Tools
@@ -31,7 +35,7 @@ Known risk: a search by the other three can hold a word from what they saw. It g
   stays as it was. Its review is a file of its own, and a reminder is set for 90 days later.
 - Promise keeper, lead researcher, competitor watcher and private tutor keep notes for their next run, in `notes\notes.md`.
   Each run replaces them.
-- A finished piece gets a second look by a separate request, with the same material: what is contradicted and what has no
+- A finished piece gets a second look by a separate request, with the same material and talk: what is contradicted and what has no
   source is listed at its end. It is not repaired. The agents that talk back and forth are not checked.
 - The audit log keeps which agent ran, never what was asked or written.
 

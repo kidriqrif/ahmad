@@ -14,6 +14,7 @@ import json
 import os
 import re
 import sqlite3
+import time
 from collections.abc import Awaitable, Callable
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
@@ -252,6 +253,8 @@ CAN_DO_PHONE = CAN_DO.replace("With your key I open", "I also open")
 LAPTOP_BY_TEXT = 'For the laptop, first say "let me control the laptop by text" when you\'re at it.'
 FAILING = ("isn't", "aren't")
 NO_MAIL = "I haven't got your Gmail yet. Your address and an app password go in my settings file."
+FOR_AGENTS = "agents"  # the target of a look at mail or the calendar for one of the owner's agents
+AGENT_READY = "Okay, I've got it ready. Ask your agent again now."
 MAIL_LISTED = 5  # senders read out in one go
 DRAFTS_MAX = 5  # mails answered in one go
 DRAFT_LEFT = 1200  # characters kept of a draft
@@ -1144,6 +1147,7 @@ class Skills:
         self.s, self.conn, self.summarise, self.write = s, conn, summarise, write
         self._drafting = asyncio.Lock()
         self.laree = laree.Laree(s)
+        self.for_agents: dict[str, tuple[float, str]] = {}  # kind -> (when, what was read)
 
     def register(self, gate: Gate) -> None:
         gate.register("read.time", self.time)
@@ -1167,7 +1171,7 @@ class Skills:
         gate.register("draft", self.draft_replies)
         secret = self.s.google_calendar_ics_url
         address = secret.get_secret_value().strip() if secret else ""
-        gate.register("read.calendar", functools.partial(agenda.answer, address))
+        gate.register("read.calendar", functools.partial(self.read_calendar, address))
 
     async def time(self, a: Action) -> str:
         t = datetime.now().astimezone()
@@ -1255,7 +1259,20 @@ class Skills:
             return None
 
     async def read_mail(self, a: Action) -> str:
-        """Who has written, and what about: senders and subjects only, never what the mails say."""
+        """Who has written, and what about: senders and subjects only, never what the mails say. For an agent
+        the mails are only laid ready."""
+        if a.target == FOR_AGENTS:
+            days, limit = a.details["days"], a.details["limit"]
+            try:
+                mails, more = await asyncio.to_thread(self.mailbox().recent, days, limit)
+            except MailError as e:
+                raise Failed(str(e)) from None
+            head = f"Mail from people and mail the owner sent, of the last {days} days."
+            if more:
+                head += (
+                    f" Only the newest {limit} of each: there is older mail you have not seen, so say that."
+                )
+            return self._ready(a, "\n\n---\n".join([head, *mails]))
         try:
             count, more, letters = await asyncio.to_thread(self.mailbox().inbox, MAIL_LISTED)
         except MailError as e:
@@ -1265,6 +1282,24 @@ class Skills:
         many = f"{'at least ' if more else ''}{count} new email{'s' if count > 1 else ''}"
         said = ". ".join(f"{x.sender}, about {x.subject.rstrip('?!. ')}" for x in letters)
         return _dot(f"You have {many} from people. The newest: {said}")
+
+    async def read_calendar(self, address: str, a: Action) -> str:
+        if a.target != FOR_AGENTS:
+            return await agenda.answer(address, a)
+        days = [await agenda.answer(address, Action(a.kind, target=day)) for day in ("today", "tomorrow")]
+        return self._ready(a, "\n".join(days))
+
+    def _ready(self, a: Action, text: str) -> str:
+        self.for_agents[a.kind] = (time.monotonic(), text)
+        return AGENT_READY
+
+    def allowed(self, kind: str) -> str:
+        """What the owner's yes had read for an agent, for ten minutes."""
+        when, text = self.for_agents.get(kind, (float("-inf"), ""))
+        if time.monotonic() - when < 600:
+            return text
+        self.for_agents.pop(kind, None)
+        return ""
 
     async def draft_replies(self, a: Action) -> str:
         """Reply drafts to the newest mails from people, saved unsent in Gmail. The mails go to an online
@@ -1461,11 +1496,16 @@ class Skills:
     def lists(self) -> dict[str, str]:
         """The reminders, to-dos and notes, for one of the owner's agents."""
         found = {"Reminders": "\n".join(f"- {self._item(r)}" for r in self.pending())}
-        for title, name in (("To-do list", "todo.md"), ("The owner's notes, the newest last", "notes.md")):
+        for title, name in (("Open to-dos", "todo.md"), ("The owner's notes, the newest last", "notes.md")):
             try:
-                found[title] = "\n".join(self._lines(self._file(name))[-100:])
+                lines = [
+                    x for x in self._lines(self._file(name)) if name != "todo.md" or x.startswith("- [ ] ")
+                ]
             except Failed as e:
                 found[title] = f"Not available: {e}"
+                continue
+            left = [f"({len(lines) - 100} older ones are left out.)"] if len(lines) > 100 else []
+            found[title] = "\n".join([*left, *lines[-100:]])
         return found
 
     def _listed(self, rows: list[sqlite3.Row]) -> str:
