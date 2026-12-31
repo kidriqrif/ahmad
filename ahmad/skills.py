@@ -1147,7 +1147,8 @@ class Skills:
         self.s, self.conn, self.summarise, self.write = s, conn, summarise, write
         self._drafting = asyncio.Lock()
         self.laree = laree.Laree(s)
-        self.for_agents: dict[str, tuple[float, str]] = {}  # kind -> (when, what was read)
+        # (agent, kind) -> (when, what was read)
+        self.for_agents: dict[tuple[str, str], tuple[float, str]] = {}
 
     def register(self, gate: Gate) -> None:
         gate.register("read.time", self.time)
@@ -1290,15 +1291,15 @@ class Skills:
         return self._ready(a, "\n".join(days))
 
     def _ready(self, a: Action, text: str) -> str:
-        self.for_agents[a.kind] = (time.monotonic(), text)
+        self.for_agents[a.details["agent"], a.kind] = (time.monotonic(), text)
         return AGENT_READY
 
-    def allowed(self, kind: str) -> str:
-        """What the owner's yes had read for an agent, for ten minutes."""
-        when, text = self.for_agents.get(kind, (float("-inf"), ""))
+    def allowed(self, agent: str, kind: str) -> str:
+        """What the owner's yes had read for this one agent, for ten minutes."""
+        when, text = self.for_agents.get((agent, kind), (float("-inf"), ""))
         if time.monotonic() - when < 600:
             return text
-        self.for_agents.pop(kind, None)
+        self.for_agents.pop((agent, kind), None)
         return ""
 
     async def draft_replies(self, a: Action) -> str:

@@ -6,7 +6,7 @@ import time
 from datetime import date, datetime
 
 import pytest
-from conftest import FakeBrain
+from conftest import FakeBrain, until
 from test_mail import LIST, PEOPLE, FakeImap
 
 from ahmad import agents, mail, skills
@@ -323,6 +323,9 @@ async def test_a_rule_to_ask_about_email_holds_for_agents(a, inbox):
     said, _ = await ask(a, "ask my promise keeper what is late")
     assert "I need your okay to give your recent mail" in said and inbox.looks == brain.calls == 0
     assert (await ask(a, "yes"))[0] == skills.AGENT_READY  # not the mails themselves
+    put(a, "deal-coach", "deals.txt", "Acme, 500")
+    said, _ = await ask(a, "ask my deal coach what is at risk")  # the yes was not for this one
+    assert "I need your okay" in said and inbox.looks == 1 and brain.calls == 0
     assert (await ask(a, "ask my promise keeper what is late"))[0] == "Sam waits for you."
     assert inbox.looks == 1 and "SECRET-MAIL" in brain.seen[0][-1]["content"]
 
@@ -355,7 +358,20 @@ async def test_nor_with_a_laree_question_just_after_the_laptop_started(a, brains
 async def test_two_jobs_of_one_agent_do_not_overlap(a):
     put(a, "competitor-watcher", "list.txt", "Acme https://acme.example")
     brain = hire(a, f"One.\n{agents.KEEP_MARK}\nfirst", f"Two.\n{agents.KEEP_MARK}\nsecond", web=agents.WEB)
-    await asyncio.gather(*(ask(a, "ask my competitor watcher what changed") for _ in range(2)))
+    answer, plain = asyncio.Event(), brain.ask
+
+    async def slow(*args, **kw):
+        got = await plain(*args, **kw)
+        await answer.wait()
+        return got
+
+    brain.ask = slow
+    jobs = [asyncio.create_task(ask(a, "ask my competitor watcher what changed")) for _ in range(2)]
+    await until(lambda: brain.calls)
+    await asyncio.sleep(0.05)
+    assert brain.calls == 1  # the second waits for the first one's notes
+    answer.set()
+    await asyncio.gather(*jobs)
     assert "first" in brain.seen[1][-1]["content"]
 
 
@@ -378,6 +394,11 @@ async def test_numbers_said_aloud_are_added_up_too(a):
     brain = hire(a, json.dumps(got), "Fine.")
     await ask(a, "ask my finance chief for a forecast " + "with nine dollars in the bank " * 7)
     assert "nine dollars" in brain.seen[0][-1]["content"] and "| 5.00 |" in brain.seen[1][-1]["content"]
+
+
+def test_a_csv_that_cannot_be_read_is_said():
+    with pytest.raises(agents.Unusable, match="s.csv"):
+        agents.by_week("s.csv", 'Sales\n"' + "x" * 140_000)
 
 
 def test_odd_cells_do_not_spoil_the_sums():

@@ -14,11 +14,12 @@ written for Ahmad. Code: one table and one folder in `ahmad/agents.py`, one path
 ## What it sees
 - All: the request and the files in its own folder. All but the two that open web pages: `profile.md`.
 - Mail: chief of staff, meeting strategist, promise keeper, deal coach. The newest 40 from people and the newest 40 sent, of
-  the last 14 days or since the promise keeper's last run. When there are more it is told so, and when Gmail gives only
-  part, the run stops. Read with EXAMINE and BODY.PEEK.
+  the last 14 days or since the promise keeper's last run if that is shorter: promises in older mail are missed when it did
+  not run for over 14 days. When there are more it is told so. When Gmail gives only part, the promise keeper stops, and the
+  others go on and are told that there is no mail. Read with EXAMINE and BODY.PEEK.
 - Calendar, today and tomorrow: chief of staff and meeting strategist.
 - Mail and calendar pass the gate as `read.email` and `read.calendar`. Where the owner wants to be asked, the agent stops
-  and he asks. After the yes they lie ready for ten minutes, and the owner asks the agent again.
+  and he asks. After the yes they lie ready for that one agent for ten minutes, and the owner asks it again.
 - Reminders, to-dos and notes: chief of staff, meeting strategist, promise keeper.
 - The conversation: agent coach, red team, quality controller.
 - What an agent said is not in the ordinary history, which later goes to any model: only that it answered.

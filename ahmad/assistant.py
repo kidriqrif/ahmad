@@ -1288,13 +1288,13 @@ class Assistant:
             "mail": ("read.email", "your recent mail, received and sent,"),
             "calendar": ("read.calendar", "your calendar of today and tomorrow"),
         }[what]
-        if text := self.skills.allowed(kind):  # after a yes
+        if text := self.skills.allowed(agent.name, kind):  # after a yes
             return text
         out = await self.gate.run(
             Action(
                 kind,
                 target=skills.FOR_AGENTS,
-                details={"days": days, "limit": AGENT_MAILS},
+                details={"agent": agent.name, "days": days, "limit": AGENT_MAILS},
                 summary=f"give {words} to your {agent.title}, who works with Claude",
             )
         )
@@ -1302,7 +1302,7 @@ class Assistant:
             raise agents.Asks(out.approval)
         if out.status != "ran":
             raise Failed(out.text)
-        return self.skills.for_agents.pop(kind)[1]
+        return self.skills.for_agents.pop((agent.name, kind))[1]
 
     def _may_laptop(self, verified: bool, texted: bool, call: bool = False) -> bool:
         return verified or call or (texted and self.phone_trusted())

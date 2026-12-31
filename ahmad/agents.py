@@ -462,7 +462,12 @@ def _number(text: str) -> float | None:
 
 def by_week(name: str, text: str) -> str:
     """The totals of a CSV file by week (from Monday), and what is wrong with its rows."""
-    rows = [r for r in csv.reader(io.StringIO(text)) if any(x.strip() for x in r)]
+    try:
+        rows = [r for r in csv.reader(io.StringIO(text)) if any(x.strip() for x in r)]
+    except csv.Error:  # a cell of over 131,072 characters, often a quote that is never closed
+        raise Unusable(
+            f"I couldn't read {name}: a cell in it is far too long. Is a quote left open?"
+        ) from None
     if len(rows) < 2:
         return f"{name}: no rows under the headings."
     head, body = rows[0], rows[1:]
