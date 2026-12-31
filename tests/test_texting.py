@@ -1645,6 +1645,24 @@ async def test_files_that_wait_too_long_are_let_go_without_another_text(papers, 
     monkeypatch.setattr(texting, "FILE_WAIT", 0.05)
     await feed(papers, paper())
     assert papers.waiting
-    papers._forget(papers.waiting[2] - 1)  # of an earlier file
+    await papers._forget(papers.waiting[2] - 1)  # of an earlier file
     assert papers.waiting
     await until(lambda: papers.waiting is None)
+
+
+async def test_an_agent_named_in_time_gets_the_files_also_when_its_turn_comes_late(papers, monkeypatch):
+    monkeypatch.setattr(texting, "FILE_WAIT", 0.2)
+    await feed(papers, paper())
+    async with papers.lock:  # another job
+        await papers.handle([msg("contract reader")])
+        await asyncio.sleep(0.4)
+    await asyncio.gather(*papers.turns)
+    assert papers.jobs == [("contract-reader", "contract reader", ["lease.txt"])]
+
+
+async def test_files_that_waited_are_not_saved_once_he_is_halted(papers):
+    await feed(papers, paper())
+    papers.a.halt()  # at the laptop
+    await feed(papers, msg("contract reader"))
+    assert papers.sent[-1] == HALTED and not papers.jobs
+    assert not list(papers.a.desk.root.glob("*/sent/*"))

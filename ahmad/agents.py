@@ -40,6 +40,7 @@ MAX_SCANS = 15_000_000  # bytes of all that is looked at in one go
 SENT_FRESH = timedelta(hours=24)  # a file sent to an agent counts this long for requests that bring none
 SENT_KEPT = timedelta(days=30)  # and is deleted after this (owner, 2027-01-01)
 _SENT = "%Y-%m-%d %H%M%S"  # the folder that files sent together are in
+NOT_KEPT = "I haven't kept what you sent."
 PART = ".part"  # after that name, while they are being saved
 MAX_FILES = (
     150_000  # characters of all an agent's files. More is refused: half a contract reads as a whole one
@@ -667,12 +668,19 @@ class Desk:
 
     async def files(self, a: Agent, sent: Path | None = None) -> tuple[dict[str, str], list[dict]]:
         """What the owner put in the agent's folder, with the files that came with this request (in `sent`)
-        or else the last ones sent today: (their texts, what is to be looked at, for Claude.ask)."""
+        or else the last ones sent today: (their texts, what is to be looked at, for Claude.ask). Files that
+        were sent and cannot be used are not kept, or they would be in the way of the next request too."""
         sent = sent or self._last_sent(a)
         paths = [*self.folder(a).glob("*"), *(sent.glob("*") if sent else ())]
         found, looks, seen = {}, [], 0
         for p in sorted(p for p in paths if p.is_file() and p.suffix.lower() in KINDS):
-            texts, block, size = await _open(p)
+            try:
+                texts, block, size = await _open(p)
+            except Unusable as e:
+                if p.parent != sent:
+                    raise
+                shutil.rmtree(sent, ignore_errors=True)
+                raise Unusable(f"{e} {NOT_KEPT}") from None
             for name, text in texts.items():
                 if text.strip():  # one sent can be called like one that the owner put there
                     while name in found:
@@ -688,9 +696,11 @@ class Desk:
                 ]
                 looks.append(block)
             if sum(map(len, found.values())) > MAX_FILES or seen > MAX_SCANS:
-                raise Unusable(
-                    f"There's too much for my {a.title} to read in one go. Leave only what this is about."
-                )
+                why = f"There's too much for my {a.title} to read in one go. Leave only what this is about."
+                if sent:
+                    shutil.rmtree(sent, ignore_errors=True)
+                    why += f" {NOT_KEPT}"
+                raise Unusable(why)
         return found, looks
 
     def _sent(self, a: Agent, end: str = "") -> list[tuple[datetime, Path]]:

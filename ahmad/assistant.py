@@ -425,7 +425,12 @@ class Assistant:
     def waiting(self, call: bool = False) -> list[int]:
         """The approvals to ask about, oldest first. On a call those about email come last: a yes to them
         needs the key, so asked first they would keep the owner from the others."""
-        return sorted(self.gate.waiting(), key=lambda i: call and self.gate.kind_of(i) in skills.MAIL_KINDS)
+        return sorted(self.gate.waiting(), key=lambda i: call and self._needs_key(i))
+
+    def _needs_key(self, approval: int) -> bool:
+        """Whether a yes to it takes more than being on a call, which a limited phone can be too."""
+        action = self.gate.action_of(approval)
+        return action.kind in skills.MAIL_KINDS or skills.for_all_agents(action)
 
     def offer_waiting(self, texted: bool = False, call: bool = False) -> bool:
         """Ask about the oldest approval still waiting: the next yes or no answers it. False when nothing
@@ -1506,7 +1511,8 @@ class Assistant:
     async def _reply(self, said: str, verified: bool, call: bool, trace: dict | None, texted: bool) -> str:
         what, ref = self.open_texted if texted else self.open
         # a yes on a call answers an approval only, never an offer to stop asking, and never one about email
-        by_call = call and what == "approval" and self.gate.kind_of(ref) not in skills.MAIL_KINDS
+        # or what the agents know
+        by_call = call and what == "approval" and not self._needs_key(ref)
         if said == "yes" and not (verified or by_call):  # the question stays open
             audit(self.conn, "owner", f"{what}.reply", "refused_unverified")
             return YES_UNVERIFIED

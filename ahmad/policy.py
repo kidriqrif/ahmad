@@ -421,6 +421,10 @@ class Gate:
     def kind_of(self, approval: int) -> str:
         return self.conn.execute("SELECT kind FROM approvals WHERE id=?", (approval,)).fetchone()["kind"]
 
+    def action_of(self, approval: int) -> Action:
+        row = self.conn.execute("SELECT action FROM approvals WHERE id=?", (approval,)).fetchone()
+        return _load(row["action"])
+
     def offer_due(self, kind: str) -> bool:
         """True once the owner has said yes LEARN_AFTER times to a kind they could hand over.
         Only default asks count: not ones the owner's own rule asked for, a pause, or untrusted text. And

@@ -519,7 +519,7 @@ def _say(line: str) -> Action:
 def _after(raw: str, command: str) -> str:
     """All that `raw` has after the normalised `command`, also what normalise() drops, such as Chinese."""
     words = r"[^a-z0-9]+".join(command.split())
-    m = re.search(rf"\b{words}\b[\s,:;]*", raw, re.I)
+    m = re.search(rf"\b{words}\b[\s,:;]*", raw, re.I | re.ASCII)
     return raw[m.end() :].strip().rstrip(".!?,") if m else ""
 
 

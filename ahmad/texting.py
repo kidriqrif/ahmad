@@ -362,13 +362,16 @@ class Texting:
                 before = self.waiting and time.monotonic() <= self.waiting[2]
                 until = time.monotonic() + FILE_WAIT
                 self.waiting = files, said, until
-                asyncio.get_running_loop().call_later(FILE_WAIT, self._forget, until)
+                later = lambda: self._start(self._forget(until))  # noqa: E731
+                asyncio.get_running_loop().call_later(FILE_WAIT, later)
                 await self._say(f"{FILE_FOR} {FILE_REPLACED}" if before else FILE_FOR)
 
-    def _forget(self, until: float) -> None:
-        """Let go of files that nobody was named for in time, but not of others that came after them."""
-        if self.waiting and self.waiting[2] == until:
-            self.waiting = None
+    async def _forget(self, until: float) -> None:
+        """Let go of files that nobody was named for in time, but not of others that came after them, nor
+        while a text that came in time still waits for its turn."""
+        async with self.lock:
+            if self.waiting and self.waiting[2] == until:
+                self.waiting = None
 
     async def _fetch_files(self, sent: list[dict]) -> list[tuple[str, bytes]] | str:
         """(name, bytes) of each, or the line that says why not. All or none: he never works on half."""
@@ -395,7 +398,8 @@ class Texting:
         self, agent: agents.Agent, files: list[tuple[str, bytes]], text: str, at: datetime
     ) -> None:
         no = (
-            (not self.a.phone_trusted() and NO_FILES)  # limited while they came in
+            (is_halted(self.conn) and HALTED)  # halted while they waited
+            or (not self.a.phone_trusted() and NO_FILES)  # limited while they came in
             or (hide_keys(text) != text and KEY_SAID)
             or (intents.split_override(text)[0] == "local" and NO_LOCAL)
         )
@@ -442,6 +446,7 @@ class Texting:
     ) -> None:
         """One request, typed (its text) or spoken (the _hear task that is working it out), sent at `at` as
         Telegram message `number`, perhaps as a reply `to` another."""
+        came = time.monotonic()  # it can wait long for its turn
         async with self.lock:
             text = asked
             if isinstance(asked, asyncio.Task):
@@ -453,7 +458,7 @@ class Texting:
                     return
             if self.a.phone_trusted() and not await self._place(text, number, to):
                 return
-            if self.waiting and time.monotonic() > self.waiting[2]:
+            if self.waiting and came > self.waiting[2]:
                 self.waiting = None
             if self.waiting and self.a.phone_trusted() and (agent := agents.meant(text)):
                 (files, said, _), self.waiting = self.waiting, None

@@ -729,7 +729,8 @@ async def test_a_piece_too_long_for_one_message_goes_as_a_file(env, monkeypatch,
     monkeypatch.setattr(env.a, "text_piece", text_piece)
     await env.place(FakeChild(["read my contract", SILENCE]), approvals=[])
     await until(lambda: files and not env.a.tasks)
-    assert files == [piece] and [h for h in env.held if h == piece] == ([] if arrives else [piece])
+    held = [h for h in env.held if isinstance(h, callctl.notify.PhoneOnly)]
+    assert files == [piece] and held == ([] if arrives else [piece])
 
 
 @pytest.mark.parametrize(("said", "level"), [("yes", 2), ("no", None)])

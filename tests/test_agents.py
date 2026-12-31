@@ -13,7 +13,7 @@ from openpyxl import Workbook
 from test_mail import LIST, PEOPLE, FakeImap
 
 from ahmad import agents, mail, skills
-from ahmad.assistant import AGENT_SILENT, AGENT_UNVERIFIED, LAREE_UNVERIFIED, Assistant
+from ahmad.assistant import AGENT_SILENT, AGENT_UNVERIFIED, LAREE_UNVERIFIED, YES_UNVERIFIED, Assistant
 from ahmad.brains import ClaudeAgent
 from ahmad.core.store import set_state
 from ahmad.intents import normalise
@@ -601,6 +601,7 @@ def test_a_reserved_name_with_dots_can_be_saved(a):
         ("Remember for my agents that my name is \u674e.", "my name is \u674e"),
         ("Tell my agents that \u674e is my best customer", "\u674e is my best customer"),
         ("Remember for my agents that that client pays late", "that client pays late"),
+        ("Tell my agents that\u674e is my best customer", "\u674e is my best customer"),
         ("Tell my agents that \u674e\u5148\u751f", "\u674e\u5148\u751f"),
         ("For my agents, remember: I charge $90/hour!", "I charge $90/hour"),
     ],
@@ -659,3 +660,29 @@ async def test_a_limited_phone_changes_nothing_the_agents_know(a, conn, trusted_
     assert profile.read_text("utf-8") == agents.PROFILE + "- I moved\n"
     set_state(conn, "phone.limited", "0")
     assert (await ask(a, "undo that", verified=False, **{how: True}))[0] == "Okay, taken back."
+
+
+async def test_sent_files_that_cannot_be_used_are_not_in_the_way_later(a):
+    agent = agents.BY_NAME["contract-reader"]
+    good = a.desk.take(agent, [("good.txt", b"GOOD")])
+    bad = a.desk.take(agent, [("bad.png", b"no picture")])
+    with pytest.raises(agents.Unusable, match="haven't kept"):
+        await a.desk.files(agent, bad)
+    assert not bad.exists() and (await a.desk.files(agent))[0] == {"good.txt": "GOOD"}
+    put(a, agent.name, "mine.pdf", "no pdf")  # the owner's own file: that is not the fault of the one sent
+    with pytest.raises(agents.Unusable) as e:
+        await a.desk.files(agent)
+    assert agents.NOT_KEPT not in str(e.value) and good.exists()
+
+
+async def test_a_limited_call_cannot_say_yes_to_what_the_agents_should_know(a, conn, trusted_phone):
+    await ask(a, "pause autonomy")
+    await ask(a, "tell my agents that I moved")
+    (waiting,) = a.gate.waiting()
+    set_state(conn, "phone.limited", "1")
+    a.open = ("approval", waiting)
+    assert (await ask(a, "yes", verified=False, call=True))[0] == YES_UNVERIFIED
+    assert a.gate.waiting() == [waiting]
+    a.open = ("approval", waiting)
+    await ask(a, "yes")
+    assert "- I moved\n" in (a.desk.root / "profile.md").read_text("utf-8")
