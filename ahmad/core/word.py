@@ -27,7 +27,7 @@ _BORDER = "".join(
     for side in ("top", "left", "bottom", "right", "insideH", "insideV")
 )
 _SIZES = {1: 36, 2: 28, 3: 24}  # half points
-_LINK = re.compile(r"\[([^\]]+)\]\((https?://[^)\s]+)\)")
+_LINK = re.compile(r"\[([^\[\]]+)\]\((https?://[^)\s]{1,2000})\)")  # bounded: many a "[" is no link
 _NO_XML = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]")
 
 

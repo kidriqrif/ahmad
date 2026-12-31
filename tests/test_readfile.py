@@ -2,6 +2,7 @@
 
 import base64
 import io
+import time
 import zipfile
 from datetime import datetime
 
@@ -323,3 +324,11 @@ def test_a_sheet_that_is_only_a_chart_is_told(tmp_path):
 def test_stars_in_code_are_no_bold(tmp_path):
     (tmp_path / "a.docx").write_bytes(word.docx("Use `**/*.py` and `**/*.txt`, **not `x`**."))
     assert "Use **/*.py and **/*.txt, not x." in readfile.read(tmp_path / "a.docx")["text"]
+
+
+def test_many_open_brackets_take_no_time(tmp_path):
+    begun = time.perf_counter()
+    piece = "[" * 60_000 + "\n\n" + "[a](https://b" * 3000 + "\n\n[law](https://a.b/c)"
+    (tmp_path / "a.docx").write_bytes(word.docx(piece))
+    assert time.perf_counter() - begun < 2
+    assert "law (https://a.b/c)" in readfile.read(tmp_path / "a.docx")["text"]

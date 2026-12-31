@@ -358,8 +358,15 @@ class Texting:
                 await self._work(agent, files, said, at)
             else:
                 before = self.waiting and time.monotonic() <= self.waiting[2]
-                self.waiting = files, said, time.monotonic() + FILE_WAIT
+                until = time.monotonic() + FILE_WAIT
+                self.waiting = files, said, until
+                asyncio.get_running_loop().call_later(FILE_WAIT, self._forget, until)
                 await self._say(f"{FILE_FOR} {FILE_REPLACED}" if before else FILE_FOR)
+
+    def _forget(self, until: float) -> None:
+        """Let go of files that nobody was named for in time, but not of others that came after them."""
+        if self.waiting and self.waiting[2] == until:
+            self.waiting = None
 
     async def _fetch_files(self, sent: list[dict]) -> list[tuple[str, bytes]] | str:
         """(name, bytes) of each, or the line that says why not. All or none: he never works on half."""

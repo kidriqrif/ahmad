@@ -1639,3 +1639,12 @@ async def test_a_piece_is_kept_when_the_phone_is_limited_during_the_work(papers,
     await feed(papers, msg("ask my contract reader"))
     assert kept == ["Answer to your text: Done.", "# Lease"] and isinstance(kept[1], notify.PhoneOnly)
     assert papers.sent == [texting.WAITING]
+
+
+async def test_files_that_wait_too_long_are_let_go_without_another_text(papers, monkeypatch):
+    monkeypatch.setattr(texting, "FILE_WAIT", 0.05)
+    await feed(papers, paper())
+    assert papers.waiting
+    papers._forget(papers.waiting[2] - 1)  # of an earlier file
+    assert papers.waiting
+    await until(lambda: papers.waiting is None)
