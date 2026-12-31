@@ -40,15 +40,11 @@ class Settings(BaseSettings):
     ahmad_nim_url: str = "https://integrate.api.nvidia.com/v1"
     ahmad_nim_model: str = "nvidia/nemotron-3.5-super-vl-120b-a12b"
     ahmad_claude_model: str = "sonnet"
-    # the video factory's pictures: NVIDIA's free hosted image models, and Ahmad's own Kokoro voice
-    ahmad_image_url: str = "https://ai.api.nvidia.com/v1/genai"
-    ahmad_image_model: str = "black-forest-labs/flux.2-klein-4b"
+    # Ahmad's own Kokoro voice, for the video factory
     ahmad_voice: str = "am_michael"
     # his voice on a phone call: the one the owner picked for the laptop (AHMAD_VOICE in voice.env, which core
     # cannot read), and not the one the videos use
     ahmad_call_voice: str = "bm_george"
-    # the owner's own ComfyUI, for moving pictures; used while it is running, "off" means never (comfy.py)
-    ahmad_comfy_url: str = "http://127.0.0.1:8188"
     # Singapore by default (Open-Meteo)
     ahmad_lat: float = 1.29
     ahmad_lon: float = 103.85
@@ -108,14 +104,6 @@ class Settings(BaseSettings):
             return value
         text = str(value).strip()
         return int(text) if re.fullmatch(r"[+-]?[0-9]{1,30}", text) else 0
-
-    @field_validator("ahmad_comfy_url")
-    @classmethod
-    def _comfy_only_on_this_laptop(cls, value: str) -> str:
-        """Anything but an address on this laptop counts as blank: prompts go nowhere else."""
-        value = value.strip().rstrip("/")
-        found = re.fullmatch(r"http://127\.0\.0\.1:([0-9]{1,5})", value)
-        return value if found and 0 < int(found[1]) < 65536 else ""
 
     @field_validator("ahmad_calls", mode="before")
     @classmethod

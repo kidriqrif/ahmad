@@ -164,7 +164,8 @@ _SWITCH = re.compile(
     r"(?:(morning brief(?:ing)?)|(evening check ?-?ins?)"
     r"|((?:(?:laree )?weekly|laree|monday) plan(?: for laree)?)"
     r"|(?:battery |laptop )?(?:warnings|nudges)"
-    r"|((?:(?:laree|promo) )?(?:videos|vids|video making)(?: for laree)?))$"
+    r"|((?:(?:laree|promo) )?(?:videos|vids|video making)(?: for laree)?)"
+    r"|((?:(?:auto|automatic|night|nightly|screens?|display) )*(?:dimming|dimmer)(?: at night)?))$"
 )
 # not "pause the videos": that can be what is playing
 _THESE = (
@@ -185,6 +186,7 @@ _SWITCHES = {  # what the owner can turn off: its note in the state table, and w
     "plan": "weekly plan for Laree",
     "warnings": "battery and drive warnings",
     "video": "video making",
+    "dim": "dimming of the screens at night",
 }
 NO_WEATHER = "I couldn't get the weather just now."
 _ASK = r"(?:(?:can you|could you|please) )*"  # "can you check my email"
@@ -1019,7 +1021,19 @@ def match(n: str, base: datetime | None = None, raw: str = "") -> Action | None:
     if _EVENING.match(n):
         return Action("read.brief", target="evening", summary="check in with you")
     if m := _SWITCH.match(n):
-        what = "brief" if m[2] else "checkin" if m[3] else "plan" if m[4] else "video" if m[5] else "warnings"
+        what = (
+            "brief"
+            if m[2]
+            else "checkin"
+            if m[3]
+            else "plan"
+            if m[4]
+            else "video"
+            if m[5]
+            else "dim"
+            if m[6]
+            else "warnings"
+        )
         return Action(
             "organise.brief",
             target=what,

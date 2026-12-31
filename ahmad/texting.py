@@ -35,7 +35,6 @@ from ahmad.assistant import (
     NAME_FORGOTTEN,
     NAME_UNVERIFIED,
     NOT_VERIFIED,
-    ON_IT,
     YES_UNVERIFIED,
     Assistant,
 )
@@ -212,6 +211,8 @@ class Texting:
 
     async def _take(self, m: dict) -> None:
         self.a.phone_again = float("-inf")  # the chat works
+        if self.a.phone_trusted():  # here, for what never becomes a turn too, such as "call me"
+            self.a.phone_seen = datetime.now().astimezone()
         number = m.get("message_id", 0)
         to = m["reply_to_message"].get("message_id") if isinstance(m.get("reply_to_message"), dict) else None
         text, at = m.get("text"), datetime.fromtimestamp(m["date"]).astimezone()
@@ -334,9 +335,7 @@ class Texting:
             lines: list[str] = []
             try:
                 async for line in self.a.hear(text, verified=False, trace=trace, texted=True, at=at):
-                    if line == ON_IT:
-                        await self._say(ON_IT)
-                    elif line:
+                    if line:
                         lines.append(line)
             except Exception as e:  # like respond() in server.py: one bad request must not stop the service
                 audit(self.conn, "core", "core.error", "failed", error=type(e).__name__, where="text")

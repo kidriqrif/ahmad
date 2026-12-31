@@ -225,7 +225,7 @@ def answer(
 class Carousell:
     def __init__(self, assistant):
         self.a = assistant
-        self.tell: Callable[[str], None] = lambda text: None  # Server: say it at the laptop and text it
+        self.tell: Callable[[str], None] = lambda text: None  # Server: text it
         self.looked = float("-inf")
         self.notices = ""
         self.halts = 0  # how often he had been stopped when the look began

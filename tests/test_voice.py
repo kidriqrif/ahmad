@@ -1037,3 +1037,43 @@ def test_only_the_owner_is_answered_and_the_open_mic_waits_until_his_voice_is_le
     assert isinstance(v.mine, Voiceprint) and not v.wake_ready()
     (tmp_path / PRINT).touch()
     assert v.wake_ready()
+
+
+def test_an_answer_starts_with_a_short_piece():
+    chunks = daemon.chunks
+    text = "Nothing is broken and every automatic job last succeeded, so there is nothing to do."
+    first, *rest = chunks(text, soon=True)
+    assert first == "Nothing is broken" and " ".join([first, *rest]) == text
+    assert chunks("Yes, I can.", soon=True) == ["Yes, I can."]
+    moon = "The moon is about 384 thousand kilometers away on average."
+    assert chunks(moon, soon=True) == [moon]  # nowhere to breathe
+
+
+async def test_core_learns_when_the_laptop_is_used_and_not_when_it_is_idle(monkeypatch):
+    from ahmad.voice import client
+
+    sent, core = [], client.CoreClient("none")
+    # used; used again within the wait; long idle; nothing new; used
+    looks = iter([(7, 30.0), (8, 1.0), (8, 900.0), (7, 40.0), (9, 6.0)])
+    look = {}
+
+    async def send(msg):
+        sent.append(msg)
+
+    async def soon(_):
+        pass
+
+    clock = iter([0, 5, 1000, 1005, 1010])
+    monkeypatch.setattr(client, "time", SimpleNamespace(monotonic=lambda: next(clock)))
+
+    def last_input():
+        look["tick"], look["idle"] = next(looks)
+        return look["tick"]
+
+    monkeypatch.setattr(client.win32, "last_input", last_input)
+    monkeypatch.setattr(client.win32, "idle", lambda: look["idle"])
+    monkeypatch.setattr(core, "_send", send)
+    monkeypatch.setattr(client.CoreClient, "connected", property(lambda _: len(sent) < 2))
+    monkeypatch.setattr(client.asyncio, "sleep", soon)
+    await core._tell_input()
+    assert sent == [{"type": "input", "tick": 7}, {"type": "input", "tick": 9}]

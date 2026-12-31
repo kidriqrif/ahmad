@@ -5,6 +5,7 @@ import asyncio
 import json
 import shutil
 import sqlite3
+import time
 from pathlib import Path
 
 import pytest
@@ -22,9 +23,10 @@ from ahmad.assistant import (
     MAX_LESSONS,
     NO_LESSONS,
     NOT_VERIFIED,
-    ON_IT,
+    REPLY_PROMPT,
     Assistant,
 )
+from ahmad.brains import BrainError, RateLimited
 from ahmad.computer import ASK_FIRST, BUSY, HALTED, MUDDLED, NO_HANDS, YOURS, parse, parse_all
 from ahmad.core import pipes, store, win32
 from ahmad.core.store import set_state
@@ -116,7 +118,7 @@ async def test_only_a_texted_task_says_it_is_working_first(settings, conn, brain
     set_state(conn, "phone.limited", "0")
     brains["nim_planner"] = FakeBrain('{"say": "Done."}')
     a = assistant(settings, conn, brains)
-    assert await say(a, "click the save button", verified=False, texted=True) == [ON_IT, "Done."]
+    assert await say(a, "click the save button", verified=False, texted=True) == ["Done."]
     assert await say(a, "click the save button") == ["Done."]
 
 
@@ -223,6 +225,44 @@ async def test_an_answer_to_his_question_is_talked_about_not_done(settings, conn
     a.history[-1]["content"] = "Louder?"
     assert await say(a, "a bit more please") == ["Louder now."]  # a request after a question is still done
     assert brains["judge"].calls == 5
+
+
+async def test_a_judge_out_of_requests_is_asked_again_after_the_first_question(
+    settings, conn, brains, laptop
+):
+    class OneLeft(FakeBrain):
+        tokens = 1
+
+        async def ask(self, system, messages):
+            self.calls += 1
+            if not self.tokens:
+                raise RateLimited("rate limit")
+            self.tokens -= 1
+            await asyncio.sleep(0.01)
+            self.tokens += 1  # a free one comes back meanwhile
+            return "request" if system == REPLY_PROMPT else "yes"
+
+    brains["judge"], brains["haiku"] = OneLeft(), FakeBrain(fail=True)
+    brains["claude"] = Script('{"say": "Louder now."}')
+    a = assistant(settings, conn, brains)
+    a._remember(a.epoch, "play some jazz", "Louder?", False)
+    assert await say(a, "a bit more please") == ["Louder now."]
+    assert brains["judge"].calls == 3 and a.judge_paused_until < time.monotonic()
+
+
+async def test_a_laptop_question_that_nobody_answers_is_not_asked_again(settings, conn, brains, laptop):
+    class OnlyFirst(FakeBrain):
+        async def ask(self, system, messages):
+            self.calls += 1
+            if system == REPLY_PROMPT:
+                return "request"
+            raise BrainError("down")
+
+    brains["judge"], brains["haiku"], brains["nim"] = OnlyFirst(), FakeBrain(fail=True), Script("Sure.")
+    a = assistant(settings, conn, brains)
+    a._remember(a.epoch, "play some jazz", "Louder?", False)
+    assert await say(a, "a bit more please") == ["Sure."]
+    assert brains["judge"].calls == 2 and brains["haiku"].calls == 1
 
 
 async def test_an_answer_to_a_private_question_stays_off_the_phone(settings, conn, brains, laptop):

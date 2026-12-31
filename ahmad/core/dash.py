@@ -15,7 +15,7 @@ from ahmad.core.config import Settings
 from ahmad.core.store import get_state, is_halted, now, repeat_words
 
 # what he does unasked: skills.py turns each on and off
-HABITS = ("brief", "checkin", "plan", "warnings", "video")
+HABITS = ("brief", "checkin", "plan", "warnings", "video", "dim")
 
 
 def _cut(text, n: int) -> str:

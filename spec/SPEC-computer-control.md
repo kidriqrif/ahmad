@@ -241,7 +241,13 @@ Code: `ahmad/texting.py`, started by `ahmad/server.py` whenever the bot token an
   Ahmad after a stop. Telegram gets its own wording for these refusals, not "press the key".
 - "Stop everything" by text halts Ahmad and every running turn at once, even while a slow answer is being made.
   Resuming needs the owner at the laptop.
-- Turns are answered in the order they arrived. A slow job asked by text sends "Sure, give me a moment." first; at the laptop only the answer is spoken.
+- Turns are answered in the order they arrived, with the answer only and nothing before it.
+- **One place for each message** (owner, 2026-12-31). An answer goes only where it was asked. What Ahmad says unasked
+  (a reminder, the morning brief, a warning) is said at the laptop when the owner is there, and else texted, never both. They
+  are there when the mouse or keyboard was used in the last 3 minutes, or he was spoken to there, and they have not texted or
+  called since; the window and the voice tell core only how long ago that was, and what Ahmad typed himself does not count.
+  A question that waits for a yes is not texted while they are there. Two exceptions: when Telegram cannot
+  be reached the laptop says it and the text goes later, and what buyers on Carousell do is always texted.
 - **Private answers stay off Telegram.** A reply goes to Telegram only if the turn was judged free of private
   details. For a question that goes to a brain, that is the same check that keeps a request off Claude and NIM
   (the word list, the local label model, history that was private). For a skill it is the word list on the

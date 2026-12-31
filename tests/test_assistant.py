@@ -10,7 +10,7 @@ import pytest
 from conftest import FIND_CLAUDE, FakeBrain
 from pydantic import SecretStr
 
-from ahmad import brains, intents, laptop, laree, quick, skills
+from ahmad import assistant, brains, intents, laptop, laree, quick, skills
 from ahmad.assistant import (
     CALLS_UNVERIFIED,
     FACT_FULL,
@@ -26,11 +26,10 @@ from ahmad.assistant import (
     NAME_UNVERIFIED,
     NO_LOCAL,
     NOT_VERIFIED,
-    ON_IT,
     YES_UNVERIFIED,
     Assistant,
 )
-from ahmad.brains import Claude, Haiku, NimJudge, NimPlanner, footer, hide_keys, is_private, route
+from ahmad.brains import BrainError, Claude, Haiku, NimJudge, NimPlanner, footer, hide_keys, is_private, route
 from ahmad.computer import Result, plain
 from ahmad.core.store import get_state, is_halted, is_paused, set_state
 from ahmad.intents import is_about_me, match_fact, match_name, normalise
@@ -231,7 +230,7 @@ async def test_haiku_answers_a_simple_question_only_while_nim_is_down(settings, 
     assert brains["claude"].calls == 0
 
 
-async def test_claude_says_on_it_first(settings, conn, brains):
+async def test_the_big_model_answers_when_named(settings, conn, brains):
     a = Assistant(settings, conn, brains)
     assert await say(a, "use claude for this, how are you") == ["from claude"]
     assert brains["claude"].calls == 1 and brains["nim"].calls == 0
@@ -434,15 +433,6 @@ async def test_start_fresh_beats_a_skill_in_flight(settings, conn, brains, monke
     await say(a, "start fresh")
     go.set()
     assert (await slow)[0].startswith("It's")
-    assert not a.history
-
-
-async def test_start_fresh_while_on_it_is_still_being_sent(settings, conn, brains):
-    a = Assistant(settings, conn, brains)
-    turn = a.hear("use claude for this, how are you", verified=False, texted=True)
-    assert await anext(turn) == ON_IT
-    await say(a, "start fresh")
-    assert [line async for line in turn] == ["from claude"]
     assert not a.history
 
 
@@ -941,13 +931,13 @@ async def test_a_call_works_the_laptop_with_text_control_off(settings, conn, bra
     assert await say(a, "open notepad") == [LAPTOP_UNVERIFIED] and planned == []
     trace = {}
     turn = [line async for line in a.hear("open notepad", False, trace, call=True)]
-    assert turn == [ON_IT, "Opened notepad."] and planned == ["open notepad"] and trace["done"] is True
+    assert turn == ["Opened notepad."] and planned == ["open notepad"] and trace["done"] is True
 
 
 async def test_a_call_says_on_it_before_claude_answers(settings, conn, brains):
     a = Assistant(settings, conn, brains)
     turn = a.hear("use claude for this, how are you", False, call=True)
-    assert [line async for line in turn] == [ON_IT, "from claude"]
+    assert [line async for line in turn] == ["from claude"]
 
 
 @pytest.mark.parametrize(("texted", "call"), [(True, False), (False, True)])
@@ -990,3 +980,110 @@ async def test_a_laptop_answer_written_with_the_saved_facts_never_reaches_a_text
     await say(a, "remember that I work at Acme", True)
     await say(a, "suggest a dinner place", True)
     assert [m["private"] for m in a.history] == [True, True]
+
+
+# ---- speaking while Claude still writes (the owner, 2026-12-31: answer faster) ----
+
+
+class Writer:
+    """Claude, writing piece by piece; `go` lets the end of it come."""
+
+    def __init__(self, *parts, fail=False):
+        self.parts, self.fail, self.go = parts, fail, asyncio.Event()
+
+    async def ask(self, system, messages, heard=None):
+        text = ""
+        for part in self.parts[:-1]:
+            text += part
+            if heard:
+                heard(text)
+        await self.go.wait()
+        if self.fail:
+            raise BrainError("down")
+        return text + self.parts[-1]
+
+
+async def test_the_first_sentence_is_said_before_the_answer_is_done(settings, conn, brains):
+    brains["claude"] = Writer("Yes, do. ", "It is ch", "eap. Start now.")
+    a = Assistant(settings, conn, brains)
+    turn = a.hear("use claude for this, should i", verified=True)
+    assert await anext(turn) == "Yes, do."
+    brains["claude"].go.set()
+    assert [line async for line in turn] == ["It is cheap. Start now."]
+    assert a.history[-1]["content"] == "Yes, do. It is cheap. Start now."
+
+
+async def test_when_claude_breaks_off_the_other_answer_is_said_whole(settings, conn, brains):
+    brains["claude"] = Writer("Yes, do. ", "It is ch", "", fail=True)
+    brains["claude"].go.set()
+    a = Assistant(settings, conn, brains)
+    said = await say(a, "use claude for this, should i")
+    assert said[0] == "Yes, do." and said[1].startswith("from nim") and "Claude didn't answer" in said[1]
+
+
+async def test_a_text_gets_the_answer_in_one_piece(settings, conn, brains):
+    brains["claude"] = Writer("Yes, do. ", "It is ch", "eap.")
+    brains["claude"].go.set()
+    a = Assistant(settings, conn, brains)
+    turn = a.hear("use claude for this, should i", verified=False, texted=True)
+    assert [line async for line in turn] == ["Yes, do. It is cheap."]
+
+
+async def test_a_halt_ends_the_writing_while_a_sentence_is_being_sent(settings, conn):
+    a, aloud, wrote = Assistant(settings, conn, {}), assistant.Aloud(), []
+
+    async def work():
+        aloud.heard("Yes, do. It is")
+        await asyncio.sleep(0.01)
+        wrote.append("the file")
+
+    turn = aloud.until(work(), a.track)
+    assert await anext(turn) == "Yes, do."
+    a.halt()
+    await asyncio.sleep(0.05)  # the sentence is still on its way
+    assert wrote == [] and not a.tasks
+    await turn.aclose()
+
+
+def test_no_part_of_a_written_piece_or_of_a_link_is_said_early():
+    aloud = assistant.Aloud(drafts=True)
+    aloud.heard("I wrote it. Check the date.\n\n=== DRAFT ===\n\n# Title\nSecret. Text. ")
+    aloud.heard("See [this](https://x.y). And that. ")
+    said = [aloud.lines.get_nowait() for _ in range(aloud.lines.qsize())]
+    assert said == ["I wrote it.", "Check the date."]
+    assert aloud.rest("I wrote it. Check the date. It's saved.", "claude") == "It's saved."
+
+
+async def test_claude_is_heard_while_it_writes(settings, monkeypatch, tmp_path):
+    stand_in(
+        monkeypatch,
+        tmp_path,
+        "import json, sys\n"
+        "assert 'stream-json' in sys.argv and 'json' not in sys.argv\n"
+        "sys.stdin.read()\n"
+        "print('no json')\n"
+        "for t in ('Hel', 'lo.'):\n"
+        "    delta = {'type': 'text_delta', 'text': t}\n"
+        "    print(json.dumps({'type': 'stream_event', 'event': {'delta': delta}}))\n"
+        "end = {'type': 'result', 'subtype': 'success', 'is_error': False, 'result': 'Hello.'}\n"
+        "print(json.dumps(end))\n",
+    )
+    so_far = []
+    out = await Claude(settings).ask("sys", [{"role": "user", "content": "hello"}], so_far.append)
+    assert out == "Hello." and so_far == ["Hel", "Hello."]
+
+
+def test_a_numbered_list_is_said_whole_at_the_end():
+    aloud, text = assistant.Aloud(), "Three ideas:\n1. Post a run.\n2. Call a coach.\n3. Write a mail."
+    for i in range(len(text)):
+        aloud.heard(text[:i])
+    assert aloud.lines.empty() and "Post a run." in aloud.rest(assistant.speakable(text), "claude")
+
+
+def test_the_mark_of_a_written_piece_is_plain_text_in_chat():
+    aloud = assistant.Aloud()
+    text = "The line is === DRAFT === and nothing else. Then the piece."
+    for i in range(len(text)):
+        aloud.heard(text[:i])
+    said = [aloud.lines.get_nowait() for _ in range(aloud.lines.qsize())]
+    assert " ".join([*said, aloud.rest(text, "claude")]) == text

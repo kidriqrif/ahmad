@@ -363,6 +363,8 @@ class Computer:
         self.lock = asyncio.Lock()  # hands does one thing at a time
         self.hands: Hands | None = None
         self.error: HandsError | None = None
+        self.ended = 0  # when Ahmad last clicked or typed himself, in win32.ticks()
+        self.pressing = False  # he is doing that now
         for kind in KINDS:
             assistant.gate.register(kind, self._perform)
 
@@ -438,6 +440,8 @@ class Computer:
         """The gate's handler for every kind of laptop action."""
         if self.hands is None:
             raise policy.Failed(NO_HANDS)
+        # the volume keys go through the shell
+        self.pressing = action.kind in ON_SCREEN or "SendKeys" in str(action.details["args"])
         try:
             reply = await self.hands.call(
                 "perform",
@@ -450,6 +454,9 @@ class Computer:
         except HandsError as e:
             self.error = e
             raise policy.Failed(str(e)) from e
+        finally:
+            if self.pressing:
+                self.pressing, self.ended = False, win32.ticks()
         return str(reply.get("text", ""))
 
     # ---- the short requests, with no model -----------------------------------------------------------

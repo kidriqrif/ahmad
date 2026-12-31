@@ -8,9 +8,12 @@ import contextlib
 import itertools
 import json
 import os
+import time
 from collections.abc import AsyncIterator, Callable
 
-from ahmad.core import pipes
+from ahmad.core import pipes, win32
+
+TELL_EVERY = 10  # seconds between two words to core that the owner is using the laptop
 
 
 class CoreClient:
@@ -27,6 +30,7 @@ class CoreClient:
         self.on_show: Callable[[str], None] | None = None
         self.writer: asyncio.StreamWriter | None = None
         self.reader_task: asyncio.Task | None = None
+        self.input_task: asyncio.Task | None = None
 
     async def connect(self, alerts: bool = False) -> None:
         """alerts=True subscribes to reminders; only a frontend that will speak them should."""
@@ -34,6 +38,21 @@ class CoreClient:
         self.reader_task = asyncio.create_task(self._read(reader))
         if alerts:
             await self._send({"type": "hello", "alerts": True})
+            if self.input_task:  # of the connection before
+                self.input_task.cancel()
+            self.input_task = asyncio.create_task(self._tell_input())
+
+    async def _tell_input(self) -> None:
+        """Tell core when the mouse or keyboard was used, never how, so that it knows where the owner is."""
+        told, last = float("-inf"), None  # when core was told, and of which input
+        while self.connected:
+            tick, t = win32.last_input(), time.monotonic()
+            # at once after a quiet spell, such as a sleep: reminders that came due meanwhile go out just then
+            if tick not in (None, last) and win32.idle() < 180 and t - told >= TELL_EVERY:
+                with contextlib.suppress(OSError):  # core went away: the reader sees that too
+                    await self._send({"type": "input", "tick": tick})
+                told, last = t, tick
+            await asyncio.sleep(1)
 
     async def _send(self, msg: dict) -> None:
         self.writer.write(json.dumps(msg).encode() + b"\n")
@@ -106,3 +125,5 @@ class CoreClient:
             self.writer.close()
         if self.reader_task:
             self.reader_task.cancel()
+        if self.input_task:
+            self.input_task.cancel()

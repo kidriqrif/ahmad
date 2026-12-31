@@ -32,6 +32,20 @@ TOTALS = "https://lqxvjonypveaxsmcgbql.supabase.co/rest/v1/rpc/owner_totals"
 PUBLIC_KEY = "sb_publishable_epuJ5T4ZJRv0aD_zY-5aPg_bMqmazBE"
 SITES = {"The live app": "https://laree-pi.vercel.app", "The demo": "https://kidriqrif.github.io/laree/"}
 DOCS_FRESH = 24 * 3600  # seconds a downloaded copy is used before it is fetched again
+# the real screens that a video about Laree may show, from the public demo with its made-up athletes
+SCREENS = "\n".join(
+    f"- {SITES['The demo']}#/{page}: {shows}"
+    for page, shows in {
+        "athlete/today": "the athlete's Today page: today's session with its sport, length and purpose",
+        "athlete/today?sheet=log": "the athlete logs a session: length, distance and how hard it felt",
+        "athlete/week": "the athlete's week: each day's sessions, and how much of the plan is done",
+        "athlete/progress": "the athlete's progress: days to the race and a line of their fitness",
+        "coach/overview": "the coach's overview: all athletes, and who needs attention",
+        "coach/calendar": "the coach's calendar: one athlete's planned and done sessions this week",
+        "coach/season": "the coach's season plan: its phases, the races, and load against target",
+        "coach/analytics": "the coach's analytics: charts of an athlete's fitness, fatigue and form",
+    }.items()
+)
 RETRY = 600  # after a failed download, how long the old copy is used without trying again
 STATE_FRESH = 300  # GitHub answers 60 questions an hour without a key; one look asks three
 MAX_ZIP, MAX_DOC = 30_000_000, 400_000  # bytes
@@ -180,8 +194,6 @@ Two or three plain sentences: what Laree does, and who the videos are for.
 - short exact phrases that must not be in a video
 ## Angles
 - four to six lines, each the one idea a video is built on, such as a problem that Laree solves
-## Style
-One line on how the pictures look, with no people and no text in them.
 
 Rules:
 - The videos can be seen by anybody. Claim only what the material says works now, and nothing it calls \
@@ -280,13 +292,15 @@ def check_brief(answer: str, source: str, keep: tuple[str, ...] = ()) -> str:
     """The video brief in a model's answer, written out again from its parts, so nothing else gets into the
     file. `source` is what the model was given, `keep` what the owner said must never be
     said. Else Unavailable."""
-    brief = studio.parse_brief(answer[max(answer.find("# "), 0) :].strip().strip("`"))
+    brief = studio.parse_brief(
+        answer[max(answer.find("# "), 0) :].strip().strip("`") + f"\n## Screens\n{SCREENS}"
+    )
     if brief is None or brief.url.rstrip("/") not in [u.rstrip("/") for u in SITES.values()]:
         raise Unavailable("not a brief")
     said = [brief.what, *brief.allowed, *brief.angles]
     if not (2 <= len(brief.allowed) <= 6 and 3 <= len(brief.angles) <= 8 and len(brief.what) <= 500):
         raise Unavailable("too long or too short")
-    if any(studio.MARKUP.search(x) for x in (*said, brief.style)) or max(map(len, said[1:])) > 160:
+    if any(studio.MARKUP.search(x) for x in said) or max(map(len, said[1:])) > 160:
         raise Unavailable("not plain lines")
     if set(re.findall(r"\d+", " ".join(said))) - set(re.findall(r"\d+", source)):
         raise Unavailable("a number from nowhere")
@@ -303,7 +317,7 @@ def check_brief(answer: str, source: str, keep: tuple[str, ...] = ()) -> str:
         "Allowed claims": "\n".join(f"- {x}" for x in brief.allowed),
         "Never say": "\n".join(f"- {x}" for x in (*keep, *never)),
         "Angles": "\n".join(f"- {x}" for x in brief.angles),
-        "Style": brief.style[:200],
+        "Screens": SCREENS,
     }
     return "# Laree\n" + "".join(f"\n## {title}\n{text}\n" for title, text in parts.items() if text)
 

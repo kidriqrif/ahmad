@@ -16,6 +16,12 @@ FIND_CLAUDE = brains_module.find_claude
 
 
 @pytest.fixture(autouse=True)
+def _nobody_at_the_keyboard(monkeypatch):
+    """Whoever uses this computer meanwhile must not change what a test sees."""
+    monkeypatch.setattr("ahmad.core.win32.idle", lambda: float("inf"))
+
+
+@pytest.fixture(autouse=True)
 def no_real_claude(monkeypatch):
     """No test may start the real claude.exe. Tests that run a stand-in replace Claude.launcher."""
     monkeypatch.setattr(brains_module, "find_claude", lambda: None)
@@ -67,7 +73,7 @@ class FakeBrain:
         self.calls = 0
         self.seen: list[list[dict]] = []  # the messages of every call
 
-    async def ask(self, system, messages):
+    async def ask(self, system, messages, heard=None):
         self.calls += 1
         self.seen.append(messages)
         if self.hang:

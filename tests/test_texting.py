@@ -8,7 +8,7 @@ import json
 import logging
 import sys
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
 
 import httpx
 import pytest
@@ -688,6 +688,34 @@ async def test_only_the_rest_of_a_long_text_is_sent_again(chat, monkeypatch):
     assert [len(x) for x in chat.sent] == [notify.MAX_TEXT, 1]
 
 
+@pytest.mark.parametrize("why", ["limited", "queue full", "refused"])
+async def test_the_rest_of_a_text_that_can_no_longer_go_is_said_at_the_laptop(
+    chat, monkeypatch, laptop_says, why
+):
+    works, parts = notify.send, []
+
+    async def only_first(s, text):
+        parts.append(text)
+        if len(parts) > 1:
+            raise notify.Unsent("HTTP 500" if len(parts) == 2 else "HTTP 400")
+        return await works(s, text)
+
+    monkeypatch.setattr(notify, "send", only_first)
+    chat.srv.hold("a" * notify.MAX_TEXT + "b")
+    assert await chat.srv.deliver_due() == 1 and laptop_says == []
+    if why == "limited":
+        set_state(chat.conn, "phone.limited", "1")
+        await chat.srv.text_kept()
+    elif why == "refused":
+        chat.a.phone_again = 0
+        await chat.srv.text_kept()
+    else:
+        for i in range(50):
+            chat.srv.text_later(f"Line {i}.")
+    await chat.srv.deliver_due()
+    assert laptop_says == ["The rest of what I texted you: b"]
+
+
 async def test_a_yes_waits_for_an_alert_that_is_on_its_way(chat, monkeypatch):
     await ask_about(chat, "Sam")
     await feed(chat, msg("what's waiting"))
@@ -858,11 +886,28 @@ async def test_a_trusted_text_counts_as_the_owner_being_there(chat):
     assert chat.a.phone_seen is not None
 
 
+async def test_a_call_me_text_counts_as_the_owner_being_at_the_phone(chat, laptop_says):
+    chat.srv.touched(win32.ticks() - 5000)
+    assert chat.srv.here()
+    await feed(chat, msg("call me"))
+    assert not chat.srv.here()
+
+
+async def test_a_text_that_waited_does_not_take_the_owner_away_from_the_laptop(chat, laptop_says):
+    chat.srv.touched(win32.ticks() - 5000)
+    async for _ in chat.a.hear("what time is it", False, texted=True):  # its turn comes
+        pass
+    assert chat.srv.here()
+    async for _ in chat.a.hear("what time is it", False, call=True):
+        pass
+    assert not chat.srv.here()
+
+
 async def test_a_long_piece_for_laree_is_texted_whole(chat, monkeypatch):
     piece = "A post about running. " * 400
 
     async def team(*_a, **_k):
-        return "I've written it.", piece, "whole", "post.md"
+        return "I've written it.", piece, "whole", "post.md", "claude"
 
     async def material(*_a):
         return "documents"
@@ -994,7 +1039,7 @@ async def test_a_wording_that_is_missed_is_answered_with_what_to_type(tx, monkey
     """Only a text is told so: the brain would otherwise claim to call, or that it cannot."""
     prompts = []
 
-    async def think(_chain, _msgs, system=None, facts=False):
+    async def think(_chain, _msgs, system=None, facts=False, heard=None):
         prompts.append(system)
         return "ok", "nim"
 
@@ -1245,3 +1290,118 @@ async def test_a_text_that_waited_counts_from_when_it_was_sent(tx, conn):
     await feed(tx, msg("remind me in 20 minutes to eat", date=sent))
     [due] = [r["due"] for r in conn.execute("SELECT due FROM reminders WHERE text='Reminder: eat.'")]
     assert datetime.fromisoformat(due).timestamp() == sent + 1200
+
+
+# ---- one place for each message (the owner, 2026-12-31: not at the laptop and by text as well) ----
+
+
+@pytest.fixture
+def laptop_says(chat, monkeypatch):
+    said = []
+
+    async def frontend(_writer, m):
+        said.append(m["text"])
+        return True
+
+    monkeypatch.setattr(chat.srv, "send", frontend)
+    chat.srv.clients.add(object())
+    return said
+
+
+async def test_what_is_said_at_the_laptop_is_not_texted_too(chat, laptop_says):
+    chat.srv.touched(win32.ticks() - 5000)
+    chat.srv.hold("Good morning.")
+    assert await chat.srv.deliver_due() == 1
+    await chat.srv.text_kept()
+    assert laptop_says == ["Good morning."] and chat.sent == []
+
+
+@pytest.mark.parametrize("where", ["left the laptop", "never there", "texted since"])
+async def test_away_from_the_laptop_it_is_only_texted(chat, laptop_says, where):
+    if where == "left the laptop":
+        chat.srv.touched(win32.ticks() - 600000)
+    elif where == "texted since":
+        chat.srv.touched(win32.ticks() - 5000)
+        await feed(chat, msg("what time is it"))
+        chat.sent.clear()
+    chat.srv.hold("Good morning.")
+    assert await chat.srv.deliver_due() == 1
+    await chat.srv.text_kept()
+    assert laptop_says == [] and chat.sent == ["Good morning."]
+
+
+async def test_what_ahmad_clicks_himself_is_not_the_owner_at_the_laptop(chat, laptop_says):
+    chat.a.computer.ended = his = win32.ticks() - 5000
+    chat.srv.touched(his & 0xFFFFFFFF)  # his last key, told late
+    assert not chat.srv.here()
+    chat.a.computer.pressing = True
+    chat.srv.touched(win32.ticks())
+    assert not chat.srv.here()
+    chat.a.computer.pressing = False
+    async with chat.a.computer.lock:  # he works on the phone meanwhile
+        chat.srv.touched((his + 1) & 0xFFFFFFFF)  # the owner, right after him
+    assert chat.srv.here()
+
+
+async def test_a_question_put_at_the_laptop_is_not_texted_while_the_owner_is_there(chat, laptop_says, conn):
+    out = await chat.a.gate.run(Action("message.contact", target="Ben", summary="message Ben"))
+    conn.execute("UPDATE approvals SET urgent=1")
+    chat.srv.touched(win32.ticks() - 5000)
+    chat.a._ask(out.approval, False, None, False)
+    assert await chat.srv.send_alerts() == 0
+    chat.srv.used -= timedelta(minutes=5)  # they left without answering
+    assert await chat.srv.send_alerts() == 1
+
+
+async def test_a_question_that_was_not_put_at_the_laptop_is_texted_all_the_same(chat, laptop_says, conn):
+    await chat.a.gate.run(Action("message.contact", target="Ben", summary="message Ben"))
+    conn.execute("UPDATE approvals SET urgent=1")
+    chat.srv.touched(win32.ticks() - 5000)
+    assert await chat.srv.send_alerts() == 1
+
+
+async def test_a_clock_set_back_does_not_put_the_owner_at_the_laptop(chat, laptop_says):
+    ahead = datetime.now().astimezone() + timedelta(hours=5)
+    chat.srv.used = chat.a.phone_seen = ahead
+    assert not chat.srv.here()
+    chat.srv.touched(win32.ticks() - 1000)
+    assert chat.srv.here()
+
+
+async def test_an_alert_on_its_way_stays_when_the_owner_sits_down(chat, laptop_says, conn):
+    out = await chat.a.gate.run(Action("message.contact", target="Ben", summary="message Ben"))
+    conn.execute("UPDATE approvals SET urgent=1")
+    chat.a._ask(out.approval, False, None, False)
+    async with chat.a.sending:
+        alert = asyncio.create_task(chat.srv.send_alerts())
+        await asyncio.sleep(0.01)
+        chat.srv.touched(win32.ticks() - 1000)
+    assert await alert == 0 and chat.sent == []
+    await chat.srv.ring_owner([out.approval])
+    assert conn.execute("SELECT alerts, rings FROM approvals").fetchone()[:] == (0, 0)
+
+
+async def test_only_what_was_texted_counts_as_a_try(chat, laptop_says, conn):
+    here, away = [
+        (await chat.a.gate.run(Action("message.contact", target=n, summary=f"message {n}"))).approval
+        for n in ("Ben", "Ann")
+    ]
+    conn.execute("UPDATE approvals SET urgent=1")
+    chat.a._ask(here, False, None, False)
+    async with chat.a.sending:
+        alert = asyncio.create_task(chat.srv.send_alerts())
+        await asyncio.sleep(0.01)
+        chat.srv.touched(win32.ticks() - 1000)
+    assert await alert == 1 and len(chat.sent) == 1
+    assert dict(conn.execute("SELECT id, alerts FROM approvals").fetchall()) == {here: 0, away: 1}
+
+
+async def test_a_reminder_on_its_way_is_said_when_the_owner_sits_down(chat, laptop_says):
+    chat.srv.hold("Stretch.")
+    async with chat.a.sending:
+        due = asyncio.create_task(chat.srv.deliver_due())
+        await asyncio.sleep(0.01)
+        chat.srv.touched(win32.ticks() - 1000)
+    assert await due == 1
+    await chat.srv.text_kept()
+    assert laptop_says == ["Stretch."] and chat.sent == []

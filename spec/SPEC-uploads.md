@@ -109,7 +109,7 @@ that draft is dropped.
 ### Who does what (core does all of it)
 
 - **Core (account `ahmad`, holds the NVIDIA key and the YouTube sign-in)** does the whole job: it writes the
-  script, makes the clips or pictures, reads the script aloud with Kokoro, burns captions in, joins everything with
+  script, takes pictures of the product's real screens, reads the script aloud with Kokoro, burns captions in, joins everything with
   ffmpeg, uploads the finished file to YouTube, and texts the owner the link. Network calls use `httpx` only.
 - **New dependencies:** a new `video` extra in `pyproject.toml` holds `kokoro-onnx`, `numpy` and
   `imageio-ffmpeg` (a bundled ffmpeg). `ops/ahmad-release.ps1` syncs that extra for core. The `voice` extra is
@@ -126,21 +126,21 @@ that draft is dropped.
 1. **Script.** Core asks the NVIDIA NIM chat model for a script as JSON. The prompt carries the brief and
    one angle, and asks for 4 to 6 scenes. Core then checks the reply, and a script that fails any check is
    thrown away and asked for again, up to three times, after which the job fails. The checks are: 3 to 7 scenes;
-   each narration 10 to 200 characters and each picture description 5 to 300; at most 1000 characters of
+   each narration 10 to 200 characters, and each scene names one of the brief's screens, at most one of them twice
+   (as far as there are enough); at most 1000 characters of
    narration in total (about 60 seconds spoken); a title of 3 to 100 characters and a description of at most 400;
    no markup characters and no web addresses; none of the "never say" phrases; and every number in the script
    must appear in the brief's name, "What it is" text, allowed claims or the chosen angle.
-2. **Clips or pictures.** One moving clip per scene from the owner's ComfyUI (see "Moving clips" below). If that
-   fails, or ComfyUI is not running, one picture per scene from the NVIDIA NIM image model. The default is
-   `black-forest-labs/flux.2-klein-4b`, and if it refuses, `black-forest-labs/flux-3-image-klein` is tried.
-   Every picture prompt ends with a rule against text, letters, logos, watermarks, real people and faces.
-   A busy image service (HTTP 429 or 5xx) fails the job with a fixed reason. A black picture marked
-   `CONTENT_FILTERED` counts as no picture, so it is never used.
+2. **Real screens only** (owner, 2026-12-31: a promo video for any product shows the product itself, never a drawn
+   or stock picture). The brief lists screens under `## Screens`, and without one no video is made. Core opens each
+   page a script uses in Edge without a window (its own profile, deleted after, and none of core's keys), at
+   540x960 and twice as sharp, so every video shows the app as it looks that day. A page that does not
+   answer, or an empty picture, fails the job with a fixed reason. For Laree these are eight pages of the public
+   demo with its made-up athletes (`laree.SCREENS`); the bar on top that says it is a prototype stays in the picture.
 3. **Narration.** Kokoro reads each scene aloud with the voice `am_michael` (24 kHz, 0.45 seconds of quiet
    after each scene).
 4. **Captions.** An ASS subtitle file, shown in bursts of five words spread over each scene.
-5. **Render.** ffmpeg (from `imageio-ffmpeg`) turns each scene into a clip (a ComfyUI clip is played forward and
-   back and smoothed to 30 frames per second; a picture is slowly zoomed) with its captions
+5. **Render.** ffmpeg (from `imageio-ffmpeg`) turns each scene into a clip (its picture is slowly zoomed) with its captions
    burned in, then joins the clips with the narration, without encoding the picture again, into one 1080x1920 file at 30 frames per second, H.264 video and
    AAC audio. It runs at below-normal priority, and each ffmpeg run may take at most 15 minutes. Core then
    stores the file's SHA-256.
@@ -148,39 +148,13 @@ that draft is dropped.
    `selfDeclaredMadeForKids=false`. The description says the video is made with AI.
 7. **Text.** Core texts the owner the link.
 
-### Moving clips from the owner's ComfyUI (added 2026-12-23)
-
-Why: on 2026-12-22 NVIDIA's free FLUX.2 klein endpoint answered HTTP 200 with a black picture marked
-`CONTENT_FILTERED` for every harmless prompt tried. So the owner's own ComfyUI on this laptop makes the clips, and
-NVIDIA pictures are the fallback. On 2026-12-30 both of its models still blocked every prompt (others report the
-same since about 19 December), so for now a video needs ComfyUI.
-
-- Code: `ahmad/core/comfy.py`. Setting `AHMAD_COMFY_URL`, default `http://127.0.0.1:8188`. The value `off` turns it
-  off (a blank line in the staging file leaves the imported value as it was). Only an `http://127.0.0.1:<port>` address is accepted; any other value counts as blank. Core uses `httpx`
-  only, with no proxy and no key, and nothing leaves the laptop.
-- ComfyUI lives in `C:\ComfyUI` on the owner's account. When there is a video to make and it is not running, core has
-  hands open "ComfyUI" from the Start menu: a shortcut that starts it at low priority, minimised, with the options below. It needs the custom nodes ComfyUI-AnimateDiff-Evolved and ComfyUI-VideoHelperSuite.
-- One clip per scene: SD 1.5 (DreamShaper 8) with AnimateDiff and the LCM LoRA, 384x672, 16 frames at 8 a second.
-  The clip is played forward and back, and ffmpeg smooths it to 30 frames per second (step 5).
-- A character is not the same from one scene to the next.
-- It is slow without a GPU. With 4 steps and the two start options below, a scene took 8 to 10 minutes on
-  2026-12-24, so a video of 4 to 6 scenes takes roughly 35 to 60 minutes. With 6 steps it was 14 to 17, and the
-  owner's earlier script measured 18 to 21 with neither option. Memory is tight: 0.35 to 0.9 GB stayed free.
-- Start options in that shortcut, after `--cpu --disable-auto-launch`: `--fp16-unet` (the model takes half the memory; without it
-  a small test left 0.04 GB free) and `--use-pytorch-cross-attention` (about 20% less time per step).
-- One clip may take at most 45 minutes. "Stop" cancels the running clip.
-- If ComfyUI is not running, or a clip fails, the whole video is drawn as pictures with NVIDIA, as before. But when
-  at least half of its clips are made, those are used a second time for the scenes that miss one.
-- No ComfyUI prompt and no server text is put in an error or a log.
-- The tests use a fake ComfyUI (`tests/test_comfy.py`). On 2026-12-23 a shortened clip (8 small frames, 1 step)
-  was made through the real ComfyUI with this code, and the renderer joined real full-size clips correctly.
-
 ### The brief (what stops Ahmad inventing claims)
 
 The flow does nothing until `brief.md` exists and is complete, and the owner is texted once about a missing
 or incomplete brief. The file has a first-level heading holding the app's name (`# Name`), then `## URL`
 (must start with `https://`), `## What it is`, `## Allowed claims` (a list), `## Never say` (a list),
-`## Angles` (a list; "Learning from results" below says which one a video takes) and optionally `## Style` (for the pictures).
+`## Angles` (a list; "Learning from results" below says which one a video takes) and
+`## Screens` (a list of `address: what it shows`).
 The script may use only the allowed claims. "Make videos for Laree" has Ahmad write this file (SPEC-laree.md).
 
 ### Rules the code keeps
@@ -192,10 +166,8 @@ The script may use only the allowed claims. "Make videos for Laree" has Ahmad wr
   (by SHA-256) is never uploaded twice. Nothing is made or uploaded while Ahmad is halted
   ("stop" halts it). A halt that arrives during a pass also stops the next post and the next upload from
   starting; they wait, spend no try, and carry on after a resume.
-- A render cut off by a restart or by "stop" is no failure: its script and finished clips are kept, and the next
-  pass carries on with it (but three in a row cut off by the service stopping are one failure). When anything in the brief
-  but its list of angles has changed since, or the angle itself is gone, they are thrown away and a new script is written. When ComfyUI is not running at that
-  point, the video waits for it, for up to a day after it was begun. A render that is
+- A video cut off by a restart or by "stop" is no failure: the next pass makes it anew (but three in a row cut off
+  by the service stopping are one failure). A render that is
   ready is uploaded with 3 tries one after the other, then one every 8 hours; the video is kept
   meanwhile, and after the sixth failure the job fails.
   If YouTube may already have the whole file (the reply was lost, or named no video), the job fails at once
@@ -251,9 +223,7 @@ already been uploaded, YouTube may already have it, or all 6 upload tries failed
 
 ### Not verified against live services
 
-NVIDIA image endpoints (the request shape of FLUX.2 klein is a documented guess; the first live run goes
-through core), a full-length video of ComfyUI clips made from core's own account, the Kokoro voice and
-the ffmpeg render on core's account (the tests use fakes for them), YouTube upload against a real channel, and
+YouTube upload against a real channel, and
 the first public video. First live upload: private.
 
 ## 8. Crossposting (Instagram, Facebook, TikTok), asked for 2026-12-21

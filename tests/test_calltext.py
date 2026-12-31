@@ -6,23 +6,18 @@ import sys
 
 import pytest
 
-from ahmad import assistant, intents
+from ahmad import intents
 from ahmad.core import calltext
 
 KEYS = set(
     (
-        "alert_urgent alert_calm hello sorted on_it still_on_it result_later text_later no_stop"
-        " didnt_catch goodbye"
+        "alert_urgent alert_calm hello sorted still_on_it result_later text_later no_stop didnt_catch goodbye"
     ).split()
 )
 
 
 def test_the_table_has_exactly_the_lines_of_the_contract():
     assert set(calltext.LINES) == KEYS  # a new line needs the owner's say-so (spec section 8), so a new test
-
-
-def test_on_it_matches_the_assistant():
-    assert calltext.line("on_it") == assistant.ON_IT
 
 
 def test_the_new_lines_say_what_the_spec_says():

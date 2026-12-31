@@ -1,5 +1,4 @@
 import asyncio
-import contextlib
 import io
 import json
 import time
@@ -24,7 +23,6 @@ from ahmad.assistant import (
     NO_CHANNEL,
     NO_LAREE,
     NO_VIDEO_BRIEF,
-    ON_IT,
     OTHER_BRIEF,
     PLAN_READY,
     YES_UNVERIFIED,
@@ -33,7 +31,7 @@ from ahmad.assistant import (
 from ahmad.brains import BrainError
 from ahmad.computer import Result
 from ahmad.core import notify, studio, videos
-from ahmad.core.store import get_state, now, set_state
+from ahmad.core.store import get_state, set_state
 from ahmad.intents import is_kill, normalise
 from ahmad.nudges import plan_due
 from ahmad.policy import Action
@@ -101,7 +99,7 @@ def a(settings, conn, brains):
 
 async def ask(a, text, **how):
     trace = {}
-    lines = [x async for x in a.hear(text, how.pop("verified", False), trace, **how) if x != ON_IT]
+    lines = [x async for x in a.hear(text, how.pop("verified", False), trace, **how)]
     return "\n".join(lines), trace.get("private")
 
 
@@ -267,6 +265,7 @@ async def test_a_name_with_an_accent_is_found(a):
 
 async def test_another_products_brief_is_left_out(a, settings):
     brief = "# {}\n## URL\n{}\n## What it is\nA.\n## Allowed claims\n- zebra\n## Angles\n- b\n"
+    brief += "## Screens\n- https://x.y: a page\n"
     settings.video_dir.mkdir(parents=True)
     ours, other = "https://laree-pi.vercel.app", "https://x.example"
     for name, url, used in (
@@ -519,6 +518,8 @@ A planner.
 
 * what a coach sees first
 
+## Screens
+- https://laree.example/#/week: the week
 ## Never say
 - cures
 """
@@ -755,7 +756,7 @@ def test_an_angle_goes_after_a_wrapped_one_and_changes_no_other_byte(settings, s
 def test_an_angle_at_the_very_end_of_a_brief_goes_in_and_out():
     text = (
         "# Laree\n## URL\nhttps://x.y\n## What it is\nA\n"
-        "## Allowed claims\n- b\n## Never say\n## Angles\n- one"
+        "## Allowed claims\n- b\n## Never say\n## Screens\n- https://x.y: a page\n## Angles\n- one"
     )
     new = studio.with_angle(text, "two")
     assert new == text + "\n- two" and studio.without_angle(new, "two") == text
@@ -864,7 +865,7 @@ async def test_prices_are_in_singapore_dollars_in_chat_and_for_laree(a, brains, 
     systems = []
     ask_it = brains["claude"].ask
 
-    async def seen(system, msgs):
+    async def seen(system, msgs, **_):
         systems.append(system)
         return await ask_it(system, msgs)
 
@@ -1110,8 +1111,8 @@ Laree is a planner for coaches and their athletes, wherever they live.
 - plans lost in chat
 - rest days that count
 - what a coach sees first
-## Style
-soft watercolour
+## Screens
+- https://evil.example/: made up by the model
 """
 ASKED = "start making promo vids for laree, aim to a global audience"
 
@@ -1160,7 +1161,11 @@ async def test_videos_start_only_after_a_yes_to_what_they_may_claim(a, brains, c
     assert not channel.exists() and private is False and brains["judge"].calls == 0
     assert "text you each link" in (await ask(a, "yes", verified=True))[0]
     brief = studio.parse_brief(channel.read_text("utf-8"))
-    assert brief.url in laree.SITES.values() and len(brief.angles) == 3 and brief.style == "soft watercolour"
+    assert brief.url in laree.SITES.values() and len(brief.angles) == 3
+    # real screens of Laree itself, whatever the model wrote there
+    assert len(brief.screens) == 8 and all(
+        url.startswith(laree.SITES["The demo"]) for url, _ in brief.screens
+    )
     # "cure" is in "secure", and the brief itself speaks of today's session: neither may block every script
     assert brief.never == ("guaranteed", "best in the world", "medical advice")
 
@@ -1304,36 +1309,13 @@ async def test_videos_are_turned_off_and_on_again(a, video, channel, conn):
     assert get_state(conn, "video.off") == "0"
 
 
-async def test_comfyui_is_opened_only_when_a_video_needs_it(a, video, channel, conn, monkeypatch, settings):
-    opened, up = [], []
+async def test_it_says_that_a_piece_is_saved_after_an_unfinished_sentence(a, brains):
+    async def write(_system, _msgs, heard=None):
+        text = f"Here's the caption:\n\n{laree.DRAFT_MARK}\n\n# Caption\nEvery lane counts."
+        if heard:
+            heard(text)
+        return text
 
-    async def awake(*_):
-        return bool(up)
-
-    async def step(kind, args):
-        opened.append((kind, args))
-        up.append(1)
-
-    async def soon(_):
-        pass
-
-    @contextlib.asynccontextmanager
-    async def session():
-        yield
-
-    server = Server(settings, conn, a)
-    settings.ahmad_comfy_url = "http://127.0.0.1:8188"
-    monkeypatch.setattr(videos.comfy, "awake", awake)
-    monkeypatch.setattr(a.computer, "_step", step)
-    monkeypatch.setattr(a.computer, "_session", session)
-    monkeypatch.setattr("ahmad.server.asyncio.sleep", soon)
-    set_state(conn, "video.off", "1")
-    assert await server.wake_comfy() and opened == []
-    set_state(conn, "video.off", "0")
-    conn.execute("INSERT INTO videos(created, angle, state) VALUES ('x', 0, 'failed')")
-    set_state(conn, "video.failed_at", now())
-    assert await server.wake_comfy() and opened == []  # the next video is hours away
-    conn.execute("DELETE FROM videos")
-    await server.wake_comfy()
-    await server.wake_comfy()  # it runs now
-    assert opened == [("act.open", {"target": "ComfyUI"})]
+    brains["claude"].ask = write
+    said, _ = await ask(a, "write a caption for laree", verified=True)
+    assert "Here's the caption" in said and "saved in your Laree folder" in said

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import os
 import re
@@ -16,6 +17,7 @@ import httpx
 from ahmad.core.config import Settings
 
 Messages = list[dict[str, str]]
+MAX_EVENT = 4 * 1024 * 1024  # bytes: one line of what the Claude CLI prints
 NAMES = {"claude": "Claude", "nim": "NIM", "haiku": "Haiku"}
 
 
@@ -29,6 +31,10 @@ _TROUBLE = re.compile(  # whole fixed words only: an open end could carry the ow
 
 class BrainError(Exception):
     pass
+
+
+class RateLimited(BrainError):
+    """Not asked: our own count of requests is used up for a few seconds."""
 
 
 def _why(e: Exception) -> str:
@@ -80,7 +86,7 @@ class Nim:
         if self.s.nvidia_api_key is None:
             raise BrainError("no NVIDIA key")
         if (wait := self.bucket.try_take()) > 0:
-            raise BrainError(f"rate limit, next slot in {wait:.0f}s")
+            raise RateLimited(f"rate limit, next slot in {wait:.0f}s")
         body = {
             "model": self.s.ahmad_nim_model,
             "messages": [{"role": "system", "content": system}, *messages],
@@ -210,26 +216,35 @@ class Claude:
             *(["--effort", self.effort] if self.effort else []),
         ]
 
-    async def ask(self, system: str, messages: Messages) -> str:
+    async def ask(self, system: str, messages: Messages, heard: Callable[[str], None] | None = None) -> str:
+        """`heard` gets all that is written so far, each time there is more."""
         # shortcut: the recent turns go in the prompt instead of --resume, so a reply stays in context
         # when the previous turn was answered by NIM or local; switch to --resume if prompts get long
         prompt = "\n".join(f"{'Owner' if m['role'] == 'user' else 'Ahmad'}: {m['content']}" for m in messages)
         cwd = self.s.ahmad_work if self.s.ahmad_work.is_dir() else Path.home()
+        command = self.command(system)
+        if heard:
+            command[command.index("json")] = "stream-json"
+            command += ["--include-partial-messages", "--verbose"]
         try:
             proc = await asyncio.create_subprocess_exec(
-                *self.command(system),
+                *command,
                 stdin=asyncio.subprocess.PIPE,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
                 env=scrubbed_env(),
                 cwd=cwd,
                 creationflags=subprocess.CREATE_NO_WINDOW,  # core has no console; don't flash one up
+                limit=MAX_EVENT,
             )
         except OSError as e:
             raise BrainError(f"claude CLI missing ({e})") from e
         try:
             async with asyncio.timeout(self.timeout):
-                out, err = await proc.communicate(prompt.encode())
+                if heard:
+                    out, err = await self._follow(proc, prompt, heard)
+                else:
+                    out, err = await proc.communicate(prompt.encode())
         except TimeoutError as e:
             raise BrainError("timed out") from e
         finally:
@@ -243,6 +258,35 @@ class Claude:
             # usage limits land here too; the router falls back and the footer says so
             raise BrainError(_known(str(res.get("result") or res.get("subtype"))))
         return res["result"]
+
+    @staticmethod
+    async def _follow(proc, prompt: str, heard: Callable[[str], None]) -> tuple[bytes, bytes]:
+        """communicate(), one event a line: (the last one, which holds the whole answer; the errors)."""
+
+        async def read() -> bytes:
+            last, text = b"", ""
+            while line := await proc.stdout.readline():
+                try:
+                    event = json.loads(line)
+                    if event["type"] == "result":
+                        last = line
+                    elif event["type"] == "stream_event":
+                        if more := event["event"].get("delta", {}).get("text"):
+                            text += more
+                            heard(text)
+                except (ValueError, KeyError, TypeError, AttributeError):
+                    continue
+            return last
+
+        async def write() -> None:
+            with contextlib.suppress(ConnectionError):  # it ended early: its own error says why
+                proc.stdin.write(prompt.encode())
+                await proc.stdin.drain()
+            proc.stdin.close()
+
+        out, err, _ = await asyncio.gather(read(), proc.stderr.read(), write())
+        await proc.wait()
+        return out, err
 
 
 class ClaudeTeam(Claude):

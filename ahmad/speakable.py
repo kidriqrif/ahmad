@@ -28,9 +28,20 @@ def sentences(text: str) -> list[str]:
 _PAUSE = re.compile(r"(?<=[,;:])\s+")
 
 
-def chunks(text: str) -> list[str]:
+# ... and before a word that starts a new part of the sentence
+_PART = re.compile(r"(?<=[,;:])\s+|\s+(?=(?:and|but|because|so|which|when|while|if|then|until)\s)", re.I)
+
+
+def chunks(text: str, soon: bool = False) -> list[str]:
     """What the voice makes and plays one at a time. A piece is made whole before its first sound, so a long
-    sentence is cut at its pauses, into pieces of at least 25 characters."""
+    sentence is cut at its pauses, into pieces of at least 25 characters. `soon`: this starts an answer, and
+    each 30 characters take the voice about 0.6 seconds, so the first piece is a short one."""
+    if soon and len(text) > 40:
+        for cut in _PART.finditer(text):
+            if 12 <= cut.start() <= 60 and len(text) - cut.end() >= 12:
+                return [text[: cut.start()], *chunks(text[cut.end() :])]
+            if cut.start() > 60:
+                break
     out: list[str] = []
     for sentence in sentences(text):
         if len(sentence) <= 80:

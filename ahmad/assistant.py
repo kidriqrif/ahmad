@@ -11,8 +11,9 @@ import re
 import sqlite3
 import time
 from collections import deque
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Callable, Coroutine
 from datetime import UTC, datetime
+from functools import partial
 
 from ahmad import intents, laptop, laree, policy, quick, skills
 from ahmad.brains import (
@@ -24,6 +25,7 @@ from ahmad.brains import (
     Nim,
     NimJudge,
     NimPlanner,
+    RateLimited,
     footer,
     hide_keys,
     is_private,
@@ -35,7 +37,7 @@ from ahmad.core import notify, studio, videos, youtube
 from ahmad.core.config import Settings
 from ahmad.core.store import audit, get_state, is_halted, is_paused, now, set_state
 from ahmad.policy import Action, Gate, load_rules, name_of, save_rule
-from ahmad.speakable import speakable, without_long_numbers
+from ahmad.speakable import MAX_SENTENCES, sentences, speakable, without_long_numbers
 
 CALL_HINT = (
     "\nThis came by text. You cannot start a phone call yourself. If the owner wants you to phone them, tell "
@@ -198,7 +200,6 @@ CALLS_UNVERIFIED = (
 NO_LOCAL = "I don't have an offline brain any more, so I can't keep that on the laptop. I haven't sent it."
 KEY_SAID = "That has a key in it, so I haven't sent it anywhere."
 # texts only: a text shows no other sign of life, and at the laptop the line only delayed the answer
-ON_IT = "Sure, give me a moment."
 # skills that read stored things back, and commands whose answer is not a fixed sentence: another channel
 # (see texting.py) must not get these, because a held answer or an old reminder can sit in what they say
 STORED = {"read.reminders", "organise.reminders", "read.brief", "read.email", "draft", "read.calendar"}
@@ -274,6 +275,48 @@ def opening(page: str) -> str:
     return f"Opening {'your' if page in ('reminders', 'videos') else 'the'} {named}."
 
 
+class Aloud:
+    """Says the first sentences of an answer while Claude is still writing the rest."""
+
+    def __init__(self, drafts: bool = False):
+        self.drafts = drafts  # a written piece can follow, which is not said
+        self.lines: asyncio.Queue[str | None] = asyncio.Queue()
+        self.said = 0  # sentences
+        self.result = None
+
+    def heard(self, text: str) -> None:
+        said, drafting, _ = text.partition(laree.DRAFT_MARK) if self.drafts else (text, "", "")
+        # code, a link or a numbered list is reworded once it is whole
+        if re.search(r"[`<\[]|^\s*\d+[.)]", said, re.M):
+            return
+        ready = sentences(speakable(said))
+        if not drafting:
+            ready = ready[:-1]  # it may go on
+        for line in ready[self.said : MAX_SENTENCES]:
+            self.lines.put_nowait(line)
+            self.said += 1
+
+    async def until(self, work: Coroutine, track: Callable[[asyncio.Task], None]) -> AsyncIterator[str]:
+        """The sentences as they come, until `work` is done: then `result` is what it returned. `track` lets
+        a halt end the work at once, also while a sentence is being sent."""
+        task = asyncio.create_task(work)
+        track(task)
+        task.add_done_callback(lambda _: self.lines.put_nowait(None))
+        try:
+            while (line := await self.lines.get()) is not None:
+                yield line
+            self.result = task.result()
+        finally:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+
+    def rest(self, reply: str, used: str | None) -> str:
+        """What of `reply` was not said yet: all of it when Claude broke off and another answered."""
+        if not self.said or used != "claude":
+            return reply
+        return " ".join(sentences(reply)[self.said :])
+
+
 def _owner_only(past: list[dict]) -> bool:
     return any(m.get("owner_only") for m in past)
 
@@ -310,6 +353,7 @@ class Assistant:
         # what the last texts to and from a trusted phone asked: (Telegram's number of it, the question
         # in it or None, whether Ahmad sent it unasked). A yes answers the message before it (question_for).
         self.asked: deque[tuple[int, tuple[str, int | str] | None, bool]] = deque(maxlen=50)
+        self.asked_here: set[int] = set()  # approvals put to the owner at the laptop
         self.sending = asyncio.Lock()  # held while something unasked is on its way to the phone
         self.phone_again = float("-inf")  # when the server may text again after Telegram did not take one
         self.phone_seen: datetime | None = None  # the last turn from a trusted phone
@@ -379,6 +423,8 @@ class Assistant:
     def _ask(self, approval: int, call: bool, trace: dict | None, texted: bool) -> str:
         """Put one approval to the owner. On a call, `trace["asked"]` says which one was read out."""
         self._set_open(texted, ("approval", approval))
+        if not (texted or call):
+            self.asked_here.add(approval)
         if call and trace is not None:
             trace["asked"] = approval
         # a trusted phone has no key to press; for any other text only a no counts there
@@ -481,7 +527,7 @@ class Assistant:
         trusted = (texted or call) and self.phone_trusted()
         verified = verified or trusted
         away = (texted or call) and not trusted  # gets only what the phone may hear
-        if trusted:
+        if trusted and call:  # a text was noted when it came (texting.py): it can have waited since
             self.phone_seen = datetime.now().astimezone()
         self.turns[texted] += 1
         said = intents.match_reply(text)
@@ -518,7 +564,6 @@ class Assistant:
             if not self._may_laptop(verified, texted, call):
                 yield LAPTOP_NOT_BY_TEXT if texted else LAPTOP_UNVERIFIED
                 return
-            yield ON_IT  # it goes through the app, which takes a while
             yield await deals()
             return
         mark = trace.get("call") if call and trace is not None else None
@@ -561,6 +606,7 @@ class Assistant:
                 if call or texted:
                     yield self._ask(out.approval, call, trace, texted)
                     return
+                self.asked_here.add(out.approval)
             else:
                 if action.kind == "read.help" and (texted or call):
                     out.text = skills.CAN_DO_AWAY if away else skills.CAN_DO_PHONE
@@ -671,13 +717,19 @@ class Assistant:
             yield FACT_UNVERIFIED
             return
         audit(self.conn, "core", "brain.route", "routed", chain=chain, reason=reason)
-        if (texted or call) and chain[0] == "claude":
-            yield ON_IT  # Claude takes a few seconds; say something first
         answer, used = await early if early else ("", None)
+        aloud = Aloud()
         if not used:
-            answer, used = await self.think(
-                chain[1:] if early else chain, msgs, system=system, facts=not away
+            think = self.think(
+                chain[1:] if early else chain,
+                msgs,
+                system=system,
+                facts=not away,
+                heard=None if texted or call else aloud.heard,
             )
+            async for line in aloud.until(think, self.track):
+                yield line
+            answer, used = aloud.result
         reply = speakable(answer)
         if used:
             reply = f"{reply} {footer(chain, used)}".strip()
@@ -690,7 +742,7 @@ class Assistant:
         self._remember(epoch, rest, reply, private, mark, _owner_only(past))
         if trace is not None:
             trace |= {"private": private, "owner_only": _owner_only(past)}
-        yield reply
+        yield aloud.rest(reply, used)
 
     async def _show(self, page: str, call: bool, trace: dict | None, texted: bool) -> str:
         """Open a page on the laptop for somebody on the phone, who also gets the reminders told."""
@@ -715,7 +767,6 @@ class Assistant:
     ) -> AsyncIterator[str]:
         """Answer as Laree's marketing, HR and operations team. A written piece goes to a file, and also into
         the reply to a text, where the owner may be away from the laptop."""
-        yield ON_IT  # at the laptop too: a written piece takes a while
         product = self.skills.laree
         # the owner's own notes about Laree are not public: only for a voice or a phone that is surely theirs
         owner = verified or call
@@ -745,7 +796,12 @@ class Assistant:
             for m in past
         ]
         save = verified or texted or call  # nobody else gets a file
-        reply, draft, answer, file = await self._as_team(request, material, before, override, save)
+        aloud = Aloud(drafts=True)
+        heard = None if texted or call else aloud.heard
+        work = self._as_team(request, material, before, override, save, heard)
+        async for line in aloud.until(work, self.track):
+            yield line
+        reply, draft, answer, file, used = aloud.result
         # Laree's public documents are full of words such as "private beta" and "health data", so the reply
         # is not judged by its words: only the question, the owner's notes and earlier turns can be private
         private = is_private(request) or bool(notes or plan) or any(m["private"] for m in past)
@@ -762,7 +818,7 @@ class Assistant:
         if call and draft and trace is not None and self.phone_trusted() and notify.configured(self.s):
             trace["piece"] = draft  # callctl.py texts it
             reply += " I'll text it to you too."
-        yield reply
+        yield aloud.rest(reply, used)
 
     async def _angle(
         self, override: str | None, texted: bool, call: bool, trace: dict | None
@@ -771,7 +827,6 @@ class Assistant:
         if trace is not None:
             trace["private"] = False
         turn = self.turns[texted]
-        yield ON_IT
         brief = self.skills.laree.brief()
         if brief is None:
             yield NO_BRIEF
@@ -858,7 +913,6 @@ class Assistant:
         if old and old.strip("\ufeff \r\n") and not now_:
             yield OTHER_BRIEF
             return
-        yield ON_IT
         try:
             # not the owner's own notes: what comes out of this is public
             material = await product.material(f"{request} features athlete coach audience sign up voice", "")
@@ -961,9 +1015,16 @@ class Assistant:
         return PLAN_READY  # said aloud unasked, to whoever is there
 
     async def _as_team(
-        self, request: str, material: str, before: list[dict], override: str | None, save: bool = True
-    ) -> tuple[str, str, str, str]:
-        """(what to say, the written piece or "", the whole answer, the name of the file it is in or "")."""
+        self,
+        request: str,
+        material: str,
+        before: list[dict],
+        override: str | None,
+        save: bool = True,
+        heard: Callable[[str], None] | None = None,
+    ) -> tuple[str, str, str, str, str | None]:
+        """(what to say, the written piece or "", the whole answer, the name of the file it is in or "", who
+        answered)."""
         product, file = self.skills.laree, ""
         chain = CHAINS[override or "claude"]
         audit(self.conn, "core", "brain.route", "routed", chain=chain, reason="laree")
@@ -971,11 +1032,13 @@ class Assistant:
         msgs = [*before, {"role": "user", "content": f"<material>\n{material}\n</material>\n\n{request}"}]
         # NIM answers as the planner, with longer limits, or it would cut a written piece short
         stand_ins = {"claude": "claude_team", "nim": "nim_planner"}
-        answer, used = await self.think(chain, msgs, system=system, stand_ins=stand_ins)
+        answer, used = await self.think(chain, msgs, system=system, stand_ins=stand_ins, heard=heard)
         said, draft = laree.split_draft(answer)
         reply = speakable(said) or "I've written it down."
         if draft:
             reply = reply.removesuffix(" Want more?")  # the rest is in the file
+            if not reply.endswith((".", "!", "?")):  # "Here's the post:" must not swallow the next sentence
+                reply = reply.rstrip(" :;,") + "."
             if save:
                 try:
                     file = product.save(draft)
@@ -987,7 +1050,7 @@ class Assistant:
                 reply += " To keep it as a file, press the key and ask me again."
         if used:
             reply = f"{reply} {footer(chain, used)}".strip()
-        return reply, draft, answer, file
+        return reply, draft, answer, file, used
 
     def _may_laptop(self, verified: bool, texted: bool, call: bool = False) -> bool:
         return verified or call or (texted and self.phone_trusted())
@@ -1012,8 +1075,6 @@ class Assistant:
             return
         result = await self.computer.direct(request)
         if result is None:
-            if texted or call:
-                yield ON_IT
             result = await self.computer.plan(request, override, past)
         private = (
             result.private
@@ -1045,8 +1106,9 @@ class Assistant:
                 continue
             try:
                 return await self.brains[brain].ask(prompt, messages), name
-            except BrainError:
-                if name == "nim":  # one wait a minute, not one a turn
+            except BrainError as e:
+                # one wait a minute, not one a turn; our own limit costs no wait
+                if name == "nim" and not isinstance(e, RateLimited):
                     self.judge_paused_until = time.monotonic() + JUDGE_PAUSE
                 audit(self.conn, name, "brain.laptop", "failed")
         return None
@@ -1066,13 +1128,25 @@ class Assistant:
             needed = word.startswith("laptop")
             audit(self.conn, got[1], "brain.laptop", "laptop" if needed else "laree")
             return needed
-        if replying:
-            if (got := await self._judge(REPLY_PROMPT, [*REPLY_EXAMPLES, said])) is None:
-                return False
-            if got[0].strip().lower().startswith("answer"):
-                audit(self.conn, got[1], "brain.laptop", "answer")
-                return False
-        if (got := await self._judge(LAPTOP_PROMPT, [*LAPTOP_EXAMPLES, said])) is None:
+        ask = partial(self._judge, LAPTOP_PROMPT, [*LAPTOP_EXAMPLES, said])
+        if replying:  # side by side, so that the second question adds no wait
+            judge = asyncio.ensure_future(ask())
+            try:
+                reply = await self._judge(REPLY_PROMPT, [*REPLY_EXAMPLES, said])
+                if reply is None:
+                    return False
+                if reply[0].strip().lower().startswith("answer"):
+                    audit(self.conn, reply[1], "brain.laptop", "answer")
+                    return False
+                got = await judge
+                # NIM is not paused, so it was only out of requests: the first question can have had the last
+                if got is None and time.monotonic() >= self.judge_paused_until:
+                    got = await ask()
+            finally:
+                judge.cancel()
+        else:
+            got = await ask()
+        if got is None:
             return False
         needed = got[0].strip().lower().startswith("yes")
         audit(self.conn, got[1], "brain.laptop", "laptop" if needed else "talk")
@@ -1085,7 +1159,9 @@ class Assistant:
         system: str | None = None,
         stand_ins: dict[str, str] | None = None,
         facts: bool = False,
+        heard: Callable[[str], None] | None = None,
     ) -> tuple[str, str | None]:
+        """(the answer, who gave it or None). `heard` gets what Claude has written so far, again and again."""
         # what the owner told him about themselves: only for chat
         told = self.told() if system is None or facts else []
         mine = "".join(f"\n- {hide_keys(fact)}" for fact in told)
@@ -1096,7 +1172,8 @@ class Assistant:
         for name in chain:
             try:
                 brain = self.brains[(stand_ins or {}).get(name, name)]
-                answer = await brain.ask(system, msgs)
+                listen = {"heard": heard} if heard and name == "claude" else {}
+                answer = await brain.ask(system, msgs, **listen)
                 audit(self.conn, name, "brain.answer", "answered")
                 return answer, name
             except BrainError as e:
@@ -1414,6 +1491,7 @@ class Assistant:
                     self._set_open(texted, ("approval", out.approval))
                     if call or texted:
                         return self._ask(out.approval, call, trace, texted)
+                    self.asked_here.add(out.approval)
                 return out.text
             case "status":
                 if is_halted(self.conn):
