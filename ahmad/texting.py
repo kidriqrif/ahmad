@@ -34,6 +34,7 @@ from ahmad.assistant import (
     FACTS_FORGOTTEN,
     KEY_SAID,
     LAPTOP_NOT_BY_TEXT,
+    LAREE_UNVERIFIED,
     NAME_FORGOTTEN,
     NAME_UNVERIFIED,
     NO_LOCAL,
@@ -110,6 +111,7 @@ FIXED = {
     NAME_FORGOTTEN: NAME_FORGOTTEN,
     FACT_UNVERIFIED: "Things about you only work at the laptop, so I've left them as they are.",
     FACTS_FORGOTTEN: FACTS_FORGOTTEN,
+    LAREE_UNVERIFIED: "I only change that at the laptop, so I've left it as it is.",
     LAPTOP_NOT_BY_TEXT: LAPTOP_NOT_BY_TEXT,
     BUSY: BUSY,
 }

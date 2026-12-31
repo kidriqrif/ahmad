@@ -907,6 +907,11 @@ def owners_word(a: Action) -> bool:
     )
 
 
+def for_all_agents(a: Action) -> bool:
+    """Whether this changes what all agents know of the owner: like the agents, not from a limited phone."""
+    return (a.kind == "self.note" and a.target == "agents") or a.details.get("file") == "profile.md"
+
+
 def needs_key(a: Action) -> bool:
     """Whether core does this, or a repeat of it, only for the owner, as far as can be told from the words."""
     return a.kind in MAIL_KINDS or a.kind == "read.calendar" or bool(a.details.get("call")) or owners_word(a)

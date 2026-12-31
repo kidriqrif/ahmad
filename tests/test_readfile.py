@@ -122,7 +122,7 @@ def test_an_excel_file_becomes_csv(tmp_path):
     book.create_sheet("Empty")
     book.save(tmp_path / "a.xlsx")
     assert readfile.read(tmp_path / "a.xlsx") == {
-        "sheets": {"Sales": "Day,Total\n2027-01-04,12.5\n2027-01-05,\n"},
+        "sheets": {"Sales": "Day,Total\n2027-01-04,12.5\n\n2027-01-05,\n"},
         "notes": "",
     }
     book.active["B5"] = "=SUM(B2:B4)"  # openpyxl works nothing out, so the total would be missing unseen
@@ -300,6 +300,7 @@ def test_old_form_fields_and_signs_in_word_are_read(tmp_path):
         f"<w:p><w:t>Two </w:t>{box('<w:checked/>')}</w:p>"
         f"<w:p><w:t>Three </w:t>{box("<w:default w:val='1'/>")}</w:p>"
         "<w:p><w:t>Four </w:t><w:sym w:font='Wingdings' w:char='F0FE'/></w:p>"
+        "<w:p><w:t>Six </w:t><w:sym w:font='Symbol' w:char='F0A8'/></w:p>"
         "<w:p><w:t>Five </w:t><w:ddList><w:result w:val='1'/><w:listEntry w:val='A'/>"
         "<w:listEntry w:val='B'/></w:ddList></w:p>"
     )
@@ -309,6 +310,7 @@ def test_old_form_fields_and_signs_in_word_are_read(tmp_path):
         "Two [x]",
         "Three [x]",
         "Four [x]",
+        "Six (a sign)",
         "Five B",
     ]
 
@@ -332,3 +334,22 @@ def test_many_open_brackets_take_no_time(tmp_path):
     (tmp_path / "a.docx").write_bytes(word.docx(piece))
     assert time.perf_counter() - begun < 2
     assert "law (https://a.b/c)" in readfile.read(tmp_path / "a.docx")["text"]
+
+
+def test_rows_keep_their_numbers(tmp_path):
+    book = Workbook()
+    book.active["B3"] = 900
+    book.active["B9"].number_format = "0"  # empty, but there
+    book.save(tmp_path / "a.xlsx")
+    assert readfile.read(tmp_path / "a.xlsx")["sheets"] == {"Sheet": "\n\n,900\n"}
+    book.active["A200000"] = 1
+    book.save(tmp_path / "a.xlsx")
+    assert readfile.read(tmp_path / "a.xlsx") == {"error": readfile.LONG}
+
+
+@pytest.mark.parametrize("split", ["**sk-**{}", "sk-`{}`", "sk-\x01{}", "| sk-**{}** |"])
+def test_a_key_that_marks_took_apart_is_hidden(tmp_path, split):
+    letters = "abcdefghijklmnopqrstuv"
+    (tmp_path / "a.docx").write_bytes(word.docx("Use " + split.format(letters)))
+    text = readfile.read(tmp_path / "a.docx")["text"]
+    assert letters not in text and "[key hidden]" in text

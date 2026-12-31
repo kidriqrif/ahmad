@@ -139,14 +139,8 @@ _TWICE = ("Fallback", "moveFrom")
 
 # boxes that are drawn with a letter of a font of signs
 _SIGNS = {
-    "FE": "[x]",
-    "FD": "[x]",
-    "FC": "[x]",
-    "52": "[x]",
-    "54": "[x]",
-    "A8": "[ ]",
-    "6F": "[ ]",
-    "A3": "[ ]",
+    "Wingdings": {"FE": "[x]", "FD": "[x]", "FC": "[x]", "A8": "[ ]", "6F": "[ ]"},
+    "Wingdings 2": {"52": "[x]", "54": "[x]", "A3": "[ ]"},
 }
 
 
@@ -157,7 +151,7 @@ def _value(e: ElementTree.Element, name: str = "val", without: str = "1") -> str
 def _chosen(tag: str, e: ElementTree.Element) -> str:
     """What an old form field or a sign says: Word keeps that beside the text, not in it."""
     if tag == "sym":
-        return _SIGNS.get(_value(e, "char").upper()[-2:], "(a sign)") + " "
+        return _SIGNS.get(_value(e, "font"), {}).get(_value(e, "char").upper()[-2:], "(a sign)") + " "
     held = {}
     for x in e:
         held.setdefault(x.tag.rpartition("}")[2], []).append(_value(x))
@@ -268,22 +262,27 @@ def xlsx(path: Path) -> dict:
             raise Unreadable("some formulas have no result yet. Open it in Excel, save it, and try again")
         notes += [f"{sheet.title}, {note}" for note in _beside(z, part)]
         sheet.reset_dimensions()  # some programs write a size that is too small, and the rest would be lost
-        rows = []
+        rows, empty = [], 0
         for row in sheet.iter_rows(values_only=True):
             line = [cell(v) for v in row]
             while line and line[-1] == "":
                 line.pop()
             if line:
+                # an empty row stays an empty line, so that line 3 is row 3, as a comment calls it
+                size += empty + sum(len(str(v)) + 1 for v in line)
+                rows += [[] for _ in range(empty if size <= MAX_CHARS else 0)]
                 rows.append(line)
-                size += sum(len(str(v)) + 1 for v in line)
+                empty = 0
+            else:
+                empty += 1
             if size > MAX_CHARS:
                 raise Unreadable(LONG)
         if rows:
             wide = max(map(len, rows))
-            if (size := size + sum(wide - len(r) for r in rows)) > MAX_CHARS:
+            if (size := size + sum(wide - len(r) for r in rows if r)) > MAX_CHARS:
                 raise Unreadable(LONG)
             out = io.StringIO()
-            csv.writer(out, lineterminator="\n").writerows(r + [""] * (wide - len(r)) for r in rows)
+            csv.writer(out, lineterminator="\n").writerows(r and r + [""] * (wide - len(r)) for r in rows)
             sheets[sheet.title] = out.getvalue()
     # openpyxl gives only the sheets with cells
     aside = ("xl/chartsheets/", "xl/dialogsheets/", "xl/macrosheets/")

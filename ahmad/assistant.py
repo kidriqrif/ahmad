@@ -624,7 +624,8 @@ class Assistant:
                 return
             # what is kept for Laree steers later answers and plans, and a plan sends the owner's notes about
             # it to an online model: not on the word of just anybody near the laptop
-            if skills.owners_word(action) and not (verified or texted or call):
+            near = (texted or call) and not skills.for_all_agents(action)
+            if skills.owners_word(action) and not (verified or near):
                 audit(self.conn, "owner", action.kind, "refused_unverified", target=action.logged)
                 yield LAREE_UNVERIFIED
                 return
@@ -1774,6 +1775,8 @@ class Assistant:
                 def may(a: Action) -> bool:
                     if self.skills.restores_calls(a):
                         calls.append(a)
+                    if skills.for_all_agents(a):
+                        return verified
                     return owner or not (calls or skills.owners_word(a))
 
                 out = await self.gate.undo(may)

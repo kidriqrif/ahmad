@@ -8,6 +8,8 @@ import re
 import zipfile
 from xml.sax.saxutils import escape
 
+from ahmad.brains import hide_keys
+
 _NS = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'
 _HEAD = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
 _PACKAGE = "http://schemas.openxmlformats.org/package/2006"
@@ -32,6 +34,9 @@ _NO_XML = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]")
 
 
 def _runs(text: str, bold: bool = False, size: int = 0) -> str:
+    plain = re.sub(r"\*\*(.+?)\*\*", r"\1", text).replace("`", "")
+    if (safe := hide_keys(plain)) != plain:  # a key can be whole only once the marks in it are gone
+        text = safe
     out, code = [], re.findall(r"`([^`]+)`", text)
     # code is set aside first, so that a star in it is no bold. docx() took every \0 out of the piece
     text = re.sub(r"`[^`]+`", "\0", text)
@@ -79,7 +84,7 @@ def file_name(piece: str) -> str:
 
 def docx(piece: str) -> bytes:
     body, rows, code = [], [], False
-    for line in [*_NO_XML.sub("", piece).splitlines(), ""]:
+    for line in [*hide_keys(_NO_XML.sub("", piece)).splitlines(), ""]:
         if rows and not line.lstrip().startswith("|"):
             body.append(_table(rows))
             rows = []

@@ -13,8 +13,9 @@ from openpyxl import Workbook
 from test_mail import LIST, PEOPLE, FakeImap
 
 from ahmad import agents, mail, skills
-from ahmad.assistant import AGENT_SILENT, AGENT_UNVERIFIED, Assistant
+from ahmad.assistant import AGENT_SILENT, AGENT_UNVERIFIED, LAREE_UNVERIFIED, Assistant
 from ahmad.brains import ClaudeAgent
+from ahmad.core.store import set_state
 from ahmad.intents import normalise
 from ahmad.voice.daemon import Voice
 
@@ -645,3 +646,16 @@ async def test_a_reader_that_is_stopped_with_much_to_say_does_not_hang(tmp_path,
     monkeypatch.setattr(agents, "READ_WAIT", 0.5)
     async with asyncio.timeout(10):
         assert "too long" in (await agents._read_apart(tmp_path / "a.pdf"))["error"]
+
+
+@pytest.mark.parametrize("how", ["texted", "call"])
+async def test_a_limited_phone_changes_nothing_the_agents_know(a, conn, trusted_phone, how):
+    said, profile = "tell my agents that I moved", a.desk.root / "profile.md"
+    await ask(a, said, verified=False, **{how: True})
+    assert "I moved" in profile.read_text("utf-8")  # a phone that is not limited may
+    set_state(conn, "phone.limited", "1")
+    assert (await ask(a, "undo that", verified=False, **{how: True}))[0] == LAREE_UNVERIFIED
+    assert (await ask(a, "tell my agents that I left", verified=False, **{how: True}))[0] == LAREE_UNVERIFIED
+    assert profile.read_text("utf-8") == agents.PROFILE + "- I moved\n"
+    set_state(conn, "phone.limited", "0")
+    assert (await ask(a, "undo that", verified=False, **{how: True}))[0] == "Okay, taken back."
