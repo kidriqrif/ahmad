@@ -1098,15 +1098,20 @@ async def test_an_urgent_approval_rings_at_once_when_the_text_is_refused(box, co
 
 async def test_a_ring_that_began_a_little_late_does_not_cost_the_next_one(box, conn, monkeypatch):
     srv, a = box
-    sleep = asyncio.sleep
-    monkeypatch.setattr(asyncio, "sleep", lambda s: sleep(max(0, s - 0.02)))  # each wakes too early
+    sleep, waits = asyncio.sleep, []
+
+    def early(s):  # the first one wakes at once
+        waits.append(s)
+        return sleep(s if len(waits) > 1 else 0)
+
+    monkeypatch.setattr(asyncio, "sleep", early)
     n = await queue(a)
     await srv.send_alerts()
     age_alert(conn, n)
     before = store.now(-timedelta(minutes=9, seconds=59))
     store.set_state(conn, "ring.last", before)
     await srv.send_alerts()
-    assert row(conn, n)["rings"] == 1
+    assert row(conn, n)["rings"] == 1 and len(waits) > 1
     gap = datetime.fromisoformat(store.get_state(conn, "ring.last")) - datetime.fromisoformat(before)
     assert gap >= timedelta(minutes=10)  # it waited: one ring in any ten minutes
 

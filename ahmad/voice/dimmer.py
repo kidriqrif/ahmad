@@ -198,7 +198,8 @@ class Dimmer:
         """Dim each screen that is not dark, also one that came or did not listen the last time."""
         found = await asyncio.to_thread(read)
         bright = {k: (now, low) for k, (now, low) in found.items() if now > low}
-        if not bright or win32.last_input() != last:  # or someone came since `last`
+        # or someone came, or a video began, since `last`
+        if not bright or win32.last_input() != last or win32.display_held():
             return
         self.before = {k: now for k, (now, _) in bright.items()} | self.before
         if self.input is None:
