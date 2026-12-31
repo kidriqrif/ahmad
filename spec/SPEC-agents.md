@@ -65,3 +65,5 @@ twice. For the data analyst code adds up each CSV column by week.
 - The app builder plans and writes the task for a coding assistant. It does not build.
 - The agent coach sees this conversation and the files it is given, not the owner's chats with other assistants.
 - The data analyst draws no chart.
+- Known limit: a piece that could not be saved as a file is lost when the phone is limited during that same job. He says that it
+  was not saved, and the owner asks again.
