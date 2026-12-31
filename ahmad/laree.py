@@ -364,6 +364,21 @@ def split_draft(answer: str) -> tuple[str, str]:
     return said.strip(), draft.strip()
 
 
+def save_piece(folder: Path, draft: str) -> str:
+    """Keep a written piece in `folder`, never over an earlier one. Returns the file's name."""
+    title = re.sub(r"[^a-z0-9]+", "-", draft.splitlines()[0].lower()).strip("-")[:60].strip("-")
+    stem = f"{datetime.now():%Y-%m-%d %H%M%S} {title or 'draft'}"
+    folder.mkdir(parents=True, exist_ok=True)
+    for name in (f"{stem}.md", *(f"{stem} {n}.md" for n in range(2, 10))):
+        try:
+            with open(folder / name, "x", encoding="utf-8") as f:  # never over an earlier piece
+                f.write(draft + "\n")
+            return name
+        except FileExistsError:
+            continue
+    raise FileExistsError(stem)
+
+
 class Laree:
     def __init__(self, s: Settings):
         self.s = s
@@ -604,14 +619,4 @@ class Laree:
 
     def save(self, draft: str) -> str:
         """Keep a written piece where the owner can open it. Returns the file's name."""
-        title = re.sub(r"[^a-z0-9]+", "-", draft.splitlines()[0].lower()).strip("-")[:60].strip("-")
-        stem = f"{datetime.now():%Y-%m-%d %H%M%S} {title or 'draft'}"
-        self.folder.mkdir(parents=True, exist_ok=True)
-        for name in (f"{stem}.md", *(f"{stem} {n}.md" for n in range(2, 10))):
-            try:
-                with open(self.folder / name, "x", encoding="utf-8") as f:  # never over an earlier piece
-                    f.write(draft + "\n")
-                return name
-            except FileExistsError:
-                continue
-        raise FileExistsError(stem)
+        return save_piece(self.folder, draft)

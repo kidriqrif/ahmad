@@ -134,6 +134,18 @@ action passes one policy gate and lands in an append-only audit log. See
   drafted is not drafted again. If you ask for your brief ("brief me"), he adds how many new mails from people
   there are. To set it up, put `GMAIL_ADDRESS` and `GMAIL_APP_PASSWORD` (Google account > Security > App
   passwords) in the staging env file and run `ahmad-setup.ps1 import-env`. See `spec/SPEC-email-drafts.md`.
+- **Your 20 agents (2026-12-31):** say or text the name of one and the job: "ask my chief of staff what needs me",
+  "contract reader, what am I signing", "red team my plan to ...", "log a decision". They are: chief of staff, contract
+  reader, agent coach, finance chief, career agent, meeting strategist, promise keeper, lead researcher, deal coach,
+  customer listener, competitor watcher, content studio, app builder, data analyst, process writer, research analyst,
+  private tutor, red team, decision journal and quality controller. An answer to their question, or "make it shorter",
+  works for ten minutes. Each has a folder in `C:\ProgramData\Ahmad\work\agents` (made the first time you ask one):
+  put your files there as text, Markdown or CSV (no PDF or Word yet), and fill in `profile.md` once. What they write is
+  saved in `written` in that folder, and a text also gets it as the reply. A second look at each piece lists what is
+  wrong or has no source at its end, but not for the app builder, private tutor, decision journal and quality controller. They only read and write: they send, book, pay and change nothing. They work only
+  when he is sure it's you, and only with Claude: your files, and for some your mail, calendar, reminders and notes, go to
+  it. It can take a few minutes for one that searches the web. They do not run by themselves: say "remind me every weekday
+  at 8 to ask my chief of staff". See [spec/SPEC-agents.md](spec/SPEC-agents.md).
 - **Laree's marketing, HR and operations:** say "how's Laree doing", or give him a job with the word Laree or a team in
   it: "write an Instagram post for Laree", "my HR should write a job ad for a beta coach", "what should operations do
   first". He reads every document in Laree's public GitHub repository (a fresh copy once a day), and checks its automatic

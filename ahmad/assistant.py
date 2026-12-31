@@ -10,16 +10,17 @@ import json
 import re
 import sqlite3
 import time
-from collections import deque
+from collections import defaultdict, deque
 from collections.abc import AsyncIterator, Callable, Coroutine
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from functools import partial
 
-from ahmad import intents, laptop, laree, policy, quick, skills
+from ahmad import agents, intents, laptop, laree, policy, quick, skills
 from ahmad.brains import (
     CHAINS,
     BrainError,
     Claude,
+    ClaudeAgent,
     ClaudeTeam,
     Haiku,
     Nim,
@@ -36,7 +37,7 @@ from ahmad.computer import BUSY, HALTED, Computer, plain
 from ahmad.core import notify, studio, videos, youtube
 from ahmad.core.config import Settings
 from ahmad.core.store import audit, get_state, is_halted, is_paused, now, set_state
-from ahmad.policy import Action, Gate, load_rules, name_of, save_rule
+from ahmad.policy import Action, Failed, Gate, load_rules, name_of, save_rule
 from ahmad.speakable import MAX_SENTENCES, sentences, speakable, without_long_numbers
 
 CALL_HINT = (
@@ -62,6 +63,10 @@ stretch", "remind me every weekday to stretch", "call me friday"
 - Be the marketing, HR and operations team of Laree, their product: know its documents, check how it runs, \
 and write posts, plans and job ads: "how's Laree doing", or the job with the word Laree in it. They can \
 have a decision kept with "remember for Laree that ...". You also suggest ideas for its videos
+- Work as one of 20 agents, each with one job: chief of staff, contract reader, agent coach, finance chief, \
+career agent, meeting strategist, promise keeper, lead researcher, deal coach, customer listener, competitor \
+watcher, content studio, app builder, data analyst, process writer, research analyst, private tutor, red \
+team, decision journal and quality controller. They say its name and then the job: "chief of staff"
 - Work the laptop. See its screen, open programs, files and websites, click, type, find and change \
 files, change the volume, control music, lock it, tidy the desktop: "read my screen", "open notepad", \
 "volume down", "pause", "lock my laptop". {laptop}
@@ -263,6 +268,9 @@ _ASKING = ("what ", "whats ", "who ", "whos ", "when ", "where ", "which ", "how
 _SMALL_WORDS = {"what", "whats", "when", "where", "which", "have", "with", "that", "this", "does", "mine"}
 MAIL_UNVERIFIED = "I only go into your email when I'm sure it's you. Press the key and ask again."
 LAREE_UNVERIFIED = "I only change that for Laree when I'm sure it's you. Press the key and say it again."
+AGENT_UNVERIFIED = "My agents only work when I'm sure it's you. Press the key and ask again."
+AGENT_SILENT = "Claude isn't answering, and my agents only work with Claude. Try again in a bit."
+AGENT_MAILS = 40  # of the mails received, and of the ones sent
 CALENDAR_UNVERIFIED = "I only read your calendar when I'm sure it's you. Press the key and ask again."
 LAPTOP_UNVERIFIED = "I only work the laptop when I'm sure it's you. Press the key and ask again."
 LAPTOP_NOT_BY_TEXT = (
@@ -328,6 +336,9 @@ class Assistant:
         self.brains = brains or {
             "claude": Claude(s),
             "claude_team": ClaudeTeam(s),
+            "agent": ClaudeAgent(s),
+            f"agent {agents.SEARCH}": ClaudeAgent(s, agents.SEARCH),
+            f"agent {agents.WEB}": ClaudeAgent(s, agents.WEB),
             "nim": nim,
             "nim_planner": NimPlanner(s, nim.bucket),  # NVIDIA's limit is per key, not per object
             "judge": NimJudge(s, nim.bucket),
@@ -337,6 +348,9 @@ class Assistant:
         self.gate = Gate(conn, s.ahmad_home / "autonomy.yaml")
         self.skills = skills.Skills(s, conn, self._summarise, self._write)
         self.skills.register(self.gate)
+        self.desk = agents.Desk(s)
+        # one job at a time for each agent: it reads its notes first and replaces them last
+        self.agent_busy: defaultdict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
         self.computer = Computer(self)
         self.carousell = Carousell(self)
         self.halts = 0  # so that what began before a stop does not go on after "carry on"
@@ -632,6 +646,12 @@ class Assistant:
                 trace["private"] = False
             yield refusal
             return
+        # by name; what names Laree is for the team that knows it
+        agent = None if laree.about(n) else agents.match(n, text)
+        if agent:
+            async for line in self._agent(agent, rest, verified, texted, call, trace, epoch):
+                yield line
+            return
         # a text or a call gets only what the phone was given, so no private turn can be repeated back to it.
         # A call was given every answer of its own. A voice at the laptop that may not be the owner's
         # gets nothing that an earlier answer took from about.md or the laptop
@@ -648,6 +668,13 @@ class Assistant:
         # "make it shorter" after an answer about Laree is about Laree too
         lately = past and time.monotonic() - past[-1].get("laree", float("-inf")) < laree.FOLLOW_UP
         for_laree = laree.about(n) or laree.team_work(n) or (lately and not self._was_told(rest))
+        # an answer to an agent's question, or "make it shorter", is for that agent
+        if (
+            verified
+            and past
+            and time.monotonic() - past[-1].get("agent_at", float("-inf")) < agents.FOLLOW_UP
+        ):
+            agent = None if for_laree else agents.BY_NAME[past[-1]["agent"]]
         chain, reason = route(rest, override)
         # the video factory makes them (core/videos.py), not the laptop nor the one who writes for Laree
         wish = laree.videos_asked(intents.normalise(rest))
@@ -665,7 +692,7 @@ class Assistant:
         may_laptop = self._may_laptop(verified, texted, call)
         worded = intents.is_computer(rest)
         # after an answer about Laree, "open it to everyone" is no program to open: the judge is asked
-        unsure = worded and lately
+        unsure = worded and (lately or bool(agent and asked))
         needed = (worded and not unsure) or quick.match(plain(rest))
         early = None
         # asked only of someone who may use the laptop, or where the wording alone would refuse them: anyone
@@ -683,6 +710,7 @@ class Assistant:
                 chain[0] == "nim"
                 and not override
                 and not for_laree
+                and not agent
                 and not self._was_told(rest)
                 and time.monotonic() >= self.judge_paused_until
             ):
@@ -708,6 +736,10 @@ class Assistant:
             return
         if for_laree:
             async for line in self._laree(rest, override, verified, texted, call, trace, epoch, past):
+                yield line
+            return
+        if agent:
+            async for line in self._agent(agent, rest, verified, texted, call, trace, epoch, True):
                 yield line
             return
         # the facts stay at the laptop, so say so rather than let a brain claim not to know
@@ -791,7 +823,9 @@ class Assistant:
         before = [
             {
                 "role": m["role"],
-                "content": m["full"] if m.get("laree", 0) > recent and "full" in m else m["content"],
+                "content": m["full"]
+                if m.get("laree", float("-inf")) > recent and "full" in m
+                else m["content"],
             }
             for m in past
         ]
@@ -1052,6 +1086,224 @@ class Assistant:
             reply = f"{reply} {footer(chain, used)}".strip()
         return reply, draft, answer, file, used
 
+    async def _agent(
+        self,
+        agent: agents.Agent,
+        request: str,
+        verified: bool,
+        texted: bool,
+        call: bool,
+        trace: dict | None,
+        epoch: int,
+        follows: bool = False,
+    ) -> AsyncIterator[str]:
+        """Have one of the owner's agents do a job (agents.py). Only for the owner: they see private data."""
+        if not verified:
+            audit(self.conn, "owner", "agent.run", "refused_unverified", agent=agent.name)
+            if trace is not None:
+                trace["private"] = False
+            yield AGENT_UNVERIFIED
+            return
+        # one that opens web pages sees only its own talk: a page could make it pass on what it knows
+        past = [
+            m
+            for m in self.history
+            if m.get("agent") == agent.name and (follows or agent.talks) or "chat" in agent.sees
+        ]
+        audit(self.conn, "core", "agent.run", "started", agent=agent.name)
+        aloud = Aloud()  # says nothing early: what is said depends on the check
+        try:
+            async for line in aloud.until(self._work_as(agent, request, past, follows), self.track):
+                yield line
+        except agents.Asks as e:  # a rule of the owner's, or he is paused
+            self._set_open(texted, ("approval", e.approval))
+            yield self._ask(e.approval, call, trace, texted)
+            return
+        reply, piece, answer = aloud.result
+        mark = trace.get("call") if call and trace is not None else None
+        # the history goes to any model with a later question, so what the agent said is kept out of it: it
+        # can hold mail and calendar. Only agents get it back. The "?" says that a question is open
+        told = (
+            f"My {agent.title} {'asked you something. What do you say?' if '?' in reply else 'answered you.'}"
+        )
+        self._remember(epoch, request, told, True, mark, True, agent=(agent.name, answer or reply))
+        if trace is not None:
+            trace |= {"private": True, "owner_only": True}
+        if texted and piece:
+            reply = f"{reply}\n\n{piece}"
+        if call and piece and trace is not None and self.phone_trusted() and notify.configured(self.s):
+            trace["piece"] = piece  # callctl.py texts it
+            reply += " I'll text it to you too."
+        yield reply
+
+    async def _work_as(
+        self, agent: agents.Agent, request: str, past: list[dict], follows: bool
+    ) -> tuple[str, str, str]:
+        """(what to say, the written piece or "", the whole answer)."""
+        async with self.agent_busy[agent.name]:
+            return await self._work_alone(agent, request, past, follows)
+
+    async def _work_alone(
+        self, agent: agents.Agent, request: str, past: list[dict], follows: bool
+    ) -> tuple[str, str, str]:
+        before = [{"role": m["role"], "content": m.get("full", m["content"])} for m in past]
+        try:
+            self.desk.prepare()
+            files = self.desk.files(agent)
+            # what was said can be the material itself, such as a plan or a few numbers
+            if agent.file and not files and not follows and len(request.split()) < 40:
+                others = self.desk.others(agent)
+                why = f" I can't read {others[0]}: save it as text." if others else ""
+                return (
+                    f"I need {agent.file}. Put it as a text, Markdown or CSV file in the {agent.name} "
+                    f"folder, inside agents in my work folder, then tell me it's there.{why}",
+                    "",
+                    "",
+                )
+            material = await self._agent_material(agent, files, request, before)
+        except (agents.Unusable, Failed) as e:
+            return str(e), "", ""
+        except OSError:
+            return "I couldn't open my agents' folder just now.", "", ""
+        found = " and what you find on the web" if agent.web else ""
+        system = agents.PROMPT.format(
+            title=agent.title,
+            now=self.now(),
+            owner="" if agent.web == agents.WEB else self.owner_line(),
+            draft=laree.DRAFT_MARK,
+            keep=agents.KEEP.format(mark=agents.KEEP_MARK, what=agent.keeps) if agent.keeps else "",
+            found=found,
+            does=agent.does,
+        )
+        asked = f"<material>\n{material}\n</material>\n\n{request}"
+        answer, used = await self._ask_agent(agent, system, [*before, {"role": "user", "content": asked}])
+        if not used:
+            return AGENT_SILENT, "", ""
+        said, piece, keep = agents.split(answer)
+        reply = speakable(said) or ("I've written it down." if piece else "I've got nothing to add.")
+        if keep and agent.keeps:
+            try:
+                self.desk.keep(agent, keep)
+            except OSError:
+                reply += " I couldn't save my notes for next time."
+        if not piece:
+            return reply, "", said
+        if not agent.talks:
+            says, more = await self._check(agent, before, asked, piece, found)
+            reply = f"{reply} {says}".strip()
+            piece += more
+        try:
+            self.desk.save(agent, piece)
+            audit(self.conn, "core", "agent.piece", "saved", agent=agent.name)
+            reply += f" It's saved in the {agent.name} folder."
+        except OSError:
+            return f"{reply} I couldn't save it as a file.", piece, f"{said}\n\n{piece}"
+        if agent.name == "decision-journal" and piece.startswith("# Decision:"):
+            reply += await self._look_again(piece)
+        return reply, piece, f"{said}\n\n{piece}"
+
+    async def _ask_agent(self, agent: agents.Agent, system: str, msgs: list[dict]) -> tuple[str, str | None]:
+        # never NIM instead: it cannot search, and these see mail and money that only Claude was meant to get
+        brain = f"agent {agent.web}".strip()
+        return await self.think(["claude"], msgs, system=system, stand_ins={"claude": brain})
+
+    async def _check(
+        self, agent: agents.Agent, before: list[dict], asked: str, piece: str, found: str
+    ) -> tuple[str, str]:
+        """The quality controller's look at a written piece: (what is said about it, what is added to it)."""
+        msgs = [*before, {"role": "user", "content": f"{asked}\n\n<piece>\n{piece}\n</piece>"}]
+        answer, used = await self._ask_agent(agent, agents.CHECK.format(found=found), msgs)
+        checked = agents.verdict(answer) if used else None
+        audit(self.conn, "core", "agent.check", "done" if checked else "failed", agent=agent.name)
+        return checked or ("I couldn't check it, so look it over yourself.", "\n\n(Not checked.)")
+
+    async def _look_again(self, piece: str) -> str:
+        """Set the reminder to review a decision."""
+        t = datetime.now().astimezone()
+        due = (t + timedelta(days=agents.REVIEW)).replace(hour=9, minute=0, second=0, microsecond=0)
+        name = " ".join(piece.splitlines()[0].removeprefix("# Decision:").split())[:80].rstrip(".")
+        out = await self.gate.run(
+            Action(
+                "self.reminder",
+                target="reminder",
+                details={
+                    "due": due,
+                    "made": t,
+                    "text": f"Reminder: review your decision, {name}. Say: review my decisions.",
+                    "confirm": f" I'll ask you how it went on {due.day} {due:%B}.",
+                },
+                summary=f"remind you to review your decision on {due.day} {due:%B}",
+            )
+        )
+        return out.text if out.status == "ran" else " Set a reminder to review it in 90 days."
+
+    async def _agent_material(
+        self, agent: agents.Agent, files: dict[str, str], request: str, before: list[dict]
+    ) -> str:
+        """All that an agent is given with a request. What is missing is said in it, or raised when the
+        agent is no use without it."""
+        private = agent.web != agents.WEB
+        parts = {"What the owner wrote about themselves": self.desk.profile() if private else ""}
+        notes, when = self.desk.kept(agent)
+        if agent.keeps:
+            parts["Your notes from last time"] = (
+                f"Written {when:%A %d %B %Y, %H:%M}\n{notes}" if when else "none"
+            )
+        if agent.name == "finance-chief":
+            read = "\n\n".join(f"[{name}]\n{text}" for name, text in files.items())
+            asked = f"{self.now()}\n\n<files>\n{read or 'none'}\n</files>\n\nThe owner's request: {request}"
+            msgs = [*before, {"role": "user", "content": asked}]
+            answer, used = await self._ask_agent(agent, agents.EXTRACT, msgs)
+            if not used:
+                raise agents.Unusable(AGENT_SILENT)
+            parts["The cash forecast, worked out by code"] = agents.forecast(
+                answer, datetime.now().astimezone().date()
+            )
+        if agent.name == "data-analyst":
+            parts["The numbers, worked out by code"] = "\n\n".join(
+                agents.by_week(name, text) for name, text in files.items() if name.lower().endswith(".csv")
+            )
+        if agent.name == "decision-journal":
+            parts["The journal so far"] = self.desk.decisions() or "empty"
+        parts |= {f"The file {name}": text for name, text in files.items()}
+        if others := self.desk.others(agent):
+            parts["Files you cannot read (only text, Markdown and CSV)"] = ", ".join(others)
+        days = 14 if when is None else min(14, (datetime.now().astimezone() - when).days + 1)
+        for what in ("mail", "calendar"):
+            if what not in agent.sees:
+                continue
+            try:
+                parts[f"The {what}"] = await self._agent_reads(agent, what, days)
+            except Failed as e:
+                if agent.must == what:
+                    raise
+                parts[f"The {what}"] = f"Not available: {e}"
+        if "lists" in agent.sees:
+            parts |= self.skills.lists()
+        return "\n\n".join(f"## {title}\n{text}" for title, text in parts.items() if text) or "none"
+
+    async def _agent_reads(self, agent: agents.Agent, what: str, days: int) -> str:
+        """The owner's mail or calendar, through the gate. Raises agents.Asks when it needs their yes."""
+        kind, words = {
+            "mail": ("read.email", "your recent mail, received and sent,"),
+            "calendar": ("read.calendar", "your calendar of today and tomorrow"),
+        }[what]
+        if text := self.skills.allowed(agent.name, kind):  # after a yes
+            return text
+        out = await self.gate.run(
+            Action(
+                kind,
+                target=skills.FOR_AGENTS,
+                details={"agent": agent.name, "days": days, "limit": AGENT_MAILS},
+                summary=f"give {words} to your {agent.title}, who works with Claude",
+            )
+        )
+        if out.status == "needs_approval":
+            raise agents.Asks(out.approval)
+        if out.status != "ran":
+            raise Failed(out.text)
+        return self.skills.for_agents.pop((agent.name, kind))[1]
+
     def _may_laptop(self, verified: bool, texted: bool, call: bool = False) -> bool:
         return verified or call or (texted and self.phone_trusted())
 
@@ -1200,14 +1452,19 @@ class Assistant:
         call: object = None,
         owner_only: bool = False,  # it saw about.md or the laptop, or an answer that did
         about_laree: str | None = None,  # the whole answer, with what was written to a file
+        agent: tuple[str, str] | None = None,  # which agent answered, and its whole answer
     ) -> None:
         if epoch != self.epoch:  # "start fresh" ran while this turn was in flight
             return
         marks = {"private": private, "call": call, "owner_only": owner_only}
+        if agent:
+            marks |= {"agent": agent[0], "agent_at": time.monotonic()}
         self.history.append({"role": "user", "content": said, **marks})
         answer = {"role": "assistant", "content": reply, **marks}
         if about_laree is not None:
             answer |= {"laree": time.monotonic(), "full": about_laree}
+        if agent:
+            answer["full"] = agent[1]
         self.history.append(answer)
 
     async def _reply(self, said: str, verified: bool, call: bool, trace: dict | None, texted: bool) -> str:

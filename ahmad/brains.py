@@ -189,6 +189,7 @@ class Claude:
     timeout = 120.0
     model: str | None = None  # None: ahmad_claude_model
     effort: str | None = None  # None: what the CLI does by itself
+    tools = ""  # no shell, no file reads (so nothing under .ahmad)
 
     def __init__(self, s: Settings):
         self.s = s
@@ -199,14 +200,14 @@ class Claude:
         return [exe]
 
     def command(self, system: str) -> list[str]:
-        # --tools "": no shell, no file reads (so nothing under .ahmad). Not --bare: it logs out.
+        # not --bare: it logs out
         return [
             *self.launcher(),
             "-p",
             "--output-format",
             "json",
             "--tools",
-            "",
+            self.tools,
             "--strict-mcp-config",
             "--no-session-persistence",
             "--model",
@@ -214,6 +215,7 @@ class Claude:
             "--system-prompt",
             system,
             *(["--effort", self.effort] if self.effort else []),
+            *(["--allowedTools", self.tools] if self.tools else []),  # else each use asks, and nobody answers
         ]
 
     async def ask(self, system: str, messages: Messages, heard: Callable[[str], None] | None = None) -> str:
@@ -293,6 +295,17 @@ class ClaudeTeam(Claude):
     """Works on Laree. A plan took over 120 s by itself and 17 s with this, equally good (2026-12-26)."""
 
     effort = "medium"
+
+
+class ClaudeAgent(Claude):
+    """Works as one of the owner's agents (agents.py). `tools`: the web ones it may use, or ""."""
+
+    timeout = 420.0  # one that reads a dozen pages takes minutes
+    effort = "medium"
+
+    def __init__(self, s: Settings, tools: str = ""):
+        super().__init__(s)
+        self.tools = tools
 
 
 class Haiku(Claude):
