@@ -1,6 +1,7 @@
 """Screens at their lowest brightness at night (owner, 2026-12-31): after 10 minutes without touch, mouse or
-keyboard, between 10 p.m. and 7 a.m. The next input brings each one back to what it was, also when that input
-comes long after 7. What each screen had is kept in a file, so that a restart cannot leave one dark."""
+keyboard, between 10 p.m. and 7 a.m. A video that plays counts as someone there. The next input brings each
+one back to what it was, also when that input comes long after 7. What each screen had is kept in a file, so
+that a restart cannot leave one dark."""
 
 from __future__ import annotations
 
@@ -152,7 +153,7 @@ class Dimmer:
         self.before: dict[str, int] = {}
         self.input: int | None = None  # the last input before the screens were dimmed; None: they are not
         self._load()
-        self.ask_at = self.dim_at = self.back_at = float("-inf")
+        self.ask_at = self.dim_at = self.back_at = self.video_at = float("-inf")
 
     def _load(self) -> None:
         with contextlib.suppress(OSError, ValueError, TypeError, AttributeError, KeyError):
@@ -173,8 +174,11 @@ class Dimmer:
         if self.input is not None and win32.last_input() != self.input:
             self._back()
         last = win32.last_input()  # before all that is waited for: whoever comes meanwhile stops the dimming
-        # ten quiet minutes that are all in the night
-        quiet = win32.idle() >= QUIET and night(at) and night(at - timedelta(seconds=QUIET))
+        if win32.display_held():
+            self.video_at = t
+        # ten quiet minutes that are all in the night, and all after the last video
+        alone = min(win32.idle(), t - self.video_at) >= QUIET
+        quiet = alone and night(at) and night(at - timedelta(seconds=QUIET))
         if (quiet or self.input is not None) and t >= self.ask_at:
             self.ask_at = t + ASK
             on = await self.wanted()

@@ -15,7 +15,7 @@ def room(monkeypatch, tmp_path):
     """Two screens, a clock and an owner. `idle` is how long nobody touched anything."""
     r = SimpleNamespace(
         screens={"laptop": [80, 0], "tv": [60, 5]}, deaf=set(), idle=0.0, input=1, now=1000.0,
-        hour=23, minute=0, on=True, path=tmp_path / "brightness.json",
+        hour=23, minute=0, on=True, path=tmp_path / "brightness.json", video=False,
     )  # fmt: skip
 
     class Clock(datetime):
@@ -36,6 +36,7 @@ def room(monkeypatch, tmp_path):
     monkeypatch.setattr(dimmer, "time", SimpleNamespace(monotonic=lambda: r.now))
     monkeypatch.setattr(dimmer.win32, "idle", lambda: r.idle)
     monkeypatch.setattr(dimmer.win32, "last_input", lambda: r.input)
+    monkeypatch.setattr(dimmer.win32, "display_held", lambda: r.video)
     monkeypatch.setattr(
         dimmer, "read", lambda: {k: tuple(v) for k, v in r.screens.items() if k not in r.deaf}
     )
@@ -85,6 +86,14 @@ async def test_after_seven_they_stay_dark_until_the_first_touch(room):
     assert await room.wait(9000) == [0, 5]
     assert await room.wait(60, touch=True) == [80, 60]
     assert await room.wait(9000) == [80, 60]
+
+
+async def test_a_video_keeps_them_bright_and_the_ten_minutes_start_when_it_ends(room):
+    room.video = True
+    assert await room.wait(5000) == [80, 60]
+    room.video = False
+    assert await room.wait(599) == [80, 60]
+    assert await room.wait(1) == [0, 5]
 
 
 async def test_a_restart_does_not_leave_a_screen_dark(room):

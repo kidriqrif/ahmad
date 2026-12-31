@@ -1096,8 +1096,10 @@ async def test_an_urgent_approval_rings_at_once_when_the_text_is_refused(box, co
     assert row(conn, m)["rings"] == 1
 
 
-async def test_a_ring_that_began_a_little_late_does_not_cost_the_next_one(box, conn):
+async def test_a_ring_that_began_a_little_late_does_not_cost_the_next_one(box, conn, monkeypatch):
     srv, a = box
+    sleep = asyncio.sleep
+    monkeypatch.setattr(asyncio, "sleep", lambda s: sleep(max(0, s - 0.02)))  # each wakes too early
     n = await queue(a)
     await srv.send_alerts()
     age_alert(conn, n)

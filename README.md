@@ -119,8 +119,8 @@ action passes one policy gate and lands in an append-only audit log. See
   reminders and to-dos are open and offers to set a reminder for tomorrow. Ask any time with "good evening" or
   "evening check-in"; turn it off with "turn off the evening check-in".
 - **Dark screens at night:** between 10 p.m. and 7 a.m., after 10 minutes without touch, mouse or keyboard, he drops every
-  screen to its lowest brightness. The next input brings each back to what it was, also when it comes long after 7. Turn it
-  off with "turn off the night dimming". It is done by the voice program, so that has to run. An outside monitor
+  screen to its lowest brightness. A video that plays keeps them bright. The next input brings each
+  back to what it was, also when it comes long after 7. Turn it off with "turn off the night dimming". It is done by the voice program, so that has to run. An outside monitor
   must allow it (DDC/CI in its own menu).
 - **Tidy my desktop:** "tidy my desktop" moves the loose files on your Desktop into one new folder called
   "Tidied <date and time>", with a folder inside for pictures, documents, media, archives, programs and

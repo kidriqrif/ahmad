@@ -76,6 +76,13 @@ def idle() -> float:
     return ((ticks() - tick) & 0xFFFFFFFF) / 1000  # the count starts over at 49 days
 
 
+def display_held() -> bool:
+    """Whether a program asks Windows to keep the display on, as players and browsers do during a video."""
+    state = wt.ULONG()
+    failed = ctypes.windll.powrprof.CallNtPowerInformation(16, None, 0, ctypes.byref(state), 4)
+    return not failed and bool(state.value & 2)  # SystemExecutionState, ES_DISPLAY_REQUIRED
+
+
 _P = ctypes.POINTER
 _V = ctypes.c_void_p
 _free = api(_kernel, "LocalFree", _V, _V)
