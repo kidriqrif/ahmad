@@ -338,6 +338,20 @@ async def test_what_an_agent_said_goes_to_no_other_model(a, brains, inbox):
     assert brains["nim"].calls == 1 and "SECRET-MAIL" not in str(brains["nim"].seen)
 
 
+async def test_nor_with_a_laree_question_just_after_the_laptop_started(a, brains, inbox, monkeypatch):
+    hire(a, "SECRET-MAIL says noon.")
+    brains["claude_team"] = brains["claude"]
+
+    async def material(*_):
+        return "docs"
+
+    monkeypatch.setattr(a.skills.laree, "material", material)
+    monkeypatch.setattr("ahmad.assistant.time.monotonic", lambda: 60.0)
+    await ask(a, "ask my promise keeper what is late")
+    await ask(a, "how's laree doing")
+    assert brains["claude"].calls == 1 and "SECRET-MAIL" not in str(brains["claude"].seen)
+
+
 async def test_two_jobs_of_one_agent_do_not_overlap(a):
     put(a, "competitor-watcher", "list.txt", "Acme https://acme.example")
     brain = hire(a, f"One.\n{agents.KEEP_MARK}\nfirst", f"Two.\n{agents.KEEP_MARK}\nsecond", web=agents.WEB)

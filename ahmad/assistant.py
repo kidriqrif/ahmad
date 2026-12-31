@@ -823,7 +823,9 @@ class Assistant:
         before = [
             {
                 "role": m["role"],
-                "content": m["full"] if m.get("laree", 0) > recent and "full" in m else m["content"],
+                "content": m["full"]
+                if m.get("laree", float("-inf")) > recent and "full" in m
+                else m["content"],
             }
             for m in past
         ]
