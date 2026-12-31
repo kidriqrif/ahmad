@@ -333,7 +333,7 @@ async def test_what_an_agent_said_goes_to_no_other_model(a, brains, inbox):
     assert not a.skills.for_agents  # used up
     await ask(a, "noon is good")
     assert "SECRET-MAIL says noon" in str(brain.seen[1])  # the agent itself still knows
-    a.history[-1]["agent_at"] = 0
+    a.history[-1]["agent_at"] = float("-inf")  # not 0: a clock can have started just now
     await ask(a, "how are you")
     assert brains["nim"].calls == 1 and "SECRET-MAIL" not in str(brains["nim"].seen)
 
