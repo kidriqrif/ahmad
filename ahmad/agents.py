@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import contextlib
 import csv
 import io
 import json
@@ -638,6 +639,7 @@ class Desk:
 
     def __init__(self, s: Settings):
         self.root = s.ahmad_work / "agents"
+        self.dropped: set[Path] = set()  # sent files that were no use. After a restart one is tried once more
 
     def folder(self, a: Agent) -> Path:
         return self.root / a.name
@@ -700,14 +702,11 @@ class Desk:
                 raise Unusable(why + (self._drop(sent) if p.parent == sent else ""))
         return found, looks
 
-    @staticmethod
-    def _drop(sent: Path) -> str:
-        """Take files that were sent out of use, and say so. tidy() deletes what is in use just now."""
-        try:
-            sent = sent.rename(sent.with_name(sent.name + PART))
-        except OSError:
-            return ""
-        shutil.rmtree(sent, ignore_errors=True)
+    def _drop(self, sent: Path) -> str:
+        """Take files that were sent out of use, and say so."""
+        self.dropped.add(sent)
+        with contextlib.suppress(OSError):  # one is open in another program: tidy() deletes them later
+            shutil.rmtree(sent.rename(sent.with_name(sent.name + PART)), ignore_errors=True)
         return f" {DROPPED}"
 
     def _sent(self, a: Agent, end: str = "") -> list[tuple[datetime, Path]]:
@@ -721,7 +720,8 @@ class Desk:
         return sorted(out)
 
     def _last_sent(self, a: Agent) -> Path | None:
-        return next((p for t, p in self._sent(a)[-1:] if datetime.now() - t < SENT_FRESH), None)
+        kept = [(t, p) for t, p in self._sent(a) if p not in self.dropped]
+        return next((p for t, p in kept[-1:] if datetime.now() - t < SENT_FRESH), None)
 
     def take(self, a: Agent, files: list[tuple[str, bytes]]) -> Path:
         """Keep files that were sent for it. Returns the folder they are in, which is new each time."""

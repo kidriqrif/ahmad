@@ -675,7 +675,7 @@ async def test_sent_files_that_cannot_be_used_are_not_in_the_way_later(a):
     assert agents.DROPPED not in str(e.value) and good.exists()
 
 
-async def test_only_what_was_sent_too_much_is_dropped(a, monkeypatch):
+async def test_only_what_was_sent_too_much_is_dropped(a):
     agent = agents.BY_NAME["contract-reader"]
     big = "x" * (agents.MAX_FILES - 10)
     put(a, agent.name, "z.txt", big + "x" * 20)
@@ -685,9 +685,12 @@ async def test_only_what_was_sent_too_much_is_dropped(a, monkeypatch):
     assert agents.DROPPED not in str(e.value) and sent.exists()
     put(a, agent.name, "z.txt", big)
     more = a.desk.take(agent, [("b.txt", b"y" * 20)])
-    monkeypatch.setattr(agents.shutil, "rmtree", lambda *_, **__: None)  # a file in it is open elsewhere
-    with pytest.raises(agents.Unusable, match="send it anew"):
+    with (
+        open(more / "b.txt", "rb"),  # by another program: Windows then neither renames nor deletes it
+        pytest.raises(agents.Unusable, match="send it anew"),
+    ):
         await a.desk.files(agent, more)
+    assert more.exists()
     assert set((await a.desk.files(agent))[0]) == {"z.txt", "a.txt"}  # out of use, though not deleted yet
 
 
