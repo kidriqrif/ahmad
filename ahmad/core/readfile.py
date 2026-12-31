@@ -52,7 +52,7 @@ def _filled_in(page) -> str:
             continue
         found, field = {}, note
         for _ in range(20):  # a field can have its name and value from the ones above it
-            for key in ("/V", "/T", "/TU", "/FT"):
+            for key in ("/V", "/T", "/TU", "/FT", "/Opt"):
                 if key in field:
                     found.setdefault(key, field[key])
             if "/Parent" not in field:
@@ -60,7 +60,10 @@ def _filled_in(page) -> str:
             field = field["/Parent"].get_object()
         value = found.get("/V")
         if found.get("/FT") == "/Btn":
-            value = "ticked" if note.get("/AS", "/Off") != "/Off" else None
+            chosen, names = str(note.get("/AS", "/Off")).lstrip("/"), found.get("/Opt")
+            value = None if chosen == "Off" else f"ticked ({chosen})"  # which one of a group it is
+            if value and names is not None and chosen.isdecimal() and int(chosen) < len(names.get_object()):
+                value = f"ticked ({names.get_object()[int(chosen)]})"
         elif isinstance(value, dict):
             value = "signed" if found.get("/FT") == "/Sig" else value.get_data().decode("utf-8", "replace")
         elif isinstance(value, list):
@@ -161,7 +164,7 @@ def _worked_out(path: Path) -> bool:
             for event, tag, e in _walk(z, name):
                 if event == "end" and tag == "c":
                     held = {x.tag.rpartition("}")[2]: x.text for x in e}
-                    if "f" in held and not held.get("v") and e.get("t") != "str":
+                    if "f" in held and not held.get("v") and ("v" not in held or e.get("t") != "str"):
                         return False
                     e.clear()
     return True

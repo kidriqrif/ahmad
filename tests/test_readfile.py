@@ -146,6 +146,9 @@ def test_what_was_typed_into_a_form_is_read(tmp_path):
     w = PdfWriter(clone_from=tmp_path / "a.pdf")
     name, text = NameObject, TextStringObject
     above = w._add_object(DictionaryObject({name("/T"): text("Rent"), name("/V"): text("SGD 4,200")}))
+    card = {name("/T"): text("Card"), name("/FT"): name("/Btn"), name("/V"): name("/MasterCard")}
+    card[name("/Opt")] = ArrayObject([text("MasterCard"), text("Visa")])
+    group = w._add_object(DictionaryObject(card))
     kids = [
         {name("/Subtype"): name("/Widget"), name("/FT"): name("/Tx"), name("/Parent"): above},
         {
@@ -160,12 +163,17 @@ def test_what_was_typed_into_a_form_is_read(tmp_path):
             name("/T"): text("Smoking"),
             name("/AS"): name("/Off"),
         },
+        {name("/Subtype"): name("/Widget"), name("/Parent"): group, name("/AS"): name("/MasterCard")},
+        {name("/Subtype"): name("/Widget"), name("/Parent"): group, name("/AS"): name("/1")},
         {name("/Subtype"): name("/FreeText"), name("/Contents"): text("not before May")},
     ]
     w.pages[0][name("/Annots")] = ArrayObject(w._add_object(DictionaryObject(k)) for k in kids)
     w.write(tmp_path / "a.pdf")
     got = readfile.read(tmp_path / "a.pdf")["text"]
-    assert got.endswith("Rent: SGD 4,200\nPets: ticked\nnote: not before May")
+    assert got.endswith(
+        "Rent: SGD 4,200\nPets: ticked (Yes)\nCard: ticked (MasterCard)\n"
+        "Card: ticked (Visa)\nnote: not before May"
+    )
 
 
 def test_a_picture_on_a_page_of_text_is_mentioned(tmp_path):
@@ -198,3 +206,9 @@ def test_code_and_empty_first_cells_stay_as_they_are(tmp_path):
     (tmp_path / "a.docx").write_bytes(word.docx(piece))
     text = readfile.read(tmp_path / "a.docx")["text"]
     assert "  return `**a**`\n" in text and "Account | May | \n | 10 |" in text
+
+
+def test_a_text_formula_without_any_result_is_refused(tmp_path):
+    with zipfile.ZipFile(tmp_path / "a.xlsx", "w") as z:
+        z.writestr("xl/worksheets/sheet1.xml", "<worksheet><row><c t='str'><f>A1</f></c></row></worksheet>")
+    assert not readfile._worked_out(tmp_path / "a.xlsx")
