@@ -275,9 +275,10 @@ class Texting:
         # also when a halt ends it before its turn came
         self._start(self._files(group, at)).add_done_callback(lambda _: self.albums.pop(group, None))
 
-    def _start(self, work) -> asyncio.Task:
+    def _start(self, work, halts: bool = True) -> asyncio.Task:
         t = asyncio.create_task(work)
-        self.a.track(t)  # a halt cancels it
+        if halts:  # a halt cancels it
+            self.a.track(t)
         self.turns.add(t)
         t.add_done_callback(self.turns.discard)
         return t
@@ -362,7 +363,7 @@ class Texting:
                 before = self.waiting and time.monotonic() <= self.waiting[2]
                 until = time.monotonic() + FILE_WAIT
                 self.waiting = files, said, until
-                later = lambda: self._start(self._forget(until))  # noqa: E731
+                later = lambda: self._start(self._forget(until), halts=False)  # noqa: E731
                 asyncio.get_running_loop().call_later(FILE_WAIT, later)
                 await self._say(f"{FILE_FOR} {FILE_REPLACED}" if before else FILE_FOR)
 

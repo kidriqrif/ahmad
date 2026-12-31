@@ -1650,6 +1650,42 @@ async def test_files_that_wait_too_long_are_let_go_without_another_text(papers, 
     await until(lambda: papers.waiting is None)
 
 
+async def test_files_that_wait_too_long_are_let_go_also_after_a_halt(papers, monkeypatch):
+    monkeypatch.setattr(texting, "FILE_WAIT", 0.05)
+    await feed(papers, paper())
+    async with papers.lock:  # another job
+        await until(lambda: papers.turns)  # its time is over
+        papers.a.halt()  # at the laptop
+        await asyncio.sleep(0)
+        assert papers.waiting
+    await until(lambda: papers.waiting is None)
+
+
+@pytest.mark.parametrize("arrives", [True, False])
+async def test_a_yes_waits_for_a_file_that_is_on_its_way_and_is_not_sure_then(chat, monkeypatch, arrives):
+    await ask_about(chat, "Sam")
+    await feed(chat, msg("what's waiting"))
+    there, answered = asyncio.Event(), asyncio.Event()
+
+    async def slow(*_):
+        number = next(numbers)
+        there.set()
+        await answered.wait()
+        if not arrives:
+            raise notify.Unsent("ReadTimeout")
+        return number
+
+    monkeypatch.setattr(notify, "send_piece", slow)
+    piece = asyncio.create_task(chat.a.text_piece("# Plan"))
+    await there.wait()
+    turn = asyncio.create_task(feed(chat, msg("yes", 2)))
+    await asyncio.sleep(0.05)
+    assert not turn.done()
+    answered.set()
+    await asyncio.gather(piece, turn)
+    assert piece.result() is arrives and chat.done == [] and texting.UNSURE in chat.sent[-1]
+
+
 async def test_an_agent_named_in_time_gets_the_files_also_when_its_turn_comes_late(papers, monkeypatch):
     monkeypatch.setattr(texting, "FILE_WAIT", 0.2)
     await feed(papers, paper())

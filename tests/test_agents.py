@@ -675,6 +675,27 @@ async def test_sent_files_that_cannot_be_used_are_not_in_the_way_later(a):
     assert agents.DROPPED not in str(e.value) and good.exists()
 
 
+async def test_a_photo_that_cannot_be_opened_is_dropped_and_its_name_not_used_again(a, monkeypatch):
+    agent = agents.BY_NAME["contract-reader"]
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls(2027, 1, 1, 9)
+
+    def refused(_):
+        raise PermissionError
+
+    monkeypatch.setattr(agents, "datetime", Clock)
+    sent = a.desk.take(agent, [("a.png", PNG)])
+    with monkeypatch.context() as m, pytest.raises(agents.Unusable, match="send it anew"):
+        m.setattr(agents.Path, "read_bytes", refused)
+        await a.desk.files(agent, sent)
+    assert not sent.exists()
+    a.desk.take(agent, [("b.txt", b"GOOD")])  # in the same second
+    assert (await a.desk.files(agent))[0] == {"b.txt": "GOOD"}
+
+
 async def test_only_what_was_sent_too_much_is_dropped(a):
     agent = agents.BY_NAME["contract-reader"]
     big = "x" * (agents.MAX_FILES - 10)

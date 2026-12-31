@@ -1161,14 +1161,16 @@ class Assistant:
 
     async def text_piece(self, piece: str) -> bool:
         """Send a piece that is too long for one message to the phone as a Word file. False: it did not go."""
-        if not self.phone_trusted():  # limited while this waited
-            return False
-        try:
-            self.note_text(await notify.send_piece(self.s, piece), unasked=True)
-        except (notify.Unsent, notify.Refused) as e:
-            audit(self.conn, "core", "message.owner", "failed", 1, via="telegram file", error=str(e))
-            return False
-        return True
+        async with self.sending:
+            if not self.phone_trusted():  # limited while this waited
+                return False
+            try:
+                self.note_text(await notify.send_piece(self.s, piece), unasked=True)
+            except (notify.Unsent, notify.Refused) as e:
+                audit(self.conn, "core", "message.owner", "failed", 1, via="telegram file", error=str(e))
+                self.note_text(None, unasked=True)  # it may have got there all the same
+                return False
+            return True
 
     async def _work_as(
         self, agent: agents.Agent, request: str, past: list[dict], follows: bool, sent: Path | None

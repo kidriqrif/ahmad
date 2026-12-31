@@ -588,7 +588,10 @@ async def _open(path: Path) -> tuple[dict[str, str], dict | None, int]:
     if kind in TEXTS:
         return {path.name: Desk._read(path)}, None, 0
     if kind in PICTURES:
-        data = path.read_bytes()
+        try:
+            data = path.read_bytes()
+        except OSError:
+            raise no("Windows didn't let me open it") from None
         if not (media := picture_kind(data)):
             raise no("it isn't a photo of a kind I know. Send it as a photo, not as a file")
         if len(data) > MAX_PICTURE:
@@ -730,7 +733,8 @@ class Desk:
     def take(self, a: Agent, files: list[tuple[str, bytes]]) -> Path:
         """Keep files that were sent for it. Returns the folder they are in, which is new each time."""
         t = datetime.now()
-        while (folder := self.folder(a) / "sent" / t.strftime(_SENT)).exists():
+        # a name that was dropped is not used again, or the new files would count as dropped too
+        while (folder := self.folder(a) / "sent" / t.strftime(_SENT)).exists() or folder in self.dropped:
             t += timedelta(seconds=1)
         part = folder.with_name(folder.name + PART)  # not read until all of it is there
         try:
