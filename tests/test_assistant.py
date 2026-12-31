@@ -1029,6 +1029,22 @@ async def test_a_text_gets_the_answer_in_one_piece(settings, conn, brains):
     assert [line async for line in turn] == ["Yes, do. It is cheap."]
 
 
+async def test_a_halt_ends_the_writing_while_a_sentence_is_being_sent(settings, conn):
+    a, aloud, wrote = Assistant(settings, conn, {}), assistant.Aloud(), []
+
+    async def work():
+        aloud.heard("Yes, do. It is")
+        await asyncio.sleep(0.01)
+        wrote.append("the file")
+
+    turn = aloud.until(work(), a.track)
+    assert await anext(turn) == "Yes, do."
+    a.halt()
+    await asyncio.sleep(0.05)  # the sentence is still on its way
+    assert wrote == [] and not a.tasks
+    await turn.aclose()
+
+
 def test_no_part_of_a_written_piece_or_of_a_link_is_said_early():
     aloud = assistant.Aloud(drafts=True)
     aloud.heard("I wrote it. Check the date.\n\n=== DRAFT ===\n\n# Title\nSecret. Text. ")

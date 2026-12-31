@@ -296,9 +296,11 @@ class Aloud:
             self.lines.put_nowait(line)
             self.said += 1
 
-    async def until(self, work: Coroutine) -> AsyncIterator[str]:
-        """The sentences as they come, until `work` is done: then `result` is what it returned."""
-        task = asyncio.ensure_future(work)
+    async def until(self, work: Coroutine, track: Callable[[asyncio.Task], None]) -> AsyncIterator[str]:
+        """The sentences as they come, until `work` is done: then `result` is what it returned. `track` lets
+        a halt end the work at once, also while a sentence is being sent."""
+        task = asyncio.create_task(work)
+        track(task)
         task.add_done_callback(lambda _: self.lines.put_nowait(None))
         try:
             while (line := await self.lines.get()) is not None:
@@ -306,6 +308,7 @@ class Aloud:
             self.result = task.result()
         finally:
             task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
 
     def rest(self, reply: str, used: str | None) -> str:
         """What of `reply` was not said yet: all of it when Claude broke off and another answered."""
@@ -724,7 +727,7 @@ class Assistant:
                 facts=not away,
                 heard=None if texted or call else aloud.heard,
             )
-            async for line in aloud.until(think):
+            async for line in aloud.until(think, self.track):
                 yield line
             answer, used = aloud.result
         reply = speakable(answer)
@@ -795,7 +798,8 @@ class Assistant:
         save = verified or texted or call  # nobody else gets a file
         aloud = Aloud(drafts=True)
         heard = None if texted or call else aloud.heard
-        async for line in aloud.until(self._as_team(request, material, before, override, save, heard)):
+        work = self._as_team(request, material, before, override, save, heard)
+        async for line in aloud.until(work, self.track):
             yield line
         reply, draft, answer, file, used = aloud.result
         # Laree's public documents are full of words such as "private beta" and "health data", so the reply
@@ -1135,7 +1139,8 @@ class Assistant:
                     audit(self.conn, reply[1], "brain.laptop", "answer")
                     return False
                 got = await judge
-                if got is None:  # the first question can have taken the last free request
+                # NIM is not paused, so it was only out of requests: the first question can have had the last
+                if got is None and time.monotonic() >= self.judge_paused_until:
                     got = await ask()
             finally:
                 judge.cancel()

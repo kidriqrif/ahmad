@@ -26,7 +26,7 @@ from ahmad.assistant import (
     REPLY_PROMPT,
     Assistant,
 )
-from ahmad.brains import RateLimited
+from ahmad.brains import BrainError, RateLimited
 from ahmad.computer import ASK_FIRST, BUSY, HALTED, MUDDLED, NO_HANDS, YOURS, parse, parse_all
 from ahmad.core import pipes, store, win32
 from ahmad.core.store import set_state
@@ -248,6 +248,21 @@ async def test_a_judge_out_of_requests_is_asked_again_after_the_first_question(
     a._remember(a.epoch, "play some jazz", "Louder?", False)
     assert await say(a, "a bit more please") == ["Louder now."]
     assert brains["judge"].calls == 3 and a.judge_paused_until < time.monotonic()
+
+
+async def test_a_laptop_question_that_nobody_answers_is_not_asked_again(settings, conn, brains, laptop):
+    class OnlyFirst(FakeBrain):
+        async def ask(self, system, messages):
+            self.calls += 1
+            if system == REPLY_PROMPT:
+                return "request"
+            raise BrainError("down")
+
+    brains["judge"], brains["haiku"], brains["nim"] = OnlyFirst(), FakeBrain(fail=True), Script("Sure.")
+    a = assistant(settings, conn, brains)
+    a._remember(a.epoch, "play some jazz", "Louder?", False)
+    assert await say(a, "a bit more please") == ["Sure."]
+    assert brains["judge"].calls == 2 and brains["haiku"].calls == 1
 
 
 async def test_an_answer_to_a_private_question_stays_off_the_phone(settings, conn, brains, laptop):
