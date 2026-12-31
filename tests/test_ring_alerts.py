@@ -3,7 +3,7 @@
 import asyncio
 import json
 import sqlite3
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
@@ -1096,15 +1096,30 @@ async def test_an_urgent_approval_rings_at_once_when_the_text_is_refused(box, co
     assert row(conn, m)["rings"] == 1
 
 
-async def test_a_ring_that_began_a_little_late_does_not_cost_the_next_one(box, conn):
+async def test_a_ring_that_began_a_little_late_does_not_cost_the_next_one(box, conn, monkeypatch):
     srv, a = box
     n = await queue(a)
     await srv.send_alerts()
     age_alert(conn, n)
+    clock = [datetime.now(UTC).replace(microsecond=0)]
+    waits = []
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return clock[0].astimezone(tz)
+
+    async def sleep(s):  # the first one wakes too early
+        waits.append(s)
+        clock[0] += timedelta(seconds=s if len(waits) > 1 else s - 0.01)
+
+    for module in (store, server_module):
+        monkeypatch.setattr(module, "datetime", Clock)
+    monkeypatch.setattr(asyncio, "sleep", sleep)
     before = store.now(-timedelta(minutes=9, seconds=59))
     store.set_state(conn, "ring.last", before)
     await srv.send_alerts()
-    assert row(conn, n)["rings"] == 1
+    assert row(conn, n)["rings"] == 1 and waits == pytest.approx([1, 0.01])
     gap = datetime.fromisoformat(store.get_state(conn, "ring.last")) - datetime.fromisoformat(before)
     assert gap >= timedelta(minutes=10)  # it waited: one ring in any ten minutes
 

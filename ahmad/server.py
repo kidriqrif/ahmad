@@ -599,10 +599,11 @@ class Server:
 
         # `ring.last` is written a little after the alert that the next round is timed from: wait those
         # seconds out, or that round would lose its ring
-        if last := get_state(self.conn, "ring.last"):
+        while last := get_state(self.conn, "ring.last"):
             left = (datetime.fromisoformat(last) + ALERT_EVERY - datetime.now(UTC)).total_seconds()
-            if 0 < left <= 60:
-                await asyncio.sleep(left)
+            if not 0 < left <= 60:
+                break
+            await asyncio.sleep(left)  # again if it wakes a moment too early, as it can on Windows
         # the text push can take a while: ring only for approvals still waiting now, and not while halted;
         # one ring in any ALERT_EVERY for the whole phone, and a skipped ring uses up no approval's ring count
         since = now(-ALERT_EVERY)
