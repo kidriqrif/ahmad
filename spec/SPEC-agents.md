@@ -29,8 +29,10 @@ written for Ahmad. Code: one table and one folder in `ahmad/agents.py`, one path
 - Text, Markdown, CSV, PDF, Word (.docx), Excel (.xlsx) and photos. `core/readfile.py` reads the PDF, Word and Excel ones in a
   process of its own, which is killed after 60 seconds. Each file is read whole or refused with the reason.
 - PDF: the text of every page, and as a scan only the pages that are pictures, 20 at most. A page counts as one when it has
-  under 200 characters and holds an image. Keys are hidden in text, not in scans and photos.
-- Excel: each sheet as CSV, so it is added up by code too, with the values from when the file was last saved. Word: not the
+  under 200 characters and holds an image; on another page he is told that there is one. What was typed or ticked in a form
+  and notes on a page are added to its text. Keys are hidden in text, not in scans and photos.
+- Excel: each sheet as CSV, so it is added up by code too, with the values from when the file was last saved; refused when
+  a formula has none. Word: also headers, footers, notes and comments, but not the
   numbers that Word gives to paragraphs by itself, nor its pictures. The agent is told both.
 - By Telegram, from a phone that is not limited: 20 MB for all that is sent together. The caption names the agent. Without one
   the files wait in memory for 30 minutes and he asks. They are kept in `sent\<date time>`. A request that came with files

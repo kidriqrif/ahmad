@@ -1545,3 +1545,26 @@ async def test_no_key_goes_out_in_a_word_file(tx, monkeypatch):
 async def test_a_real_download_may_be_bigger_than_a_voice_note(tx, ears, trusted_phone):
     ears.audio = b"x" * (noteproc.MAX_BYTES + 1)
     assert len(await tx._download("id", texting.MAX_FILE)) == len(ears.audio)
+
+
+async def test_a_file_that_comes_late_is_not_taken_for_a_new_job(papers):
+    await feed(papers, paper("a.txt", "contract reader", media_group_id="7"))
+    await feed(papers, paper("b.txt", media_group_id="7"))
+    assert papers.jobs[0][2] == ["a.txt"] and papers.sent[-1] == texting.FILE_LATE and not papers.waiting
+
+
+async def test_a_stop_before_its_turn_leaves_no_album_behind(papers):
+    async with papers.lock:
+        await papers.handle([paper(caption="contract reader", media_group_id="7")])
+        await asyncio.sleep(0)
+        await papers.handle([msg("stop everything")])
+        await asyncio.gather(*papers.turns, return_exceptions=True)
+    await asyncio.sleep(0)
+    assert not papers.albums
+
+
+async def test_a_waiting_file_is_kept_or_its_end_is_said(papers):
+    await feed(papers, paper("a.txt"), paper("b.txt", "contract reader"))
+    assert papers.waiting[0][0][0] == "a.txt"
+    await feed(papers, paper("c.txt"))
+    assert papers.sent[-1] == f"{texting.FILE_FOR} {texting.FILE_REPLACED}"

@@ -711,7 +711,7 @@ async def test_a_trusted_phone_is_texted_the_answer_it_did_not_hear(env, monkeyp
     assert all(isinstance(x, callctl.notify.PhoneOnly) for x in env.held)
 
 
-@pytest.mark.parametrize("arrives", [True, False])
+@pytest.mark.parametrize("arrives", [True, False, None])
 async def test_a_piece_too_long_for_one_message_goes_as_a_file(env, monkeypatch, arrives):
     piece, files = "# Lease\n" + "word " * 1000, []
 
@@ -721,12 +721,14 @@ async def test_a_piece_too_long_for_one_message_goes_as_a_file(env, monkeypatch,
 
     async def text_piece(p):
         files.append(p)
+        if arrives is None:  # a halt meanwhile
+            raise asyncio.CancelledError
         return arrives
 
     monkeypatch.setattr(env.a, "hear", hear)
     monkeypatch.setattr(env.a, "text_piece", text_piece)
     await env.place(FakeChild(["read my contract", SILENCE]), approvals=[])
-    await asyncio.gather(*callctl.sending)
+    await until(lambda: files and not env.a.tasks)
     assert files == [piece] and [h for h in env.held if h == piece] == ([] if arrives else [piece])
 
 

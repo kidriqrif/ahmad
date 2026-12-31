@@ -21,6 +21,7 @@ import re
 import subprocess
 import sys
 import time
+from collections import deque
 from collections.abc import Awaitable, Callable
 from datetime import datetime
 from pathlib import Path, PureWindowsPath
@@ -83,6 +84,10 @@ FILE_TOO_BIG = "That is too big for me: 20 MB at most."
 FILE_FOR = (
     "Which of my agents is that for? Say its name and the job, like: contract reader, what am I signing?"
 )
+FILE_REPLACED = "It takes the place of what you sent before."
+FILE_LATE = (
+    "That one came after I had begun with the others, so it's not in that job. Send it again by itself."
+)
 FILE_UNSAVED = "I couldn't save that in my agents' folder, so I've done nothing with it."
 NOTE_TOO_LONG = (
     f"That voice note is too long for me (over {noteproc.MAX_SECONDS} seconds or "
@@ -126,6 +131,7 @@ class Texting:
         self.hearing = asyncio.Lock()  # one voice note at a time: each loads the speech model
         self.turns: set[asyncio.Task] = set()
         self.albums: dict[str, list[dict]] = {}  # files that were sent together, while more may come
+        self.closed: deque[str] = deque(maxlen=50)  # of those, the ones that were begun with
         # files that nobody was named for: them, what was said with them, and until when they wait
         self.waiting: tuple[list[tuple[str, bytes]], str, float] | None = None
         self.ignored = 0
@@ -257,8 +263,12 @@ class Texting:
         if group in self.albums:
             self.albums[group].append(m)
             return
+        if group in self.closed:
+            await self._say(FILE_LATE)
+            return
         self.albums[group] = [m]
-        self._start(self._files(group, at))
+        # also when a halt ends it before its turn came
+        self._start(self._files(group, at)).add_done_callback(lambda _: self.albums.pop(group, None))
 
     def _start(self, work) -> asyncio.Task:
         t = asyncio.create_task(work)
@@ -324,11 +334,10 @@ class Texting:
     async def _files(self, group: str, at: datetime) -> None:
         """Files that were sent together: for the agent named with them, or kept until one is named."""
         async with self.lock:  # from the start, so that a text sent right after them comes after them
-            try:
-                if group.startswith("album"):
-                    await asyncio.sleep(ALBUM_WAIT)
-            finally:
-                sent = self.albums.pop(group)
+            if group.startswith("album"):
+                await asyncio.sleep(ALBUM_WAIT)
+            sent = self.albums.pop(group)
+            self.closed.append(group)
             said = "\n".join(c for m in sent if isinstance(c := m.get("caption"), str) and c.strip())
             audit(self.conn, "owner", "telegram.turn", "files", count=len(sent), chars=len(said))
             if is_halted(self.conn):
@@ -343,11 +352,11 @@ class Texting:
             if isinstance(files, str):
                 await self._say(files)
             elif agent := agents.meant(said):
-                self.waiting = None
                 await self._work(agent, files, said, at)
             else:
+                before = self.waiting and time.monotonic() <= self.waiting[2]
                 self.waiting = files, said, time.monotonic() + FILE_WAIT
-                await self._say(FILE_FOR)
+                await self._say(f"{FILE_FOR} {FILE_REPLACED}" if before else FILE_FOR)
 
     async def _fetch_files(self, sent: list[dict]) -> list[tuple[str, bytes]] | str:
         """(name, bytes) of each, or the line that says why not. All or none: he never works on half."""

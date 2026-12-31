@@ -8,7 +8,14 @@ from datetime import datetime
 import pytest
 from openpyxl import Workbook
 from pypdf import PdfReader, PdfWriter
-from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject, NumberObject
+from pypdf.generic import (
+    ArrayObject,
+    DecodedStreamObject,
+    DictionaryObject,
+    NameObject,
+    NumberObject,
+    TextStringObject,
+)
 
 from ahmad.core import readfile, word
 
@@ -58,7 +65,7 @@ def make_pdf(path, *pages, lock=""):
 def zipped(path, **parts):
     with zipfile.ZipFile(path, "w") as z:
         for name, xml in parts.items():
-            z.writestr(f"word/{name}.xml", xml)
+            z.writestr(f"word/{name}.xml", f"<x xmlns:w='w' xmlns:a='a' xmlns:mc='m'>{xml}</x>")
     return path
 
 
@@ -116,7 +123,7 @@ def test_an_excel_file_becomes_csv(tmp_path):
     }
     book.active["B5"] = "=SUM(B2:B4)"  # openpyxl works nothing out, so the total would be missing unseen
     book.save(tmp_path / "a.xlsx")
-    assert "never worked out" in readfile.read(tmp_path / "a.xlsx")["error"]
+    assert "no result yet" in readfile.read(tmp_path / "a.xlsx")["error"]
 
 
 def test_a_piece_becomes_a_word_file(tmp_path):
@@ -132,3 +139,62 @@ def test_a_piece_becomes_a_word_file(tmp_path):
 @pytest.mark.parametrize("name", ["a.PDF", "a.pdf"])
 def test_the_ending_counts_in_any_case(tmp_path, name):
     assert "text" in readfile.read(make_pdf(tmp_path / name, (CLAUSE, False)))
+
+
+def test_what_was_typed_into_a_form_is_read(tmp_path):
+    make_pdf(tmp_path / "a.pdf", (CLAUSE, False))
+    w = PdfWriter(clone_from=tmp_path / "a.pdf")
+    name, text = NameObject, TextStringObject
+    above = w._add_object(DictionaryObject({name("/T"): text("Rent"), name("/V"): text("SGD 4,200")}))
+    kids = [
+        {name("/Subtype"): name("/Widget"), name("/FT"): name("/Tx"), name("/Parent"): above},
+        {
+            name("/Subtype"): name("/Widget"),
+            name("/FT"): name("/Btn"),
+            name("/T"): text("Pets"),
+            name("/AS"): name("/Yes"),
+        },
+        {
+            name("/Subtype"): name("/Widget"),
+            name("/FT"): name("/Btn"),
+            name("/T"): text("Smoking"),
+            name("/AS"): name("/Off"),
+        },
+        {name("/Subtype"): name("/FreeText"), name("/Contents"): text("not before May")},
+    ]
+    w.pages[0][name("/Annots")] = ArrayObject(w._add_object(DictionaryObject(k)) for k in kids)
+    w.write(tmp_path / "a.pdf")
+    got = readfile.read(tmp_path / "a.pdf")["text"]
+    assert got.endswith("Rent: SGD 4,200\nPets: ticked\nnote: not before May")
+
+
+def test_a_picture_on_a_page_of_text_is_mentioned(tmp_path):
+    assert "also has a picture" in readfile.read(make_pdf(tmp_path / "a.pdf", (CLAUSE, True)))["text"]
+    assert "also has a picture" not in readfile.read(make_pdf(tmp_path / "b.pdf", (CLAUSE, False)))["text"]
+
+
+def test_word_headers_and_footers_count_and_so_does_odd_spacing(tmp_path):
+    parts = {
+        "document": "<w:p><w:t\n xml:space='preserve'>Rent: 900</w:t></w:p>",
+        "header1": "<w:t>Draft</w:t>",
+        "header2": "<w:t>Draft</w:t>",
+        "footer1": "<w:t>Guarantee: unlimited liability</w:t>",
+    }
+    text = readfile.read(zipped(tmp_path / "a.docx", **parts))["text"]
+    assert "Rent: 900" in text and "[footer]\nGuarantee: unlimited liability" in text
+    assert text.count("Draft") == 1
+
+
+@pytest.mark.parametrize(("cell", "fine"), [("<v>5</v>", True), ("<v></v>", False), ("", False)])
+def test_one_formula_without_a_result_is_enough_to_refuse(tmp_path, cell, fine):
+    rows = f"<c><f>A1</f><v>3</v></c><c t='str'><f>A2</f><v></v></c><c><f>A3</f>{cell}</c>"
+    with zipfile.ZipFile(tmp_path / "a.xlsx", "w") as z:
+        z.writestr("xl/worksheets/sheet1.xml", f"<worksheet><row>{rows}</row></worksheet>")
+    assert readfile._worked_out(tmp_path / "a.xlsx") is fine
+
+
+def test_code_and_empty_first_cells_stay_as_they_are(tmp_path):
+    piece = "# Code\n```js\n  return `**a**`\n```\n|Account|May|\n|---|---|\n||10|"
+    (tmp_path / "a.docx").write_bytes(word.docx(piece))
+    text = readfile.read(tmp_path / "a.docx")["text"]
+    assert "  return `**a**`\n" in text and "Account | May | \n | 10 |" in text

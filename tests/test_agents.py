@@ -496,8 +496,8 @@ def test_a_name_that_was_sent_is_only_a_name(a):
     ]
     folder = a.desk.take(agents.BY_NAME["red-team"], [(n, b"x") for n in names])
     kept = sorted(p.name for p in folder.iterdir())
-    assert len(kept) == len(names) and {"con_.txt", "same.txt", "same 2.txt", "a b ## c.txt"} >= {
-        n for n in kept if n.startswith(("con", "same"))
+    assert len(kept) == len(names) and {"_con.txt", "same.txt", "same 2.txt", "a b ## c.txt"} >= {
+        n for n in kept if n.startswith(("_con", "same"))
     }
     assert not any(c in n for n in kept for c in ":\n#/\\") and max(map(len, kept)) < 90
 
@@ -569,3 +569,26 @@ async def test_the_owner_tells_the_agents_something_and_takes_it_back(a):
 def test_a_job_for_the_agents_is_nothing_to_remember():
     for said in ("tell my agents to stop", "tell my agents about it", "what do my agents do"):
         assert agents.for_profile(normalise(said)) is None
+
+
+async def test_files_that_could_not_all_be_saved_are_not_used(a, monkeypatch):
+    agent = agents.BY_NAME["contract-reader"]
+    a.desk.take(agent, [("old.txt", b"OLD")])
+    monkeypatch.setattr(agents.shutil, "rmtree", lambda *_, **__: None)  # nor when it cannot be cleared away
+    real = agents.Path.write_bytes
+
+    def full(path, data):
+        if path.name == "b.txt":
+            raise OSError
+        return real(path, data)
+
+    monkeypatch.setattr(agents.Path, "write_bytes", full)
+    with pytest.raises(OSError):
+        a.desk.take(agent, [("a.txt", b"A"), ("b.txt", b"B")])
+    assert (await a.desk.files(agent))[0] == {"old.txt": "OLD"}
+    assert len(a.desk._sent(agent, agents.PART)) == 1  # which tidy() deletes later
+
+
+def test_a_reserved_name_with_dots_can_be_saved(a):
+    folder = a.desk.take(agents.BY_NAME["red-team"], [("con.backup.txt", b"x")])
+    assert [p.name for p in folder.iterdir()] == ["_con.backup.txt"]

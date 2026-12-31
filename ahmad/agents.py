@@ -40,6 +40,7 @@ MAX_SCANS = 15_000_000  # bytes of all that is looked at in one go
 SENT_FRESH = timedelta(hours=24)  # a file sent to an agent counts this long for requests that bring none
 SENT_KEPT = timedelta(days=30)  # and is deleted after this (owner, 2027-01-01)
 _SENT = "%Y-%m-%d %H%M%S"  # the folder that files sent together are in
+PART = ".part"  # after that name, while they are being saved
 MAX_FILES = (
     150_000  # characters of all an agent's files. More is refused: half a contract reads as a whole one
 )
@@ -673,7 +674,9 @@ class Desk:
             texts, block, size = await _open(p)
             for name, text in texts.items():
                 if text.strip():  # one sent can be called like one that the owner put there
-                    found[f"another {name}" if name in found else name] = text
+                    while name in found:
+                        name = f"another {name}"
+                    found[name] = text
             seen += size
             if block:
                 looks += [
@@ -686,12 +689,12 @@ class Desk:
                 )
         return found, looks
 
-    def _sent(self, a: Agent) -> list[tuple[datetime, Path]]:
-        """The folders of files sent to it, with when that was."""
+    def _sent(self, a: Agent, end: str = "") -> list[tuple[datetime, Path]]:
+        """The folders of files sent to it, with when that was. `end`: PART for unfinished ones."""
         out = []
         for p in (self.folder(a) / "sent").glob("*"):
             try:
-                out.append((datetime.strptime(p.name, _SENT), p))
+                out.append((datetime.strptime(p.name, _SENT + end), p))
             except ValueError:  # not made by take()
                 continue
         return sorted(out)
@@ -704,23 +707,33 @@ class Desk:
         t = datetime.now()
         while (folder := self.folder(a) / "sent" / t.strftime(_SENT)).exists():
             t += timedelta(seconds=1)
-        folder.mkdir(parents=True)
+        part = folder.with_name(folder.name + PART)  # not read until all of it is there
+        try:
+            part.mkdir(parents=True)
+            self._write(part, files)
+            part.rename(folder)
+        except OSError:
+            shutil.rmtree(part, ignore_errors=True)
+            raise
+        return folder
+
+    @staticmethod
+    def _write(folder: Path, files: list[tuple[str, bytes]]) -> None:
         for name, data in files:
             path = PureWindowsPath(re.sub(r"[^\w .()-]", " ", name))
             stem = " ".join(path.stem.split())[:80].strip(". ") or "file"
             if PureWindowsPath(stem).is_reserved():  # "con.pdf" is no file on Windows
-                stem = f"{stem}_"
+                stem = f"_{stem}"
             to, i = folder / f"{stem}{path.suffix.lower()}", 1
             while to.exists():
                 i += 1
                 to = folder / f"{stem} {i}{path.suffix.lower()}"
             to.write_bytes(data)
-        return folder
 
     def tidy(self) -> None:
         """Delete what was sent long ago. Never what an agent wrote or the owner put there themselves."""
         for a in AGENTS:
-            for t, folder in self._sent(a):
+            for t, folder in self._sent(a) + self._sent(a, PART):
                 if datetime.now() - t > SENT_KEPT:
                     shutil.rmtree(folder)
 

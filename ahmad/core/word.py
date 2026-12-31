@@ -48,7 +48,11 @@ def _paragraph(text: str, indent: int = 0, **style) -> str:
 
 def _table(rows: list[str]) -> str:
     cells = [
-        [c.strip().replace(r"\|", "|") for c in re.split(r"(?<!\\)\|", r.strip().strip("|"))] for r in rows
+        [
+            c.strip().replace(r"\|", "|")
+            for c in re.split(r"(?<!\\)\|", r.strip().removeprefix("|").removesuffix("|"))
+        ]
+        for r in rows
     ]
     cells = [r for r in cells if not all(re.fullmatch(r":?-+:?", c) for c in r)]
     wide = max(map(len, cells), default=0)
@@ -71,8 +75,16 @@ def file_name(piece: str) -> str:
 
 
 def docx(piece: str) -> bytes:
-    body, rows = [], []
+    body, rows, code = [], [], False
     for line in [*_NO_XML.sub("", piece).splitlines(), ""]:
+        if line.lstrip().startswith("```"):
+            code = not code
+            continue
+        if code:  # as it is: spaces, stars and all
+            font = '<w:rFonts w:ascii="Consolas" w:hAnsi="Consolas"/>'
+            words = f'<w:t xml:space="preserve">{escape(line.expandtabs(4))}</w:t>'
+            body.append(f"<w:p><w:r><w:rPr>{font}</w:rPr>{words}</w:r></w:p>")
+            continue
         if line.lstrip().startswith("|"):
             rows.append(line)
             continue

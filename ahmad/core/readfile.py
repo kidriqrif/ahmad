@@ -8,14 +8,15 @@ from __future__ import annotations
 
 import base64
 import csv
-import html
 import io
 import json
 import re
 import sys
 import zipfile
+from collections.abc import Iterator
 from datetime import date, datetime
 from pathlib import Path
+from xml.etree import ElementTree
 
 MAX_CHARS = 150_000  # of one file
 MAX_UNPACKED = 60_000_000  # bytes of all that a Word or Excel file unpacks to
@@ -30,16 +31,43 @@ class Unreadable(Exception):
     """Why, as the end of "I couldn't read it: ..."."""
 
 
-def _is_picture(page, text: str) -> bool:
-    """Whether what the page says can be in a picture. A scan often has a line of real text stamped on it."""
-    if len(text) >= 200:
-        return False
+def _drawn(page) -> tuple[bool, bool]:
+    """Whether the page holds pictures, and whether it is drawn at length: letters can be drawn as lines."""
     resources = page.get("/Resources")
     held = resources.get_object().get("/XObject") if resources is not None else None
-    if held is not None and held.get_object():
-        return True
-    contents = page.get_contents()  # letters drawn as lines, or a picture in the page itself
-    return len(text) < 20 and contents is not None and len(contents.get_data()) > 2000
+    contents = page.get_contents()
+    data = contents.get_data() if contents is not None else b""
+    inside = re.search(rb"\bBI\b.{1,500}?\bID\b", data, re.S)  # a picture written in the page itself
+    return bool((held is not None and held.get_object()) or inside), len(data) > 2000
+
+
+def _filled_in(page) -> str:
+    """What was typed or ticked in a form, and notes put on the page: none of it is in the page's own text."""
+    out = []
+    for note in page.get("/Annots") or ():
+        note = note.get_object()
+        if note.get("/Subtype") != "/Widget":
+            if note.get("/Contents"):
+                out.append(f"note: {note['/Contents']}")
+            continue
+        found, field = {}, note
+        for _ in range(20):  # a field can have its name and value from the ones above it
+            for key in ("/V", "/T", "/TU", "/FT"):
+                if key in field:
+                    found.setdefault(key, field[key])
+            if "/Parent" not in field:
+                break
+            field = field["/Parent"].get_object()
+        value = found.get("/V")
+        if found.get("/FT") == "/Btn":
+            value = "ticked" if note.get("/AS", "/Off") != "/Off" else None
+        elif isinstance(value, dict):
+            value = "signed" if found.get("/FT") == "/Sig" else value.get_data().decode("utf-8", "replace")
+        elif isinstance(value, list):
+            value = ", ".join(map(str, value))
+        if value not in (None, ""):
+            out.append(f"{found.get('/TU') or found.get('/T') or 'field'}: {value}")
+    return "\n".join(out)
 
 
 def pdf(path: Path) -> dict:
@@ -53,13 +81,19 @@ def pdf(path: Path) -> dict:
         raise Unreadable(LONG)
     out, size, pictures = [], 0, PdfWriter()
     for i, page in enumerate(reader.pages, 1):
-        text = page.extract_text().strip()
-        size += len(text)
+        text, filled = page.extract_text().strip(), _filled_in(page)
+        size += len(text) + len(filled)
         if size > MAX_CHARS:
             raise Unreadable(LONG)
-        if _is_picture(page, text):
+        held, drawn = _drawn(page)
+        # a scan often has a line of real text stamped on it
+        if (held and len(text) < 200) or (drawn and len(text) < 20):
             pictures.add_page(page)
             text = f"(a picture: page {len(pictures.pages)} of the attached scan)\n{text}"
+        elif held:
+            text += "\n(This page also has a picture. If it holds words, they are not in this text.)"
+        if filled:
+            text += f"\n(Filled in or noted on this page:)\n{filled}"
         out.append(f"[page {i}]\n{text}")
     if (count := len(pictures.pages)) > MAX_PICTURES:
         raise Unreadable(f"{count} of its pages are pictures, and I can look at {MAX_PICTURES} at most")
@@ -76,32 +110,61 @@ def _unzip(path: Path) -> zipfile.ZipFile:
     return z
 
 
-_WORD = re.compile(r"<w:t(?: [^>]*)?>([^<]*)</w:t>|<w:(tab|br)\b[^>]*/>|</w:(p|tc|tr)>")
-_TWICE = re.compile(r"<mc:Fallback>.*?</mc:Fallback>", re.S)  # a text box again, for old versions of Word
+def _walk(z: zipfile.ZipFile, name: str) -> Iterator[tuple[str, str, ElementTree.Element]]:
+    """("start" or "end", the name without its namespace, the element) of all in one part of the file."""
+    with z.open(name) as f:
+        for event, e in ElementTree.iterparse(f, ("start", "end")):  # noqa: S314  (expat stops entity bombs)
+            yield event, e.tag.rpartition("}")[2], e
+
+
+_PART = re.compile(r"word/(document|header|footer|footnotes|endnotes|comments)\d*\.xml")
+ROW = "\x1e"  # not in any XML, so the end of a row is not taken for the end of a line in a cell
+_WRITES = {"p": "\n", "tr": ROW, "tc": " | ", "tab": " ", "br": "\n", "cr": "\n", "noBreakHyphen": "-"}
+# Fallback: a text box again, for old versions of Word. moveFrom: where moved text was before
+_TWICE = ("Fallback", "moveFrom")
 
 
 def docx(path: Path) -> dict:
-    out, pictures = [], 0
+    parts, pictures = {}, 0
     with _unzip(path) as z:
-        for part in ("document", "footnotes", "endnotes"):
-            if f"word/{part}.xml" not in z.namelist() and part != "document":
+        z.getinfo("word/document.xml")
+        for name in z.namelist():
+            if not (m := _PART.fullmatch(name)):
                 continue
-            xml = _TWICE.sub("", z.read(f"word/{part}.xml").decode("utf-8", "replace"))
-            pictures += len(re.findall(r"<a:blip\b|<v:imagedata\b", xml))
-            for m in _WORD.finditer(xml):
-                if m[2]:
-                    out.append(" " if m[2] == "tab" else "\n")
-                else:
-                    out.append({"p": "\n", "tc": " | ", "tr": "\n"}[m[3]] if m[3] else html.unescape(m[1]))
-    text = re.sub(r"\n+ \| ", " | ", "".join(out)).strip()
-    if not re.search(r"\w", text):
+            out, skip = [], 0
+            for event, tag, e in _walk(z, name):
+                if tag in _TWICE:
+                    skip += 1 if event == "start" else -1
+                elif event == "end" and not skip:
+                    pictures += tag in ("blip", "imagedata")
+                    out.append((e.text or "") if tag == "t" else _WRITES.get(tag, ""))
+            text = re.sub(r"\n+ \| ", " | ", "".join(out)).replace(ROW, "\n").strip()
+            if re.search(r"\w", text):
+                parts.setdefault(text, m[1])  # most files have the same header a few times
+    if not parts:
         raise Unreadable("I find no text in it. If it holds pictures, save it as a PDF")
+    text = "\n\n".join(text if of == "document" else f"[{of}]\n{text}" for text, of in parts.items())
     if len(text) > MAX_CHARS:
         raise Unreadable(LONG)
     missing = "Not in this text: the numbers that Word gives to paragraphs by itself"
     if pictures:
         missing += f", and what is in its {pictures} picture{'s' * (pictures > 1)}"
     return {"text": f"({missing}.)\n{text}"}
+
+
+def _worked_out(path: Path) -> bool:
+    """Whether every formula has a result. openpyxl gives None both for one without and for an empty one."""
+    with _unzip(path) as z:
+        for name in z.namelist():
+            if not re.fullmatch(r"xl/worksheets/[^/]+\.xml", name):
+                continue
+            for event, tag, e in _walk(z, name):
+                if event == "end" and tag == "c":
+                    held = {x.tag.rpartition("}")[2]: x.text for x in e}
+                    if "f" in held and not held.get("v") and e.get("t") != "str":
+                        return False
+                    e.clear()
+    return True
 
 
 def xlsx(path: Path) -> dict:
@@ -113,20 +176,13 @@ def xlsx(path: Path) -> dict:
             v = v.date()
         return v.isoformat() if isinstance(v, date) else "" if v is None else v
 
-    _unzip(path).close()
-    values, formulas = (load_workbook(path, read_only=True, data_only=x) for x in (True, False))
-    sheets, size, asked, known = {}, 0, 0, 0
-    for sheet, written in zip(values.worksheets, formulas.worksheets, strict=True):
+    if not _worked_out(path):  # made or changed by a program that works nothing out
+        raise Unreadable("some formulas have no result yet. Open it in Excel, save it, and try again")
+    book, sheets, size = load_workbook(path, read_only=True, data_only=True), {}, 0
+    for sheet in book.worksheets:
+        sheet.reset_dimensions()  # some programs write a size that is too small, and the rest would be lost
         rows = []
-        for s in (sheet, written):
-            s.reset_dimensions()  # some programs write a size that is too small, and the rest would be lost
-        for row, source in zip(
-            sheet.iter_rows(values_only=True), written.iter_rows(values_only=True), strict=True
-        ):
-            for v, f in zip(row, source, strict=True):
-                if isinstance(f, str) and f.startswith("="):
-                    asked += 1
-                    known += v is not None
+        for row in sheet.iter_rows(values_only=True):
             line = [cell(v) for v in row]
             while line and line[-1] == "":
                 line.pop()
@@ -142,8 +198,6 @@ def xlsx(path: Path) -> dict:
             out = io.StringIO()
             csv.writer(out, lineterminator="\n").writerows(r + [""] * (wide - len(r)) for r in rows)
             sheets[sheet.title] = out.getvalue()
-    if asked and not known:  # made by a program that works nothing out
-        raise Unreadable("its formulas were never worked out. Open it in Excel, save it, and try again")
     if not sheets:
         raise Unreadable("I find nothing in its cells")
     return {"sheets": sheets}
