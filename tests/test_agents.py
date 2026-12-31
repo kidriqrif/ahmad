@@ -666,13 +666,29 @@ async def test_sent_files_that_cannot_be_used_are_not_in_the_way_later(a):
     agent = agents.BY_NAME["contract-reader"]
     good = a.desk.take(agent, [("good.txt", b"GOOD")])
     bad = a.desk.take(agent, [("bad.png", b"no picture")])
-    with pytest.raises(agents.Unusable, match="haven't kept"):
+    with pytest.raises(agents.Unusable, match="send it anew"):
         await a.desk.files(agent, bad)
     assert not bad.exists() and (await a.desk.files(agent))[0] == {"good.txt": "GOOD"}
     put(a, agent.name, "mine.pdf", "no pdf")  # the owner's own file: that is not the fault of the one sent
     with pytest.raises(agents.Unusable) as e:
         await a.desk.files(agent)
-    assert agents.NOT_KEPT not in str(e.value) and good.exists()
+    assert agents.DROPPED not in str(e.value) and good.exists()
+
+
+async def test_only_what_was_sent_too_much_is_dropped(a, monkeypatch):
+    agent = agents.BY_NAME["contract-reader"]
+    big = "x" * (agents.MAX_FILES - 10)
+    put(a, agent.name, "z.txt", big + "x" * 20)
+    sent = a.desk.take(agent, [("a.txt", b"SENT")])
+    with pytest.raises(agents.Unusable) as e:  # the owner's own is too much by itself
+        await a.desk.files(agent, sent)
+    assert agents.DROPPED not in str(e.value) and sent.exists()
+    put(a, agent.name, "z.txt", big)
+    more = a.desk.take(agent, [("b.txt", b"y" * 20)])
+    monkeypatch.setattr(agents.shutil, "rmtree", lambda *_, **__: None)  # a file in it is open elsewhere
+    with pytest.raises(agents.Unusable, match="send it anew"):
+        await a.desk.files(agent, more)
+    assert set((await a.desk.files(agent))[0]) == {"z.txt", "a.txt"}  # out of use, though not deleted yet
 
 
 async def test_a_limited_call_cannot_say_yes_to_what_the_agents_should_know(a, conn, trusted_phone):
