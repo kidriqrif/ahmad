@@ -347,7 +347,7 @@ def test_rows_keep_their_numbers(tmp_path):
     assert readfile.read(tmp_path / "a.xlsx") == {"error": readfile.LONG}
 
 
-@pytest.mark.parametrize("split", ["**sk-**{}", "sk-`{}`", "sk-\x01{}", "| sk-**{}** |"])
+@pytest.mark.parametrize("split", ["**sk-**{}", "sk-`{}`", "sk-\x01{}", "| sk-**{}** |", "x`**`**sk-**{}"])
 def test_a_key_that_marks_took_apart_is_hidden(tmp_path, split):
     letters = "abcdefghijklmnopqrstuv"
     (tmp_path / "a.docx").write_bytes(word.docx("Use " + split.format(letters)))

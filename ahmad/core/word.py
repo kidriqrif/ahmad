@@ -34,17 +34,19 @@ _NO_XML = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]")
 
 
 def _runs(text: str, bold: bool = False, size: int = 0) -> str:
-    plain = re.sub(r"\*\*(.+?)\*\*", r"\1", text).replace("`", "")
-    if (safe := hide_keys(plain)) != plain:  # a key can be whole only once the marks in it are gone
-        text = safe
-    out, code = [], re.findall(r"`([^`]+)`", text)
+    code = re.findall(r"`([^`]+)`", text)
     # code is set aside first, so that a star in it is no bold. docx() took every \0 out of the piece
     text = re.sub(r"`[^`]+`", "\0", text)
-    for i, part in enumerate(re.split(r"\*\*(.+?)\*\*", _LINK.sub(r"\1 (\2)", text))):
+    parts = re.split(r"\*\*(.+?)\*\*", _LINK.sub(r"\1 (\2)", text))
+    parts = [re.sub("\0", lambda _: code.pop(0), part) for part in parts]
+    shown = "".join(parts)
+    if (safe := hide_keys(shown)) != shown:  # a key can be whole only once the marks in it are gone
+        parts = [safe]
+    out = []
+    for i, part in enumerate(parts):
         if part:
             style = ("<w:b/>" if bold or i % 2 else "") + (f'<w:sz w:val="{size}"/>' if size else "")
-            words = escape(re.sub("\0", lambda _: code.pop(0), part))
-            out.append(f'<w:r><w:rPr>{style}</w:rPr><w:t xml:space="preserve">{words}</w:t></w:r>')
+            out.append(f'<w:r><w:rPr>{style}</w:rPr><w:t xml:space="preserve">{escape(part)}</w:t></w:r>')
     return "".join(out)
 
 
