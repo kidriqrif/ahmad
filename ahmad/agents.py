@@ -43,6 +43,7 @@ SENT_KEPT = timedelta(days=30)  # and is deleted after this (owner, 2027-01-01)
 _SENT = "%Y-%m-%d %H%M%S"  # the folder that files sent together are in
 DROPPED = "I won't use what you sent again, so send it anew once that's put right."
 PART = ".part"  # after that name, while they are being saved
+OUT_OF_USE = ".dropped"  # a file in a folder of sent files that is not to be used again
 MAX_FILES = (
     150_000  # characters of all an agent's files. More is refused: half a contract reads as a whole one
 )
@@ -639,7 +640,7 @@ class Desk:
 
     def __init__(self, s: Settings):
         self.root = s.ahmad_work / "agents"
-        self.dropped: set[Path] = set()  # sent files that were no use. After a restart one is tried once more
+        self.dropped: set[Path] = set()  # sent files that were no use, also if the disk cannot say so
 
     def folder(self, a: Agent) -> Path:
         return self.root / a.name
@@ -705,8 +706,11 @@ class Desk:
     def _drop(self, sent: Path) -> str:
         """Take files that were sent out of use, and say so."""
         self.dropped.add(sent)
-        with contextlib.suppress(OSError):  # one is open in another program: tidy() deletes them later
-            shutil.rmtree(sent.rename(sent.with_name(sent.name + PART)), ignore_errors=True)
+        with contextlib.suppress(OSError):
+            try:
+                shutil.rmtree(sent.rename(sent.with_name(sent.name + PART)), ignore_errors=True)
+            except OSError:  # one is open in another program: marked, and tidy() deletes them later
+                (sent / OUT_OF_USE).touch()
         return f" {DROPPED}"
 
     def _sent(self, a: Agent, end: str = "") -> list[tuple[datetime, Path]]:
@@ -720,7 +724,7 @@ class Desk:
         return sorted(out)
 
     def _last_sent(self, a: Agent) -> Path | None:
-        kept = [(t, p) for t, p in self._sent(a) if p not in self.dropped]
+        kept = [(t, p) for t, p in self._sent(a) if p not in self.dropped and not (p / OUT_OF_USE).exists()]
         return next((p for t, p in kept[-1:] if datetime.now() - t < SENT_FRESH), None)
 
     def take(self, a: Agent, files: list[tuple[str, bytes]]) -> Path:

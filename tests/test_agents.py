@@ -692,6 +692,8 @@ async def test_only_what_was_sent_too_much_is_dropped(a):
         await a.desk.files(agent, more)
     assert more.exists()
     assert set((await a.desk.files(agent))[0]) == {"z.txt", "a.txt"}  # out of use, though not deleted yet
+    a.desk.dropped.clear()  # Ahmad started again
+    assert set((await a.desk.files(agent))[0]) == {"z.txt", "a.txt"}
 
 
 async def test_a_limited_call_cannot_say_yes_to_what_the_agents_should_know(a, conn, trusted_phone):
