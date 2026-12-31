@@ -596,7 +596,8 @@ async def _open(path: Path) -> tuple[dict[str, str], dict | None, int]:
     if "error" in got:
         raise no(got["error"])
     if "sheets" in got:
-        return {f"{path.stem}, sheet {name}.csv": text for name, text in got["sheets"].items()}, None, 0
+        texts = {f"{path.stem}, sheet {name}.csv": text for name, text in got["sheets"].items()}
+        return texts | {f"{path.stem}, beside its cells": got["notes"]}, None, 0
     block = None
     if scan := got.get("scan"):
         source = {"type": "base64", "media_type": "application/pdf", "data": scan}

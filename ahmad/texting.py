@@ -462,6 +462,9 @@ class Texting:
                 # the file goes first, so that a yes still answers the question in the text after it
                 if len(whole) <= notify.MAX_TEXT or not await self.a.text_piece(piece):
                     text = whole
+                if not self.a.phone_trusted():  # limited while the file was on its way
+                    self.hold(notify.PhoneOnly(whole))
+                    return
             await self._answer(text, self.a.open_texted)
         elif trace.get("private") is False or all(line in FIXED for line in lines):
             if self.a.open_texted and not any(line in FIXED for line in lines):

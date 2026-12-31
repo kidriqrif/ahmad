@@ -10,6 +10,7 @@ import base64
 import csv
 import io
 import json
+import posixpath
 import re
 import sys
 import zipfile
@@ -121,7 +122,10 @@ def _walk(z: zipfile.ZipFile, name: str) -> Iterator[tuple[str, str, ElementTree
             yield event, e.tag.rpartition("}")[2], e
 
 
-_PART = re.compile(r"word/(document|header|footer|footnotes|endnotes|comments)\d*\.xml")
+_PART = re.compile(
+    r"word/(?:(document|header|footer|footnotes|endnotes|comments)|diagrams/(data)|charts/(chart))\d*\.xml",
+    re.I,
+)
 ROW = "\x1e"  # not in any XML, so the end of a row is not taken for the end of a line in a cell
 _WRITES = {"p": "\n", "tr": ROW, "tc": " | ", "tab": " ", "br": "\n", "cr": "\n", "noBreakHyphen": "-"}
 # Fallback: a text box again, for old versions of Word. moveFrom: where moved text was before
@@ -139,12 +143,18 @@ def docx(path: Path) -> dict:
             for event, tag, e in _walk(z, name):
                 if tag in _TWICE:
                     skip += 1 if event == "start" else -1
+                elif tag == "altChunk":
+                    raise Unreadable(
+                        "part of it is another file put inside. Open it in Word, save it and try again"
+                    )
                 elif event == "end" and not skip:
                     pictures += tag in ("blip", "imagedata")
                     out.append((e.text or "") if tag == "t" else _WRITES.get(tag, ""))
+                    if tag == "v" and m[3]:  # a name or a number in a chart
+                        out.append(f"{e.text} ")
             text = re.sub(r"\n+ \| ", " | ", "".join(out)).replace(ROW, "\n").strip()
             if re.search(r"\w", text):
-                parts.setdefault(text, m[1])  # most files have the same header a few times
+                parts.setdefault(text, m[m.lastindex].lower())  # most files have the same header a few times
     if not parts:
         raise Unreadable("I find no text in it. If it holds pictures, save it as a PDF")
     text = "\n\n".join(text if of == "document" else f"[{of}]\n{text}" for text, of in parts.items())
@@ -156,23 +166,50 @@ def docx(path: Path) -> dict:
     return {"text": f"({missing}.)\n{text}"}
 
 
-def _worked_out(path: Path) -> bool:
-    """Whether every formula has a result. openpyxl gives None both for one without and for an empty one."""
-    with _unzip(path) as z:
-        for name in z.namelist():
-            if not re.fullmatch(r"xl/worksheets/[^/]+\.xml", name):
-                continue
-            for event, tag, e in _walk(z, name):
-                if event == "end" and tag == "c":
-                    held = {x.tag.rpartition("}")[2]: x.text for x in e}
-                    if "f" in held and not held.get("v") and ("v" not in held or e.get("t") != "str"):
-                        return False
-                    e.clear()
+def _worked_out(z: zipfile.ZipFile, part: str) -> bool:
+    """Whether every formula of a sheet has a result. openpyxl gives None both for one without and for an
+    empty one."""
+    for event, tag, e in _walk(z, part):
+        if event == "end" and tag == "c":
+            held = {x.tag.rpartition("}")[2]: x.text for x in e}
+            if "f" in held and not held.get("v") and ("v" not in held or e.get("t") != "str"):
+                return False
+            e.clear()
     return True
 
 
+def _beside(z: zipfile.ZipFile, part: str) -> list[str]:
+    """What a sheet holds that is in no cell: comments, text boxes, and that there are pictures or charts."""
+    folder, name = posixpath.split(part)
+    links = f"{folder}/_rels/{name}.rels"
+    if links not in z.namelist():
+        return []
+    out = []
+    for event, _, link in list(_walk(z, links)):
+        kind = link.get("Type", "").rpartition("/")[2]
+        if event == "start" or kind not in ("comments", "threadedComment", "drawing"):
+            continue
+        said, unseen = [], 0
+        for on, tag, e in _walk(z, posixpath.normpath(posixpath.join("/", folder, link.get("Target")))[1:]):
+            if on == "start":
+                continue
+            unseen += tag in ("blip", "chart")
+            if tag in ("t", "text") and e.text:
+                said.append(e.text)
+            if tag in ("comment", "threadedComment", "sp") and (text := " ".join("".join(said).split())):
+                out.append(f"{f'comment at {e.get("ref")}' if tag != 'sp' else 'text box'}: {text}")
+            if tag in ("comment", "threadedComment", "sp"):
+                said = []
+            elif tag == "p":
+                said.append(" ")
+        if unseen:
+            out.append(f"pictures or charts that are not read: {unseen}")
+    return out
+
+
 def xlsx(path: Path) -> dict:
-    """{"sheets": {name: CSV}}, with what each formula came to when the file was last saved."""
+    """{"sheets": {name: CSV}, "notes": what is written beside the cells, or ""}. A formula counts as what it
+    came to when the file was last saved."""
     from openpyxl import load_workbook
 
     def cell(v: object) -> object:
@@ -180,10 +217,13 @@ def xlsx(path: Path) -> dict:
             v = v.date()
         return v.isoformat() if isinstance(v, date) else "" if v is None else v
 
-    if not _worked_out(path):  # made or changed by a program that works nothing out
-        raise Unreadable("some formulas have no result yet. Open it in Excel, save it, and try again")
-    book, sheets, size = load_workbook(path, read_only=True, data_only=True), {}, 0
+    z = _unzip(path)
+    book, sheets, size, notes = load_workbook(path, read_only=True, data_only=True), {}, 0, []
     for sheet in book.worksheets:
+        part = sheet._worksheet_path  # where the file itself says that this sheet is
+        if not _worked_out(z, part):  # made or changed by a program that works nothing out
+            raise Unreadable("some formulas have no result yet. Open it in Excel, save it, and try again")
+        notes += [f"{sheet.title}, {note}" for note in _beside(z, part)]
         sheet.reset_dimensions()  # some programs write a size that is too small, and the rest would be lost
         rows = []
         for row in sheet.iter_rows(values_only=True):
@@ -202,9 +242,11 @@ def xlsx(path: Path) -> dict:
             out = io.StringIO()
             csv.writer(out, lineterminator="\n").writerows(r + [""] * (wide - len(r)) for r in rows)
             sheets[sheet.title] = out.getvalue()
-    if not sheets:
+    if not sheets and not notes:
         raise Unreadable("I find nothing in its cells")
-    return {"sheets": sheets}
+    if size + sum(map(len, notes)) > MAX_CHARS:
+        raise Unreadable(LONG)
+    return {"sheets": sheets, "notes": "\n".join(notes)}
 
 
 READERS = {".pdf": pdf, ".docx": docx, ".xlsx": xlsx}

@@ -77,6 +77,9 @@ def file_name(piece: str) -> str:
 def docx(piece: str) -> bytes:
     body, rows, code = [], [], False
     for line in [*_NO_XML.sub("", piece).splitlines(), ""]:
+        if rows and not line.lstrip().startswith("|"):
+            body.append(_table(rows))
+            rows = []
         if line.lstrip().startswith("```"):
             code = not code
             continue
@@ -88,9 +91,6 @@ def docx(piece: str) -> bytes:
         if line.lstrip().startswith("|"):
             rows.append(line)
             continue
-        if rows:
-            body.append(_table(rows))
-            rows = []
         if m := re.match(r"(#{1,6})\s+(.+)", line):
             body.append(_paragraph(m[2], bold=True, size=_SIZES.get(len(m[1]), 22)))
         elif m := re.match(r"(\s*)([-*]|\d+[.)])\s+(.+)", line):

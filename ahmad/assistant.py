@@ -1153,6 +1153,8 @@ class Assistant:
 
     async def text_piece(self, piece: str) -> bool:
         """Send a piece that is too long for one message to the phone as a Word file. False: it did not go."""
+        if not self.phone_trusted():  # limited while this waited
+            return False
         try:
             self.note_text(await notify.send_piece(self.s, piece), unasked=True)
         except (notify.Unsent, notify.Refused) as e:

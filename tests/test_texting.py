@@ -1568,3 +1568,30 @@ async def test_a_waiting_file_is_kept_or_its_end_is_said(papers):
     assert papers.waiting[0][0][0] == "a.txt"
     await feed(papers, paper("c.txt"))
     assert papers.sent[-1] == f"{texting.FILE_FOR} {texting.FILE_REPLACED}"
+
+
+async def test_a_phone_that_was_limited_meanwhile_gets_no_file(papers, conn, monkeypatch):
+    papers.piece = "# Lease\n" + "word " * 1000
+    kept = []
+    papers.hold = kept.append
+
+    async def work(*_):
+        set_state(conn, "phone.limited", "1")
+        return "Done.", papers.piece, "Done."
+
+    monkeypatch.setattr(papers.a, "_work_as", work)
+    trusted = papers.a.phone_trusted
+    asked = iter([True] * 50)
+    real = papers.a.text_piece
+
+    async def text_piece(piece):
+        monkeypatch.setattr(papers.a, "phone_trusted", trusted)
+        return await real(piece)
+
+    monkeypatch.setattr(
+        papers.a, "phone_trusted", lambda: next(asked)
+    )  # it is limited just before the upload
+    monkeypatch.setattr(papers.a, "text_piece", text_piece)
+    await feed(papers, msg("ask my contract reader"))
+    assert not papers.docs and not papers.sent
+    assert len(kept) == 1 and isinstance(kept[0], notify.PhoneOnly)

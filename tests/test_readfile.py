@@ -7,6 +7,8 @@ from datetime import datetime
 
 import pytest
 from openpyxl import Workbook
+from openpyxl.chart import BarChart
+from openpyxl.comments import Comment
 from pypdf import PdfReader, PdfWriter
 from pypdf.generic import (
     ArrayObject,
@@ -119,7 +121,8 @@ def test_an_excel_file_becomes_csv(tmp_path):
     book.create_sheet("Empty")
     book.save(tmp_path / "a.xlsx")
     assert readfile.read(tmp_path / "a.xlsx") == {
-        "sheets": {"Sales": "Day,Total\n2027-01-04,12.5\n2027-01-05,\n"}
+        "sheets": {"Sales": "Day,Total\n2027-01-04,12.5\n2027-01-05,\n"},
+        "notes": "",
     }
     book.active["B5"] = "=SUM(B2:B4)"  # openpyxl works nothing out, so the total would be missing unseen
     book.save(tmp_path / "a.xlsx")
@@ -199,8 +202,8 @@ def test_word_headers_and_footers_count_and_so_does_odd_spacing(tmp_path):
 def test_one_formula_without_a_result_is_enough_to_refuse(tmp_path, cell, fine):
     rows = f"<c><f>A1</f><v>3</v></c><c t='str'><f>A2</f><v></v></c><c><f>A3</f>{cell}</c>"
     with zipfile.ZipFile(tmp_path / "a.xlsx", "w") as z:
-        z.writestr("xl/worksheets/sheet1.xml", f"<worksheet><row>{rows}</row></worksheet>")
-    assert readfile._worked_out(tmp_path / "a.xlsx") is fine
+        z.writestr("s.XML", f"<worksheet><row>{rows}</row></worksheet>")
+        assert readfile._worked_out(z, "s.XML") is fine
 
 
 def test_code_and_empty_first_cells_stay_as_they_are(tmp_path):
@@ -212,5 +215,54 @@ def test_code_and_empty_first_cells_stay_as_they_are(tmp_path):
 
 def test_a_text_formula_without_any_result_is_refused(tmp_path):
     with zipfile.ZipFile(tmp_path / "a.xlsx", "w") as z:
-        z.writestr("xl/worksheets/sheet1.xml", "<worksheet><row><c t='str'><f>A1</f></c></row></worksheet>")
-    assert not readfile._worked_out(tmp_path / "a.xlsx")
+        z.writestr("s.xml", "<worksheet><row><c t='str'><f>A1</f></c></row></worksheet>")
+        assert not readfile._worked_out(z, "s.xml")
+
+
+def test_what_is_beside_the_cells_of_a_sheet_is_told(tmp_path):
+    book = Workbook()
+    book.active.title = "Costs"
+    book.active["B2"] = 900
+    book.active["B2"].comment = Comment("tax not included", "Sam")
+    book.active.add_chart(BarChart(), "D2")
+    book.create_sheet("More")["A1"] = 1
+    book.save(tmp_path / "a.xlsx")
+    got = readfile.read(tmp_path / "a.xlsx")
+    assert (
+        "Costs, comment at B2: tax not included" in got["notes"]
+        and "charts that are not read: 1" in got["notes"]
+    )
+    assert "tax" not in got["sheets"]["Costs"] and "More" not in got["notes"]
+
+
+def test_a_text_box_and_an_answer_to_a_comment_are_told(tmp_path):
+    link = "<r Type='x/{}' Target='{}'/>"
+    links = link.format("drawing", "../d.xml") + link.format("threadedComment", "/xl/t.xml")
+    with zipfile.ZipFile(tmp_path / "a.xlsx", "w") as z:
+        z.writestr("xl/worksheets/_rels/s.xml.rels", f"<x>{links}</x>")
+        z.writestr("xl/d.xml", "<x><sp><p><t>Only</t></p><p><t>until May</t></p></sp></x>")
+        z.writestr("xl/t.xml", "<x><threadedComment ref='C3'><text>No.</text></threadedComment></x>")
+        assert readfile._beside(z, "xl/worksheets/s.xml") == [
+            "text box: Only until May",
+            "comment at C3: No.",
+        ]
+
+
+def test_a_file_put_inside_a_word_file_is_refused_and_diagrams_are_read(tmp_path):
+    whole = "<w:p><w:t>Rent: 900</w:t></w:p>"
+    got = readfile.read(zipped(tmp_path / "a.docx", document=whole + "<w:altChunk/>"))
+    assert "another file put inside" in got["error"]
+    parts = {
+        "document": whole,
+        "diagrams/data1": "<a:t>Sign first</a:t>",
+        "charts/chart1": "<a:v>May</a:v><a:v>7</a:v>",
+    }
+    text = readfile.read(zipped(tmp_path / "b.docx", **parts))["text"]
+    assert "[data]\nSign first" in text and "[chart]\nMay 7" in text
+
+
+@pytest.mark.parametrize("end", ["\n```", ""])
+def test_a_table_right_before_code_stays_before_it(tmp_path, end):
+    (tmp_path / "a.docx").write_bytes(word.docx("| Who |\n|---|\n```\n| code" + end))
+    text = readfile.read(tmp_path / "a.docx")["text"]
+    assert text.index("Who") < text.index("| code")

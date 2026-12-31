@@ -32,7 +32,7 @@ written for Ahmad. Code: one table and one folder in `ahmad/agents.py`, one path
   under 200 characters and holds an image; on another page he is told that there is one. What was typed or ticked in a form
   and notes on a page are added to its text. Keys are hidden in text, not in scans and photos.
 - Excel: each sheet as CSV, so it is added up by code too, with the values from when the file was last saved; refused when
-  a formula has none. Word: also headers, footers, notes and comments, but not the
+  a formula has none. Comments and text boxes come as a text of their own. Word: also headers, footers, notes and comments, but not the
   numbers that Word gives to paragraphs by itself, nor its pictures. The agent is told both.
 - By Telegram, from a phone that is not limited: 20 MB for all that is sent together. The caption names the agent. Without one
   the files wait in memory for 30 minutes and he asks. They are kept in `sent\<date time>`. A request that came with files
