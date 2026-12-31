@@ -519,7 +519,7 @@ def _say(line: str) -> Action:
 def _after(raw: str, command: str) -> str:
     """All that `raw` has after the normalised `command`, also what normalise() drops, such as Chinese."""
     words = r"[^a-z0-9]+".join(command.split())
-    m = re.search(rf"\b{words}\b[\s,:;]*(?:that\b[\s,:;]*)?", raw, re.I)
+    m = re.search(rf"\b{words}\b[\s,:;]*", raw, re.I)
     return raw[m.end() :].strip().rstrip(".!?,") if m else ""
 
 
@@ -990,7 +990,8 @@ def match(n: str, base: datetime | None = None, raw: str = "") -> Action | None:
         what = m[1] or m[2] or m[3]
         return Action("organise.notes", target="tick", details={"what": what}, summary=f"tick off {what}")
     if m := agents.for_profile(n):
-        what = _after(raw, n[: m.start(1)]) or m[1]
+        # only "that" is left of "that" and a name in Chinese
+        what = _after(raw, n if m[1] == "that" else n[: m.start(1)]) or m[1]
         return Action("self.note", target="agents", details={"text": what}, summary="tell your agents that")
     if m := laree.to_keep(n):
         what = _original(raw, m[1], n[m.end(1) :])

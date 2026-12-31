@@ -48,6 +48,8 @@ def _filled_in(page) -> str:
     for note in page.get("/Annots") or ():
         note = note.get_object()
         if note.get("/Subtype") != "/Widget":
+            if note.get("/Subtype") == "/FileAttachment":
+                out.append("(a file is attached here, which is not read)")
             if note.get("/Contents"):
                 out.append(f"note: {note['/Contents']}")
             continue
@@ -102,6 +104,9 @@ def pdf(path: Path) -> dict:
         out.append(f"[page {i}]\n{text}")
     if (count := len(pictures.pages)) > MAX_PICTURES:
         raise Unreadable(f"{count} of its pages are pictures, and I can look at {MAX_PICTURES} at most")
+    names = reader.trailer["/Root"].get("/Names")
+    if names is not None and "/EmbeddedFiles" in names.get_object():
+        out.append("(Not in this text: files that are attached to this PDF.)")
     scan = io.BytesIO()
     if count:
         pictures.write(scan)
@@ -132,6 +137,37 @@ _WRITES = {"p": "\n", "tr": ROW, "tc": " | ", "tab": " ", "br": "\n", "cr": "\n"
 _TWICE = ("Fallback", "moveFrom")
 
 
+# boxes that are drawn with a letter of a font of signs
+_SIGNS = {
+    "FE": "[x]",
+    "FD": "[x]",
+    "FC": "[x]",
+    "52": "[x]",
+    "54": "[x]",
+    "A8": "[ ]",
+    "6F": "[ ]",
+    "A3": "[ ]",
+}
+
+
+def _value(e: ElementTree.Element, name: str = "val", without: str = "1") -> str:
+    return next((v for k, v in e.attrib.items() if k.rpartition("}")[2] == name), without)
+
+
+def _chosen(tag: str, e: ElementTree.Element) -> str:
+    """What an old form field or a sign says: Word keeps that beside the text, not in it."""
+    if tag == "sym":
+        return _SIGNS.get(_value(e, "char").upper()[-2:], "(a sign)") + " "
+    held = {}
+    for x in e:
+        held.setdefault(x.tag.rpartition("}")[2], []).append(_value(x))
+    if tag == "checkBox":
+        on = (held.get("checked") or held.get("default") or ["0"])[0]
+        return "[ ] " if on in ("0", "false", "off") else "[x] "
+    entries, at = held.get("listEntry", []), int((held.get("result") or held.get("default") or ["0"])[0])
+    return f"{entries[at]} " if at < len(entries) else ""
+
+
 def docx(path: Path) -> dict:
     parts, pictures, files = {}, 0, False
     with _unzip(path) as z:
@@ -151,6 +187,8 @@ def docx(path: Path) -> dict:
                 elif event == "end" and not skip:
                     pictures += tag in ("blip", "imagedata")
                     out.append((e.text or "") if tag == "t" else _WRITES.get(tag, ""))
+                    if tag in ("sym", "checkBox", "ddList"):
+                        out.append(_chosen(tag, e))
                     if tag == "v" and m[3]:  # a name or a number in a chart
                         out.append(f"{e.text} ")
             text = re.sub(r"\n+ \| ", " | ", "".join(out)).replace(ROW, "\n").strip()
@@ -247,6 +285,10 @@ def xlsx(path: Path) -> dict:
             out = io.StringIO()
             csv.writer(out, lineterminator="\n").writerows(r + [""] * (wide - len(r)) for r in rows)
             sheets[sheet.title] = out.getvalue()
+    # openpyxl gives only the sheets with cells
+    aside = ("xl/chartsheets/", "xl/dialogsheets/", "xl/macrosheets/")
+    if more := sum(x.lower().startswith(aside) and x.lower().endswith(".xml") for x in z.namelist()):
+        notes.append(f"sheets without cells, such as a chart, that are not read: {more}")
     if not sheets and not notes:
         raise Unreadable("I find nothing in its cells")
     if size + sum(map(len, notes)) > MAX_CHARS:

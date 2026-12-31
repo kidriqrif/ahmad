@@ -32,11 +32,13 @@ _NO_XML = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]")
 
 
 def _runs(text: str, bold: bool = False, size: int = 0) -> str:
-    out = []
+    out, code = [], re.findall(r"`([^`]+)`", text)
+    # code is set aside first, so that a star in it is no bold. docx() took every \0 out of the piece
+    text = re.sub(r"`[^`]+`", "\0", text)
     for i, part in enumerate(re.split(r"\*\*(.+?)\*\*", _LINK.sub(r"\1 (\2)", text))):
         if part:
             style = ("<w:b/>" if bold or i % 2 else "") + (f'<w:sz w:val="{size}"/>' if size else "")
-            words = escape(part.replace("`", ""))
+            words = escape(re.sub("\0", lambda _: code.pop(0), part))
             out.append(f'<w:r><w:rPr>{style}</w:rPr><w:t xml:space="preserve">{words}</w:t></w:r>')
     return "".join(out)
 

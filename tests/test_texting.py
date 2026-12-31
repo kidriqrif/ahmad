@@ -1507,7 +1507,8 @@ async def test_a_stop_ends_a_download(papers, monkeypatch, conn):
 
 async def test_a_key_said_with_a_file_goes_nowhere(papers):
     await feed(papers, paper(caption="contract reader, use sk-abcdefghijklmnopqrstuv"))
-    assert not papers.jobs and len(papers.sent) == 1
+    assert not papers.jobs and papers.sent == [texting.KEY_SAID]
+    assert not list(papers.a.desk.root.glob("*/sent/*"))  # the next request would send it
 
 
 async def test_a_long_piece_comes_as_a_word_file_and_a_short_one_as_text(papers, monkeypatch):
@@ -1613,3 +1614,28 @@ async def test_a_word_file_that_cannot_be_made_goes_as_text(tx, monkeypatch, tru
 
     monkeypatch.setattr(notify.word, "docx", fails)
     assert await tx.a.text_piece("# A") is False
+
+
+async def test_a_file_that_was_coming_when_the_phone_was_limited_is_not_kept(papers, conn, monkeypatch):
+    async def download(*_):
+        set_state(conn, "phone.limited", "1")
+        return b"x"
+
+    monkeypatch.setattr(papers, "_download", download)
+    await feed(papers, paper(caption="contract reader"))
+    assert papers.sent == [texting.NO_FILES] and not papers.jobs
+    assert not list(papers.a.desk.root.glob("*/sent/*"))
+
+
+async def test_a_piece_is_kept_when_the_phone_is_limited_during_the_work(papers, conn, monkeypatch):
+    kept = []
+    papers.hold = kept.append
+
+    async def work(*_):
+        set_state(conn, "phone.limited", "1")
+        return "Done.", "# Lease", "Done."
+
+    monkeypatch.setattr(papers.a, "_work_as", work)
+    await feed(papers, msg("ask my contract reader"))
+    assert kept == ["Answer to your text: Done.", "# Lease"] and isinstance(kept[1], notify.PhoneOnly)
+    assert papers.sent == [texting.WAITING]

@@ -599,6 +599,8 @@ def test_a_reserved_name_with_dots_can_be_saved(a):
     [
         ("Remember for my agents that my name is \u674e.", "my name is \u674e"),
         ("Tell my agents that \u674e is my best customer", "\u674e is my best customer"),
+        ("Remember for my agents that that client pays late", "that client pays late"),
+        ("Tell my agents that \u674e\u5148\u751f", "\u674e\u5148\u751f"),
         ("For my agents, remember: I charge $90/hour!", "I charge $90/hour"),
     ],
 )
@@ -623,3 +625,23 @@ def test_one_folder_that_is_in_use_does_not_keep_the_others(a, monkeypatch):
     with pytest.raises(PermissionError):
         a.desk.tidy()
     assert old[0].exists() and not old[1].exists()
+
+
+async def test_a_key_in_the_name_of_a_picture_is_hidden(a):
+    agent = agents.BY_NAME["contract-reader"]
+    a.desk.take(agent, [("sk-abcdefghijklmnopqrstuv.png", PNG)])
+    _, looks = await a.desk.files(agent)
+    assert "[key hidden]" in looks[0]["text"] and "sk-abc" not in looks[0]["text"]
+
+
+async def test_a_reader_that_is_stopped_with_much_to_say_does_not_hang(tmp_path, monkeypatch):
+    real = asyncio.create_subprocess_exec
+    code = "import sys,time; sys.stdout.write('x' * 5_000_000); sys.stdout.flush(); time.sleep(60)"
+
+    async def spawn(exe, *_, **how):
+        return await real(exe, "-c", code, **how)
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", spawn)
+    monkeypatch.setattr(agents, "READ_WAIT", 0.5)
+    async with asyncio.timeout(10):
+        assert "too long" in (await agents._read_apart(tmp_path / "a.pdf"))["error"]

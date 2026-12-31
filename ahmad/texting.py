@@ -32,6 +32,7 @@ from ahmad import agents, intents
 from ahmad.assistant import (
     FACT_UNVERIFIED,
     FACTS_FORGOTTEN,
+    KEY_SAID,
     LAPTOP_NOT_BY_TEXT,
     NAME_FORGOTTEN,
     NAME_UNVERIFIED,
@@ -40,6 +41,7 @@ from ahmad.assistant import (
     YES_UNVERIFIED,
     Assistant,
 )
+from ahmad.brains import hide_keys
 from ahmad.computer import BUSY, HALTED
 from ahmad.core import callmodels, noteproc, notify
 from ahmad.core.config import Settings
@@ -383,8 +385,13 @@ class Texting:
     async def _work(
         self, agent: agents.Agent, files: list[tuple[str, bytes]], text: str, at: datetime
     ) -> None:
-        if intents.split_override(text)[0] == "local":  # not even kept: the next request would send it
-            await self._say(NO_LOCAL)
+        no = (
+            (not self.a.phone_trusted() and NO_FILES)  # limited while they came in
+            or (hide_keys(text) != text and KEY_SAID)
+            or (intents.split_override(text)[0] == "local" and NO_LOCAL)
+        )
+        if no:  # and they are not kept: the next request would send them
+            await self._say(no)
             return
         try:
             folder = self.a.desk.take(agent, files)
@@ -478,6 +485,8 @@ class Texting:
             if self.a.open_texted:
                 lines.append(ASK_THERE)
             self.hold("Answer to your text: " + "\n".join(lines))
+            if piece := trace.get("piece"):  # limited while an agent worked. It is not for saying aloud
+                self.hold(notify.PhoneOnly(piece))
             await self._say(WAITING)
 
     async def _place(self, text: str, number: int, to: int | None = None) -> bool:

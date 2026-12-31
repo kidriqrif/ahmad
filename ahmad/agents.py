@@ -23,7 +23,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from pathlib import Path, PureWindowsPath
 
-from ahmad.brains import scrubbed_env
+from ahmad.brains import hide_keys, scrubbed_env
 from ahmad.core.config import Settings
 from ahmad.intents import normalise
 from ahmad.laree import DRAFT_MARK, save_piece
@@ -629,7 +629,7 @@ async def _read_apart(path: Path) -> dict:
     finally:
         if proc and proc.returncode is None:  # too slow, or "stop"
             proc.kill()
-            await proc.wait()
+            await proc.communicate()  # not wait(): that can hang on what was not read yet
 
 
 class Desk:
@@ -681,7 +681,10 @@ class Desk:
             seen += size
             if block:
                 looks += [
-                    {"type": "text", "text": f"The file {p.name}, or the pages of it that are pictures:"}
+                    {
+                        "type": "text",
+                        "text": f"The file {hide_keys(p.name)}, or the pages of it that are pictures:",
+                    }
                 ]
                 looks.append(block)
             if sum(map(len, found.values())) > MAX_FILES or seen > MAX_SCANS:

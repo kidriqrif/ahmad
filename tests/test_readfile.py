@@ -280,3 +280,46 @@ def test_a_file_shown_inside_a_word_file_is_named_as_missing(tmp_path, held):
 def test_a_row_of_dashes_is_kept(tmp_path):
     (tmp_path / "a.docx").write_bytes(word.docx("|A|B|\n|---|---|\n|-|-|\n|x|y|"))
     assert "A | B | \n- | - | \nx | y |" in readfile.read(tmp_path / "a.docx")["text"]
+
+
+def test_a_file_attached_to_a_pdf_is_named_as_missing(tmp_path):
+    w = PdfWriter(clone_from=make_pdf(tmp_path / "a.pdf", (CLAUSE, False)))
+    w.add_attachment("schedule.txt", b"Fees")
+    w.write(tmp_path / "a.pdf")
+    assert "files that are attached to this PDF" in readfile.read(tmp_path / "a.pdf")["text"]
+    assert "attached" not in readfile.read(make_pdf(tmp_path / "b.pdf", (CLAUSE, False)))["text"]
+
+
+def test_old_form_fields_and_signs_in_word_are_read(tmp_path):
+    def box(inside):
+        return f"<w:checkBox>{inside}</w:checkBox>"
+
+    xml = (
+        f"<w:p><w:t>One </w:t>{box("<w:default w:val='1'/><w:checked w:val='0'/>")}</w:p>"
+        f"<w:p><w:t>Two </w:t>{box('<w:checked/>')}</w:p>"
+        f"<w:p><w:t>Three </w:t>{box("<w:default w:val='1'/>")}</w:p>"
+        "<w:p><w:t>Four </w:t><w:sym w:font='Wingdings' w:char='F0FE'/></w:p>"
+        "<w:p><w:t>Five </w:t><w:ddList><w:result w:val='1'/><w:listEntry w:val='A'/>"
+        "<w:listEntry w:val='B'/></w:ddList></w:p>"
+    )
+    text = readfile.read(zipped(tmp_path / "a.docx", document=xml))["text"]
+    assert [x.strip() for x in text.splitlines()[1:]] == [
+        "One [ ]",
+        "Two [x]",
+        "Three [x]",
+        "Four [x]",
+        "Five B",
+    ]
+
+
+def test_a_sheet_that_is_only_a_chart_is_told(tmp_path):
+    book = Workbook()
+    book.active["A1"] = 1
+    book.create_chartsheet("Trend").add_chart(BarChart())
+    book.save(tmp_path / "a.xlsx")
+    assert "such as a chart, that are not read: 1" in readfile.read(tmp_path / "a.xlsx")["notes"]
+
+
+def test_stars_in_code_are_no_bold(tmp_path):
+    (tmp_path / "a.docx").write_bytes(word.docx("Use `**/*.py` and `**/*.txt`, **not `x`**."))
+    assert "Use **/*.py and **/*.txt, not x." in readfile.read(tmp_path / "a.docx")["text"]
