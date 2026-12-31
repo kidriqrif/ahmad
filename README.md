@@ -140,8 +140,14 @@ action passes one policy gate and lands in an append-only audit log. See
   customer listener, competitor watcher, content studio, app builder, data analyst, process writer, research analyst,
   private tutor, red team, decision journal and quality controller. An answer to their question, or "make it shorter",
   works for ten minutes. Each has a folder in `C:\ProgramData\Ahmad\work\agents` (made the first time you ask one):
-  put your files there as text, Markdown or CSV (no PDF or Word yet), and fill in `profile.md` once. What they write is
-  saved in `written` in that folder, and a text also gets it as the reply. A second look at each piece lists what is
+  put your files there (PDF, Word, Excel, text, Markdown, CSV or a photo), and fill in `profile.md` once, or say
+  "remember for my agents that my best customer is Acme" ("undo that" takes it back). Or send a file to Ahmad on
+  Telegram with the agent's name and the job as its caption; without a name he asks who it's for. Send it, don't forward
+  it: forwarded messages are ignored. Up to 20 MB, and he uses only the last files you sent, for a day, next to what you
+  put in the folder yourself. Files you sent are deleted after 30 days; what you put there and what they write never is.
+  Scans and photos go to Claude as they are, so a password in one is not hidden: at most 20 scanned pages for each file.
+  A locked or damaged file, or one that is too long, is refused, never half read. What they write is saved in `written`
+  in that folder, and a text also gets it: as a Word file when it is too long for one message. A second look at each piece lists what is
   wrong or has no source at its end, but not for the app builder, private tutor, decision journal and quality controller. They only read and write: they send, book, pay and change nothing. They work only
   when he is sure it's you, and only with Claude: your files, and for some your mail, calendar, reminders and notes, go to
   it. It can take a few minutes for one that searches the web. They do not run by themselves: say "remind me every weekday

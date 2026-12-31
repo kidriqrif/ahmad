@@ -1,0 +1,96 @@
+"""A written piece (Markdown) as a Word file, standard library only: what does not fit in one text message is
+sent to the owner as a file they can open and pass on."""
+
+from __future__ import annotations
+
+import io
+import re
+import zipfile
+from xml.sax.saxutils import escape
+
+_NS = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'
+_HEAD = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
+_PACKAGE = "http://schemas.openxmlformats.org/package/2006"
+_TYPES = (
+    f'{_HEAD}<Types xmlns="{_PACKAGE}/content-types">'
+    f'<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+    f'<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument'
+    f'.wordprocessingml.document.main+xml"/></Types>'
+)
+_RELS = (
+    f'{_HEAD}<Relationships xmlns="{_PACKAGE}/relationships"><Relationship Id="r1" Type="http://schemas'
+    f'.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>'
+    f"</Relationships>"
+)
+_BORDER = "".join(
+    f'<w:{side} w:val="single" w:sz="4" w:color="999999"/>'
+    for side in ("top", "left", "bottom", "right", "insideH", "insideV")
+)
+_SIZES = {1: 36, 2: 28, 3: 24}  # half points
+_LINK = re.compile(r"\[([^\]]+)\]\((https?://[^)\s]+)\)")
+_NO_XML = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]")
+
+
+def _runs(text: str, bold: bool = False, size: int = 0) -> str:
+    out = []
+    for i, part in enumerate(re.split(r"\*\*(.+?)\*\*", _LINK.sub(r"\1 (\2)", text))):
+        if part:
+            style = ("<w:b/>" if bold or i % 2 else "") + (f'<w:sz w:val="{size}"/>' if size else "")
+            words = escape(part.replace("`", ""))
+            out.append(f'<w:r><w:rPr>{style}</w:rPr><w:t xml:space="preserve">{words}</w:t></w:r>')
+    return "".join(out)
+
+
+def _paragraph(text: str, indent: int = 0, **style) -> str:
+    left = f'<w:ind w:left="{indent}" w:hanging="280"/>' if indent else ""
+    return f'<w:p><w:pPr><w:spacing w:after="120"/>{left}</w:pPr>{_runs(text, **style)}</w:p>'
+
+
+def _table(rows: list[str]) -> str:
+    cells = [
+        [c.strip().replace(r"\|", "|") for c in re.split(r"(?<!\\)\|", r.strip().strip("|"))] for r in rows
+    ]
+    cells = [r for r in cells if not all(re.fullmatch(r":?-+:?", c) for c in r)]
+    wide = max(map(len, cells), default=0)
+    body = "".join(
+        "<w:tr>"
+        + "".join(f"<w:tc><w:p>{_runs(c, bold=not i)}</w:p></w:tc>" for c in r + [""] * (wide - len(r)))
+        + "</w:tr>"
+        for i, r in enumerate(cells)
+    )
+    # Word wants a paragraph between a table and what follows
+    look = f"<w:tblPr><w:tblBorders>{_BORDER}</w:tblBorders></w:tblPr>"
+    grid = f"<w:tblGrid>{'<w:gridCol/>' * wide}</w:tblGrid>"
+    return f"<w:tbl>{look}{grid}{body}</w:tbl><w:p/>" if wide else ""
+
+
+def file_name(piece: str) -> str:
+    """After its title, as a file can be called anywhere."""
+    title = piece.strip().splitlines()[0].lstrip("# ") if piece.strip() else ""
+    return f"{' '.join(re.sub(r'[^\w -]', ' ', title).split())[:60].strip() or 'Piece'}.docx"
+
+
+def docx(piece: str) -> bytes:
+    body, rows = [], []
+    for line in [*_NO_XML.sub("", piece).splitlines(), ""]:
+        if line.lstrip().startswith("|"):
+            rows.append(line)
+            continue
+        if rows:
+            body.append(_table(rows))
+            rows = []
+        if m := re.match(r"(#{1,6})\s+(.+)", line):
+            body.append(_paragraph(m[2], bold=True, size=_SIZES.get(len(m[1]), 22)))
+        elif m := re.match(r"(\s*)([-*]|\d+[.)])\s+(.+)", line):
+            mark = "\u2022" if m[2] in "-*" else m[2]
+            body.append(_paragraph(f"{mark} {m[3]}", indent=360 + 180 * len(m[1])))
+        elif line.strip():
+            body.append(_paragraph(line.strip()))
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("[Content_Types].xml", _TYPES)
+        z.writestr("_rels/.rels", _RELS)
+        z.writestr(
+            "word/document.xml", f"{_HEAD}<w:document {_NS}><w:body>{''.join(body)}</w:body></w:document>"
+        )
+    return out.getvalue()

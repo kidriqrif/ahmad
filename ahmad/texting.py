@@ -1,9 +1,9 @@
 """Texting Ahmad from Telegram, for when the owner is away from the laptop.
 
 Core asks Telegram for new messages with one long request at a time. A message counts only if it is a plain
-text or a voice note sent by the owner's own account in a private chat with the bot. Everything else is
-ignored without a reply, and only a count of it is logged, never the text. A voice note is turned into text on
-this laptop (core/noteproc.py) and then counts as that text.
+text, a voice note, or a file or photo for one of the owner's agents, sent by the owner's own account in a
+private chat with the bot. Everything else is ignored without a reply, and only a count of it is logged, never
+the text. A voice note is turned into text on this laptop (core/noteproc.py) and then counts as that text.
 
 A counted text does everything a key press at the laptop does, and is answered in full (owner, 2026-12-30:
 that phone is only for Ahmad, see Assistant.phone_trusted). Once the owner has limited the phone, a "yes",
@@ -23,11 +23,11 @@ import sys
 import time
 from collections.abc import Awaitable, Callable
 from datetime import datetime
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 import httpx
 
-from ahmad import intents
+from ahmad import agents, intents
 from ahmad.assistant import (
     FACT_UNVERIFIED,
     FACTS_FORGOTTEN,
@@ -41,7 +41,7 @@ from ahmad.assistant import (
 from ahmad.computer import BUSY, HALTED
 from ahmad.core import callmodels, noteproc, notify
 from ahmad.core.config import Settings
-from ahmad.core.store import audit, get_state, set_state
+from ahmad.core.store import audit, get_state, is_halted, set_state
 
 OFFSET = "telegram.offset"  # the id of the next message to ask for: a handled text is never handled twice
 LONG_POLL = 50  # seconds Telegram holds a request open while it waits for a message
@@ -71,7 +71,19 @@ CALLING = "Calling you now."
 ON_A_CALL = "We're already on a call, or I'm just ringing you."
 CANT_CALL = "I can't make calls right now. Calls may be switched off, or still starting up."
 CALL_FAILED = "Sorry, the call didn't work. Try again in a minute."
-NON_TEXT = "I only read text and voice notes for now."
+NON_TEXT = "I only read text and voice notes, and files or photos for my agents."
+MAX_FILE = 20 * 1024 * 1024  # bytes: a bot is given no bigger ones. For all files sent together, too
+ALBUM_WAIT = 2.0  # seconds for the rest of the files that were sent together: each is a message of its own
+FILE_WAIT = 1800  # seconds that files wait for the name of the agent they are for
+NO_FILES = "I don't take files from this phone while it's limited."
+FILE_KIND = (
+    "I can't read that kind of file. Send a PDF, Word (.docx), Excel (.xlsx), text or CSV file, or a photo."
+)
+FILE_TOO_BIG = "That is too big for me: 20 MB at most."
+FILE_FOR = (
+    "Which of my agents is that for? Say its name and the job, like: contract reader, what am I signing?"
+)
+FILE_UNSAVED = "I couldn't save that in my agents' folder, so I've done nothing with it."
 NOTE_TOO_LONG = (
     f"That voice note is too long for me (over {noteproc.MAX_SECONDS} seconds or "
     f"{noteproc.MAX_BYTES // (1024 * 1024)} MB)."
@@ -113,6 +125,9 @@ class Texting:
         self.lock = asyncio.Lock()  # turns are answered in the order they arrived
         self.hearing = asyncio.Lock()  # one voice note at a time: each loads the speech model
         self.turns: set[asyncio.Task] = set()
+        self.albums: dict[str, list[dict]] = {}  # files that were sent together, while more may come
+        # files that nobody was named for: them, what was said with them, and until when they wait
+        self.waiting: tuple[list[tuple[str, bytes]], str, float] | None = None
         self.ignored = 0
         self.ignored_at = float("-inf")
         self.failing = False
@@ -219,6 +234,8 @@ class Texting:
         if "voice" in m:
             # not awaited: a typed "stop" must be read while the note is being worked on
             self._start(self._turn(self._start(self._hear(m["voice"])), at, number, to))
+        elif "document" in m or "photo" in m:
+            await self._take_file(m, at, number)
         elif not isinstance(text, str):
             await self._say(NON_TEXT)
         elif len(text) > MAX_IN:
@@ -228,6 +245,20 @@ class Texting:
         elif not await self._at_once(text):
             audit(self.conn, "owner", "telegram.turn", "received", chars=len(text))
             self._start(self._turn(text, at, number, to))
+
+    async def _take_file(self, m: dict, at: datetime, number: int) -> None:
+        said = m["caption"] if isinstance(m.get("caption"), str) else ""
+        if said and await self._at_once(said):
+            return
+        if not self.a.phone_trusted():
+            await self._say(NO_FILES)
+            return
+        group = f"album {m['media_group_id']}" if m.get("media_group_id") else f"file {number}"
+        if group in self.albums:
+            self.albums[group].append(m)
+            return
+        self.albums[group] = [m]
+        self._start(self._files(group, at))
 
     def _start(self, work) -> asyncio.Task:
         t = asyncio.create_task(work)
@@ -240,6 +271,7 @@ class Texting:
         """A stop or "call me": done now, never queued behind a brain call."""
         if intents.is_kill(text):
             audit(self.conn, "owner", "telegram.turn", "stop", chars=len(text))
+            self.waiting = None
             stopped = self.a.halt()
             await self._say(stopped if self.a.phone_trusted() else STOPPED)
         elif intents.is_call_me(text):  # it asks no brain
@@ -287,8 +319,69 @@ class Texting:
             audit(self.conn, "core", "core.error", "failed", error=type(e).__name__, where="voice")
             return "", FAILED
 
-    async def _download(self, file_id: str) -> bytes | None:
-        """The note's bytes, or None when more than the limit arrives. Both addresses hold the bot token, so
+    # ---- files for an agent ------------------------------------------------------------------------------
+
+    async def _files(self, group: str, at: datetime) -> None:
+        """Files that were sent together: for the agent named with them, or kept until one is named."""
+        async with self.lock:  # from the start, so that a text sent right after them comes after them
+            try:
+                if group.startswith("album"):
+                    await asyncio.sleep(ALBUM_WAIT)
+            finally:
+                sent = self.albums.pop(group)
+            said = "\n".join(c for m in sent if isinstance(c := m.get("caption"), str) and c.strip())
+            audit(self.conn, "owner", "telegram.turn", "files", count=len(sent), chars=len(said))
+            if is_halted(self.conn):
+                await self._say(HALTED)
+                return
+            try:
+                async with asyncio.timeout(FETCH_SECONDS * 2):
+                    files = await self._fetch_files(sent)
+            except Exception as e:  # only the type: the text of an error can hold the address
+                audit(self.conn, "core", "core.error", "failed", error=type(e).__name__, where="file")
+                files = FAILED
+            if isinstance(files, str):
+                await self._say(files)
+            elif agent := agents.meant(said):
+                self.waiting = None
+                await self._work(agent, files, said, at)
+            else:
+                self.waiting = files, said, time.monotonic() + FILE_WAIT
+                await self._say(FILE_FOR)
+
+    async def _fetch_files(self, sent: list[dict]) -> list[tuple[str, bytes]] | str:
+        """(name, bytes) of each, or the line that says why not. All or none: he never works on half."""
+        found, size = [], 0
+        for m in sent:
+            photo = m["photo"][-1] if m.get("photo") else None  # the last is the largest
+            file = photo or m["document"]
+            name = f"photo {m['message_id']}.jpg" if photo else str(file.get("file_name") or "file")
+            if PureWindowsPath(name).suffix.lower() not in agents.KINDS:
+                return FILE_KIND
+            size += file["file_size"] if isinstance(file.get("file_size"), int) else 0
+            found.append((name, file["file_id"]))
+        if size > MAX_FILE:
+            return FILE_TOO_BIG
+        files = []
+        for name, file_id in found:
+            left = MAX_FILE - sum(len(data) for _, data in files)
+            if (data := await self._download(file_id, left)) is None:
+                return FILE_TOO_BIG
+            files.append((name, data))
+        return files
+
+    async def _work(
+        self, agent: agents.Agent, files: list[tuple[str, bytes]], text: str, at: datetime
+    ) -> None:
+        try:
+            folder = self.a.desk.take(agent, files)
+        except OSError:
+            await self._say(FILE_UNSAVED)
+            return
+        await self._reply(text, at, (agent, folder))
+
+    async def _download(self, file_id: str, most: int = noteproc.MAX_BYTES) -> bytes | None:
+        """The file's bytes, or None when more than the limit arrives. Both addresses hold the bot token, so
         an error carries only its type (see core/notify.py)."""
         url = notify.method_url(self.s, "getFile")
         try:
@@ -296,7 +389,7 @@ class Texting:
                 r = await c.post(url, json={"file_id": file_id})
                 notify.check(r)
                 result = r.json()["result"]
-                if isinstance(size := result.get("file_size"), int) and size > noteproc.MAX_BYTES:
+                if isinstance(size := result.get("file_size"), int) and size > most:
                     return None
                 path = result["file_path"]
                 if not isinstance(path, str) or len(path) > 200 or not FILE_PATH.fullmatch(path):
@@ -307,7 +400,7 @@ class Texting:
                     notify.check(r)
                     async for chunk in r.aiter_bytes():
                         data += chunk
-                        if len(data) > noteproc.MAX_BYTES:
+                        if len(data) > most:
                             return None
                 return bytes(data)
         except (httpx.HTTPError, httpx.InvalidURL) as e:
@@ -331,29 +424,45 @@ class Texting:
                     return
             if self.a.phone_trusted() and not await self._place(text, number, to):
                 return
-            trace: dict = {}
-            lines: list[str] = []
-            try:
-                async for line in self.a.hear(text, verified=False, trace=trace, texted=True, at=at):
-                    if line:
-                        lines.append(line)
-            except Exception as e:  # like respond() in server.py: one bad request must not stop the service
-                audit(self.conn, "core", "core.error", "failed", error=type(e).__name__, where="text")
-                await self._say(FAILED)
-                return
-            if not lines:
-                return
-            if self.a.phone_trusted():
-                await self._answer("\n".join(lines), self.a.open_texted)
-            elif trace.get("private") is False or all(line in FIXED for line in lines):
-                if self.a.open_texted and not any(line in FIXED for line in lines):
-                    lines.append(ASK_THERE)
-                await self._say("\n".join(FIXED.get(line, line) for line in lines))
-            else:  # private, or a path that never said it was clear: it stays on the laptop
-                if self.a.open_texted:
-                    lines.append(ASK_THERE)
-                self.hold("Answer to your text: " + "\n".join(lines))
-                await self._say(WAITING)
+            if self.waiting and time.monotonic() > self.waiting[2]:
+                self.waiting = None
+            if self.waiting and self.a.phone_trusted() and (agent := agents.meant(text)):
+                (files, said, _), self.waiting = self.waiting, None
+                await self._work(agent, files, f"{said}\n{text}".strip(), at)
+            else:
+                await self._reply(text, at)
+
+    async def _reply(self, text: str, at: datetime, job: tuple[agents.Agent, Path] | None = None) -> None:
+        """Have it answered, and send the answer where it may go. `job`: it came with files for an agent."""
+        trace: dict = {}
+        lines: list[str] = []
+        try:
+            async for line in self.a.hear(text, verified=False, trace=trace, texted=True, at=at, job=job):
+                if line:
+                    lines.append(line)
+        except Exception as e:  # like respond() in server.py: one bad request must not stop the service
+            audit(self.conn, "core", "core.error", "failed", error=type(e).__name__, where="text")
+            await self._say(FAILED)
+            return
+        if not lines:
+            return
+        if self.a.phone_trusted():
+            text = "\n".join(lines)
+            if piece := trace.get("piece"):  # what an agent wrote: a file when one message cannot hold it
+                whole = f"{text}\n\n{piece}"
+                # the file goes first, so that a yes still answers the question in the text after it
+                if len(whole) <= notify.MAX_TEXT or not await self.a.text_piece(piece):
+                    text = whole
+            await self._answer(text, self.a.open_texted)
+        elif trace.get("private") is False or all(line in FIXED for line in lines):
+            if self.a.open_texted and not any(line in FIXED for line in lines):
+                lines.append(ASK_THERE)
+            await self._say("\n".join(FIXED.get(line, line) for line in lines))
+        else:  # private, or a path that never said it was clear: it stays on the laptop
+            if self.a.open_texted:
+                lines.append(ASK_THERE)
+            self.hold("Answer to your text: " + "\n".join(lines))
+            await self._say(WAITING)
 
     async def _place(self, text: str, number: int, to: int | None = None) -> bool:
         """Open the question that this text answers. False when it was a yes or no that cannot count: the

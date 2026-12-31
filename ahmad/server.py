@@ -786,6 +786,11 @@ class Server:
         while True:
             await asyncio.sleep(60)
             try:
+                self.a.desk.tidy()
+            except OSError as e:  # one that is open in another program: next time
+                audit(self.conn, "core", "core.error", "failed", error=type(e).__name__, where="tidy")
+                await asyncio.sleep(600)
+            try:
                 await self.nudge()
             except Exception as e:
                 audit(self.conn, "core", "core.error", "failed", error=type(e).__name__, where="nudge")

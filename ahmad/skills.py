@@ -22,7 +22,7 @@ from urllib.parse import urlparse
 
 import httpx
 
-from ahmad import agenda, laptop, laree, small
+from ahmad import agenda, agents, laptop, laree, small
 from ahmad.agenda import CONTROL as _CONTROL
 from ahmad.core import studio, videos
 from ahmad.core.config import Settings
@@ -890,11 +890,11 @@ MAIL_KINDS = {"read.email", "draft"}  # read aloud or sent to a model only when 
 
 
 def owners_word(a: Action) -> bool:
-    """Whether this needs the owner's own word: a decision for Laree kept or taken back, a video idea taken
-    back, or the weekly plan or the videos turned on."""
+    """Whether this needs the owner's own word: something for the agents or a decision for Laree kept or taken
+    back, a video idea taken back, or the weekly plan or the videos turned on."""
     return (
-        (a.kind, a.target) == ("self.note", "laree")
-        or a.details.get("file") == "about.md"
+        (a.kind == "self.note" and a.target in ("laree", "agents"))
+        or a.details.get("file") in ("about.md", "profile.md")
         or (a.kind == "organise.video" and a.target in ("remove", "unbrief"))
         or (a.target in ("plan", "video") and a.details.get("on") is True)
     )
@@ -982,6 +982,9 @@ def match(n: str, base: datetime | None = None, raw: str = "") -> Action | None:
     if m := _TODO_TICK.match(n):
         what = m[1] or m[2] or m[3]
         return Action("organise.notes", target="tick", details={"what": what}, summary=f"tick off {what}")
+    if m := agents.for_profile(n):
+        what = _original(raw, m[1], n[m.end(1) :])
+        return Action("self.note", target="agents", details={"text": what}, summary="tell your agents that")
     if m := laree.to_keep(n):
         what = _original(raw, m[1], n[m.end(1) :])
         return Action("self.note", target="laree", details={"text": what}, summary="keep that for Laree")
@@ -1642,6 +1645,8 @@ class Skills:
     # Notes and to-dos: Markdown in the work folder, where the owner can open and edit them too.
 
     def _file(self, name: str) -> Path:
+        if name == "profile.md":
+            return self.s.ahmad_work / "agents" / name
         return (self.laree.folder if name == "about.md" else self.s.ahmad_work / "notes") / name
 
     def _write(self, path: Path, lines: list[str]) -> None:
@@ -1671,6 +1676,17 @@ class Skills:
         elif a.target == "laree":
             path, line = self._file("about.md"), f"- {datetime.now():%Y-%m-%d}: {text}"
             said = _dot(f"Okay, I'll keep that for Laree: {text.rstrip('.')}")
+        elif a.target == "agents":
+            path, line = self._file("profile.md"), f"- {text}"
+            said = _dot(f"Okay, my agents will know: {text.rstrip('.')}")
+            try:
+                agents.Desk(self.s).prepare()  # the questions in the file come first
+            except OSError:
+                raise Failed("I couldn't open my agents' folder just now.") from None
+            if sum(len(x) + 1 for x in self._lines(path)) + len(line) >= agents.MAX_PROFILE:
+                raise Failed(
+                    "What my agents know about you is full. Shorten profile.md in their folder first."
+                )
         else:
             stamp = datetime.now().astimezone().strftime("%Y-%m-%d %H:%M")
             path, line, said = self._file("notes.md"), f"- {stamp}: {text}", "Okay, noted."

@@ -218,16 +218,29 @@ class Claude:
             *(["--allowedTools", self.tools] if self.tools else []),  # else each use asks, and nobody answers
         ]
 
-    async def ask(self, system: str, messages: Messages, heard: Callable[[str], None] | None = None) -> str:
-        """`heard` gets all that is written so far, each time there is more."""
+    async def ask(
+        self,
+        system: str,
+        messages: Messages,
+        heard: Callable[[str], None] | None = None,
+        files: list[dict] | None = None,
+    ) -> str:
+        """`heard` gets all that is written so far, each time there is more. `files`: scans and pictures to
+        look at, as content blocks of the Claude API."""
         # shortcut: the recent turns go in the prompt instead of --resume, so a reply stays in context
         # when the previous turn was answered by NIM or local; switch to --resume if prompts get long
         prompt = "\n".join(f"{'Owner' if m['role'] == 'user' else 'Ahmad'}: {m['content']}" for m in messages)
         cwd = self.s.ahmad_work if self.s.ahmad_work.is_dir() else Path.home()
         command = self.command(system)
-        if heard:
+        if heard or files:
             command[command.index("json")] = "stream-json"
-            command += ["--include-partial-messages", "--verbose"]
+            command.append("--verbose")
+        if heard:
+            command.append("--include-partial-messages")
+        if files:
+            command += ["--input-format", "stream-json"]
+            content = [*files, {"type": "text", "text": prompt}]
+            prompt = json.dumps({"type": "user", "message": {"role": "user", "content": content}}) + "\n"
         try:
             proc = await asyncio.create_subprocess_exec(
                 *command,
@@ -243,7 +256,7 @@ class Claude:
             raise BrainError(f"claude CLI missing ({e})") from e
         try:
             async with asyncio.timeout(self.timeout):
-                if heard:
+                if heard or files:
                     out, err = await self._follow(proc, prompt, heard)
                 else:
                     out, err = await proc.communicate(prompt.encode())
@@ -262,7 +275,7 @@ class Claude:
         return res["result"]
 
     @staticmethod
-    async def _follow(proc, prompt: str, heard: Callable[[str], None]) -> tuple[bytes, bytes]:
+    async def _follow(proc, prompt: str, heard: Callable[[str], None] | None) -> tuple[bytes, bytes]:
         """communicate(), one event a line: (the last one, which holds the whole answer; the errors)."""
 
         async def read() -> bytes:
@@ -272,7 +285,7 @@ class Claude:
                     event = json.loads(line)
                     if event["type"] == "result":
                         last = line
-                    elif event["type"] == "stream_event":
+                    elif heard and event["type"] == "stream_event":
                         if more := event["event"].get("delta", {}).get("text"):
                             text += more
                             heard(text)

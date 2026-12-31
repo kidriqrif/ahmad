@@ -2,11 +2,14 @@
 
 import asyncio
 import json
+import os
+import sys
 import time
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
 import pytest
 from conftest import FakeBrain, until
+from openpyxl import Workbook
 from test_mail import LIST, PEOPLE, FakeImap
 
 from ahmad import agents, mail, skills
@@ -24,10 +27,11 @@ class Script(FakeBrain):
     def __init__(self, *replies):
         super().__init__()
         self.replies = list(replies)
-        self.systems = []
+        self.systems, self.files = [], []
 
-    async def ask(self, system, messages, heard=None):
+    async def ask(self, system, messages, heard=None, files=None):
         self.systems.append(system)
+        self.files.append(files)
         self.reply = self.replies.pop(0)
         return await super().ask(system, messages)
 
@@ -144,7 +148,8 @@ async def test_a_text_and_a_call_get_the_piece(a, trusted_phone, monkeypatch):
     monkeypatch.setattr("ahmad.core.notify.configured", lambda s: True)
     put(a, "contract-reader", "lease.txt", "Rent is 800.")
     hire(a, PIECE, "PASS", PIECE, "PASS")
-    assert "# Lease" in (await ask(a, "read my contract", verified=False, texted=True))[0]
+    said, trace = await ask(a, "read my contract", verified=False, texted=True)
+    assert "# Lease" not in said and trace["piece"].startswith("# Lease")
     said, trace = await ask(a, "read my contract", verified=False, call=True)
     assert "# Lease" not in said and trace["piece"].startswith("# Lease")
 
@@ -152,10 +157,13 @@ async def test_a_text_and_a_call_get_the_piece(a, trusted_phone, monkeypatch):
 async def test_what_is_missing_is_said_without_a_model(a):
     brain = hire(a)
     assert "I need the contract." in (await ask(a, "ask my contract reader to look"))[0]
+    put(a, "contract-reader", "lease.doc", "x")
+    assert "I can't read lease.doc" in (await ask(a, "read my contract"))[0]
     put(a, "contract-reader", "lease.pdf", "%PDF")
-    assert "I can't read lease.pdf" in (await ask(a, "read my contract"))[0]
+    assert "I couldn't read lease.pdf: it seems damaged" in (await ask(a, "read my contract"))[0]
     assert (await ask(a, "ask my promise keeper what is late"))[0] == skills.NO_MAIL
     assert brain.calls == 0
+    (a.desk.folder(agents.BY_NAME["contract-reader"]) / "lease.pdf").unlink()
     put(a, "contract-reader", "lease.txt", "x" * (agents.MAX_FILES + 1))
     assert "too much" in (await ask(a, "read my contract"))[0]  # never half of it
 
@@ -411,3 +419,153 @@ def test_only_the_web_ones_get_tools(settings, monkeypatch):
     plain, web = ClaudeAgent(settings).command("x"), ClaudeAgent(settings, agents.WEB).command("x")
     assert plain[plain.index("--tools") + 1] == "" and "--allowedTools" not in plain
     assert web[web.index("--tools") + 1] == web[web.index("--allowedTools") + 1] == "WebSearch,WebFetch"
+
+
+# --- files ------------------------------------------------------------------------------------------------
+
+PNG = b"\x89PNG and the rest"
+
+
+async def test_a_picture_goes_to_every_look_at_the_job(a):
+    a.desk.take(agents.BY_NAME["finance-chief"], [("bank.png", PNG)])
+    got = json.dumps(
+        {
+            "balance": 10,
+            "currency": "SGD",
+            "items": [{"date": f"{datetime.now():%Y-%m-%d}", "amount": 5, "who": "Sam", "what": "bill"}],
+        }
+    )
+    brain = hire(a, got, PIECE, "PASS")  # the amounts, the piece, the check
+    await ask(a, "ask my finance chief for the forecast")
+    assert [f[-1]["source"]["media_type"] for f in brain.files] == ["image/png"] * 3
+    assert "bank.png\n(a picture, attached)" in brain.seen[1][-1]["content"]
+
+
+async def test_an_excel_file_is_added_up_like_csv(a):
+    book = Workbook()
+    book.active.title = "May"
+    for row in (["Day", "Total"], ["2027-01-04", 12], ["2027-01-05", 30]):
+        book.active.append(row)
+    folder = a.desk.folder(agents.BY_NAME["data-analyst"])
+    folder.mkdir(parents=True)
+    book.save(folder / "sales.xlsx")
+    brain = hire(a, "Up.")
+    await ask(a, "ask my data analyst what changed")
+    assert "sales, sheet May.csv: 2 rows" in brain.seen[0][-1]["content"]
+    assert "Total: total 42.00" in brain.seen[0][-1]["content"] and brain.files == [None]
+
+
+async def test_only_the_last_files_sent_count_and_only_for_a_day(a):
+    agent = agents.BY_NAME["contract-reader"]
+    put(a, agent.name, "mine.txt", "MINE")
+    first = a.desk.take(agent, [("one.txt", b"ONE")])
+    second = a.desk.take(agent, [("two.txt", b"TWO")])
+    assert first != second
+    assert set((await a.desk.files(agent))[0]) == {"mine.txt", "two.txt"}
+    assert set((await a.desk.files(agent, first))[0]) == {"mine.txt", "one.txt"}  # what came with a request
+    same = a.desk.take(agent, [("mine.txt", b"NEW")])
+    assert sorted((await a.desk.files(agent))[0].values()) == ["MINE", "NEW"]
+    for i, folder in enumerate((first, second, same)):
+        os.rename(folder, folder.with_name((datetime.now() - timedelta(hours=25 + i)).strftime(agents._SENT)))
+    assert set((await a.desk.files(agent))[0]) == {"mine.txt"}
+
+
+def test_only_what_was_sent_is_deleted_and_only_after_30_days(a):
+    agent = agents.BY_NAME["contract-reader"]
+    put(a, agent.name, "mine.txt", "MINE")
+    a.desk.save(agent, "# Piece")
+    new, old = (a.desk.take(agent, [("a.txt", b"x")]) for _ in range(2))
+    old = old.rename(old.with_name((datetime.now() - timedelta(days=31)).strftime(agents._SENT)))
+    other = old.with_name("2020-01-01 my own")
+    other.mkdir()
+    a.desk.tidy()
+    assert not old.exists() and new.exists() and other.exists()
+    assert (a.desk.folder(agent) / "mine.txt").exists() and list((a.desk.folder(agent) / "written").iterdir())
+
+
+def test_a_name_that_was_sent_is_only_a_name(a):
+    names = [
+        "../../evil.txt",
+        "C:\\x\\a.PDF",
+        "con.txt",
+        "a:b\n## c.txt",
+        "same.txt",
+        "same.txt",
+        ".txt.txt",
+        "x" * 300 + ".txt",
+    ]
+    folder = a.desk.take(agents.BY_NAME["red-team"], [(n, b"x") for n in names])
+    kept = sorted(p.name for p in folder.iterdir())
+    assert len(kept) == len(names) and {"con_.txt", "same.txt", "same 2.txt", "a b ## c.txt"} >= {
+        n for n in kept if n.startswith(("con", "same"))
+    }
+    assert not any(c in n for n in kept for c in ":\n#/\\") and max(map(len, kept)) < 90
+
+
+async def test_a_picture_of_another_kind_or_too_big_is_said(a):
+    agent = agents.BY_NAME["contract-reader"]
+    for data, why in ((b"ftypheic", "isn't a photo"), (PNG + bytes(agents.MAX_PICTURE), "too big")):
+        with pytest.raises(agents.Unusable, match=why):
+            await a.desk.files(agent, a.desk.take(agent, [("a.jpg", data)]))
+
+
+async def test_a_file_that_takes_too_long_is_given_up(tmp_path, monkeypatch):
+    monkeypatch.setattr(agents, "READ_WAIT", 0)
+    assert "too long" in (await agents._read_apart(tmp_path / "a.pdf"))["error"]
+
+
+@pytest.mark.parametrize(
+    "said",
+    [
+        "for my contract reader",
+        "This is for the contract reader: what am I signing?",
+        "contract reader",
+        "give it to my contract reader",
+        "what am I signing",
+    ],
+)
+def test_who_a_file_is_for(said):
+    assert agents.meant(said).name == "contract-reader"
+    assert agents.meant("is a contract reader worth it") is None and agents.meant("") is None
+
+
+async def test_claude_is_given_the_pictures(settings, tmp_path, monkeypatch):
+    code = (
+        "import sys,json; m=json.loads(sys.stdin.buffer.readline()); "
+        "print('{}'); "
+        "print(json.dumps({'type':'result','subtype':'success','result':json.dumps([m,sys.argv])}))"
+    )
+    monkeypatch.setattr(ClaudeAgent, "launcher", lambda self: [sys.executable, "-c", code])
+    block = {"type": "image", "source": {}}
+    m, argv = json.loads(
+        await ClaudeAgent(settings).ask("s", [{"role": "user", "content": "hi"}], files=[block])
+    )
+    assert m["message"]["content"] == [block, {"type": "text", "text": "Owner: hi"}]
+    assert argv[argv.index("--input-format") + 1] == argv[argv.index("--output-format") + 1] == "stream-json"
+
+
+# --- what all of them should know -------------------------------------------------------------------------
+
+
+LINE = "- my best customer is Acme\n"
+
+
+async def test_the_owner_tells_the_agents_something_and_takes_it_back(a):
+    profile = a.desk.root / "profile.md"
+    said = "Remember for my agents that my best customer is Acme."
+    assert (await ask(a, said, verified=False))[0].startswith("I only change that") and not profile.exists()
+    assert Voice.loosens(said)
+    text, trace = await ask(a, said)
+    assert text == "Okay, my agents will know: my best customer is Acme."
+    assert trace["owner_only"] and profile.read_text("utf-8") == agents.PROFILE + LINE
+    assert (await ask(a, "undo that"))[0] == "Okay, taken back."
+    assert profile.read_text("utf-8") == agents.PROFILE
+    await ask(a, "tell my agents that I live in Singapore")
+    assert "- I live in Singapore\n" in profile.read_text("utf-8")
+    profile.write_text("x" * agents.MAX_PROFILE, "utf-8")
+    assert "is full" in (await ask(a, "tell my agents that I moved"))[0]
+
+
+def test_a_job_for_the_agents_is_nothing_to_remember():
+    for said in ("tell my agents to stop", "tell my agents about it", "what do my agents do"):
+        assert agents.for_profile(normalise(said)) is None

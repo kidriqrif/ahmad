@@ -109,6 +109,7 @@ WENT_WRONG = "Sorry, something went wrong on my side."
 UNHEARD = "You didn't hear my last answer on the call. Press the key and ask me what it was."
 FAILURE_LIMIT = 2  # counted failures with no connected call between them, after which two-way calling pauses
 COOL_DOWN_SECONDS = 6 * 60 * 60  # the pause: from the last counted failure, then the next call is a probe
+sending: set[asyncio.Task] = set()  # files on their way to the phone, kept alive here
 # Memory of this core process only: a restart forgets it, which is as good a moment as any to try again.
 _streak = 0  # counted failures since a call last connected
 _last_failure = 0.0  # _now() at the latest counted failure (read only while _streak is at the limit)
@@ -512,6 +513,10 @@ class _Call:
             self.turn = asyncio.ensure_future(self._turn(text))
             self.a.track(self.turn)  # a halt cancels it; the set also keeps it alive after the call
 
+    async def _send_piece(self, piece: str) -> None:
+        if not await self.a.text_piece(piece):
+            self.hold(notify.PhoneOnly(piece))
+
     async def _turn(self, text: str) -> tuple[str, str | None, str]:
         """Give one utterance to the assistant: (the answer, what to hold if it is not heard, a question to
         put again)."""
@@ -551,8 +556,12 @@ class _Call:
             if still := self._first(self.reasked):
                 self.asked = still
                 question = self.a.gate.ask(self.asked, call=True)
-        if piece := trace.get("piece"):  # something he wrote for Laree
-            self.hold(notify.PhoneOnly(piece))
+        if piece := trace.get("piece"):  # something he wrote for Laree, or an agent did
+            if len(piece) > notify.MAX_TEXT:  # not awaited: the call goes on, and it goes out after it too
+                sending.add(t := asyncio.create_task(self._send_piece(piece)))
+                t.add_done_callback(sending.discard)
+            else:
+                self.hold(notify.PhoneOnly(piece))
         reworded = {} if self.a.phone_trusted() else _CALL_LINES
         answer = "\n".join(reworded.get(line, line) for line in lines)
         ask = "" if new is None else self.a.gate.ask(new, call=True)

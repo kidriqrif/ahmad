@@ -266,7 +266,8 @@ async def test_a_text_without_a_date_is_not_acted_on(tx):
 @pytest.mark.parametrize(
     ("over", "reply"),
     [
-        ({"text": None, "photo": [{}]}, texting.NON_TEXT),
+        ({"text": None, "sticker": {}}, texting.NON_TEXT),
+        ({"text": None, "photo": [{}]}, texting.NO_FILES),
         ({"text": "x" * (texting.MAX_IN + 1)}, texting.TOO_LONG),
         ({"text": "/start"}, texting.HELLO),
     ],
@@ -1405,3 +1406,142 @@ async def test_a_reminder_on_its_way_is_said_when_the_owner_sits_down(chat, lapt
     assert await due == 1
     await chat.srv.text_kept()
     assert laptop_says == ["Stretch."] and chat.sent == []
+
+
+# --- files for the owner's agents -------------------------------------------------------------------------
+
+
+def paper(name="lease.txt", caption=None, uid=1, **over):
+    u = msg(uid=uid, **over)
+    del u["message"]["text"]
+    u["message"]["document"] = {"file_id": name, "file_name": name}
+    if caption:
+        u["message"]["caption"] = caption
+    return u
+
+
+@pytest.fixture
+def papers(tx, conn, trusted_phone, monkeypatch):
+    """A phone that sends files. An agent's job goes in tx.jobs as (agent, request, names of files)."""
+    tx.jobs, tx.docs, tx.piece = [], [], ""
+    monkeypatch.setattr(texting, "ALBUM_WAIT", 0.05)
+
+    async def download(file_id, most):
+        return b"what " + file_id.encode()
+
+    async def work(agent, request, past, follows, sent):
+        tx.jobs.append((agent.name, request, sorted(p.name for p in sent.iterdir()) if sent else None))
+        return "Done.", tx.piece, "Done."
+
+    async def send_piece(_s, piece):
+        tx.docs.append(piece)
+        return next(numbers)
+
+    monkeypatch.setattr(tx, "_download", download)
+    monkeypatch.setattr(tx.a, "_work_as", work)
+    monkeypatch.setattr(notify, "send_piece", send_piece)
+    return tx
+
+
+async def test_a_file_goes_to_the_agent_named_with_it(papers):
+    await feed(
+        papers, paper(caption="content studio, a post about Laree"), paper("b.pdf", "read this contract")
+    )
+    assert papers.jobs == [
+        ("content-studio", "content studio, a post about Laree", ["lease.txt"]),
+        ("contract-reader", "read this contract", ["b.pdf"]),
+    ]
+    assert papers.sent == ["Done.", "Done."]
+
+
+async def test_two_files_for_one_agent_are_two_jobs(papers):
+    await feed(papers, *(paper(n, "contract reader") for n in ("a.txt", "b.txt")))
+    assert [j[2] for j in papers.jobs] == [["a.txt"], ["b.txt"]]
+
+
+async def test_a_file_waits_for_the_name_of_an_agent(papers, brains):
+    await feed(
+        papers, paper(caption="what is wrong here?"), msg("how are you"), msg("my contract reader please")
+    )
+    assert papers.sent[0] == texting.FILE_FOR and len(papers.sent) == 3
+    assert papers.jobs == [
+        ("contract-reader", "what is wrong here?\nmy contract reader please", ["lease.txt"])
+    ]
+    await feed(papers, paper())
+    papers.waiting = (*papers.waiting[:2], float("-inf"))
+    await feed(papers, msg("contract reader"))
+    assert papers.jobs[1][2] is None  # it waited too long
+
+
+async def test_files_sent_together_are_one_job(papers):
+    photo = msg(media_group_id="7")
+    del photo["message"]["text"]
+    photo["message"]["photo"] = [{"file_id": "small"}, {"file_id": "large"}]
+    await feed(papers, paper(caption="contract reader", media_group_id="7"), photo)
+    assert len(papers.jobs) == 1 and papers.jobs[0][2][0] == "lease.txt" and len(papers.jobs[0][2]) == 2
+
+
+async def test_what_he_cannot_take_is_said(papers):
+    await feed(papers, paper("a.exe", "contract reader"))
+    big = paper("a.pdf", "contract reader")
+    big["message"]["document"]["file_size"] = texting.MAX_FILE + 1
+    await feed(papers, big)
+    assert papers.sent == [texting.FILE_KIND, texting.FILE_TOO_BIG] and not papers.jobs
+
+
+async def test_a_stop_ends_a_download(papers, monkeypatch, conn):
+    begun = asyncio.Event()
+
+    async def slow(*_):
+        begun.set()
+        await asyncio.sleep(60)
+
+    monkeypatch.setattr(papers, "_download", slow)
+    await papers.handle([paper(caption="contract reader")])
+    await begun.wait()
+    await feed(papers, msg("stop everything"))
+    assert is_halted(conn) and not papers.jobs
+    await feed(papers, paper(caption="contract reader"))
+    assert papers.sent[-1] == HALTED and not papers.jobs
+
+
+async def test_a_key_said_with_a_file_goes_nowhere(papers):
+    await feed(papers, paper(caption="contract reader, use sk-abcdefghijklmnopqrstuv"))
+    assert not papers.jobs and len(papers.sent) == 1
+
+
+async def test_a_long_piece_comes_as_a_word_file_and_a_short_one_as_text(papers, monkeypatch):
+    papers.piece = "# Lease\nShort."
+    await feed(papers, msg("ask my contract reader"))
+    assert papers.sent == ["Done.\n\n# Lease\nShort."] and not papers.docs
+    papers.piece = "# Lease\n" + "word " * 1000
+    await feed(papers, msg("ask my contract reader"))
+    assert papers.sent[1:] == ["Done."] and papers.docs == [papers.piece]
+
+    async def fails(*_):
+        raise notify.Refused("HTTP 400")
+
+    monkeypatch.setattr(notify, "send_piece", fails)
+    await feed(papers, msg("ask my contract reader"))
+    assert "".join(papers.sent[2:]).startswith("Done.\n\n# Lease")  # as text then
+
+
+async def test_no_key_goes_out_in_a_word_file(tx, monkeypatch):
+    seen = []
+
+    def telegram(req):
+        seen.append(req)
+        return httpx.Response(200, json={"ok": True, "result": {"message_id": 7}})
+
+    client = httpx.AsyncClient
+    monkeypatch.setattr(httpx, "AsyncClient", lambda: client(transport=httpx.MockTransport(telegram)))
+    made = []
+    monkeypatch.setattr(notify.word, "docx", lambda piece: made.append(piece) or b"FILE")
+    assert await notify.send_piece(tx.s, "# My plan\nsk-abcdefghijklmnopqrstuv") == 7
+    assert made == ["# My plan\n[key hidden]"]
+    assert seen[0].url.path.endswith("/sendDocument") and b"My plan.docx" in seen[0].content
+
+
+async def test_a_real_download_may_be_bigger_than_a_voice_note(tx, ears, trusted_phone):
+    ears.audio = b"x" * (noteproc.MAX_BYTES + 1)
+    assert len(await tx._download("id", texting.MAX_FILE)) == len(ears.audio)

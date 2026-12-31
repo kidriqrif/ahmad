@@ -711,6 +711,25 @@ async def test_a_trusted_phone_is_texted_the_answer_it_did_not_hear(env, monkeyp
     assert all(isinstance(x, callctl.notify.PhoneOnly) for x in env.held)
 
 
+@pytest.mark.parametrize("arrives", [True, False])
+async def test_a_piece_too_long_for_one_message_goes_as_a_file(env, monkeypatch, arrives):
+    piece, files = "# Lease\n" + "word " * 1000, []
+
+    async def hear(text, verified, trace, **kw):
+        trace |= {"private": True, "owner_only": True, "piece": piece}
+        yield "It's written."
+
+    async def text_piece(p):
+        files.append(p)
+        return arrives
+
+    monkeypatch.setattr(env.a, "hear", hear)
+    monkeypatch.setattr(env.a, "text_piece", text_piece)
+    await env.place(FakeChild(["read my contract", SILENCE]), approvals=[])
+    await asyncio.gather(*callctl.sending)
+    assert files == [piece] and [h for h in env.held if h == piece] == ([] if arrives else [piece])
+
+
 @pytest.mark.parametrize(("said", "level"), [("yes", 2), ("no", None)])
 async def test_a_trusted_call_offers_to_stop_asking(env, monkeypatch, trusted_phone, said, level):
     saved = []
