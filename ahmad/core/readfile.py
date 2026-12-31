@@ -60,7 +60,8 @@ def _filled_in(page) -> str:
             field = field["/Parent"].get_object()
         value = found.get("/V")
         if found.get("/FT") == "/Btn":
-            chosen, names = str(note.get("/AS", "/Off")).lstrip("/"), found.get("/Opt")
+            # a button need not say how it looks: then the field says what was chosen
+            chosen, names = str(note.get("/AS", value or "/Off")).lstrip("/"), found.get("/Opt")
             value = None if chosen == "Off" else f"ticked ({chosen})"  # which one of a group it is
             if value and names is not None and chosen.isdecimal() and int(chosen) < len(names.get_object()):
                 value = f"ticked ({names.get_object()[int(chosen)]})"

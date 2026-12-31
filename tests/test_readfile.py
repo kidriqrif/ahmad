@@ -165,6 +165,8 @@ def test_what_was_typed_into_a_form_is_read(tmp_path):
         },
         {name("/Subtype"): name("/Widget"), name("/Parent"): group, name("/AS"): name("/MasterCard")},
         {name("/Subtype"): name("/Widget"), name("/Parent"): group, name("/AS"): name("/1")},
+        {name("/Subtype"): name("/Widget"), name("/T"): text("Plan"), name("/Parent"): group},
+        {name("/Subtype"): name("/Widget"), name("/FT"): name("/Btn"), name("/T"): text("Print")},
         {name("/Subtype"): name("/FreeText"), name("/Contents"): text("not before May")},
     ]
     w.pages[0][name("/Annots")] = ArrayObject(w._add_object(DictionaryObject(k)) for k in kids)
@@ -172,7 +174,7 @@ def test_what_was_typed_into_a_form_is_read(tmp_path):
     got = readfile.read(tmp_path / "a.pdf")["text"]
     assert got.endswith(
         "Rent: SGD 4,200\nPets: ticked (Yes)\nCard: ticked (MasterCard)\n"
-        "Card: ticked (Visa)\nnote: not before May"
+        "Card: ticked (Visa)\nPlan: ticked (MasterCard)\nnote: not before May"
     )
 
 
