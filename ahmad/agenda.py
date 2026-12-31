@@ -1,6 +1,7 @@
 """The owner's Google Calendar, read only, from its secret iCal address (spec/SPEC-calendar.md).
 
-No model sees any of it: the code here forms the sentence. The address, titles and server text go into no
+No model sees any of it, except when the owner asks an agent that needs it (agents.py): the code here forms
+the sentence. The address, titles and server text go into no
 log, audit row or exception text. The file is parsed in a child process (`python -m ahmad.agenda`), because
 anyone's invite can hold a rule that repeats every second, and a thread can't be stopped.
 """

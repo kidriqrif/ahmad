@@ -18,6 +18,7 @@ import ssl
 import time
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
+from datetime import date, timedelta
 from email import errors, message_from_bytes, policy
 from email.message import EmailMessage
 from email.utils import parseaddr
@@ -120,6 +121,18 @@ def _text(raw: bytes) -> str:
     return _line(" ".join(kept), BODY_CHARS)
 
 
+def _told(raw: bytes, sent: bool) -> str:
+    """One mail as text for a model."""
+    try:
+        msg = message_from_bytes(raw, policy=policy.default)
+        who, when, what = (_line(msg[k], 200) for k in ("To" if sent else "From", "Date", "Subject"))
+    except Exception:  # headers are written by strangers
+        who = when = what = "(unreadable)"
+    return (
+        f"{'Sent by the owner to' if sent else 'From'}: {who}\nDate: {when}\nSubject: {what}\n\n{_text(raw)}"
+    )
+
+
 def _draft(sender: str, letter: Letter, text: str) -> bytes | None:
     """The reply as it is saved, or None when the mail library will not write it (a line break in a header,
     text it cannot encode)."""
@@ -178,19 +191,7 @@ class Mail:
             except imaplib.IMAP4.error:
                 typ, found = imap.uid("SEARCH", None, "UNSEEN")
             uids = (found[0] or b"").split() if typ == "OK" else []
-            newest = [u.decode() for u in uids[-SCAN:]][::-1]
-            people = []
-            if newest:
-                typ, rows = imap.uid("FETCH", ",".join(newest), HEADERS)
-                got = []  # [uid, headers]; the server may put the uid after the headers
-                for row in rows if typ == "OK" else []:
-                    if isinstance(row, tuple):
-                        m = _UID.search(row[0])
-                        got.append([m[1].decode() if m else None, row[1]])
-                    elif isinstance(row, bytes) and got and got[-1][0] is None and (m := _UID.search(row)):
-                        got[-1][0] = m[1].decode()
-                seen = {u: raw for u, raw in got if u}
-                people = [x for u in newest if u in seen and (x := _letter(u, seen[u]))]
+            people = self._people(imap, uids)
             shown = [x for x in people if x.key not in skip][:limit]
             for letter in shown if bodies else ():
                 typ, rows = imap.uid("FETCH", letter.uid, f"(BODY.PEEK[]<0.{BODY_BYTES}>)")
@@ -199,6 +200,49 @@ class Mail:
                 else:  # Gmail failed this once: leave it out, so it is not taken for a mail with no text
                     shown = [x for x in shown if x is not letter]
             return len(people), len(uids) > SCAN, shown
+
+    def _people(self, imap: imaplib.IMAP4, uids: list[bytes]) -> list[Letter]:
+        """Those of the newest SCAN mails that are from people, the newest first, without what they say."""
+        newest = [u.decode() for u in uids[-SCAN:]][::-1]
+        people = []
+        if newest:
+            typ, rows = imap.uid("FETCH", ",".join(newest), HEADERS)
+            got = []  # [uid, headers]; the server may put the uid after the headers
+            for row in rows if typ == "OK" else []:
+                if isinstance(row, tuple):
+                    m = _UID.search(row[0])
+                    got.append([m[1].decode() if m else None, row[1]])
+                elif isinstance(row, bytes) and got and got[-1][0] is None and (m := _UID.search(row)):
+                    got[-1][0] = m[1].decode()
+            seen = {u: raw for u, raw in got if u}
+            people = [x for u in newest if u in seen and (x := _letter(u, seen[u]))]
+        return people
+
+    def recent(self, days: int, limit: int) -> list[str]:
+        """The newest mails from people and the newest sent ones, `limit` of each, of the last `days` days, as
+        text for a model. Nothing is marked as read."""
+        month = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split()
+        first = date.today() - timedelta(days=days)
+        since = f"{first.day:02}-{month[first.month - 1]}-{first.year}"
+        out = []
+        with self.session() as imap:
+            for folder, sent in (("INBOX", False), (self.folder(imap, b"\\Sent", "Sent Mail"), True)):
+                if imap.select(folder, readonly=True)[0] != "OK":
+                    raise MailError("I couldn't open your mail.")
+                typ, found = imap.uid("SEARCH", None, "SINCE", since)
+                if typ != "OK":
+                    raise MailError("Gmail wouldn't search your mail just now.")
+                uids = (found[0] or b"").split()
+                newest = (
+                    [u.decode() for u in uids[-limit:]][::-1]
+                    if sent
+                    else [x.uid for x in self._people(imap, uids)[:limit]]
+                )
+                for uid in newest:
+                    typ, rows = imap.uid("FETCH", uid, f"(BODY.PEEK[]<0.{BODY_BYTES}>)")
+                    if typ == "OK" and rows and isinstance(rows[0], tuple):
+                        out.append(_told(rows[0][1], sent))
+        return out
 
     def save_drafts(self, drafts: list[tuple[Letter, str]]) -> tuple[list[str], list[str], bool]:
         """Put each reply in the Drafts folder, unsent. Returns the keys of the mails now answered, the keys
@@ -226,12 +270,13 @@ class Mail:
         return saved, unwritable, stopped
 
     @staticmethod
-    def folder(imap: imaplib.IMAP4) -> str:
-        """The Drafts folder as the server names it (it is translated for some accounts), quoted."""
+    def folder(imap: imaplib.IMAP4, flag: bytes = b"\\Drafts", usual: str = "Drafts") -> str:
+        """The Drafts folder, or another by its flag, as the server names it (it is translated for some
+        accounts), quoted."""
         typ, rows = imap.list()
         for row in rows if typ == "OK" else []:
             m = _FOLDER.match(row) if isinstance(row, bytes) else None
-            if m and b"\\Drafts" in m[1].split():
+            if m and flag in m[1].split():
                 name = m[2].decode("ascii", "replace").strip()
                 return name if name.startswith('"') else f'"{name}"'
-        return '"[Gmail]/Drafts"'
+        return f'"[Gmail]/{usual}"'

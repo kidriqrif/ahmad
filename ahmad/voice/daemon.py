@@ -20,7 +20,7 @@ from pathlib import Path
 
 import numpy as np
 
-from ahmad import skills
+from ahmad import agents, skills
 from ahmad.intents import (
     is_kill,
     match_command,
@@ -161,6 +161,7 @@ class Voice:
             or (cmd and (cmd.loosens or cmd.name == "undo"))
             or _CALLS.search(n)
             or ((a := skills.match(n, raw=text)) and skills.needs_key(a))
+            or agents.match(n, text)
             or _OFF.match(n)
             or _ON.match(n)
         )

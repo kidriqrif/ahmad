@@ -238,6 +238,7 @@ CAN_DO = (
     "I set timers and reminders, keep notes and a to-do list, search the web, give you your brief, "
     "and look at your new email and draft replies. I turn the volume up or down, play or pause the music, "
     "lock the laptop and tidy your desktop. I also do marketing, HR and operations for Laree. "
+    "I have 20 agents too, such as a chief of staff and a contract reader: say ask my chief of staff. "
     "With your key I open programs and work the laptop for you. "
     "Just ask."
 )
@@ -1456,6 +1457,16 @@ class Skills:
         if not rows:
             return "You've got nothing coming up."
         return self._listed(rows)
+
+    def lists(self) -> dict[str, str]:
+        """The reminders, to-dos and notes, for one of the owner's agents."""
+        found = {"Reminders": "\n".join(f"- {self._item(r)}" for r in self.pending())}
+        for title, name in (("To-do list", "todo.md"), ("The owner's notes, the newest last", "notes.md")):
+            try:
+                found[title] = "\n".join(self._lines(self._file(name))[-100:])
+            except Failed as e:
+                found[title] = f"Not available: {e}"
+        return found
 
     def _listed(self, rows: list[sqlite3.Row]) -> str:
         items = [self._item(r) for r in rows[:5]]

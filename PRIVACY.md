@@ -12,6 +12,8 @@ program without one, because it is on this computer; if the settings name one el
 |---|---|---|
 | NVIDIA | the request and the talk before it; with it the time and place, the owner's name, what the owner asked Ahmad to remember, how Ahmad was told to behave, and what laptop this is; for a laptop job what is on the screen, the Android phone's too when he works that, the titles of open windows, text it reads from files and the clipboard, what a program it runs prints, and what earlier jobs taught Ahmad; for "draft my replies" the newest mails; for Laree what the section "Laree" lists; for videos the owner's video brief, and the words and picture ideas made from it | most requests |
 | Anthropic (Claude) | the same, except for making videos | complex requests, "use Claude", Laree questions, video ideas, the weekly plan, and whenever NVIDIA does not answer or its answer to a laptop job cannot be used |
+| Anthropic (Claude), for one of the owner's 20 agents | the request and the files in that agent's folder; for all but two what the owner wrote in `profile.md`; for some also recent mail received and sent, today's and tomorrow's calendar, reminders, to-dos, notes, or the talk before it (`spec/SPEC-agents.md` says which) | the owner asks an agent by name |
+| Websites and a search engine, through Claude | the search words, and for two agents the address of a page. Those two never see mail, calendar or `profile.md` | the owner asks an agent that searches the web |
 | Search engines | the search words, sent by a search program on this computer; what they find then goes to NVIDIA or Anthropic with the question | a web search |
 | Google Search, and any website Ahmad opens in Chrome | the address with the search words in it, as if the owner had opened it | a laptop job that needs a website or a web search |
 | Telegram | texts, voice notes and calls between Ahmad and the owner, with whole answers: also private ones, such as mail, calendar, notes and what is on the laptop's screen; reminders, warnings, the morning brief, and alerts with what they are about. Less once the owner limits the phone ("stop controlling the laptop by text"): then private answers stay on the laptop and alerts are a fixed sentence | if the owner sets up the bot or the calls |
@@ -35,11 +37,11 @@ or free only. That sign-in cannot read event titles, attendees, places or notes,
 
 Separately, if the owner gives Ahmad the calendar's secret iCal address, Ahmad downloads the calendar from
 Google when the owner asks what is on it, and says the times and titles. It can only read. No AI model is
-sent any of it, and it is not logged. The answer is spoken at the computer or on a call with the owner, or
+sent any of it, unless the owner asks one of the agents that need it (below: "What it shares"), and it is not logged. The answer is spoken at the computer or on a call with the owner, or
 sent to the owner as a Telegram text; on a phone the owner has limited, an answer to a text stays on the computer.
 
 If the owner connects YouTube, a separate sign-in lets Ahmad upload videos to the owner's channel and read how they do.
-If the owner gives an app password for Gmail, Ahmad reads the inbox when asked. He never sends, moves or deletes a mail:
+If the owner gives an app password for Gmail, Ahmad reads the inbox when asked, and for some agents the sent mail too. He never sends, moves or deletes a mail:
 a reply he writes is saved unsent in the owner's Gmail Drafts.
 
 ## What it keeps
@@ -60,7 +62,8 @@ search or other private words.
 
 ## What it shares
 
-Of the calendar: nothing. Ahmad does not sell or share calendar information, and no event is logged. Only when he does not ring
+Of the calendar: when the owner asks their chief of staff or meeting strategist, the times and titles of today and
+tomorrow go to Claude. Otherwise nothing. Ahmad does not sell or share calendar information, and no event is logged. Only when he does not ring
 the owner because the calendar says busy does the audit log keep that, with the time. When the owner asks for it
 on a call or by text, it goes to the owner through Telegram, which carries that audio or text.
 
