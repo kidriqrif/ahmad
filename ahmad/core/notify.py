@@ -120,7 +120,10 @@ async def send_piece(s: Settings, piece: str) -> int:
     """Send what an agent wrote as a Word file. Returns the number of the message. Raises as send() does."""
     url, piece = method_url(s, "sendDocument"), hide_keys(piece)
     kind = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-    file = {"document": (word.file_name(piece), word.docx(piece), kind)}
+    try:
+        file = {"document": (word.file_name(piece), word.docx(piece), kind)}
+    except Exception as e:  # it then goes as text
+        raise Refused(type(e).__name__) from None
     try:
         async with httpx.AsyncClient() as c:
             r = await c.post(url, data={"chat_id": chat_of(s)}, files=file, timeout=60)

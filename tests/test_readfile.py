@@ -266,3 +266,14 @@ def test_a_table_right_before_code_stays_before_it(tmp_path, end):
     (tmp_path / "a.docx").write_bytes(word.docx("| Who |\n|---|\n```\n| code" + end))
     text = readfile.read(tmp_path / "a.docx")["text"]
     assert text.index("Who") < text.index("| code")
+
+
+def test_a_file_shown_inside_a_word_file_is_named_as_missing(tmp_path):
+    whole = "<w:p><w:t>Rent: 900</w:t></w:p><w:object><OLEObject/></w:object>"
+    text = readfile.read(zipped(tmp_path / "a.docx", document=whole))["text"]
+    assert "Rent: 900" in text and "the 1 other file put inside it" in text
+
+
+def test_a_row_of_dashes_is_kept(tmp_path):
+    (tmp_path / "a.docx").write_bytes(word.docx("|A|B|\n|---|---|\n|-|-|\n|x|y|"))
+    assert "A | B | \n- | - | \nx | y |" in readfile.read(tmp_path / "a.docx")["text"]

@@ -133,7 +133,7 @@ _TWICE = ("Fallback", "moveFrom")
 
 
 def docx(path: Path) -> dict:
-    parts, pictures = {}, 0
+    parts, pictures, files = {}, 0, 0
     with _unzip(path) as z:
         z.getinfo("word/document.xml")
         for name in z.namelist():
@@ -149,6 +149,7 @@ def docx(path: Path) -> dict:
                     )
                 elif event == "end" and not skip:
                     pictures += tag in ("blip", "imagedata")
+                    files += tag == "OLEObject"
                     out.append((e.text or "") if tag == "t" else _WRITES.get(tag, ""))
                     if tag == "v" and m[3]:  # a name or a number in a chart
                         out.append(f"{e.text} ")
@@ -161,6 +162,8 @@ def docx(path: Path) -> dict:
     if len(text) > MAX_CHARS:
         raise Unreadable(LONG)
     missing = "Not in this text: the numbers that Word gives to paragraphs by itself"
+    if files:
+        missing += f", what is in the {files} other file{'s' * (files > 1)} put inside it"
     if pictures:
         missing += f", and what is in its {pictures} picture{'s' * (pictures > 1)}"
     return {"text": f"({missing}.)\n{text}"}
@@ -187,6 +190,8 @@ def _beside(z: zipfile.ZipFile, part: str) -> list[str]:
     out = []
     for event, _, link in list(_walk(z, links)):
         kind = link.get("Type", "").rpartition("/")[2]
+        if event == "end" and kind in ("oleObject", "package"):
+            out.append("not read: another file that is put inside it")
         if event == "start" or kind not in ("comments", "threadedComment", "drawing"):
             continue
         said, unseen = [], 0

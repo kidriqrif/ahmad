@@ -592,3 +592,34 @@ async def test_files_that_could_not_all_be_saved_are_not_used(a, monkeypatch):
 def test_a_reserved_name_with_dots_can_be_saved(a):
     folder = a.desk.take(agents.BY_NAME["red-team"], [("con.backup.txt", b"x")])
     assert [p.name for p in folder.iterdir()] == ["_con.backup.txt"]
+
+
+@pytest.mark.parametrize(
+    ("said", "kept"),
+    [
+        ("Remember for my agents that my name is \u674e.", "my name is \u674e"),
+        ("Tell my agents that \u674e is my best customer", "\u674e is my best customer"),
+        ("For my agents, remember: I charge $90/hour!", "I charge $90/hour"),
+    ],
+)
+async def test_what_the_agents_should_know_is_kept_whole(a, said, kept):
+    await ask(a, said)
+    assert (a.desk.root / "profile.md").read_text("utf-8").endswith(f"\n- {kept}\n")
+
+
+def test_one_folder_that_is_in_use_does_not_keep_the_others(a, monkeypatch):
+    old = []
+    for name in ("contract-reader", "red-team"):
+        folder = a.desk.take(agents.BY_NAME[name], [("a.txt", b"x")])
+        old.append(folder.rename(folder.with_name("2020-01-01 000000")))
+    real = agents.shutil.rmtree
+
+    def rmtree(folder):
+        if folder == old[0]:
+            raise PermissionError
+        real(folder)
+
+    monkeypatch.setattr(agents.shutil, "rmtree", rmtree)
+    with pytest.raises(PermissionError):
+        a.desk.tidy()
+    assert old[0].exists() and not old[1].exists()

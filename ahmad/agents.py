@@ -732,11 +732,18 @@ class Desk:
             to.write_bytes(data)
 
     def tidy(self) -> None:
-        """Delete what was sent long ago. Never what an agent wrote or the owner put there themselves."""
+        """Delete what was sent long ago. Never what an agent wrote or the owner put there themselves. One
+        that cannot be deleted now does not keep the others: it is raised after them."""
+        failed = None
         for a in AGENTS:
             for t, folder in self._sent(a) + self._sent(a, PART):
                 if datetime.now() - t > SENT_KEPT:
-                    shutil.rmtree(folder)
+                    try:
+                        shutil.rmtree(folder)
+                    except OSError as e:
+                        failed = e
+        if failed:
+            raise failed
 
     def others(self, a: Agent) -> list[str]:
         """Files there that he cannot read, such as a film."""

@@ -54,7 +54,8 @@ def _table(rows: list[str]) -> str:
         ]
         for r in rows
     ]
-    cells = [r for r in cells if not all(re.fullmatch(r":?-+:?", c) for c in r)]
+    if len(cells) > 1 and all(re.fullmatch(r":?-+:?", c) for c in cells[1]):  # the line under the head
+        del cells[1]
     wide = max(map(len, cells), default=0)
     body = "".join(
         "<w:tr>"

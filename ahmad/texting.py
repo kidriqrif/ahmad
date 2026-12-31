@@ -35,6 +35,7 @@ from ahmad.assistant import (
     LAPTOP_NOT_BY_TEXT,
     NAME_FORGOTTEN,
     NAME_UNVERIFIED,
+    NO_LOCAL,
     NOT_VERIFIED,
     YES_UNVERIFIED,
     Assistant,
@@ -382,6 +383,9 @@ class Texting:
     async def _work(
         self, agent: agents.Agent, files: list[tuple[str, bytes]], text: str, at: datetime
     ) -> None:
+        if intents.split_override(text)[0] == "local":  # not even kept: the next request would send it
+            await self._say(NO_LOCAL)
+            return
         try:
             folder = self.a.desk.take(agent, files)
         except OSError:

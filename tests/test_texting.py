@@ -1595,3 +1595,21 @@ async def test_a_phone_that_was_limited_meanwhile_gets_no_file(papers, conn, mon
     await feed(papers, msg("ask my contract reader"))
     assert not papers.docs and not papers.sent
     assert len(kept) == 1 and isinstance(kept[0], notify.PhoneOnly)
+
+
+@pytest.mark.parametrize("asked", [True, False])
+async def test_a_file_to_keep_local_is_neither_sent_nor_kept(papers, asked):
+    if asked:
+        await feed(papers, paper(caption="contract reader, keep it local"))
+    else:
+        await feed(papers, paper(caption="keep it local"), msg("contract reader"))
+    assert papers.sent[-1] == texting.NO_LOCAL and not papers.jobs
+    assert not list(papers.a.desk.root.glob("*/sent/*"))
+
+
+async def test_a_word_file_that_cannot_be_made_goes_as_text(tx, monkeypatch, trusted_phone):
+    def fails(_piece):
+        raise OSError
+
+    monkeypatch.setattr(notify.word, "docx", fails)
+    assert await tx.a.text_piece("# A") is False

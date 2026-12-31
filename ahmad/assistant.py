@@ -553,6 +553,8 @@ class Assistant:
                 yield HALTED
             elif hide_keys(text) != text:
                 yield KEY_SAID
+            elif intents.split_override(text)[0] == "local":
+                yield NO_LOCAL
             else:
                 async for line in self._agent(
                     job[0], text, verified, texted, call, trace, self.epoch, sent=job[1]
