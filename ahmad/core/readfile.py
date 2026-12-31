@@ -133,7 +133,7 @@ _TWICE = ("Fallback", "moveFrom")
 
 
 def docx(path: Path) -> dict:
-    parts, pictures, files = {}, 0, 0
+    parts, pictures, files = {}, 0, False
     with _unzip(path) as z:
         z.getinfo("word/document.xml")
         for name in z.namelist():
@@ -141,6 +141,7 @@ def docx(path: Path) -> dict:
                 continue
             out, skip = [], 0
             for event, tag, e in _walk(z, name):
+                files |= tag == "OLEObject"  # not counted: it can be there again for old versions of Word
                 if tag in _TWICE:
                     skip += 1 if event == "start" else -1
                 elif tag == "altChunk":
@@ -149,7 +150,6 @@ def docx(path: Path) -> dict:
                     )
                 elif event == "end" and not skip:
                     pictures += tag in ("blip", "imagedata")
-                    files += tag == "OLEObject"
                     out.append((e.text or "") if tag == "t" else _WRITES.get(tag, ""))
                     if tag == "v" and m[3]:  # a name or a number in a chart
                         out.append(f"{e.text} ")
@@ -163,7 +163,7 @@ def docx(path: Path) -> dict:
         raise Unreadable(LONG)
     missing = "Not in this text: the numbers that Word gives to paragraphs by itself"
     if files:
-        missing += f", what is in the {files} other file{'s' * (files > 1)} put inside it"
+        missing += ", what is in any other file put inside it"
     if pictures:
         missing += f", and what is in its {pictures} picture{'s' * (pictures > 1)}"
     return {"text": f"({missing}.)\n{text}"}

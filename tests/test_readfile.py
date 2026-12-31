@@ -268,10 +268,13 @@ def test_a_table_right_before_code_stays_before_it(tmp_path, end):
     assert text.index("Who") < text.index("| code")
 
 
-def test_a_file_shown_inside_a_word_file_is_named_as_missing(tmp_path):
-    whole = "<w:p><w:t>Rent: 900</w:t></w:p><w:object><OLEObject/></w:object>"
+@pytest.mark.parametrize(
+    "held", ["<w:object><OLEObject/></w:object>", "<mc:Fallback><OLEObject/></mc:Fallback>"]
+)
+def test_a_file_shown_inside_a_word_file_is_named_as_missing(tmp_path, held):
+    whole = f"<w:p><w:t>Rent: 900</w:t></w:p>{held}"
     text = readfile.read(zipped(tmp_path / "a.docx", document=whole))["text"]
-    assert "Rent: 900" in text and "the 1 other file put inside it" in text
+    assert "Rent: 900" in text and "any other file put inside it" in text
 
 
 def test_a_row_of_dashes_is_kept(tmp_path):
