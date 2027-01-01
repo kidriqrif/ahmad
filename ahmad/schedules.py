@@ -62,15 +62,15 @@ def waiting(conn: sqlite3.Connection) -> set[int]:
     return {r["waiting"] for r in rows(conn) if r["waiting"]}
 
 
-def answered(conn: sqlite3.Connection, r: dict) -> str:
-    """What became of the approval it waits for: "" while it is open, "approved", or why there is no yes."""
+def refused(conn: sqlite3.Connection, r: dict) -> bool:
+    """Whether no yes will come any more to the approval it waits for."""
     found = conn.execute("SELECT decision, decided FROM approvals WHERE id=?", (r["waiting"],)).fetchone()
     if found is None:
-        return "gone"
+        return True
     # what was read after the yes is kept in memory only: after a restart it is not there any more
-    if found["decision"] == "approved" and found["decided"] < now(-timedelta(minutes=10)):
-        return "gone"
-    return found["decision"] or ""
+    if found["decision"] == "approved":
+        return found["decided"] < now(-timedelta(minutes=10))
+    return found["decision"] is not None
 
 
 def runs_today(conn: sqlite3.Connection, t: datetime) -> int:

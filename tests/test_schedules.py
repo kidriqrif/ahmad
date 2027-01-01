@@ -332,3 +332,88 @@ async def test_a_question_for_a_regular_run_texts_but_does_not_ring(srv, a, conn
     await srv.send_alerts()
     await until(lambda: rung)
     assert len(rung) == 1
+
+
+def ask_first(a, *kinds):
+    rules = "".join(f"- {{said: x, kind: {k}, level: 3}}\n" for k in kinds)
+    a.gate.rules_path.write_text(f"rules:\n{rules}", encoding="utf-8")
+
+
+def open_kinds(a):
+    return [a.gate.kind_of(n) for n in a.gate.waiting()]
+
+
+async def say_yes(a):
+    await ask(a, "what's waiting")
+    return (await ask(a, "yes"))[0]
+
+
+async def test_what_was_allowed_for_one_day_is_not_used_on_the_next(srv, a, conn, box, monkeypatch):
+    async def today(address, action):
+        return "Dentist at 10."
+
+    monkeypatch.setattr("ahmad.agenda.answer", today)
+    ask_first(a, "read.email", "read.calendar")
+    plan(conn, "chief-of-staff")
+    brain = hire(a, "Quiet day.", "Quiet day.")
+    for day in (0, 1):
+        await srv.run_agents(at(9, days=day))
+        assert open_kinds(a) == ["read.email"]
+        await say_yes(a)
+        await srv.run_agents(at(9, 1, days=day))
+        assert open_kinds(a) == ["read.calendar"] and brain.calls == day
+        await say_yes(a)
+        await srv.run_agents(at(9, 2, days=day))
+        assert brain.calls == day + 1
+
+
+async def test_a_question_left_open_does_not_cost_the_next_day(srv, a, conn, box):
+    ask_first(a, "read.email")
+    plan(conn, "promise-keeper")
+    hire(a, "All kept.")
+    await srv.run_agents(at(9))
+    (old,) = a.gate.waiting()
+    await srv.run_agents(at(9, days=1))
+    (new,) = a.gate.waiting()
+    assert new != old and schedules.waiting(conn) == {new}
+
+
+async def test_a_yes_to_the_same_question_asked_another_way_counts(srv, a, conn, box):
+    ask_first(a, "read.email")
+    plan(conn, "promise-keeper")
+    brain = hire(a, "All kept.")
+    await srv.run_agents(at(9))
+    await ask(a, "ask my promise keeper what I promised")
+    assert "carries on now" in (await ask(a, "yes"))[0]
+    await srv.run_agents(at(9, 1))
+    assert brain.calls == 1 and not a.gate.waiting()
+
+
+@pytest.mark.parametrize(
+    "said", ["stop running my promise keeper", "run my promise keeper every day at 6 am"]
+)
+async def test_its_question_goes_when_it_is_stopped_or_changed(srv, a, conn, box, said):
+    ask_first(a, "read.email")
+    plan(conn, "promise-keeper")
+    await srv.run_agents(at(9))
+    assert a.gate.waiting()
+    await ask(a, said)
+    assert not a.gate.waiting()
+
+
+async def test_one_that_breaks_is_tried_again_and_said(srv, a, conn, monkeypatch):
+    plan(conn)
+
+    async def breaks(*_):
+        raise RuntimeError("x")
+
+    monkeypatch.setattr(a, "agent_unasked", breaks)
+    for minute in (0, 15, 30, 45):
+        await srv.run_agents(at(9, minute))
+    (said,) = held(conn)
+    assert said.startswith("Your customer listener: ") and "went wrong" in said
+
+
+async def test_a_long_answer_without_a_piece_is_no_file(srv, a, conn, phone):
+    await srv._hand_over("x" * (notify.MAX_TEXT + 1), "")
+    assert not phone and len(texted(conn)) == 1

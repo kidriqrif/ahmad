@@ -54,6 +54,7 @@ UNTEXTED_MAX = 50
 UNSENT = "There's an answer that I couldn't text you. Press the key and ask me again."
 UNSAID = "unsaid"  # marks the rest of a text that was cut off
 REST = "The rest of what I texted you: "
+AGENT_BROKE = "Something went wrong, so it didn't finish. Ask for it if you still need it."
 TELL_AGAIN = (60, 600)  # seconds before the text about a missed call is tried again
 ALERT_EVERY = timedelta(minutes=10)  # an unanswered urgent approval is alerted again
 ALERT_MAX = 12  # two hours of that, then it stops; the approval still waits at the laptop
@@ -818,14 +819,15 @@ class Server:
             if due:
                 schedules.started(self.conn, name, t)
                 self.again.pop(name, None)
-            if r["waiting"]:
-                answer = schedules.answered(self.conn, r)
-                kind = self.a.gate.kind_of(r["waiting"]) if answer == "approved" else ""
-                said_yes = bool(kind and self.a.skills.allowed(name, kind))
-                if not answer or (kind and not said_yes):  # not answered, or the mail is still being read
+            if asked := r["waiting"]:
+                said_yes = bool(self.a.skills.allowed(name, self.a.gate.kind_of(asked)))
+                if not (said_yes or due or schedules.refused(self.conn, r)):
                     continue
+                self.a.gate.drop(asked)  # a yes can have come to the same question asked another way
                 if not said_yes:
                     schedules.wait(self.conn, name, None)
+            if due and not said_yes:
+                self.a.skills.forget(name)
             tries, when = self.again.get(name, (0, t))
             if when > t or not (due or said_yes or tries):
                 continue
@@ -862,8 +864,13 @@ class Server:
             if asyncio.current_task().cancelling():
                 raise  # core is shutting down
             return  # halted
+        except Exception as e:
+            audit(self.conn, "core", "core.error", "failed", error=type(e).__name__, where="agents")
+            reply, piece, answered = AGENT_BROKE, "", False
         finally:
             schedules.wait(self.conn, name, asks)
+            if not asks:
+                self.a.skills.forget(name)
         if not answered and tries < schedules.TRIES:
             self.again[name] = (tries, t + schedules.RETRY)
             return
@@ -877,7 +884,8 @@ class Server:
             self.hold(said)
             return
         whole = f"{said}\n\n{piece}".strip()
-        sent = len(whole) > notify.MAX_TEXT and not is_halted(self.conn) and await self.a.text_piece(piece)
+        long = piece and len(whole) > notify.MAX_TEXT and not is_halted(self.conn)
+        sent = long and await self.a.text_piece(piece)
         if self._texts():
             self.hold(notify.PhoneOnly(said if sent else whole))
         else:  # limited meanwhile

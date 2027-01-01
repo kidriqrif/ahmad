@@ -726,11 +726,8 @@ def _regular(n: str, base: datetime, raw: str) -> Action | None:
     agent = agents.to_run(head) if head else agents.to_run(tail) or agents.match(tail)
     if not agent:
         return None
-    if m.re is _NO_SUCH or re.match(
-        r"(?:and|or|except|but|to|through) (?:every |on |at )?(?:\d|\w+day)", tail
-    ):
-        return _say(AGENT_DAYS)
-    if _BOUNDED.match(tail):
+    more = re.match(r"(?:and|or|except|but|to|through) (?:every |on |at )?(?:\d|\w+day)", tail)
+    if m.re is _NO_SUCH or more or _BOUNDED.match(tail):
         return _say(AGENT_DAYS)
     clock = m["first"] or m["then"]
     if not clock or (m["first"] and m["then"]):
@@ -1256,6 +1253,7 @@ class Skills:
         self.for_agents: dict[tuple[str, str], tuple[float, str]] = {}
 
     def register(self, gate: Gate) -> None:
+        self.gate = gate
         gate.register("read.time", self.time)
         gate.register("read.laptop", self.check_laptop)
         gate.register("read.weather", self.weather)
@@ -1404,6 +1402,11 @@ class Skills:
             return f"Okay, your {agents.BY_NAME[agent].title} carries on now."
         return AGENT_READY
 
+    def forget(self, agent: str) -> None:
+        """What was read for an agent's regular run is not for its next one."""
+        for key in [k for k in self.for_agents if k[0] == agent]:
+            del self.for_agents[key]
+
     def _on_hold(self, agent: str) -> bool:
         return any(r["waiting"] for r in schedules.rows(self.conn, agent))
 
@@ -1541,7 +1544,14 @@ class Skills:
         d, t = a.details, datetime.now().astimezone()
         before = schedules.rows(self.conn, a.target)
         title, run = (agents.BY_NAME[a.target].title, "runs") if a.target else ("agents", "run")
+
+        def let_go() -> None:  # a run that waits for a yes ends with the schedule it had
+            for r in before:
+                if r["waiting"]:
+                    self.gate.drop(r["waiting"])
+
         if "before" in d:  # "undo that"
+            let_go()
             for r in d["before"]:
                 schedules.put(self.conn, r["agent"], r["days"], r["at"], r["request"], t)
                 if r["off"]:
@@ -1550,10 +1560,12 @@ class Skills:
                 schedules.remove(self.conn, a.target)
             return f"Okay, your {title} {run} as before."
         if d["on"] and "at" in d:
+            let_go()
             schedules.put(self.conn, a.target, d["days"], d["at"], d["request"], t)
         elif d["on"] and not before:
             raise Failed(f"When? Say for example: run my {title} every weekday at 8.")
         elif any(r["off"] == d["on"] for r in before):
+            let_go()
             schedules.switch(self.conn, a.target, d["on"], t)
         else:
             often = _runs(before[0]) if d["on"] else "only when you ask"

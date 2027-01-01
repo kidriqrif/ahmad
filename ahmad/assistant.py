@@ -69,7 +69,7 @@ career agent, meeting strategist, promise keeper, lead researcher, deal coach, c
 watcher, content studio, app builder, data analyst, process writer, research analyst, private tutor, red \
 team, decision journal and quality controller. They say its name and then the job: "chief of staff". \
 One can also run by itself every day, every weekday or one day of the week: "run my deal coach every friday \
-at 9". They stop it the same way
+at 9". They stop it with the words stop running and its name
 - Work the laptop. See its screen, open programs, files and websites, click, type, find and change \
 files, change the volume, control music, lock it, tidy the desktop: "read my screen", "open notepad", \
 "volume down", "pause", "lock my laptop". {laptop}
