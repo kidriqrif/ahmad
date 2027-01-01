@@ -558,3 +558,12 @@ async def test_a_no_ends_the_tries_too(srv, a, conn, box):
     await ask(a, "no")
     await srv.run_agents(at(9, 40))
     assert not a.gate.waiting() and not srv.again
+
+
+async def test_nothing_comes_between_the_look_and_the_run(srv, a, conn):
+    plan(conn, "app-builder")
+    brain = hire(a, "One.", "Two.")
+    run = asyncio.create_task(srv.run_agents(at(9)))
+    asked = a._work_as(agents.BY_NAME["app-builder"], "a timer", [], False, None)
+    await asyncio.gather(run, asyncio.create_task(asked))
+    assert agents.SCHEDULED in brain.seen[0][-1]["content"]

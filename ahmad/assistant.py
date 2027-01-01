@@ -1168,7 +1168,7 @@ class Assistant:
 
     async def agent_unasked(self, name: str, request: str) -> tuple[str, str, bool]:
         """A regular run of an agent (schedules.py): (what to say, the written piece or "", whether it got to
-        an answer). Raises agents.Asks."""
+        an answer). Raises agents.Asks. The caller holds agent_busy."""
         agent = agents.BY_NAME[name]
         past = list(self.history) if "chat" in agent.sees else []
         if agent.talks:
@@ -1176,7 +1176,7 @@ class Assistant:
             past += self.unasked.get(name, [])
         asked = agents.SCHEDULED + (f" This is how they set it up: {request}" if request else "")
         epoch = self.epoch
-        reply, piece, answer = await self._work_as(agent, asked, past, False, None)
+        reply, piece, answer = await self._work_alone(agent, asked, past, False, None)
         if answer and agent.talks:
             if epoch == self.epoch:
                 marks = {"private": True, "call": None, "owner_only": True, "agent": name}

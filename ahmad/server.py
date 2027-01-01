@@ -811,46 +811,49 @@ class Server:
         for name in [r["agent"] for r in schedules.rows(self.conn)]:
             if is_halted(self.conn) or is_paused(self.conn):
                 return
-            # both read again: the one before took minutes, and the owner can have changed this one meanwhile
-            t = at or datetime.now().astimezone()
-            r = next(iter(schedules.rows(self.conn, name)), None)
-            if r is None or r["off"]:
+            lock = self.a.agent_busy[name]
+            if not lock.locked():  # else it works for the owner: after that
+                async with lock:
+                    await self._agents_turn(name, at or datetime.now().astimezone())
+
+    async def _agents_turn(self, name: str, t: datetime) -> None:
+        # read only now: the one before took minutes, and the owner can have changed this one meanwhile
+        r = next(iter(schedules.rows(self.conn, name)), None)
+        if r is None or r["off"]:
+            self.again.pop(name, None)
+            return
+        title, plan = agents.BY_NAME[name].title, (r["days"], r["at"], r["request"])
+        if name in self.again and self.again[name][2] != plan:  # the tries of a schedule that is gone
+            del self.again[name]
+        if name in self.again and self.again[name][1].date() != t.date():
+            del self.again[name]
+            await self._hand_over(f"Your {title} didn't finish its last run. {ASK_AGAIN}", "")
+        due, said_yes = schedules.due(r, t), False
+        if due:
+            schedules.started(self.conn, name, t)
+            self.again.pop(name, None)
+            self.a.skills.forget(name)  # a yes that was not used yet was for an earlier day
+        if asked := r["waiting"]:
+            said_yes = bool(self.a.skills.allowed(name, self.a.gate.kind_of(asked)))
+            if not (said_yes or due or schedules.refused(self.conn, r)):
+                return
+            self.a.gate.drop(asked)  # a yes can have come to the same question asked another way
+            if not said_yes:
+                schedules.wait(self.conn, name, None)
                 self.again.pop(name, None)
-                continue
-            if self.a.agent_busy[name].locked():  # it works for the owner: after that
-                continue
-            title, plan = agents.BY_NAME[name].title, (r["days"], r["at"], r["request"])
-            if name in self.again and self.again[name][2] != plan:  # the tries of a schedule that is gone
-                del self.again[name]
-            if name in self.again and self.again[name][1].date() != t.date():
-                del self.again[name]
-                await self._hand_over(f"Your {title} didn't finish its last run. {ASK_AGAIN}", "")
-            due, said_yes = schedules.due(r, t), False
-            if due:
-                schedules.started(self.conn, name, t)
-                self.again.pop(name, None)
-                self.a.skills.forget(name)  # a yes that was not used yet was for an earlier day
-            if asked := r["waiting"]:
-                said_yes = bool(self.a.skills.allowed(name, self.a.gate.kind_of(asked)))
-                if not (said_yes or due or schedules.refused(self.conn, r)):
-                    continue
-                self.a.gate.drop(asked)  # a yes can have come to the same question asked another way
-                if not said_yes:
-                    schedules.wait(self.conn, name, None)
-                    self.again.pop(name, None)
-            tries, last, _ = self.again.get(name, (0, t, plan))
-            if not (due or said_yes or (tries and t >= last + schedules.RETRY)):
-                continue
-            if due:
-                if schedules.runs_today(self.conn, t) >= schedules.MAX_RUNS:
-                    audit(self.conn, "core", "agent.run", "skipped", agent=name)
-                    self.hold(
-                        f"Your agents ran {schedules.MAX_RUNS} times by themselves today, the most I "
-                        f"allow, so I skipped your {title}. Ask for it if you want it today."
-                    )
-                    continue
-                audit(self.conn, "core", "agent.run", "scheduled", agent=name)
-            await self._run_agent(name, plan, tries + 1, t)
+        tries, last, _ = self.again.get(name, (0, t, plan))
+        if not (due or said_yes or (tries and t >= last + schedules.RETRY)):
+            return
+        if due:
+            if schedules.runs_today(self.conn, t) >= schedules.MAX_RUNS:
+                audit(self.conn, "core", "agent.run", "skipped", agent=name)
+                self.hold(
+                    f"Your agents ran {schedules.MAX_RUNS} times by themselves today, the most I "
+                    f"allow, so I skipped your {title}. Ask for it if you want it today."
+                )
+                return
+            audit(self.conn, "core", "agent.run", "scheduled", agent=name)
+        await self._run_agent(name, plan, tries + 1, t)
 
     async def _run_agent(self, name: str, plan: tuple, tries: int, t: datetime) -> None:
         title, asks = agents.BY_NAME[name].title, None
