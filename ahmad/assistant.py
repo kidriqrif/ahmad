@@ -361,7 +361,7 @@ class Assistant:
         self.briefs = 0  # how often a brief for videos was asked for
         # rolling conversation memory; "private" marks a turn whose follow-up stays off the phone too
         self.history: deque[dict] = deque(maxlen=12)
-        # what those that talk back and forth said in a regular run, until the owner speaks to them by name: in
+        # what the ones that talk back and forth said in a regular run, until the owner speaks to them: in
         # the history it would come between the owner and what they talked about last
         self.unasked: dict[str, list[dict]] = {}
         self.epoch = 0  # bumped by "start fresh", so turns still running can't write into the new history
