@@ -612,6 +612,12 @@ async def test_what_the_agents_should_know_is_kept_whole(a, said, kept):
     assert (a.desk.root / "profile.md").read_text("utf-8").endswith(f"\n- {kept}\n")
 
 
+async def test_nothing_is_kept_when_nothing_was_said_for_the_agents(a):
+    assert "Say it in one go" in (await ask(a, "Remember for my agents that..."))[0]
+    profile = a.desk.root / "profile.md"
+    assert not profile.exists() or "- that" not in profile.read_text("utf-8")
+
+
 def test_one_folder_that_is_in_use_does_not_keep_the_others(a, monkeypatch):
     old = []
     for name in ("contract-reader", "red-team"):
@@ -674,6 +680,24 @@ async def test_sent_files_that_cannot_be_used_are_not_in_the_way_later(a):
     with pytest.raises(agents.Unusable) as e:
         await a.desk.files(agent)
     assert agents.DROPPED not in str(e.value) and good.exists()
+
+
+async def test_the_last_files_sent_count_also_when_the_clock_was_put_back(a, monkeypatch):
+    agent, clock = (
+        agents.BY_NAME["contract-reader"],
+        [datetime(2027, 1, 1, 1, 50), datetime(2027, 1, 1, 1, 10)],
+    )
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return clock[0]
+
+    monkeypatch.setattr(agents, "datetime", Clock)
+    a.desk.take(agent, [("old.txt", b"OLD")])
+    clock.pop(0)
+    a.desk.take(agent, [("new.txt", b"NEW")])
+    assert (await a.desk.files(agent))[0] == {"new.txt": "NEW"}
 
 
 async def test_a_photo_that_cannot_be_opened_is_dropped_and_its_name_not_used_again(a, monkeypatch):

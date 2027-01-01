@@ -1554,6 +1554,18 @@ async def test_a_file_that_comes_late_is_not_taken_for_a_new_job(papers):
     assert papers.jobs[0][2] == ["a.txt"] and papers.sent[-1] == texting.FILE_LATE and not papers.waiting
 
 
+async def test_any_caption_of_an_album_can_name_the_agent_but_not_two_of_them(papers):
+    async def album(number, *captions):
+        sent = [paper(f"{i}.txt", c, media_group_id=number) for i, c in enumerate(captions)]
+        await feed(papers, *sent)
+
+    await album("1", "Here is the schedule", "contract reader")
+    await album("2", "Read this contract", "Here is the schedule")
+    assert [(j[0], j[2]) for j in papers.jobs] == [("contract-reader", ["0.txt", "1.txt"])] * 2
+    await album("3", "contract reader", "finance chief")
+    assert len(papers.jobs) == 2 and papers.sent[-1] == texting.FILE_FOR
+
+
 async def test_a_stop_before_its_turn_leaves_no_album_behind(papers):
     async with papers.lock:
         await papers.handle([paper(caption="contract reader", media_group_id="7")])

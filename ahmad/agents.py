@@ -732,10 +732,12 @@ class Desk:
 
     def take(self, a: Agent, files: list[tuple[str, bytes]]) -> Path:
         """Keep files that were sent for it. Returns the folder they are in, which is new each time."""
-        t = datetime.now()
+        second = timedelta(seconds=1)
+        # after the last ones, also when the clock was put back since then
+        t = max([datetime.now(), *(last + second for last, _ in self._sent(a)[-1:])])
         # a name that was dropped is not used again, or the new files would count as dropped too
         while (folder := self.folder(a) / "sent" / t.strftime(_SENT)).exists() or folder in self.dropped:
-            t += timedelta(seconds=1)
+            t += second
         part = folder.with_name(folder.name + PART)  # not read until all of it is there
         try:
             part.mkdir(parents=True)

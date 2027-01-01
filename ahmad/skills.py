@@ -996,7 +996,10 @@ def match(n: str, base: datetime | None = None, raw: str = "") -> Action | None:
         return Action("organise.notes", target="tick", details={"what": what}, summary=f"tick off {what}")
     if m := agents.for_profile(n):
         # only "that" is left of "that" and a name in Chinese
-        what = _after(raw, n if m[1] == "that" else n[: m.start(1)]) or m[1]
+        what = _after(raw, n if m[1] == "that" else n[: m.start(1)])
+        if not what and m[1] == "that":
+            return _say("Say it in one go, like: tell my agents that I live in Singapore.")
+        what = what or m[1]
         return Action("self.note", target="agents", details={"text": what}, summary="tell your agents that")
     if m := laree.to_keep(n):
         what = _original(raw, m[1], n[m.end(1) :])

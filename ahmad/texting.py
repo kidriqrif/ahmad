@@ -344,7 +344,9 @@ class Texting:
                 await asyncio.sleep(ALBUM_WAIT)
             sent = self.albums.pop(group)
             self.closed.append(group)
-            said = "\n".join(c for m in sent if isinstance(c := m.get("caption"), str) and c.strip())
+            captions = [c for m in sent if isinstance(c := m.get("caption"), str) and c.strip()]
+            said = "\n".join(captions)
+            named = {agent for c in captions if (agent := agents.meant(c))}
             audit(self.conn, "owner", "telegram.turn", "files", count=len(sent), chars=len(said))
             if is_halted(self.conn):
                 await self._say(HALTED)
@@ -357,8 +359,8 @@ class Texting:
                 files = FAILED
             if isinstance(files, str):
                 await self._say(files)
-            elif agent := agents.meant(said):
-                await self._work(agent, files, said, at)
+            elif len(named) == 1:
+                await self._work(named.pop(), files, said, at)
             else:
                 before = self.waiting and time.monotonic() <= self.waiting[2]
                 until = time.monotonic() + FILE_WAIT
