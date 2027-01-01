@@ -567,3 +567,24 @@ async def test_nothing_comes_between_the_look_and_the_run(srv, a, conn):
     asked = a._work_as(agents.BY_NAME["app-builder"], "a timer", [], False, None)
     await asyncio.gather(run, asyncio.create_task(asked))
     assert agents.SCHEDULED in brain.seen[0][-1]["content"]
+
+
+async def test_a_pause_while_it_waits_behind_the_owners_jobs_holds(srv, a, conn):
+    plan(conn, "app-builder")
+    brain = hire(a, "One.")
+    lock = a.agent_busy["app-builder"]
+    await lock.acquire()
+
+    async def owners():
+        async with lock:
+            await asyncio.sleep(0.05)
+
+    jobs = [asyncio.create_task(owners())]
+    await asyncio.sleep(0)
+    lock.release()  # free for a moment, with the owner's next job in line
+    assert not lock.locked()
+    jobs.append(asyncio.create_task(srv.run_agents(at(9))))
+    await asyncio.sleep(0.01)
+    set_state(conn, "autonomy_paused", "1")
+    await asyncio.gather(*jobs)
+    assert brain.calls == 0 and schedules.due(schedules.rows(conn)[0], at(9))

@@ -814,6 +814,9 @@ class Server:
             lock = self.a.agent_busy[name]
             if not lock.locked():  # else it works for the owner: after that
                 async with lock:
+                    # again: one of the owner's jobs can have been in line before this
+                    if is_halted(self.conn) or is_paused(self.conn):
+                        return
                     await self._agents_turn(name, at or datetime.now().astimezone())
 
     async def _agents_turn(self, name: str, t: datetime) -> None:
