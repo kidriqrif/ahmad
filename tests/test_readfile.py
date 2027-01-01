@@ -84,6 +84,24 @@ def test_only_the_pages_that_are_pictures_are_looked_at(tmp_path):
     assert "[page 31]\n(a picture: page 1 of the attached scan)" in got["text"]
 
 
+@pytest.mark.parametrize("picture", [True, False])
+def test_a_picture_counts_also_when_it_is_deep_in_forms(tmp_path, picture):
+    make_pdf(tmp_path / "a.pdf", ("Short.", picture))
+    w = PdfWriter(clone_from=tmp_path / "a.pdf")
+    page, name = w.pages[0], NameObject
+    for _ in range(2):  # the page becomes a form in a form
+        form = DecodedStreamObject()
+        form.set_data(b"q Q")
+        form[name("/Subtype")], form[name("/Resources")] = name("/Form"), page["/Resources"]
+        forms = DictionaryObject({name("/Fm1"): w._add_object(form)})
+        page[name("/Resources")] = DictionaryObject({name("/XObject"): forms})
+        form.get(name("/Resources")).get_object().get("/XObject", {}).update(
+            {name("/Me"): w._add_object(form)}
+        )
+    w.write(tmp_path / "a.pdf")
+    assert bool(readfile.read(tmp_path / "a.pdf")["scan"]) is picture
+
+
 def test_a_scan_that_is_too_long_is_refused_whole(tmp_path):
     assert (
         "21 of its pages are pictures"
@@ -112,6 +130,23 @@ def test_a_word_file_says_what_is_left_out(tmp_path):
     assert "Rent & bills" in text and "Note 1" in text and "its 1 picture." in text
     assert "twice" not in text and "old" not in text
     assert "no text" in readfile.read(zipped(tmp_path / "b.docx", document="<w:p><a:blip/></w:p>"))["error"]
+
+
+def test_a_note_in_a_word_file_says_what_it_belongs_to(tmp_path):
+    xml = (
+        "<w:p><w:t>Rent</w:t><w:footnoteReference w:id='2'/></w:p>"
+        "<w:p><w:t>Deposit</w:t><w:footnoteReference w:id='1'/><w:commentReference w:id='0'/></w:p>"
+    )
+    notes = (
+        "<w:footnote w:type='separator' w:id='-1'/>"
+        "<w:footnote w:id='1'><w:p><w:t>900</w:t></w:p></w:footnote>"
+        "<w:footnote w:id='2'><w:p><w:t>400</w:t></w:p></w:footnote>"
+    )
+    said = "<w:comment w:id='0'><w:p><w:t>Too much</w:t></w:p></w:comment>"
+    text = readfile.read(zipped(tmp_path / "a.docx", document=xml, footnotes=notes, comments=said))["text"]
+    assert "Rent[footnote 2] \nDeposit[footnote 1] [comment 0]\n" in text
+    assert "[footnote 1] 900\n[footnote 2] 400" in text and "[comment 0] Too much" in text
+    assert "-1" not in text
 
 
 def test_an_excel_file_becomes_csv(tmp_path):

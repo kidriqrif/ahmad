@@ -1170,6 +1170,9 @@ class Assistant:
                 audit(self.conn, "core", "message.owner", "failed", 1, via="telegram file", error=str(e))
                 self.note_text(None, unasked=True)  # it may have got there all the same
                 return False
+            except asyncio.CancelledError:  # a halt: the same
+                self.note_text(None, unasked=True)
+                raise
             return True
 
     async def _work_as(
@@ -1306,6 +1309,10 @@ class Assistant:
         if agent.name == "decision-journal":
             parts["The journal so far"] = self.desk.decisions() or "empty"
         parts |= {f"The file {name}": text for name, text in files.items()}
+        if files:
+            parts["About the files"] = (
+                "Of a link in a PDF, Word or Excel file you see its words, not its address."
+            )
         if others := self.desk.others(agent):
             parts["Files you cannot read"] = ", ".join(others)
         days = 14 if when is None else min(14, (datetime.now().astimezone() - when).days + 1)

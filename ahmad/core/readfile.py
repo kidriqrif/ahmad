@@ -33,13 +33,24 @@ class Unreadable(Exception):
 
 
 def _drawn(page) -> tuple[bool, bool]:
-    """Whether the page holds pictures, and whether it is drawn at length: letters can be drawn as lines."""
-    resources = page.get("/Resources")
-    held = resources.get_object().get("/XObject") if resources is not None else None
-    contents = page.get_contents()
-    data = contents.get_data() if contents is not None else b""
-    inside = re.search(rb"\bBI\b.{1,500}?\bID\b", data, re.S)  # a picture written in the page itself
-    return bool((held is not None and held.get_object()) or inside), len(data) > 2000
+    """Whether the page holds pictures, and whether it is drawn at length: letters can be drawn as lines.
+    Both can also be in a form: a part of a page that is kept by itself, and can hold more of them."""
+    parts, seen, picture, size = [(page, page.get_contents())], {}, False, 0
+    while parts:
+        part, drawing = parts.pop()
+        data = drawing.get_data() if drawing is not None else b""
+        size += len(data)
+        picture |= bool(re.search(rb"\bBI\b.{1,500}?\bID\b", data, re.S))  # one written in the page itself
+        resources = part.get("/Resources")
+        held = resources.get_object().get("/XObject") if resources is not None else None
+        for x in held.get_object().values() if held is not None else ():
+            x = x.get_object()
+            if x.get("/Subtype") != "/Form":
+                picture = True
+            elif id(x) not in seen:
+                seen[id(x)] = x
+                parts.append((x, x))
+    return picture, size > 2000
 
 
 def _filled_in(page) -> str:
@@ -135,6 +146,7 @@ ROW = "\x1e"  # not in any XML, so the end of a row is not taken for the end of 
 _WRITES = {"p": "\n", "tr": ROW, "tc": " | ", "tab": " ", "br": "\n", "cr": "\n", "noBreakHyphen": "-"}
 # Fallback: a text box again, for old versions of Word. moveFrom: where moved text was before
 _TWICE = ("Fallback", "moveFrom")
+_NOTES = ("footnote", "endnote", "comment")  # each has a number, which is also where the text refers to it
 
 
 # boxes that are drawn with a letter of a font of signs
@@ -178,6 +190,9 @@ def docx(path: Path) -> dict:
                     raise Unreadable(
                         "part of it is another file put inside. Open it in Word, save it and try again"
                     )
+                elif event == "start" and not skip and tag.removesuffix("Reference") in _NOTES:
+                    if not _value(e, "type", ""):  # the line above the notes is called a note too
+                        out.append(f"[{tag.removesuffix('Reference')} {_value(e, 'id')}] ")
                 elif event == "end" and not skip:
                     pictures += tag in ("blip", "imagedata")
                     out.append((e.text or "") if tag == "t" else _WRITES.get(tag, ""))

@@ -1661,6 +1661,24 @@ async def test_files_that_wait_too_long_are_let_go_also_after_a_halt(papers, mon
     await until(lambda: papers.waiting is None)
 
 
+async def test_a_yes_is_not_sure_after_a_halt_while_a_file_was_on_its_way(chat, monkeypatch):
+    await ask_about(chat, "Sam")
+    await feed(chat, msg("what's waiting"))
+    there = asyncio.Event()
+
+    async def never(*_):
+        there.set()
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(notify, "send_piece", never)
+    piece = asyncio.create_task(chat.a.text_piece("# Plan"))
+    await there.wait()
+    piece.cancel()  # as a halt does
+    with pytest.raises(asyncio.CancelledError):
+        await piece
+    assert chat.a.question_for(float("inf")) == (("approval", 1), False)
+
+
 @pytest.mark.parametrize("arrives", [True, False])
 async def test_a_yes_waits_for_a_file_that_is_on_its_way_and_is_not_sure_then(chat, monkeypatch, arrives):
     await ask_about(chat, "Sam")
