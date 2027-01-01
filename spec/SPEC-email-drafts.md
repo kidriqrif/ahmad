@@ -47,8 +47,26 @@ was then asked for: see new mail from people, and have replies drafted for the o
   leaves the owner's account until the owner presses send.
 
 ## Not done
-- Sending, replying from Ahmad, deleting, labelling, snoozing, and anything that marks mail as read.
+- Sending general email, replying to personal mail from Ahmad, deleting, labelling, snoozing, and anything that
+  marks mail as read.
 - Reading a mail aloud, or summarising one. (A natural next step; it would send the mail text to a model, so it
   needs the same "only when asked" rule.)
 - Calendar.
 - Not tried against a real Gmail account. The first real run is the owner's.
+
+## Exception: Laree coach outreach (2027-01-02, owner request)
+`ahmad/outreach.py` is the one narrow exception to "no sending", kept out of `ahmad/mail.py` so personal mail
+stays strictly IMAP read/draft-only:
+- Uses its own mailbox settings (`LAREE_MAIL_ADDRESS`, `LAREE_MAIL_PASSWORD`, and `LAREE_OUTREACH_COACHES`).
+- Locked to the outreach recipients configured privately in `LAREE_OUTREACH_COACHES` in `ahmad.env` (never kept
+  in the public repository) and the one approved follow-up signed "Ahmad", with no model output or user text
+  entering the email.
+- Read-only reply and bounce checks (`readonly=True`, `BODY.PEEK[]`) run on request ("any replies from the
+  coaches?") and once a day from 09:00 until 20 January 2027 or until all configured coaches have replied or
+  bounced.
+- Follow-ups run only between 6 and 12 January 2027, once per coach, only where no reply or bounce exists and
+  exactly one prior email was sent, through the existing `reply.routine` policy kind (Level 2 by default when
+  `approved_contact` and `approved_template` are true; Level 3 if paused, untrusted, malformed or set to ask by
+  the owner's rule).
+- Answers and unasked alerts stay private and owner-only (`MAIL_KINDS`, `STORED`, `TOLD`). Unasked alerts say
+  only that there is a new reply/bounce or that the follow-up ran, never naming a coach or quoting mail text.

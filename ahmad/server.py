@@ -24,7 +24,7 @@ from collections.abc import Callable, Coroutine
 from datetime import UTC, datetime, timedelta
 from typing import NamedTuple
 
-from ahmad import agents, intents, laptop, nudges, schedules
+from ahmad import agents, intents, laptop, nudges, outreach, schedules
 from ahmad.assistant import Assistant, opening
 from ahmad.computer import HALTED
 from ahmad.core import (
@@ -786,6 +786,40 @@ class Server:
                 set_state(self.conn, f"{part}.last", t.date().isoformat())
                 said.append(text)
                 audit(self.conn, "core", "message.owner", "delivered", 1, brief=True)
+        if alert := await self.a.skills.check_laree_outreach_auto(t):
+            self.hold(alert)
+            said.append(alert)
+            audit(self.conn, "core", "message.owner", "delivered", 1, outreach=True)
+        if (
+            self.a.skills.outreach_configured()
+            and get_state(self.conn, "laree.outreach.off") != "1"
+            and not is_halted(self.conn)
+            and not is_paused(self.conn)
+            and outreach.followup_due(
+                get_state(self.conn, "laree.outreach.followup_done") == "1",
+                get_state(self.conn, "laree.outreach.followup_tried"),
+                t,
+            )
+        ):
+            set_state(self.conn, "laree.outreach.followup_tried", t.isoformat())
+            out = await self.a.gate.run(outreach.followup_action(), actor="core")
+            if out.status == "ran" and out.text != "No Laree follow-ups needed sending.":
+                note = (
+                    "The Laree coach follow-up stopped early. Press the key and ask me about coach replies."
+                    if "stopped" in out.text.lower()
+                    else "I sent the Laree coach follow-up. Press the key and ask me about coach replies."
+                )
+                self.hold(note)
+                said.append(note)
+                audit(self.conn, "core", "message.owner", "delivered", 1, outreach=True)
+            elif out.status == "needs_approval":
+                set_state(self.conn, "laree.outreach.followup_done", "1")
+                self.a.asked_here.add(out.approval)
+                self.hold(out.text)
+                said.append(out.text)
+            elif out.status == "failed":
+                self.hold(out.text)
+                said.append(out.text)
         return len(said)
 
     async def nudge_loop(self) -> None:

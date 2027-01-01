@@ -210,11 +210,20 @@ KEY_SAID = "That has a key in it, so I haven't sent it anywhere."
 # texts only: a text shows no other sign of life, and at the laptop the line only delayed the answer
 # skills that read stored things back, and commands whose answer is not a fixed sentence: another channel
 # (see texting.py) must not get these, because a held answer or an old reminder can sit in what they say
-STORED = {"read.reminders", "organise.reminders", "read.brief", "read.email", "draft", "read.calendar"}
+STORED = {
+    "read.reminders",
+    "organise.reminders",
+    "read.brief",
+    "read.email",
+    "draft",
+    "reply.routine",
+    "read.calendar",
+}
 # what the history keeps in place of what these read out: senders and subjects are the owner's alone, and a
 # headline is text from outside that no model should be handed as if it were part of the conversation
 TOLD = {
     "read.email": "I looked at your email and told you the result.",
+    "reply.routine": "I handled the Laree coach follow-up and told you the result.",
     "read.news": "I read out the news headlines.",
     "read.calendar": "I looked at your calendar and told you the result.",
 }

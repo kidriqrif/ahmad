@@ -94,6 +94,11 @@ class Settings(BaseSettings):
 
     # opens Laree's totals and nothing else (laree.py; Laree's runbook says how to make it)
     laree_totals_key: SecretStr | None = None
+    # Laree's support mailbox for the coach outreach emails (outreach.py). Separate from personal Gmail.
+    laree_mail_address: str = ""
+    laree_mail_password: SecretStr | None = None
+    # Private JSON list of outreach recipients ({address, greeting, match}); kept out of the public repo.
+    laree_outreach_coaches: SecretStr | None = None
 
     @field_validator("telegram_ringer_api_id", "telegram_ringer_owner_access", mode="before")
     @classmethod
