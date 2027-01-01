@@ -440,6 +440,7 @@ async def test_a_picture_goes_to_every_look_at_the_job(a):
     await ask(a, "ask my finance chief for the forecast")
     assert [f[-1]["source"]["media_type"] for f in brain.files] == ["image/png"] * 3
     assert "bank.png\n(a picture, attached)" in brain.seen[1][-1]["content"]
+    assert all("not its address" in msgs[-1]["content"] for msgs in brain.seen)
 
 
 async def test_an_excel_file_is_added_up_like_csv(a):

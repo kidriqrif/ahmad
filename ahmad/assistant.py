@@ -270,6 +270,7 @@ _SMALL_WORDS = {"what", "whats", "when", "where", "which", "have", "with", "that
 MAIL_UNVERIFIED = "I only go into your email when I'm sure it's you. Press the key and ask again."
 LAREE_UNVERIFIED = "I only change that when I'm sure it's you. Press the key and say it again."
 AGENT_UNVERIFIED = "My agents only work when I'm sure it's you. Press the key and ask again."
+LINKS = "Of a link in a PDF, Word or Excel file you see its words, not its address."
 AGENT_SILENT = "Claude isn't answering, and my agents only work with Claude. Try again in a bit."
 AGENT_MAILS = 40  # of the mails received, and of the ones sent
 CALENDAR_UNVERIFIED = "I only read your calendar when I'm sure it's you. Press the key and ask again."
@@ -1294,7 +1295,8 @@ class Assistant:
             )
         if agent.name == "finance-chief":
             read = "\n\n".join(f"[{name}]\n{text}" for name, text in files.items())
-            asked = f"{self.now()}\n\n<files>\n{read or 'none'}\n</files>\n\nThe owner's request: {request}"
+            read = f"<files>\n{read or 'none'}\n</files>\n{LINKS}"
+            asked = f"{self.now()}\n\n{read}\n\nThe owner's request: {request}"
             msgs = [*before, {"role": "user", "content": asked}]
             answer, used = await self._ask_agent(agent, agents.EXTRACT, msgs, looks)
             if not used:
@@ -1310,9 +1312,7 @@ class Assistant:
             parts["The journal so far"] = self.desk.decisions() or "empty"
         parts |= {f"The file {name}": text for name, text in files.items()}
         if files:
-            parts["About the files"] = (
-                "Of a link in a PDF, Word or Excel file you see its words, not its address."
-            )
+            parts["About the files"] = LINKS
         if others := self.desk.others(agent):
             parts["Files you cannot read"] = ", ".join(others)
         days = 14 if when is None else min(14, (datetime.now().astimezone() - when).days + 1)
