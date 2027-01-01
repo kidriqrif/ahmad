@@ -581,9 +581,8 @@ async def test_a_pause_while_it_waits_behind_the_owners_jobs_holds(srv, a, conn)
 
     jobs = [asyncio.create_task(owners())]
     await asyncio.sleep(0)
-    lock.release()  # free for a moment, with the owner's next job in line
-    assert not lock.locked()
-    jobs.append(asyncio.create_task(srv.run_agents(at(9))))
+    jobs.append(asyncio.create_task(srv.run_agents(at(9))))  # looks before the owner's next job is woken
+    lock.release()
     await asyncio.sleep(0.01)
     set_state(conn, "autonomy_paused", "1")
     await asyncio.gather(*jobs)
