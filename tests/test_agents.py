@@ -2,16 +2,20 @@
 
 import asyncio
 import json
+import os
+import sys
 import time
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
 import pytest
 from conftest import FakeBrain, until
+from openpyxl import Workbook
 from test_mail import LIST, PEOPLE, FakeImap
 
 from ahmad import agents, mail, skills
-from ahmad.assistant import AGENT_SILENT, AGENT_UNVERIFIED, Assistant
+from ahmad.assistant import AGENT_SILENT, AGENT_UNVERIFIED, LAREE_UNVERIFIED, YES_UNVERIFIED, Assistant
 from ahmad.brains import ClaudeAgent
+from ahmad.core.store import set_state
 from ahmad.intents import normalise
 from ahmad.voice.daemon import Voice
 
@@ -24,10 +28,11 @@ class Script(FakeBrain):
     def __init__(self, *replies):
         super().__init__()
         self.replies = list(replies)
-        self.systems = []
+        self.systems, self.files = [], []
 
-    async def ask(self, system, messages, heard=None):
+    async def ask(self, system, messages, heard=None, files=None):
         self.systems.append(system)
+        self.files.append(files)
         self.reply = self.replies.pop(0)
         return await super().ask(system, messages)
 
@@ -144,7 +149,8 @@ async def test_a_text_and_a_call_get_the_piece(a, trusted_phone, monkeypatch):
     monkeypatch.setattr("ahmad.core.notify.configured", lambda s: True)
     put(a, "contract-reader", "lease.txt", "Rent is 800.")
     hire(a, PIECE, "PASS", PIECE, "PASS")
-    assert "# Lease" in (await ask(a, "read my contract", verified=False, texted=True))[0]
+    said, trace = await ask(a, "read my contract", verified=False, texted=True)
+    assert "# Lease" not in said and trace["piece"].startswith("# Lease")
     said, trace = await ask(a, "read my contract", verified=False, call=True)
     assert "# Lease" not in said and trace["piece"].startswith("# Lease")
 
@@ -152,10 +158,13 @@ async def test_a_text_and_a_call_get_the_piece(a, trusted_phone, monkeypatch):
 async def test_what_is_missing_is_said_without_a_model(a):
     brain = hire(a)
     assert "I need the contract." in (await ask(a, "ask my contract reader to look"))[0]
+    put(a, "contract-reader", "lease.doc", "x")
+    assert "I can't read lease.doc" in (await ask(a, "read my contract"))[0]
     put(a, "contract-reader", "lease.pdf", "%PDF")
-    assert "I can't read lease.pdf" in (await ask(a, "read my contract"))[0]
+    assert "I couldn't read lease.pdf: it seems damaged" in (await ask(a, "read my contract"))[0]
     assert (await ask(a, "ask my promise keeper what is late"))[0] == skills.NO_MAIL
     assert brain.calls == 0
+    (a.desk.folder(agents.BY_NAME["contract-reader"]) / "lease.pdf").unlink()
     put(a, "contract-reader", "lease.txt", "x" * (agents.MAX_FILES + 1))
     assert "too much" in (await ask(a, "read my contract"))[0]  # never half of it
 
@@ -411,3 +420,336 @@ def test_only_the_web_ones_get_tools(settings, monkeypatch):
     plain, web = ClaudeAgent(settings).command("x"), ClaudeAgent(settings, agents.WEB).command("x")
     assert plain[plain.index("--tools") + 1] == "" and "--allowedTools" not in plain
     assert web[web.index("--tools") + 1] == web[web.index("--allowedTools") + 1] == "WebSearch,WebFetch"
+
+
+# --- files ------------------------------------------------------------------------------------------------
+
+PNG = b"\x89PNG and the rest"
+
+
+async def test_a_picture_goes_to_every_look_at_the_job(a):
+    a.desk.take(agents.BY_NAME["finance-chief"], [("bank.png", PNG)])
+    got = json.dumps(
+        {
+            "balance": 10,
+            "currency": "SGD",
+            "items": [{"date": f"{datetime.now():%Y-%m-%d}", "amount": 5, "who": "Sam", "what": "bill"}],
+        }
+    )
+    brain = hire(a, got, PIECE, "PASS")  # the amounts, the piece, the check
+    await ask(a, "ask my finance chief for the forecast")
+    assert [f[-1]["source"]["media_type"] for f in brain.files] == ["image/png"] * 3
+    assert "bank.png\n(a picture, attached)" in brain.seen[1][-1]["content"]
+    assert all("not its address" in msgs[-1]["content"] for msgs in brain.seen)
+
+
+async def test_an_excel_file_is_added_up_like_csv(a):
+    book = Workbook()
+    book.active.title = "May"
+    for row in (["Day", "Total"], ["2027-01-04", 12], ["2027-01-05", 30]):
+        book.active.append(row)
+    folder = a.desk.folder(agents.BY_NAME["data-analyst"])
+    folder.mkdir(parents=True)
+    book.save(folder / "sales.xlsx")
+    brain = hire(a, "Up.")
+    await ask(a, "ask my data analyst what changed")
+    assert "sales, sheet May.csv: 2 rows" in brain.seen[0][-1]["content"]
+    assert "Total: total 42.00" in brain.seen[0][-1]["content"] and brain.files == [None]
+
+
+async def test_only_the_last_files_sent_count_and_only_for_a_day(a):
+    agent = agents.BY_NAME["contract-reader"]
+    put(a, agent.name, "mine.txt", "MINE")
+    first = a.desk.take(agent, [("one.txt", b"ONE")])
+    second = a.desk.take(agent, [("two.txt", b"TWO")])
+    assert first != second
+    assert set((await a.desk.files(agent))[0]) == {"mine.txt", "two.txt"}
+    assert set((await a.desk.files(agent, first))[0]) == {"mine.txt", "one.txt"}  # what came with a request
+    same = a.desk.take(agent, [("mine.txt", b"NEW")])
+    assert sorted((await a.desk.files(agent))[0].values()) == ["MINE", "NEW"]
+    for i, folder in enumerate((first, second, same)):
+        os.rename(folder, folder.with_name((datetime.now() - timedelta(hours=25 + i)).strftime(agents._SENT)))
+    assert set((await a.desk.files(agent))[0]) == {"mine.txt"}
+
+
+def test_only_what_was_sent_is_deleted_and_only_after_30_days(a):
+    agent = agents.BY_NAME["contract-reader"]
+    put(a, agent.name, "mine.txt", "MINE")
+    a.desk.save(agent, "# Piece")
+    new, old = (a.desk.take(agent, [("a.txt", b"x")]) for _ in range(2))
+    old = old.rename(old.with_name((datetime.now() - timedelta(days=31)).strftime(agents._SENT)))
+    other = old.with_name("2020-01-01 my own")
+    other.mkdir()
+    a.desk.tidy()
+    assert not old.exists() and new.exists() and other.exists()
+    assert (a.desk.folder(agent) / "mine.txt").exists() and list((a.desk.folder(agent) / "written").iterdir())
+
+
+def test_a_name_that_was_sent_is_only_a_name(a):
+    names = [
+        "../../evil.txt",
+        "C:\\x\\a.PDF",
+        "con.txt",
+        "a:b\n## c.txt",
+        "same.txt",
+        "same.txt",
+        ".txt.txt",
+        "x" * 300 + ".txt",
+    ]
+    folder = a.desk.take(agents.BY_NAME["red-team"], [(n, b"x") for n in names])
+    kept = sorted(p.name for p in folder.iterdir())
+    assert len(kept) == len(names) and {"_con.txt", "same.txt", "same 2.txt", "a b ## c.txt"} >= {
+        n for n in kept if n.startswith(("_con", "same"))
+    }
+    assert not any(c in n for n in kept for c in ":\n#/\\") and max(map(len, kept)) < 90
+
+
+async def test_a_picture_of_another_kind_or_too_big_is_said(a):
+    agent = agents.BY_NAME["contract-reader"]
+    for data, why in ((b"ftypheic", "isn't a photo"), (PNG + bytes(agents.MAX_PICTURE), "too big")):
+        with pytest.raises(agents.Unusable, match=why):
+            await a.desk.files(agent, a.desk.take(agent, [("a.jpg", data)]))
+
+
+async def test_a_file_that_takes_too_long_is_given_up(tmp_path, monkeypatch):
+    monkeypatch.setattr(agents, "READ_WAIT", 0)
+    assert "too long" in (await agents._read_apart(tmp_path / "a.pdf"))["error"]
+
+
+@pytest.mark.parametrize(
+    "said",
+    [
+        "for my contract reader",
+        "This is for the contract reader: what am I signing?",
+        "contract reader",
+        "give it to my contract reader",
+        "what am I signing",
+    ],
+)
+def test_who_a_file_is_for(said):
+    assert agents.meant(said).name == "contract-reader"
+    assert agents.meant("is a contract reader worth it") is None and agents.meant("") is None
+
+
+async def test_claude_is_given_the_pictures(settings, tmp_path, monkeypatch):
+    code = (
+        "import sys,json; m=json.loads(sys.stdin.buffer.readline()); "
+        "print('{}'); "
+        "print(json.dumps({'type':'result','subtype':'success','result':json.dumps([m,sys.argv])}))"
+    )
+    monkeypatch.setattr(ClaudeAgent, "launcher", lambda self: [sys.executable, "-c", code])
+    block = {"type": "image", "source": {}}
+    m, argv = json.loads(
+        await ClaudeAgent(settings).ask("s", [{"role": "user", "content": "hi"}], files=[block])
+    )
+    assert m["message"]["content"] == [block, {"type": "text", "text": "Owner: hi"}]
+    assert argv[argv.index("--input-format") + 1] == argv[argv.index("--output-format") + 1] == "stream-json"
+
+
+# --- what all of them should know -------------------------------------------------------------------------
+
+
+LINE = "- my best customer is Acme\n"
+
+
+async def test_the_owner_tells_the_agents_something_and_takes_it_back(a):
+    profile = a.desk.root / "profile.md"
+    said = "Remember for my agents that my best customer is Acme."
+    assert (await ask(a, said, verified=False))[0].startswith("I only change that") and not profile.exists()
+    assert Voice.loosens(said)
+    text, trace = await ask(a, said)
+    assert text == "Okay, my agents will know: my best customer is Acme."
+    assert trace["owner_only"] and profile.read_text("utf-8") == agents.PROFILE + LINE
+    assert (await ask(a, "undo that"))[0] == "Okay, taken back."
+    assert profile.read_text("utf-8") == agents.PROFILE
+    await ask(a, "tell my agents that I live in Singapore")
+    assert "- I live in Singapore\n" in profile.read_text("utf-8")
+    profile.write_text("x" * agents.MAX_PROFILE, "utf-8")
+    assert "is full" in (await ask(a, "tell my agents that I moved"))[0]
+
+
+def test_a_job_for_the_agents_is_nothing_to_remember():
+    for said in ("tell my agents to stop", "tell my agents about it", "what do my agents do"):
+        assert agents.for_profile(normalise(said)) is None
+
+
+async def test_files_that_could_not_all_be_saved_are_not_used(a, monkeypatch):
+    agent = agents.BY_NAME["contract-reader"]
+    a.desk.take(agent, [("old.txt", b"OLD")])
+    monkeypatch.setattr(agents.shutil, "rmtree", lambda *_, **__: None)  # nor when it cannot be cleared away
+    real = agents.Path.write_bytes
+
+    def full(path, data):
+        if path.name == "b.txt":
+            raise OSError
+        return real(path, data)
+
+    monkeypatch.setattr(agents.Path, "write_bytes", full)
+    with pytest.raises(OSError):
+        a.desk.take(agent, [("a.txt", b"A"), ("b.txt", b"B")])
+    assert (await a.desk.files(agent))[0] == {"old.txt": "OLD"}
+    assert len(a.desk._sent(agent, agents.PART)) == 1  # which tidy() deletes later
+
+
+def test_a_reserved_name_with_dots_can_be_saved(a):
+    folder = a.desk.take(agents.BY_NAME["red-team"], [("con.backup.txt", b"x")])
+    assert [p.name for p in folder.iterdir()] == ["_con.backup.txt"]
+
+
+@pytest.mark.parametrize(
+    ("said", "kept"),
+    [
+        ("Remember for my agents that my name is \u674e.", "my name is \u674e"),
+        ("Tell my agents that \u674e is my best customer", "\u674e is my best customer"),
+        ("Remember for my agents that that client pays late", "that client pays late"),
+        ("Tell my agents that\u674e is my best customer", "\u674e is my best customer"),
+        ("Tell my agents that \u674e\u5148\u751f", "\u674e\u5148\u751f"),
+        ("For my agents, remember: I charge $90/hour!", "I charge $90/hour"),
+    ],
+)
+async def test_what_the_agents_should_know_is_kept_whole(a, said, kept):
+    await ask(a, said)
+    assert (a.desk.root / "profile.md").read_text("utf-8").endswith(f"\n- {kept}\n")
+
+
+async def test_nothing_is_kept_when_nothing_was_said_for_the_agents(a):
+    assert "Say it in one go" in (await ask(a, "Remember for my agents that..."))[0]
+    profile = a.desk.root / "profile.md"
+    assert not profile.exists() or "- that" not in profile.read_text("utf-8")
+
+
+def test_one_folder_that_is_in_use_does_not_keep_the_others(a, monkeypatch):
+    old = []
+    for name in ("contract-reader", "red-team"):
+        folder = a.desk.take(agents.BY_NAME[name], [("a.txt", b"x")])
+        old.append(folder.rename(folder.with_name("2020-01-01 000000")))
+    real = agents.shutil.rmtree
+
+    def rmtree(folder):
+        if folder == old[0]:
+            raise PermissionError
+        real(folder)
+
+    monkeypatch.setattr(agents.shutil, "rmtree", rmtree)
+    with pytest.raises(PermissionError):
+        a.desk.tidy()
+    assert old[0].exists() and not old[1].exists()
+
+
+async def test_a_key_in_the_name_of_a_picture_is_hidden(a):
+    agent = agents.BY_NAME["contract-reader"]
+    a.desk.take(agent, [("sk-abcdefghijklmnopqrstuv.png", PNG)])
+    _, looks = await a.desk.files(agent)
+    assert "[key hidden]" in looks[0]["text"] and "sk-abc" not in looks[0]["text"]
+
+
+async def test_a_reader_that_is_stopped_with_much_to_say_does_not_hang(tmp_path, monkeypatch):
+    real = asyncio.create_subprocess_exec
+    code = "import sys,time; sys.stdout.write('x' * 5_000_000); sys.stdout.flush(); time.sleep(60)"
+
+    async def spawn(exe, *_, **how):
+        return await real(exe, "-c", code, **how)
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", spawn)
+    monkeypatch.setattr(agents, "READ_WAIT", 0.5)
+    async with asyncio.timeout(10):
+        assert "too long" in (await agents._read_apart(tmp_path / "a.pdf"))["error"]
+
+
+@pytest.mark.parametrize("how", ["texted", "call"])
+async def test_a_limited_phone_changes_nothing_the_agents_know(a, conn, trusted_phone, how):
+    said, profile = "tell my agents that I moved", a.desk.root / "profile.md"
+    await ask(a, said, verified=False, **{how: True})
+    assert "I moved" in profile.read_text("utf-8")  # a phone that is not limited may
+    set_state(conn, "phone.limited", "1")
+    assert (await ask(a, "undo that", verified=False, **{how: True}))[0] == LAREE_UNVERIFIED
+    assert (await ask(a, "tell my agents that I left", verified=False, **{how: True}))[0] == LAREE_UNVERIFIED
+    assert profile.read_text("utf-8") == agents.PROFILE + "- I moved\n"
+    set_state(conn, "phone.limited", "0")
+    assert (await ask(a, "undo that", verified=False, **{how: True}))[0] == "Okay, taken back."
+
+
+async def test_sent_files_that_cannot_be_used_are_not_in_the_way_later(a):
+    agent = agents.BY_NAME["contract-reader"]
+    good = a.desk.take(agent, [("good.txt", b"GOOD")])
+    bad = a.desk.take(agent, [("bad.png", b"no picture")])
+    with pytest.raises(agents.Unusable, match="send it anew"):
+        await a.desk.files(agent, bad)
+    assert not bad.exists() and (await a.desk.files(agent))[0] == {"good.txt": "GOOD"}
+    put(a, agent.name, "mine.pdf", "no pdf")  # the owner's own file: that is not the fault of the one sent
+    with pytest.raises(agents.Unusable) as e:
+        await a.desk.files(agent)
+    assert agents.DROPPED not in str(e.value) and good.exists()
+
+
+async def test_the_last_files_sent_count_also_when_the_clock_was_put_back(a, monkeypatch):
+    agent, clock = (
+        agents.BY_NAME["contract-reader"],
+        [datetime(2027, 1, 1, 1, 50), datetime(2027, 1, 1, 1, 10)],
+    )
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return clock[0]
+
+    monkeypatch.setattr(agents, "datetime", Clock)
+    a.desk.take(agent, [("old.txt", b"OLD")])
+    clock.pop(0)
+    a.desk.take(agent, [("new.txt", b"NEW")])
+    assert (await a.desk.files(agent))[0] == {"new.txt": "NEW"}
+
+
+async def test_a_photo_that_cannot_be_opened_is_dropped_and_its_name_not_used_again(a, monkeypatch):
+    agent = agents.BY_NAME["contract-reader"]
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls(2027, 1, 1, 9)
+
+    def refused(_):
+        raise PermissionError
+
+    monkeypatch.setattr(agents, "datetime", Clock)
+    sent = a.desk.take(agent, [("a.png", PNG)])
+    with monkeypatch.context() as m, pytest.raises(agents.Unusable, match="send it anew"):
+        m.setattr(agents.Path, "read_bytes", refused)
+        await a.desk.files(agent, sent)
+    assert not sent.exists()
+    a.desk.take(agent, [("b.txt", b"GOOD")])  # in the same second
+    assert (await a.desk.files(agent))[0] == {"b.txt": "GOOD"}
+
+
+async def test_only_what_was_sent_too_much_is_dropped(a):
+    agent = agents.BY_NAME["contract-reader"]
+    big = "x" * (agents.MAX_FILES - 10)
+    put(a, agent.name, "z.txt", big + "x" * 20)
+    sent = a.desk.take(agent, [("a.txt", b"SENT")])
+    with pytest.raises(agents.Unusable) as e:  # the owner's own is too much by itself
+        await a.desk.files(agent, sent)
+    assert agents.DROPPED not in str(e.value) and sent.exists()
+    put(a, agent.name, "z.txt", big)
+    more = a.desk.take(agent, [("b.txt", b"y" * 20)])
+    with (
+        open(more / "b.txt", "rb"),  # by another program: Windows then neither renames nor deletes it
+        pytest.raises(agents.Unusable, match="send it anew"),
+    ):
+        await a.desk.files(agent, more)
+    assert more.exists()
+    assert set((await a.desk.files(agent))[0]) == {"z.txt", "a.txt"}  # out of use, though not deleted yet
+    a.desk.dropped.clear()  # Ahmad started again
+    assert set((await a.desk.files(agent))[0]) == {"z.txt", "a.txt"}
+
+
+async def test_a_limited_call_cannot_say_yes_to_what_the_agents_should_know(a, conn, trusted_phone):
+    await ask(a, "pause autonomy")
+    await ask(a, "tell my agents that I moved")
+    (waiting,) = a.gate.waiting()
+    set_state(conn, "phone.limited", "1")
+    a.open = ("approval", waiting)
+    assert (await ask(a, "yes", verified=False, call=True))[0] == YES_UNVERIFIED
+    assert a.gate.waiting() == [waiting]
+    a.open = ("approval", waiting)
+    await ask(a, "yes")
+    assert "- I moved\n" in (a.desk.root / "profile.md").read_text("utf-8")

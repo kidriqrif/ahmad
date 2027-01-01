@@ -266,7 +266,8 @@ async def test_a_text_without_a_date_is_not_acted_on(tx):
 @pytest.mark.parametrize(
     ("over", "reply"),
     [
-        ({"text": None, "photo": [{}]}, texting.NON_TEXT),
+        ({"text": None, "sticker": {}}, texting.NON_TEXT),
+        ({"text": None, "photo": [{}]}, texting.NO_FILES),
         ({"text": "x" * (texting.MAX_IN + 1)}, texting.TOO_LONG),
         ({"text": "/start"}, texting.HELLO),
     ],
@@ -1405,3 +1406,331 @@ async def test_a_reminder_on_its_way_is_said_when_the_owner_sits_down(chat, lapt
     assert await due == 1
     await chat.srv.text_kept()
     assert laptop_says == ["Stretch."] and chat.sent == []
+
+
+# --- files for the owner's agents -------------------------------------------------------------------------
+
+
+def paper(name="lease.txt", caption=None, uid=1, **over):
+    u = msg(uid=uid, **over)
+    del u["message"]["text"]
+    u["message"]["document"] = {"file_id": name, "file_name": name}
+    if caption:
+        u["message"]["caption"] = caption
+    return u
+
+
+@pytest.fixture
+def papers(tx, conn, trusted_phone, monkeypatch):
+    """A phone that sends files. An agent's job goes in tx.jobs as (agent, request, names of files)."""
+    tx.jobs, tx.docs, tx.piece = [], [], ""
+    monkeypatch.setattr(texting, "ALBUM_WAIT", 0.05)
+
+    async def download(file_id, most):
+        return b"what " + file_id.encode()
+
+    async def work(agent, request, past, follows, sent):
+        tx.jobs.append((agent.name, request, sorted(p.name for p in sent.iterdir()) if sent else None))
+        return "Done.", tx.piece, "Done."
+
+    async def send_piece(_s, piece):
+        tx.docs.append(piece)
+        return next(numbers)
+
+    monkeypatch.setattr(tx, "_download", download)
+    monkeypatch.setattr(tx.a, "_work_as", work)
+    monkeypatch.setattr(notify, "send_piece", send_piece)
+    return tx
+
+
+async def test_a_file_goes_to_the_agent_named_with_it(papers):
+    await feed(
+        papers, paper(caption="content studio, a post about Laree"), paper("b.pdf", "read this contract")
+    )
+    assert papers.jobs == [
+        ("content-studio", "content studio, a post about Laree", ["lease.txt"]),
+        ("contract-reader", "read this contract", ["b.pdf"]),
+    ]
+    assert papers.sent == ["Done.", "Done."]
+
+
+async def test_two_files_for_one_agent_are_two_jobs(papers):
+    await feed(papers, *(paper(n, "contract reader") for n in ("a.txt", "b.txt")))
+    assert [j[2] for j in papers.jobs] == [["a.txt"], ["b.txt"]]
+
+
+async def test_a_file_waits_for_the_name_of_an_agent(papers, brains):
+    await feed(
+        papers, paper(caption="what is wrong here?"), msg("how are you"), msg("my contract reader please")
+    )
+    assert papers.sent[0] == texting.FILE_FOR and len(papers.sent) == 3
+    assert papers.jobs == [
+        ("contract-reader", "what is wrong here?\nmy contract reader please", ["lease.txt"])
+    ]
+    await feed(papers, paper())
+    papers.waiting = (*papers.waiting[:2], float("-inf"))
+    await feed(papers, msg("contract reader"))
+    assert papers.jobs[1][2] is None  # it waited too long
+
+
+async def test_files_sent_together_are_one_job(papers):
+    photo = msg(media_group_id="7")
+    del photo["message"]["text"]
+    photo["message"]["photo"] = [{"file_id": "small"}, {"file_id": "large"}]
+    await feed(papers, paper(caption="contract reader", media_group_id="7"), photo)
+    assert len(papers.jobs) == 1 and papers.jobs[0][2][0] == "lease.txt" and len(papers.jobs[0][2]) == 2
+
+
+async def test_what_he_cannot_take_is_said(papers):
+    await feed(papers, paper("a.exe", "contract reader"))
+    big = paper("a.pdf", "contract reader")
+    big["message"]["document"]["file_size"] = texting.MAX_FILE + 1
+    await feed(papers, big)
+    assert papers.sent == [texting.FILE_KIND, texting.FILE_TOO_BIG] and not papers.jobs
+
+
+async def test_a_stop_ends_a_download(papers, monkeypatch, conn):
+    begun = asyncio.Event()
+
+    async def slow(*_):
+        begun.set()
+        await asyncio.sleep(60)
+
+    monkeypatch.setattr(papers, "_download", slow)
+    await papers.handle([paper(caption="contract reader")])
+    await begun.wait()
+    await feed(papers, msg("stop everything"))
+    assert is_halted(conn) and not papers.jobs
+    await feed(papers, paper(caption="contract reader"))
+    assert papers.sent[-1] == HALTED and not papers.jobs
+
+
+async def test_a_key_said_with_a_file_goes_nowhere(papers):
+    await feed(papers, paper(caption="contract reader, use sk-abcdefghijklmnopqrstuv"))
+    assert not papers.jobs and papers.sent == [texting.KEY_SAID]
+    assert not list(papers.a.desk.root.glob("*/sent/*"))  # the next request would send it
+
+
+async def test_a_long_piece_comes_as_a_word_file_and_a_short_one_as_text(papers, monkeypatch):
+    papers.piece = "# Lease\nShort."
+    await feed(papers, msg("ask my contract reader"))
+    assert papers.sent == ["Done.\n\n# Lease\nShort."] and not papers.docs
+    papers.piece = "# Lease\n" + "word " * 1000
+    await feed(papers, msg("ask my contract reader"))
+    assert papers.sent[1:] == ["Done."] and papers.docs == [papers.piece]
+
+    async def fails(*_):
+        raise notify.Refused("HTTP 400")
+
+    monkeypatch.setattr(notify, "send_piece", fails)
+    await feed(papers, msg("ask my contract reader"))
+    assert "".join(papers.sent[2:]).startswith("Done.\n\n# Lease")  # as text then
+
+
+async def test_no_key_goes_out_in_a_word_file(tx, monkeypatch):
+    seen = []
+
+    def telegram(req):
+        seen.append(req)
+        return httpx.Response(200, json={"ok": True, "result": {"message_id": 7}})
+
+    client = httpx.AsyncClient
+    monkeypatch.setattr(httpx, "AsyncClient", lambda: client(transport=httpx.MockTransport(telegram)))
+    made = []
+    monkeypatch.setattr(notify.word, "docx", lambda piece: made.append(piece) or b"FILE")
+    assert await notify.send_piece(tx.s, "# My plan\nsk-abcdefghijklmnopqrstuv") == 7
+    assert made == ["# My plan\n[key hidden]"]
+    assert seen[0].url.path.endswith("/sendDocument") and b"My plan.docx" in seen[0].content
+    await notify.send_piece(tx.s, "# Use sk-\x01abcdefgh**ijklmnopqrstuv**")
+    assert b'filename="Use key hidden.docx"' in seen[1].content
+
+
+async def test_a_real_download_may_be_bigger_than_a_voice_note(tx, ears, trusted_phone):
+    ears.audio = b"x" * (noteproc.MAX_BYTES + 1)
+    assert len(await tx._download("id", texting.MAX_FILE)) == len(ears.audio)
+
+
+async def test_a_file_that_comes_late_is_not_taken_for_a_new_job(papers):
+    await feed(papers, paper("a.txt", "contract reader", media_group_id="7"))
+    await feed(papers, paper("b.txt", media_group_id="7"))
+    assert papers.jobs[0][2] == ["a.txt"] and papers.sent[-1] == texting.FILE_LATE and not papers.waiting
+
+
+async def test_any_caption_of_an_album_can_name_the_agent_but_not_two_of_them(papers):
+    async def album(number, *captions):
+        sent = [paper(f"{i}.txt", c, media_group_id=number) for i, c in enumerate(captions)]
+        await feed(papers, *sent)
+
+    await album("1", "Here is the schedule", "contract reader")
+    await album("2", "Read this contract", "Here is the schedule")
+    assert [(j[0], j[2]) for j in papers.jobs] == [("contract-reader", ["0.txt", "1.txt"])] * 2
+    await album("3", "contract reader", "finance chief")
+    assert len(papers.jobs) == 2 and papers.sent[-1] == texting.FILE_FOR
+
+
+async def test_a_stop_before_its_turn_leaves_no_album_behind(papers):
+    async with papers.lock:
+        await papers.handle([paper(caption="contract reader", media_group_id="7")])
+        await asyncio.sleep(0)
+        await papers.handle([msg("stop everything")])
+        await asyncio.gather(*papers.turns, return_exceptions=True)
+    await asyncio.sleep(0)
+    assert not papers.albums
+
+
+async def test_a_waiting_file_is_kept_or_its_end_is_said(papers):
+    await feed(papers, paper("a.txt"), paper("b.txt", "contract reader"))
+    assert papers.waiting[0][0][0] == "a.txt"
+    await feed(papers, paper("c.txt"))
+    assert papers.sent[-1] == f"{texting.FILE_FOR} {texting.FILE_REPLACED}"
+
+
+async def test_a_phone_that_was_limited_meanwhile_gets_no_file(papers, conn, monkeypatch):
+    papers.piece = "# Lease\n" + "word " * 1000
+    kept = []
+    papers.hold = kept.append
+
+    async def work(*_):
+        set_state(conn, "phone.limited", "1")
+        return "Done.", papers.piece, "Done."
+
+    monkeypatch.setattr(papers.a, "_work_as", work)
+    trusted = papers.a.phone_trusted
+    asked = iter([True] * 50)
+    real = papers.a.text_piece
+
+    async def text_piece(piece):
+        monkeypatch.setattr(papers.a, "phone_trusted", trusted)
+        return await real(piece)
+
+    monkeypatch.setattr(
+        papers.a, "phone_trusted", lambda: next(asked)
+    )  # it is limited just before the upload
+    monkeypatch.setattr(papers.a, "text_piece", text_piece)
+    await feed(papers, msg("ask my contract reader"))
+    assert not papers.docs and not papers.sent
+    assert len(kept) == 1 and isinstance(kept[0], notify.PhoneOnly)
+
+
+@pytest.mark.parametrize("asked", [True, False])
+async def test_a_file_to_keep_local_is_neither_sent_nor_kept(papers, asked):
+    if asked:
+        await feed(papers, paper(caption="contract reader, keep it local"))
+    else:
+        await feed(papers, paper(caption="keep it local"), msg("contract reader"))
+    assert papers.sent[-1] == texting.NO_LOCAL and not papers.jobs
+    assert not list(papers.a.desk.root.glob("*/sent/*"))
+
+
+async def test_a_word_file_that_cannot_be_made_goes_as_text(tx, monkeypatch, trusted_phone):
+    def fails(_piece):
+        raise OSError
+
+    monkeypatch.setattr(notify.word, "docx", fails)
+    assert await tx.a.text_piece("# A") is False
+
+
+async def test_a_file_that_was_coming_when_the_phone_was_limited_is_not_kept(papers, conn, monkeypatch):
+    async def download(*_):
+        set_state(conn, "phone.limited", "1")
+        return b"x"
+
+    monkeypatch.setattr(papers, "_download", download)
+    await feed(papers, paper(caption="contract reader"))
+    assert papers.sent == [texting.NO_FILES] and not papers.jobs
+    assert not list(papers.a.desk.root.glob("*/sent/*"))
+
+
+async def test_a_piece_is_kept_when_the_phone_is_limited_during_the_work(papers, conn, monkeypatch):
+    kept = []
+    papers.hold = kept.append
+
+    async def work(*_):
+        set_state(conn, "phone.limited", "1")
+        return "Done.", "# Lease", "Done."
+
+    monkeypatch.setattr(papers.a, "_work_as", work)
+    await feed(papers, msg("ask my contract reader"))
+    assert kept == ["Answer to your text: Done.", "# Lease"] and isinstance(kept[1], notify.PhoneOnly)
+    assert papers.sent == [texting.WAITING]
+
+
+async def test_files_that_wait_too_long_are_let_go_without_another_text(papers, monkeypatch):
+    monkeypatch.setattr(texting, "FILE_WAIT", 0.05)
+    await feed(papers, paper())
+    assert papers.waiting
+    await papers._forget(papers.waiting[2] - 1)  # of an earlier file
+    assert papers.waiting
+    await until(lambda: papers.waiting is None)
+
+
+async def test_files_that_wait_too_long_are_let_go_also_after_a_halt(papers, monkeypatch):
+    monkeypatch.setattr(texting, "FILE_WAIT", 0.05)
+    await feed(papers, paper())
+    async with papers.lock:  # another job
+        await until(lambda: papers.turns)  # its time is over
+        papers.a.halt()  # at the laptop
+        await asyncio.sleep(0)
+        assert papers.waiting
+    await until(lambda: papers.waiting is None)
+
+
+async def test_a_yes_is_not_sure_after_a_halt_while_a_file_was_on_its_way(chat, monkeypatch):
+    await ask_about(chat, "Sam")
+    await feed(chat, msg("what's waiting"))
+    there = asyncio.Event()
+
+    async def never(*_):
+        there.set()
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(notify, "send_piece", never)
+    piece = asyncio.create_task(chat.a.text_piece("# Plan"))
+    await there.wait()
+    piece.cancel()  # as a halt does
+    with pytest.raises(asyncio.CancelledError):
+        await piece
+    assert chat.a.question_for(float("inf")) == (("approval", 1), False)
+
+
+@pytest.mark.parametrize("arrives", [True, False])
+async def test_a_yes_waits_for_a_file_that_is_on_its_way_and_is_not_sure_then(chat, monkeypatch, arrives):
+    await ask_about(chat, "Sam")
+    await feed(chat, msg("what's waiting"))
+    there, answered = asyncio.Event(), asyncio.Event()
+
+    async def slow(*_):
+        number = next(numbers)
+        there.set()
+        await answered.wait()
+        if not arrives:
+            raise notify.Unsent("ReadTimeout")
+        return number
+
+    monkeypatch.setattr(notify, "send_piece", slow)
+    piece = asyncio.create_task(chat.a.text_piece("# Plan"))
+    await there.wait()
+    turn = asyncio.create_task(feed(chat, msg("yes", 2)))
+    await asyncio.sleep(0.05)
+    assert not turn.done()
+    answered.set()
+    await asyncio.gather(piece, turn)
+    assert piece.result() is arrives and chat.done == [] and texting.UNSURE in chat.sent[-1]
+
+
+async def test_an_agent_named_in_time_gets_the_files_also_when_its_turn_comes_late(papers, monkeypatch):
+    monkeypatch.setattr(texting, "FILE_WAIT", 0.2)
+    await feed(papers, paper())
+    async with papers.lock:  # another job
+        await papers.handle([msg("contract reader")])
+        await asyncio.sleep(0.4)
+    await asyncio.gather(*papers.turns)
+    assert papers.jobs == [("contract-reader", "contract reader", ["lease.txt"])]
+
+
+async def test_files_that_waited_are_not_saved_once_he_is_halted(papers):
+    await feed(papers, paper())
+    papers.a.halt()  # at the laptop
+    await feed(papers, msg("contract reader"))
+    assert papers.sent[-1] == HALTED and not papers.jobs
+    assert not list(papers.a.desk.root.glob("*/sent/*"))

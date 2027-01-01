@@ -512,6 +512,17 @@ class _Call:
             self.turn = asyncio.ensure_future(self._turn(text))
             self.a.track(self.turn)  # a halt cancels it; the set also keeps it alive after the call
 
+    def _send_piece(self, piece: str) -> None:
+        """Not awaited: the call goes on, and the file goes out after it too. A halt cancels it."""
+
+        def done(t: asyncio.Task) -> None:
+            if t.cancelled() or t.exception() or not t.result():
+                self.hold(notify.PhoneOnly(piece))
+
+        task = asyncio.create_task(self.a.text_piece(piece))
+        self.a.track(task)
+        task.add_done_callback(done)
+
     async def _turn(self, text: str) -> tuple[str, str | None, str]:
         """Give one utterance to the assistant: (the answer, what to hold if it is not heard, a question to
         put again)."""
@@ -551,8 +562,11 @@ class _Call:
             if still := self._first(self.reasked):
                 self.asked = still
                 question = self.a.gate.ask(self.asked, call=True)
-        if piece := trace.get("piece"):  # something he wrote for Laree
-            self.hold(notify.PhoneOnly(piece))
+        if piece := trace.get("piece"):  # something he wrote for Laree, or an agent did
+            if len(piece) > notify.MAX_TEXT:
+                self._send_piece(piece)
+            else:
+                self.hold(notify.PhoneOnly(piece))
         reworded = {} if self.a.phone_trusted() else _CALL_LINES
         answer = "\n".join(reworded.get(line, line) for line in lines)
         ask = "" if new is None else self.a.gate.ask(new, call=True)

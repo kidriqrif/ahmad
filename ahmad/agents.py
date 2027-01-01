@@ -7,27 +7,48 @@ owner. Nothing here sends, books, pays, deletes or changes anything outside the 
 
 from __future__ import annotations
 
+import asyncio
+import base64
+import contextlib
 import csv
 import io
 import json
 import math
 import os
 import re
+import shutil
+import subprocess
+import sys
 from collections import defaultdict
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
+from ahmad.brains import hide_keys, scrubbed_env
 from ahmad.core.config import Settings
+from ahmad.intents import normalise
 from ahmad.laree import DRAFT_MARK, save_piece
 
 KEEP_MARK = "=== KEEP ==="
 FOLLOW_UP = 600  # seconds after an agent's answer in which the next request can be for it too
-KINDS = (".txt", ".md", ".csv")
+TEXTS = (".txt", ".md", ".csv")
+PAPERS = (".pdf", ".docx", ".xlsx")  # read by core/readfile.py
+PICTURES = (".png", ".jpg", ".jpeg", ".webp", ".gif")
+KINDS = TEXTS + PAPERS + PICTURES
+READ_WAIT = 60  # seconds for one file
+MAX_PICTURE = 3_750_000  # bytes: Claude takes 5 MB, written in base64
+MAX_SCANS = 15_000_000  # bytes of all that is looked at in one go
+SENT_FRESH = timedelta(hours=24)  # a file sent to an agent counts this long for requests that bring none
+SENT_KEPT = timedelta(days=30)  # and is deleted after this (owner, 2027-01-01)
+_SENT = "%Y-%m-%d %H%M%S"  # the folder that files sent together are in
+DROPPED = "I won't use what you sent again, so send it anew once that's put right."
+PART = ".part"  # after that name, while they are being saved
+OUT_OF_USE = ".dropped"  # a file in a folder of sent files that is not to be used again
 MAX_FILES = (
     150_000  # characters of all an agent's files. More is refused: half a contract reads as a whole one
 )
 MAX_KEPT = 60_000  # characters
+MAX_PROFILE = 20_000
 WEEKS = 13
 LATE = 30  # days
 REVIEW = 90  # days until a decision is looked at again
@@ -90,7 +111,8 @@ owner's own work, and which usual protections are missing
 - questions for a lawyer in the owner's jurisdiction
 Use only the document for what it says, and say where it is unclear. Say that this is not legal advice.""",
         file="the contract",
-        also=r"(?:read|check|look at|go through) (?:my|this|the) (?:contract|lease|nda|tenancy agreement)",
+        also=r"(?:read|check|look at|go through) (?:my|this|the) (?:contract|lease|nda|tenancy agreement)"
+        r"|what am i signing",
     ),
     Agent(
         "agent-coach",
@@ -326,6 +348,32 @@ def match(n: str, raw: str = "") -> Agent | None:
     return next((a for a in AGENTS if _CALLED[a.name].fullmatch(n) or _NAMED[a.name].match(raw)), None)
 
 
+_FOR = {
+    a.name: re.compile(
+        rf"(?:(?:it|this|that|its|thats)(?: is)? )?(?:(?:give|send) (?:it|this|that) to |for |to )?"
+        rf"(?:my |the )?{a.said}\b.*"
+    )
+    for a in AGENTS
+}
+
+
+def meant(text: str) -> Agent | None:
+    """The agent that a file is for, by the words that came with it. "For my contract reader" is enough."""
+    n = normalise(text)
+    return match(n, text) or next((a for a in AGENTS if _FOR[a.name].fullmatch(n)), None)
+
+
+def for_profile(said: str) -> re.Match | None:
+    """What `said` (normalised) wants all agents to know, as group 1."""
+    return _PROFILE.fullmatch(said)
+
+
+_PROFILE = re.compile(
+    r"(?:(?:remember|keep in mind|note|note down|make a note)(?: that)? for (?:all )?my agents"
+    r"|for (?:all )?my agents (?:remember|keep in mind|note)"
+    r"|(?:tell|let) (?:all )?my agents(?: know)?(?! to\b| about\b)) (?:that )?(.+)"
+)
+
 PROMPT = """You are Ahmad, a voice assistant and a friend to your owner, now working as their {title}.
 {now}{owner}
 
@@ -404,7 +452,9 @@ def forecast(answer: str, today: date) -> str:
         balance = None if got["balance"] is None else round(float(got["balance"]) * 100)
         currency, assumed = str(got.get("currency") or ""), [str(x) for x in got.get("assumed") or []]
     except (ValueError, KeyError, TypeError, AttributeError, OverflowError):
-        raise Unusable("I couldn't make sense of the numbers in those files. Are they text or CSV?") from None
+        raise Unusable(
+            "I couldn't make sense of the numbers in those files. Is the bank export among them?"
+        ) from None
     if balance is None:
         raise Unusable("I can't find your bank balance now in those files. Add it, then ask me again.")
     if not items:
@@ -520,11 +570,80 @@ or account numbers.
 """
 
 
+def picture_kind(data: bytes) -> str:
+    """By its first bytes, as a name can say anything."""
+    for start, kind in ((b"\x89PNG", "png"), (b"\xff\xd8\xff", "jpeg"), (b"GIF8", "gif")):
+        if data.startswith(start):
+            return f"image/{kind}"
+    return "image/webp" if data[:4] == b"RIFF" and data[8:12] == b"WEBP" else ""
+
+
+async def _open(path: Path) -> tuple[dict[str, str], dict | None, int]:
+    """One file: (texts by name, a block to look at or None, how many bytes that is). Raises Unusable."""
+
+    def no(why: str) -> Unusable:
+        return Unusable(f"I couldn't read {path.name}: {why}.")
+
+    kind = path.suffix.lower()
+    if kind in TEXTS:
+        return {path.name: Desk._read(path)}, None, 0
+    if kind in PICTURES:
+        try:
+            data = path.read_bytes()
+        except OSError:
+            raise no("Windows didn't let me open it") from None
+        if not (media := picture_kind(data)):
+            raise no("it isn't a photo of a kind I know. Send it as a photo, not as a file")
+        if len(data) > MAX_PICTURE:
+            raise no("the picture is too big. Send it as a photo, not as a file")
+        source = {"type": "base64", "media_type": media, "data": base64.b64encode(data).decode()}
+        return {path.name: "(a picture, attached)"}, {"type": "image", "source": source}, len(data)
+    got = await _read_apart(path)
+    if "error" in got:
+        raise no(got["error"])
+    if "sheets" in got:
+        texts = {f"{path.stem}, sheet {name}.csv": text for name, text in got["sheets"].items()}
+        return texts | {f"{path.stem}, beside its cells": got["notes"]}, None, 0
+    block = None
+    if scan := got.get("scan"):
+        source = {"type": "base64", "media_type": "application/pdf", "data": scan}
+        block = {"type": "document", "source": source}
+    return {path.name: got["text"]}, block, len(scan or "") * 3 // 4
+
+
+async def _read_apart(path: Path) -> dict:
+    """core/readfile.py on one file, in a process of its own."""
+    proc = None
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            sys.executable,
+            *("-P", "-X", "utf8", "-m", "ahmad.core.readfile", str(path)),
+            stdin=asyncio.subprocess.DEVNULL,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.DEVNULL,  # a traceback would quote the file
+            cwd=Path.home(),
+            env=scrubbed_env(),
+            creationflags=subprocess.CREATE_NO_WINDOW,
+        )
+        async with asyncio.timeout(READ_WAIT):
+            out, _ = await proc.communicate()
+        return json.loads(out)
+    except TimeoutError:
+        return {"error": "it takes too long to open"}
+    except ValueError:  # it ended without an answer
+        return {"error": "something in it is too much for me"}
+    finally:
+        if proc and proc.returncode is None:  # too slow, or "stop"
+            proc.kill()
+            await proc.communicate()  # not wait(): that can hang on what was not read yet
+
+
 class Desk:
     """What the agents read and write: `ahmad_work/agents`, with a folder for each."""
 
     def __init__(self, s: Settings):
         self.root = s.ahmad_work / "agents"
+        self.dropped: set[Path] = set()  # sent files that were no use, also if the disk cannot say so
 
     def folder(self, a: Agent) -> Path:
         return self.root / a.name
@@ -551,23 +670,113 @@ class Desk:
             ) from None
 
     def profile(self) -> str:
-        return self._read(self.root / "profile.md")[:20_000]
+        return self._read(self.root / "profile.md")[:MAX_PROFILE]
 
-    def files(self, a: Agent) -> dict[str, str]:
-        """What the owner put in the agent's folder. What the agent wrote is in folders below it."""
-        found = {
-            p.name: self._read(p)
-            for p in sorted(self.folder(a).glob("*"))
-            if p.is_file() and p.suffix.lower() in KINDS
-        }
-        if sum(map(len, found.values())) > MAX_FILES:
-            raise Unusable(
-                f"There's too much in my {a.title} folder to read in one go. Leave only what this is about."
-            )
-        return {name: text for name, text in found.items() if text.strip()}
+    async def files(self, a: Agent, sent: Path | None = None) -> tuple[dict[str, str], list[dict]]:
+        """What the owner put in the agent's folder, with the files that came with this request (in `sent`)
+        or else the last ones sent today: (their texts, what is to be looked at, for Claude.ask). Files that
+        were sent and cannot be used are dropped, or they would be in the way of the next request too."""
+        sent = sent or self._last_sent(a)
+        # the owner's own first: what is too much then is not the fault of what was sent
+        paths = [*sorted(self.folder(a).glob("*")), *sorted(sent.glob("*") if sent else ())]
+        found, looks, seen = {}, [], 0
+        for p in (p for p in paths if p.is_file() and p.suffix.lower() in KINDS):
+            try:
+                texts, block, size = await _open(p)
+            except Unusable as e:
+                if p.parent != sent:
+                    raise
+                raise Unusable(f"{e}{self._drop(sent)}") from None
+            for name, text in texts.items():
+                if text.strip():  # one sent can be called like one that the owner put there
+                    while name in found:
+                        name = f"another {name}"
+                    found[name] = text
+            seen += size
+            if block:
+                looks += [
+                    {
+                        "type": "text",
+                        "text": f"The file {hide_keys(p.name)}, or the pages of it that are pictures:",
+                    }
+                ]
+                looks.append(block)
+            if sum(map(len, found.values())) > MAX_FILES or seen > MAX_SCANS:
+                why = f"There's too much for my {a.title} to read in one go. Leave only what this is about."
+                raise Unusable(why + (self._drop(sent) if p.parent == sent else ""))
+        return found, looks
+
+    def _drop(self, sent: Path) -> str:
+        """Take files that were sent out of use, and say so."""
+        self.dropped.add(sent)
+        with contextlib.suppress(OSError):
+            try:
+                shutil.rmtree(sent.rename(sent.with_name(sent.name + PART)), ignore_errors=True)
+            except OSError:  # one is open in another program: marked, and tidy() deletes them later
+                (sent / OUT_OF_USE).touch()
+        return f" {DROPPED}"
+
+    def _sent(self, a: Agent, end: str = "") -> list[tuple[datetime, Path]]:
+        """The folders of files sent to it, with when that was. `end`: PART for unfinished ones."""
+        out = []
+        for p in (self.folder(a) / "sent").glob("*"):
+            try:
+                out.append((datetime.strptime(p.name, _SENT + end), p))
+            except ValueError:  # not made by take()
+                continue
+        return sorted(out)
+
+    def _last_sent(self, a: Agent) -> Path | None:
+        kept = [(t, p) for t, p in self._sent(a) if p not in self.dropped and not (p / OUT_OF_USE).exists()]
+        return next((p for t, p in kept[-1:] if datetime.now() - t < SENT_FRESH), None)
+
+    def take(self, a: Agent, files: list[tuple[str, bytes]]) -> Path:
+        """Keep files that were sent for it. Returns the folder they are in, which is new each time."""
+        second = timedelta(seconds=1)
+        # after the last ones, also when the clock was put back since then
+        t = max([datetime.now(), *(last + second for last, _ in self._sent(a)[-1:])])
+        # a name that was dropped is not used again, or the new files would count as dropped too
+        while (folder := self.folder(a) / "sent" / t.strftime(_SENT)).exists() or folder in self.dropped:
+            t += second
+        part = folder.with_name(folder.name + PART)  # not read until all of it is there
+        try:
+            part.mkdir(parents=True)
+            self._write(part, files)
+            part.rename(folder)
+        except OSError:
+            shutil.rmtree(part, ignore_errors=True)
+            raise
+        return folder
+
+    @staticmethod
+    def _write(folder: Path, files: list[tuple[str, bytes]]) -> None:
+        for name, data in files:
+            path = PureWindowsPath(re.sub(r"[^\w .()-]", " ", name))
+            stem = " ".join(path.stem.split())[:80].strip(". ") or "file"
+            if PureWindowsPath(stem).is_reserved():  # "con.pdf" is no file on Windows
+                stem = f"_{stem}"
+            to, i = folder / f"{stem}{path.suffix.lower()}", 1
+            while to.exists():
+                i += 1
+                to = folder / f"{stem} {i}{path.suffix.lower()}"
+            to.write_bytes(data)
+
+    def tidy(self) -> None:
+        """Delete what was sent long ago. Never what an agent wrote or the owner put there themselves. One
+        that cannot be deleted now does not keep the others: it is raised after them."""
+        failed = None
+        for a in AGENTS:
+            for t, folder in self._sent(a) + self._sent(a, PART):
+                if datetime.now() - t > SENT_KEPT:
+                    try:
+                        shutil.rmtree(folder)
+                    except OSError as e:
+                        failed = e
+        if failed:
+            raise failed
 
     def others(self, a: Agent) -> list[str]:
-        """Files there that he cannot read, such as a PDF."""
+        """Files there that he cannot read, such as a film."""
         return [
             p.name for p in sorted(self.folder(a).glob("*")) if p.is_file() and p.suffix.lower() not in KINDS
         ]

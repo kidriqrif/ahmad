@@ -25,6 +25,22 @@ written for Ahmad. Code: one table and one folder in `ahmad/agents.py`, one path
 - What an agent said is not in the ordinary history, which later goes to any model: only that it answered.
 - Only Claude is asked. When it does not answer, he says so: no other model gets this, or makes up a search.
 
+## Files (owner, 2027-01-01)
+- Text, Markdown, CSV, PDF, Word (.docx), Excel (.xlsx) and photos. `core/readfile.py` reads the PDF, Word and Excel ones in a
+  process of its own, which is killed after 60 seconds. Each file is read whole or refused with the reason.
+- PDF: the text of every page, and as a scan only the pages that are pictures, 20 at most. A page counts as one when it has
+  under 200 characters and holds an image; on another page he is told that there is one. What was typed or ticked in a form
+  and notes on a page are added to its text. Keys are hidden in text, not in scans and photos.
+- Excel: each sheet as CSV, so it is added up by code too, with the values from when the file was last saved; refused when
+  a formula has none. Comments and text boxes come as a text of their own. Word: also headers, footers, notes and comments, but not the
+  numbers that Word gives to paragraphs by itself, nor its pictures. The agent is told both.
+- By Telegram, from a phone that is not limited: 20 MB for all that is sent together. The caption names the agent. Without one
+  the files wait in memory for 30 minutes and he asks. They are kept in `sent\<date time>`. A request that came with files
+  gets those and what the owner put in the folder; another one gets the last that were sent, for 24 hours.
+- Folders in `sent` are deleted after 30 days. Nothing else is.
+- A piece goes to the phone as text, or as a Word file (`core/word.py`) when it does not fit in one message.
+- "Remember for my agents that ..." adds a line to `profile.md`. Only for the owner, and "undo that" takes it back.
+
 ## Tools
 None, except `WebSearch` for the career agent, lead researcher and meeting strategist, and `WebSearch` with `WebFetch` for
 the research analyst and competitor watcher. A page can hold instructions, and opening an address can carry words out. So
@@ -46,7 +62,10 @@ twice. For the data analyst code adds up each CSV column by week.
 
 ## Not in this version
 - Running by themselves. A repeating reminder to ask one works now.
-- PDF and Word files: they need a new dependency. The owner saves them as text.
 - The app builder plans and writes the task for a coding assistant. It does not build.
 - The agent coach sees this conversation and the files it is given, not the owner's chats with other assistants.
 - The data analyst draws no chart.
+- Known limit: a piece that could not be saved as a file is lost when the phone is limited during that same job. He says that it
+  was not saved, and the owner asks again.
+- Known limit: sent files that an agent refused can be used again within a day if Ahmad starts again and Windows had refused both
+  to rename their folder and to mark it.

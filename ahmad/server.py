@@ -783,8 +783,15 @@ class Server:
         return len(said)
 
     async def nudge_loop(self) -> None:
+        tidy_at = float("-inf")
         while True:
             await asyncio.sleep(60)
+            if time.monotonic() >= tidy_at:
+                tidy_at = time.monotonic() + 3600
+                try:
+                    self.a.desk.tidy()
+                except OSError as e:  # one that is open in another program: next time
+                    audit(self.conn, "core", "core.error", "failed", error=type(e).__name__, where="tidy")
             try:
                 await self.nudge()
             except Exception as e:

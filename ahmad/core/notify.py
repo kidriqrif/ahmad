@@ -10,6 +10,7 @@ import re
 import httpx
 
 from ahmad.brains import hide_keys
+from ahmad.core import word
 from ahmad.core.config import Settings
 
 TEXT = "I need your okay on something urgent. Answer me at the laptop."
@@ -113,6 +114,26 @@ async def send_all(s: Settings, text: str) -> int:
             raise
         text = text[size:]
     return sent
+
+
+async def send_piece(s: Settings, piece: str) -> int:
+    """Send what an agent wrote as a Word file. Returns the number of the message. Raises as send() does."""
+    url, piece = method_url(s, "sendDocument"), hide_keys(piece)
+    kind = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+    try:
+        file = {"document": (word.file_name(piece), word.docx(piece), kind)}
+    except Exception as e:  # it then goes as text
+        raise Refused(type(e).__name__) from None
+    try:
+        async with httpx.AsyncClient() as c:
+            r = await c.post(url, data={"chat_id": chat_of(s)}, files=file, timeout=60)
+    except (httpx.HTTPError, httpx.InvalidURL) as e:
+        raise Unsent(type(e).__name__) from None  # str(e) can hold the address
+    check(r)
+    try:
+        return int(r.json()["result"]["message_id"])
+    except (ValueError, KeyError, TypeError):
+        return 0
 
 
 async def push(s: Settings, urgent: bool = True, about: str = "") -> int:

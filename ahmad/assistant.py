@@ -14,6 +14,7 @@ from collections import defaultdict, deque
 from collections.abc import AsyncIterator, Callable, Coroutine
 from datetime import UTC, datetime, timedelta
 from functools import partial
+from pathlib import Path
 
 from ahmad import agents, intents, laptop, laree, policy, quick, skills
 from ahmad.brains import (
@@ -267,8 +268,9 @@ _SECRET_FACT = re.compile(
 _ASKING = ("what ", "whats ", "who ", "whos ", "when ", "where ", "which ", "how old ")
 _SMALL_WORDS = {"what", "whats", "when", "where", "which", "have", "with", "that", "this", "does", "mine"}
 MAIL_UNVERIFIED = "I only go into your email when I'm sure it's you. Press the key and ask again."
-LAREE_UNVERIFIED = "I only change that for Laree when I'm sure it's you. Press the key and say it again."
+LAREE_UNVERIFIED = "I only change that when I'm sure it's you. Press the key and say it again."
 AGENT_UNVERIFIED = "My agents only work when I'm sure it's you. Press the key and ask again."
+LINKS = "Of a link in a PDF, Word or Excel file you see its words, not its address."
 AGENT_SILENT = "Claude isn't answering, and my agents only work with Claude. Try again in a bit."
 AGENT_MAILS = 40  # of the mails received, and of the ones sent
 CALENDAR_UNVERIFIED = "I only read your calendar when I'm sure it's you. Press the key and ask again."
@@ -424,7 +426,12 @@ class Assistant:
     def waiting(self, call: bool = False) -> list[int]:
         """The approvals to ask about, oldest first. On a call those about email come last: a yes to them
         needs the key, so asked first they would keep the owner from the others."""
-        return sorted(self.gate.waiting(), key=lambda i: call and self.gate.kind_of(i) in skills.MAIL_KINDS)
+        return sorted(self.gate.waiting(), key=lambda i: call and self._needs_key(i))
+
+    def _needs_key(self, approval: int) -> bool:
+        """Whether a yes to it takes more than being on a call, which a limited phone can be too."""
+        action = self.gate.action_of(approval)
+        return action.kind in skills.MAIL_KINDS or skills.for_all_agents(action)
 
     def offer_waiting(self, texted: bool = False, call: bool = False) -> bool:
         """Ask about the oldest approval still waiting: the next yes or no answers it. False when nothing
@@ -522,6 +529,7 @@ class Assistant:
         texted: bool = False,
         call: bool = False,
         at: datetime | None = None,
+        job: tuple[agents.Agent, Path] | None = None,
     ) -> AsyncIterator[str]:
         """Yield each line Ahmad would say. `verified` is True only for the owner (see server.py). A caller
         that must keep private answers off other channels passes `trace`: it gets "private" set to False only
@@ -531,7 +539,8 @@ class Assistant:
         After that a call only lets the laptop be worked, and lets a yes answer the approval that is open.
         `trace["call"]`, if the caller sets it, is a
         mark of that one phone call: its turns see each other's private answers, which the phone was given.
-        `at` is when it was said, if that was a while ago: "in 10 minutes" counts from then."""
+        `at` is when it was said, if that was a while ago: "in 10 minutes" counts from then.
+        `job`: this came with files, which are in that folder, and is for that agent whatever else it says."""
         if intents.is_kill(text):  # before anything else, and with no brain involved
             yield self.halt()
             return
@@ -544,6 +553,20 @@ class Assistant:
         if trusted and call:  # a text was noted when it came (texting.py): it can have waited since
             self.phone_seen = datetime.now().astimezone()
         self.turns[texted] += 1
+        if job:
+            self._set_open(texted, None)
+            if is_halted(self.conn):
+                yield HALTED
+            elif hide_keys(text) != text:
+                yield KEY_SAID
+            elif intents.split_override(text)[0] == "local":
+                yield NO_LOCAL
+            else:
+                async for line in self._agent(
+                    job[0], text, verified, texted, call, trace, self.epoch, sent=job[1]
+                ):
+                    yield line
+            return
         said = intents.match_reply(text)
         if said and (self.open_texted if texted else self.open):
             yield await self._reply(said, verified, call, trace, texted)
@@ -607,7 +630,8 @@ class Assistant:
                 return
             # what is kept for Laree steers later answers and plans, and a plan sends the owner's notes about
             # it to an online model: not on the word of just anybody near the laptop
-            if skills.owners_word(action) and not (verified or texted or call):
+            near = (texted or call) and not skills.for_all_agents(action)
+            if skills.owners_word(action) and not (verified or near):
                 audit(self.conn, "owner", action.kind, "refused_unverified", target=action.logged)
                 yield LAREE_UNVERIFIED
                 return
@@ -628,10 +652,9 @@ class Assistant:
                         out.text += f" {skills.LAPTOP_BY_TEXT}"
                 # the reply counts too: reading back a reminder can say what the question didn't
                 private = is_private(text) or is_private(out.text) or action.kind in NOTES | STORED
-                # mail, and what goes into about.md, is for nobody but the owner
-                owner_only = action.kind in skills.MAIL_KINDS or (action.kind, action.target) == (
-                    "self.note",
-                    "laree",
+                # mail, and what goes into about.md or profile.md, is for nobody but the owner
+                owner_only = action.kind in skills.MAIL_KINDS or (
+                    action.kind == "self.note" and action.target in ("laree", "agents")
                 )
                 if trace is not None:
                     trace |= {"private": private, "owner_only": owner_only}
@@ -1096,6 +1119,7 @@ class Assistant:
         trace: dict | None,
         epoch: int,
         follows: bool = False,
+        sent: Path | None = None,
     ) -> AsyncIterator[str]:
         """Have one of the owner's agents do a job (agents.py). Only for the owner: they see private data."""
         if not verified:
@@ -1113,7 +1137,7 @@ class Assistant:
         audit(self.conn, "core", "agent.run", "started", agent=agent.name)
         aloud = Aloud()  # says nothing early: what is said depends on the check
         try:
-            async for line in aloud.until(self._work_as(agent, request, past, follows), self.track):
+            async for line in aloud.until(self._work_as(agent, request, past, follows, sent), self.track):
                 yield line
         except agents.Asks as e:  # a rule of the owner's, or he is paused
             self._set_open(texted, ("approval", e.approval))
@@ -1129,38 +1153,54 @@ class Assistant:
         self._remember(epoch, request, told, True, mark, True, agent=(agent.name, answer or reply))
         if trace is not None:
             trace |= {"private": True, "owner_only": True}
-        if texted and piece:
-            reply = f"{reply}\n\n{piece}"
+        if piece and trace is not None and texted:
+            trace["piece"] = piece  # texting.py sends it along
         if call and piece and trace is not None and self.phone_trusted() and notify.configured(self.s):
             trace["piece"] = piece  # callctl.py texts it
             reply += " I'll text it to you too."
         yield reply
 
+    async def text_piece(self, piece: str) -> bool:
+        """Send a piece that is too long for one message to the phone as a Word file. False: it did not go."""
+        async with self.sending:
+            if not self.phone_trusted():  # limited while this waited
+                return False
+            try:
+                self.note_text(await notify.send_piece(self.s, piece), unasked=True)
+            except (notify.Unsent, notify.Refused) as e:
+                audit(self.conn, "core", "message.owner", "failed", 1, via="telegram file", error=str(e))
+                self.note_text(None, unasked=True)  # it may have got there all the same
+                return False
+            except asyncio.CancelledError:  # a halt: the same
+                self.note_text(None, unasked=True)
+                raise
+            return True
+
     async def _work_as(
-        self, agent: agents.Agent, request: str, past: list[dict], follows: bool
+        self, agent: agents.Agent, request: str, past: list[dict], follows: bool, sent: Path | None
     ) -> tuple[str, str, str]:
         """(what to say, the written piece or "", the whole answer)."""
         async with self.agent_busy[agent.name]:
-            return await self._work_alone(agent, request, past, follows)
+            return await self._work_alone(agent, request, past, follows, sent)
 
     async def _work_alone(
-        self, agent: agents.Agent, request: str, past: list[dict], follows: bool
+        self, agent: agents.Agent, request: str, past: list[dict], follows: bool, sent: Path | None
     ) -> tuple[str, str, str]:
         before = [{"role": m["role"], "content": m.get("full", m["content"])} for m in past]
         try:
             self.desk.prepare()
-            files = self.desk.files(agent)
+            files, looks = await self.desk.files(agent, sent)
             # what was said can be the material itself, such as a plan or a few numbers
             if agent.file and not files and not follows and len(request.split()) < 40:
                 others = self.desk.others(agent)
-                why = f" I can't read {others[0]}: save it as text." if others else ""
+                why = f" I can't read {others[0]}: save it as a PDF." if others else ""
                 return (
-                    f"I need {agent.file}. Put it as a text, Markdown or CSV file in the {agent.name} "
-                    f"folder, inside agents in my work folder, then tell me it's there.{why}",
+                    f"I need {agent.file}. Send me the file on Telegram and say it's for my {agent.title}, "
+                    f"or put it in the {agent.name} folder, inside agents in my work folder.{why}",
                     "",
                     "",
                 )
-            material = await self._agent_material(agent, files, request, before)
+            material = await self._agent_material(agent, files, looks, request, before)
         except (agents.Unusable, Failed) as e:
             return str(e), "", ""
         except OSError:
@@ -1176,7 +1216,9 @@ class Assistant:
             does=agent.does,
         )
         asked = f"<material>\n{material}\n</material>\n\n{request}"
-        answer, used = await self._ask_agent(agent, system, [*before, {"role": "user", "content": asked}])
+        answer, used = await self._ask_agent(
+            agent, system, [*before, {"role": "user", "content": asked}], looks
+        )
         if not used:
             return AGENT_SILENT, "", ""
         said, piece, keep = agents.split(answer)
@@ -1189,7 +1231,7 @@ class Assistant:
         if not piece:
             return reply, "", said
         if not agent.talks:
-            says, more = await self._check(agent, before, asked, piece, found)
+            says, more = await self._check(agent, before, asked, piece, found, looks)
             reply = f"{reply} {says}".strip()
             piece += more
         try:
@@ -1202,17 +1244,19 @@ class Assistant:
             reply += await self._look_again(piece)
         return reply, piece, f"{said}\n\n{piece}"
 
-    async def _ask_agent(self, agent: agents.Agent, system: str, msgs: list[dict]) -> tuple[str, str | None]:
+    async def _ask_agent(
+        self, agent: agents.Agent, system: str, msgs: list[dict], looks: list[dict]
+    ) -> tuple[str, str | None]:
         # never NIM instead: it cannot search, and these see mail and money that only Claude was meant to get
         brain = f"agent {agent.web}".strip()
-        return await self.think(["claude"], msgs, system=system, stand_ins={"claude": brain})
+        return await self.think(["claude"], msgs, system=system, stand_ins={"claude": brain}, files=looks)
 
     async def _check(
-        self, agent: agents.Agent, before: list[dict], asked: str, piece: str, found: str
+        self, agent: agents.Agent, before: list[dict], asked: str, piece: str, found: str, looks: list[dict]
     ) -> tuple[str, str]:
         """The quality controller's look at a written piece: (what is said about it, what is added to it)."""
         msgs = [*before, {"role": "user", "content": f"{asked}\n\n<piece>\n{piece}\n</piece>"}]
-        answer, used = await self._ask_agent(agent, agents.CHECK.format(found=found), msgs)
+        answer, used = await self._ask_agent(agent, agents.CHECK.format(found=found), msgs, looks)
         checked = agents.verdict(answer) if used else None
         audit(self.conn, "core", "agent.check", "done" if checked else "failed", agent=agent.name)
         return checked or ("I couldn't check it, so look it over yourself.", "\n\n(Not checked.)")
@@ -1238,7 +1282,7 @@ class Assistant:
         return out.text if out.status == "ran" else " Set a reminder to review it in 90 days."
 
     async def _agent_material(
-        self, agent: agents.Agent, files: dict[str, str], request: str, before: list[dict]
+        self, agent: agents.Agent, files: dict[str, str], looks: list[dict], request: str, before: list[dict]
     ) -> str:
         """All that an agent is given with a request. What is missing is said in it, or raised when the
         agent is no use without it."""
@@ -1251,9 +1295,10 @@ class Assistant:
             )
         if agent.name == "finance-chief":
             read = "\n\n".join(f"[{name}]\n{text}" for name, text in files.items())
-            asked = f"{self.now()}\n\n<files>\n{read or 'none'}\n</files>\n\nThe owner's request: {request}"
+            read = f"<files>\n{read or 'none'}\n</files>\n{LINKS}"
+            asked = f"{self.now()}\n\n{read}\n\nThe owner's request: {request}"
             msgs = [*before, {"role": "user", "content": asked}]
-            answer, used = await self._ask_agent(agent, agents.EXTRACT, msgs)
+            answer, used = await self._ask_agent(agent, agents.EXTRACT, msgs, looks)
             if not used:
                 raise agents.Unusable(AGENT_SILENT)
             parts["The cash forecast, worked out by code"] = agents.forecast(
@@ -1266,8 +1311,10 @@ class Assistant:
         if agent.name == "decision-journal":
             parts["The journal so far"] = self.desk.decisions() or "empty"
         parts |= {f"The file {name}": text for name, text in files.items()}
+        if files:
+            parts["About the files"] = LINKS
         if others := self.desk.others(agent):
-            parts["Files you cannot read (only text, Markdown and CSV)"] = ", ".join(others)
+            parts["Files you cannot read"] = ", ".join(others)
         days = 14 if when is None else min(14, (datetime.now().astimezone() - when).days + 1)
         for what in ("mail", "calendar"):
             if what not in agent.sees:
@@ -1412,8 +1459,10 @@ class Assistant:
         stand_ins: dict[str, str] | None = None,
         facts: bool = False,
         heard: Callable[[str], None] | None = None,
+        files: list[dict] | None = None,
     ) -> tuple[str, str | None]:
-        """(the answer, who gave it or None). `heard` gets what Claude has written so far, again and again."""
+        """(the answer, who gave it or None). `heard` gets what Claude has written so far, again and again.
+        `files`: what Claude, and no other, is given to look at."""
         # what the owner told him about themselves: only for chat
         told = self.told() if system is None or facts else []
         mine = "".join(f"\n- {hide_keys(fact)}" for fact in told)
@@ -1424,8 +1473,9 @@ class Assistant:
         for name in chain:
             try:
                 brain = self.brains[(stand_ins or {}).get(name, name)]
-                listen = {"heard": heard} if heard and name == "claude" else {}
-                answer = await brain.ask(system, msgs, **listen)
+                more = {"heard": heard, "files": files} if name == "claude" else {}
+                more = {k: v for k, v in more.items() if v}
+                answer = await brain.ask(system, msgs, **more)
                 audit(self.conn, name, "brain.answer", "answered")
                 return answer, name
             except BrainError as e:
@@ -1470,7 +1520,8 @@ class Assistant:
     async def _reply(self, said: str, verified: bool, call: bool, trace: dict | None, texted: bool) -> str:
         what, ref = self.open_texted if texted else self.open
         # a yes on a call answers an approval only, never an offer to stop asking, and never one about email
-        by_call = call and what == "approval" and self.gate.kind_of(ref) not in skills.MAIL_KINDS
+        # or what the agents know
+        by_call = call and what == "approval" and not self._needs_key(ref)
         if said == "yes" and not (verified or by_call):  # the question stays open
             audit(self.conn, "owner", f"{what}.reply", "refused_unverified")
             return YES_UNVERIFIED
@@ -1739,6 +1790,8 @@ class Assistant:
                 def may(a: Action) -> bool:
                     if self.skills.restores_calls(a):
                         calls.append(a)
+                    if skills.for_all_agents(a):
+                        return verified
                     return owner or not (calls or skills.owners_word(a))
 
                 out = await self.gate.undo(may)
