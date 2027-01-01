@@ -145,6 +145,7 @@ _PART = re.compile(
     r"word/(?:(document|header|footer|footnotes|endnotes|comments)|diagrams/(data)|charts/(chart))\d*\.xml",
     re.I,
 )
+UP, DOWN = "\x1c", "\x1d"  # around raised text, which can be in several pieces. Not in any XML either
 ROW = "\x1e"  # not in any XML, so the end of a row is not taken for the end of a line in a cell
 _WRITES = {"p": "\n", "tr": ROW, "tc": " | ", "tab": " ", "br": "\n", "cr": "\n", "noBreakHyphen": "-"}
 # Fallback: a text box again, for old versions of Word. moveFrom: where moved text was before
@@ -214,9 +215,8 @@ def docx(path: Path) -> dict:
                         raised = _value(e) == "superscript"
                     elif tag == "r":
                         raised = False
-                    elif tag == "t" and raised:  # 10 to the 3rd is not 103
-                        out.append("^")
-                    out.append((e.text or "") if tag == "t" else _WRITES.get(tag, ""))
+                    words = (e.text or "") if tag == "t" else _WRITES.get(tag, "")
+                    out.append(f"{UP}{words}{DOWN}" if tag == "t" and raised else words)
                     if tag == "oMath" and any(x.tag.rpartition("}")[2] != "r" for x in e):
                         out[equation:] = ["(an equation, which is not read)"]  # 100 over 4 would be 1004
                     if tag in ("sym", "checkBox", "ddList"):
@@ -224,6 +224,9 @@ def docx(path: Path) -> dict:
                     if tag == "v" and m[3]:  # a name or a number in a chart
                         out.append(f"{e.text} ")
             text = re.sub(r"\n+ \| ", " | ", "".join(out)).replace(ROW, "\n").strip()
+            text = (
+                text.replace(DOWN + UP, "").replace(UP, "^(").replace(DOWN, ")")
+            )  # 10 to the 3rd is not 103
             if re.search(r"\w", text):
                 parts.setdefault(text, m[m.lastindex].lower())  # most files have the same header a few times
     if not parts:

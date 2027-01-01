@@ -82,6 +82,7 @@ def _table(rows: list[str]) -> str:
 def file_name(piece: str) -> str:
     """After its title, as a file can be called anywhere."""
     title = piece.strip().splitlines()[0].lstrip("# ") if piece.strip() else ""
+    title = hide_keys(re.sub(r"[*`]", "", _LINK.sub(r"\1", title)))  # marks can split a key
     return f"{' '.join(re.sub(r'[^\w -]', ' ', title).split())[:60].strip() or 'Piece'}.docx"
 
 

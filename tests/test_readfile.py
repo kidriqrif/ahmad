@@ -167,11 +167,12 @@ def test_numbers_in_an_equation_or_raised_are_not_run_together(tmp_path):
     xml = (
         f"<w:p><w:r><w:t>Ratio: </w:t></w:r><w:oMath>{over}</w:oMath></w:p>"
         "<w:p><w:oMath><w:r><w:t>a=5</w:t></w:r></w:oMath></w:p><w:p><w:r><w:t>10</w:t></w:r>"
-        "<w:r><w:rPr><w:vertAlign w:val='superscript'/></w:rPr><w:t>3</w:t></w:r>"
+        "<w:r><w:rPr><w:vertAlign w:val='superscript'/></w:rPr><w:t>1</w:t></w:r>"
+        "<w:r><w:rPr><w:vertAlign w:val='superscript'/></w:rPr><w:t>2</w:t></w:r>"
         "<w:r><w:t> m</w:t></w:r></w:p>"
     )
     text = readfile.read(zipped(tmp_path / "a.docx", document=xml))["text"]
-    assert text.endswith("Ratio: (an equation, which is not read)\na=5\n10^3 m")
+    assert text.endswith("Ratio: (an equation, which is not read)\na=5\n10^(12) m")
 
 
 def test_an_excel_file_becomes_csv(tmp_path):
@@ -207,6 +208,10 @@ def test_a_piece_becomes_a_word_file(tmp_path):
     ):
         assert part in text
     assert word.file_name(piece) == "My lease 2027.docx" and word.file_name("") == "Piece.docx"
+    for split in ("sk-abcdefgh**ijklmnopqrstuvwx**", "sk-abcdefgh`ijklmnopqrstuvwx`"):
+        assert word.file_name(f"# Use {split}") == "Use key hidden.docx"
+        (tmp_path / "b.docx").write_bytes(word.docx(f"# Use {split}"))
+        assert readfile.read(tmp_path / "b.docx")["text"].endswith("Use [key hidden]")
 
 
 def test_one_wide_row_does_not_make_a_table_huge(tmp_path):
