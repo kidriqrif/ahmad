@@ -103,6 +103,22 @@ MIGRATIONS = [
     """
     ALTER TABLE reminders ADD COLUMN repeat TEXT NOT NULL DEFAULT '';
     """,
+    # when the agents run by themselves (schedules.py): `at` is the local time, `last` the day it last ran,
+    # `waiting` an approval. Two are on from the start (owner, 2027-01-01), from the day after this
+    """
+    CREATE TABLE schedules(
+      agent TEXT PRIMARY KEY,
+      days TEXT NOT NULL,
+      at TEXT NOT NULL,
+      request TEXT NOT NULL DEFAULT '',
+      last TEXT NOT NULL DEFAULT '',
+      waiting INTEGER,
+      off INTEGER NOT NULL DEFAULT 0
+    );
+    INSERT INTO schedules(agent, days, at, last) VALUES
+      ('chief-of-staff', '01234', '08:00', date('now', 'localtime')),
+      ('promise-keeper', '01234', '17:00', date('now', 'localtime'));
+    """,
 ]
 VERSION = len(MIGRATIONS)
 ACTORS = {"owner", "core", "claude", "nim", "haiku", "ahmadctl"}

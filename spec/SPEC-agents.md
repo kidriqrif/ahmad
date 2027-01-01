@@ -41,6 +41,23 @@ written for Ahmad. Code: one table and one folder in `ahmad/agents.py`, one path
 - A piece goes to the phone as text, or as a Word file (`core/word.py`) when it does not fit in one message.
 - "Remember for my agents that ..." adds a line to `profile.md`. Only for the owner, and "undo that" takes it back.
 
+## Running by themselves (owner, 2027-01-01)
+- "Run my deal coach every Friday at 9", with a job after it if it needs one; "stop running my deal coach"; "when do my agents
+  run". Code: `ahmad/schedules.py` and `Server.run_agents`. Every day, every weekday or one day of the week, never monthly. Each
+  agent has one schedule, and a new one replaces it. Off until the owner sets it, except two: chief of staff every weekday at
+  8:00 and promise keeper every weekday at 17:00. Only the owner sets one or turns it on, anybody may turn it off, and "undo
+  that" takes either back.
+- At most 6 such runs a day, and he says which one he skipped. What the owner asks for does not count.
+- Missed because the laptop was off: once when it is back, if it is still that day. The same after a stop or a pause of his
+  autonomy. One that gets no answer is tried again twice, 15 minutes apart, and then says why.
+- The result: at the laptop if the owner is there when it is done, said in short, and the piece is saved. Else on Telegram, with
+  the piece, as text or as a Word file. With a limited phone it stays at the laptop.
+- A rule such as "always ask me about email" holds. He asks, by Telegram when the owner is away but without ringing, and the run
+  goes on by itself after the yes.
+- It is not part of the conversation: "make it shorter" is not about it, and a question that was open stays open. Only the agents
+  that talk back and forth remember what they asked, for when the owner answers them by name.
+- Known limit: a run that is cut off because Ahmad or the laptop restarts is not done again that day.
+
 ## Tools
 None, except `WebSearch` for the career agent, lead researcher and meeting strategist, and `WebSearch` with `WebFetch` for
 the research analyst and competitor watcher. A page can hold instructions, and opening an address can carry words out. So
@@ -61,7 +78,7 @@ No model adds up. For the finance chief Claude reads the amounts out of the file
 twice. For the data analyst code adds up each CSV column by week.
 
 ## Not in this version
-- Running by themselves. A repeating reminder to ask one works now.
+- Monthly schedules.
 - The app builder plans and writes the task for a coding assistant. It does not build.
 - The agent coach sees this conversation and the files it is given, not the owner's chats with other assistants.
 - The data analyst draws no chart.

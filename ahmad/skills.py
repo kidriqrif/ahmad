@@ -22,8 +22,9 @@ from urllib.parse import urlparse
 
 import httpx
 
-from ahmad import agenda, agents, laptop, laree, small
+from ahmad import agenda, agents, laptop, laree, schedules, small
 from ahmad.agenda import CONTROL as _CONTROL
+from ahmad.brains import hide_keys
 from ahmad.core import studio, videos
 from ahmad.core.config import Settings
 from ahmad.core.store import get_state, is_halted, now, repeat_words, set_state, turns
@@ -254,6 +255,7 @@ LAPTOP_BY_TEXT = 'For the laptop, first say "let me control the laptop by text" 
 FAILING = ("isn't", "aren't")
 NO_MAIL = "I haven't got your Gmail yet. Your address and an app password go in my settings file."
 FOR_AGENTS = "agents"  # the target of a look at mail or the calendar for one of the owner's agents
+HOLD = 12 * 3600  # seconds that what one yes had read waits for the next yes of the same regular run
 AGENT_READY = "Okay, I've got it ready. Ask your agent again now."
 MAIL_LISTED = 5  # senders read out in one go
 DRAFTS_MAX = 5  # mails answered in one go
@@ -580,6 +582,30 @@ _ANY_CLOCK = re.compile(
     rf"\b(?:at|by|around|about|past|half|before|after|until|till|from|and|or) "
     rf"(?:at )?(?:{_HOUR}|noon|midday|midnight)(?= |$)"
 )
+# "run my deal coach every friday at 9": a repeat and a time side by side
+_AT = rf"(?:at )?(?:{CLOCK}|(?:12 )?(?:noon|midday|midnight))(?: (?:(?:in the|at) )?{_PARTS})?"
+_REGULAR = re.compile(rf"(?:\b(?P<first>{_AT}) )?{_EVERY.pattern}(?: (?P<then>{_AT}))?(?= |$)")
+_NO_SUCH = re.compile(  # repeats that no schedule has
+    rf"\b(?:{_REPEAT}|hourly|fortnightly|every {_N} \w+|every (?:other|second|first|last) \w+"
+    rf"|(?:once|twice|{_N} times) an? \w+)(?= |$)"
+)
+_MORE_TIME = re.compile(  # "at 9 thirty", "at 9 at 10", "at 5 to 6"
+    rf"(?:(?:at|past|to|by|around|about) )?(?:(?!an? ){_N}|noon|midday|midnight|am|pm|o ?clock)(?= |$)"
+)
+_WHEN_AGENTS = re.compile(
+    r"(?:when (?:do|will|does) (?:all )?my agents (?:run|start|work)"
+    r"|(?:which|what)(?: of my)? agents (?:run|are scheduled|have a schedule)"
+    r"|(?:(?:whats|what is|what are|read|show|list|tell)(?: me)? )?my agents schedules?)"
+    r"(?: by themselves| on their own| on a schedule| next)*"
+)
+AGENT_DAYS = (
+    "My agents can run every day, every weekday or one day of the week, so I haven't set anything. "
+    "Say for example: run my deal coach every Friday at 9."
+)
+AGENT_TIME = (
+    "At what time? Say the day and the time together, such as: run my deal coach every Friday at 9. "
+    "I haven't set anything."
+)
 # a repeat that _NOT_NOW missed, left in the task of what would come once: "every day except (sunday at 8)"
 _LEFT_OVER = re.compile(
     rf"\b(?:every(?: (?:other|first|second|third|last))?"
@@ -682,6 +708,60 @@ def _clock_reminder(n: str, base: datetime, call: bool, wake: bool, repeat: str 
     else:
         when = ("tomorrow at " if due.date() > base.date() else "at ") + _spoken_clock(due)
     return _reminder(due, rest, when, base, call, "" if _timed(said) else ", as you gave no time")
+
+
+def _regular(n: str, base: datetime, raw: str) -> Action | None:
+    """A schedule for one of the owner's agents, or a question about them. "Ask my data analyst why sales drop
+    every monday" sets none: the repeat has to come first, or right after the agent is named."""
+    if _WHEN_AGENTS.fullmatch(n):
+        return Action("read.agents", summary="say when your agents run")
+    if (name := agents.to_stop(n)) is not None:
+        whose = agents.BY_NAME[name].title if name else "agents"
+        return Action("organise.agents", name, {"on": False}, summary=f"stop running your {whose} regularly")
+    if re.match(r"(?:turn|switch) on ", n) and (agent := agents.to_run(n)):
+        return Action(
+            "organise.agents", agent.name, {"on": True}, summary=f"run your {agent.title} regularly again"
+        )
+    n = re.sub(r"\bhalf past (\d{1,2})\b", r"\1:30", n)
+    m = _REGULAR.search(n) or _NO_SUCH.search(n)
+    if not m:
+        return None
+    head, tail = n[: m.start()].strip(), n[m.end() :].strip()
+    agent = agents.to_run(head) if head else agents.to_run(tail) or agents.match(tail)
+    if not agent:
+        return None
+    words = tail.split()  # after the agent, also in "every friday at 9 run my deal coach until june"
+    named = next((i for i in range(len(words), 0, -1) if not head and agents.to_run(" ".join(words[:i]))), 0)
+    rest = " ".join(words[named:])
+    if m.re is _REGULAR and _MORE_TIME.match(rest):
+        return _say(WHICH_TIME)
+    more = re.match(r"(?:and|or|except|but|to|through) (?:every |on |at )?(?:\d|\w+day)", rest)
+    if m.re is _NO_SUCH or more or _BOUNDED.match(rest):
+        return _say(AGENT_DAYS)
+    clock = m["first"] or m["then"]
+    if not clock or (m["first"] and m["then"]):
+        return _say(AGENT_TIME)
+    side = re.search(rf"(?: (?:in the|at))? ({_PARTS})$", clock)
+    part = side[1] if side else m["part"] or m["part2"]
+    clock = (clock[: side.start()] if side else clock).removeprefix("at ")
+    asked = f"remind me {repeat_words(_days(m)).lower()} at {clock}{f' in the {part}' if part else ''} to run"
+    a = _repeating(asked.replace("in the night", "at night"), base, False, False)
+    if not a or a.kind != "self.reminder":
+        return _say(WHICH_TIME)
+    due, days = a.details["due"].astimezone(), a.details["repeat"]
+    bare = agents.to_run(f"{head} {tail}".strip())
+    return Action(
+        "organise.agents",
+        agent.name,
+        {"on": True, "days": days, "at": f"{due:%H:%M}", "request": "" if bare else hide_keys(raw or n)},
+        summary=f"run your {agent.title} {repeat_words(days)} at {_spoken_clock(due)}",
+    )
+
+
+def _runs(r: dict) -> str:
+    """ "every weekday at 8 a.m." of a schedule."""
+    at = datetime.strptime(r["at"], "%H:%M")
+    return f"{repeat_words(r['days'])} at {_spoken_clock(at)}"
 
 
 def _days(m: re.Match) -> str:
@@ -898,18 +978,28 @@ MAIL_KINDS = {"read.email", "draft"}  # read aloud or sent to a model only when 
 
 def owners_word(a: Action) -> bool:
     """Whether this needs the owner's own word: something for the agents or a decision for Laree kept or taken
-    back, a video idea taken back, or the weekly plan or the videos turned on."""
+    back, a video idea taken back, or the weekly plan, the videos or a schedule of an agent turned on."""
     return (
         (a.kind == "self.note" and a.target in ("laree", "agents"))
         or a.details.get("file") in ("about.md", "profile.md")
         or (a.kind == "organise.video" and a.target in ("remove", "unbrief"))
         or (a.target in ("plan", "video") and a.details.get("on") is True)
+        or _starts_agents(a)
     )
 
 
+def _starts_agents(a: Action) -> bool:
+    return a.kind == "organise.agents" and a.details["on"]
+
+
 def for_all_agents(a: Action) -> bool:
-    """Whether this changes what all agents know of the owner: like the agents, not from a limited phone."""
-    return (a.kind == "self.note" and a.target == "agents") or a.details.get("file") == "profile.md"
+    """Whether this changes what all agents know of the owner, or has one run by itself: like the agents, not
+    from a limited phone."""
+    return (
+        (a.kind == "self.note" and a.target == "agents")
+        or a.details.get("file") == "profile.md"
+        or _starts_agents(a)
+    )
 
 
 def needs_key(a: Action) -> bool:
@@ -920,6 +1010,8 @@ def needs_key(a: Action) -> bool:
 def match(n: str, base: datetime | None = None, raw: str = "") -> Action | None:
     """Map a normalised transcript to a skill action. `raw` is the transcript as heard, for notes."""
     base = base or datetime.now().astimezone()
+    if action := _regular(n, base, raw):
+        return action
     if action := agenda.match(n):
         return action
     if _TIME.match(n):
@@ -1170,6 +1262,7 @@ class Skills:
         self.for_agents: dict[tuple[str, str], tuple[float, str]] = {}
 
     def register(self, gate: Gate) -> None:
+        self.gate = gate
         gate.register("read.time", self.time)
         gate.register("read.laptop", self.check_laptop)
         gate.register("read.weather", self.weather)
@@ -1182,6 +1275,8 @@ class Skills:
         gate.register("organise.notes", self.change_notes)
         gate.register("read.brief", self.read_brief)
         gate.register("organise.brief", self.switch)
+        gate.register("organise.agents", self.schedule_agents)
+        gate.register("read.agents", self.list_schedules)
         gate.register("organise.video", self.change_video)
         gate.register("read.calc", self.calc)
         gate.register("read.random", self.random)
@@ -1310,13 +1405,25 @@ class Skills:
         return self._ready(a, "\n".join(days))
 
     def _ready(self, a: Action, text: str) -> str:
-        self.for_agents[a.details["agent"], a.kind] = (time.monotonic(), text)
+        agent = a.details["agent"]
+        self.for_agents[agent, a.kind] = (time.monotonic(), text)
+        if self._on_hold(agent):  # its regular run goes on by itself
+            return f"Okay, your {agents.BY_NAME[agent].title} carries on now."
         return AGENT_READY
 
+    def forget(self, agent: str) -> None:
+        """What was read for an agent's regular run is not for its next one."""
+        for key in [k for k in self.for_agents if k[0] == agent]:
+            del self.for_agents[key]
+
+    def _on_hold(self, agent: str) -> bool:
+        return any(r["waiting"] for r in schedules.rows(self.conn, agent))
+
     def allowed(self, agent: str, kind: str) -> str:
-        """What the owner's yes had read for this one agent, for ten minutes."""
+        """What the owner's yes had read for this one agent, for ten minutes, or longer while its
+        regular run waits for another yes."""
         when, text = self.for_agents.get((agent, kind), (float("-inf"), ""))
-        if time.monotonic() - when < 600:
+        if text and time.monotonic() - when < (HOLD if self._on_hold(agent) else 600):
             return text
         self.for_agents.pop((agent, kind), None)
         return ""
@@ -1440,6 +1547,51 @@ class Skills:
         on = a.details["on"]
         set_state(self.conn, f"{a.target}.off", "0" if on else "1")
         return f"Okay, the {_SWITCHES[a.target]} {'is on' if on else 'is off'}."
+
+    async def schedule_agents(self, a: Action) -> str:
+        """Have an agent run by itself, or stop that. `a.target` "" is all of them, only to turn them off."""
+        d, t = a.details, datetime.now().astimezone()
+        before = schedules.rows(self.conn, a.target)
+        title, run = (agents.BY_NAME[a.target].title, "runs") if a.target else ("agents", "run")
+
+        def let_go() -> None:  # a run that waits for a yes ends with the schedule it had
+            for r in before:
+                if r["waiting"]:
+                    self.gate.drop(r["waiting"])
+                    self.forget(r["agent"])
+
+        if "before" in d:  # "undo that"
+            let_go()
+            for r in d["before"]:
+                schedules.put(self.conn, r["agent"], r["days"], r["at"], r["request"], t)
+                if r["off"]:
+                    schedules.switch(self.conn, r["agent"], False, t)
+            if not d["before"]:
+                schedules.remove(self.conn, a.target)
+            return f"Okay, your {title} {run} as before."
+        if d["on"] and "at" in d:
+            let_go()
+            schedules.put(self.conn, a.target, d["days"], d["at"], d["request"], t)
+        elif d["on"] and not before:
+            raise Failed(f"When? Say for example: run my {title} every weekday at 8.")
+        elif any(r["off"] == d["on"] for r in before):
+            let_go()
+            schedules.switch(self.conn, a.target, d["on"], t)
+        else:
+            often = _runs(before[0]) if d["on"] else "only when you ask"
+            return _dot(f"Your {title} already {run} {often}")
+        undo = {"before": before, "on": any(not r["off"] for r in before)}
+        journal(self.conn, Action("organise.agents", a.target, undo, summary="put that schedule back"))
+        if not d["on"]:
+            return f"Okay, your {title} {run} only when you ask."
+        return _dot(f"Okay, your {title} runs {_runs(schedules.rows(self.conn, a.target)[0])}")
+
+    async def list_schedules(self, a: Action) -> str:
+        on = [r for r in schedules.rows(self.conn) if not r["off"]]
+        if not on:
+            return "None of your agents run by themselves."
+        said = [f"your {agents.BY_NAME[r['agent']].title} {_runs(r)}" for r in on]
+        return _dot(f"These run by themselves: {', '.join(said)}")
 
     async def search(self, a: Action) -> str:
         try:

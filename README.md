@@ -150,8 +150,10 @@ action passes one policy gate and lands in an append-only audit log. See
   in that folder, and a text also gets it: as a Word file when it is too long for one message. A second look at each piece lists what is
   wrong or has no source at its end, but not for the app builder, private tutor, decision journal and quality controller. They only read and write: they send, book, pay and change nothing. They work only
   when he is sure it's you, and only with Claude: your files, and for some your mail, calendar, reminders and notes, go to
-  it. It can take a few minutes for one that searches the web. They do not run by themselves: say "remind me every weekday
-  at 8 to ask my chief of staff". See [spec/SPEC-agents.md](spec/SPEC-agents.md).
+  it. It can take a few minutes for one that searches the web. They can also run by themselves:
+  "run my deal coach every Friday at 9", "stop running my deal coach", "when do my agents run". The chief of staff does so every
+  weekday at 8:00 and the promise keeper every weekday at 17:00, until you say stop. You hear the result at the laptop, or get it
+  on Telegram when you're away. At most six run by themselves in a day. See [spec/SPEC-agents.md](spec/SPEC-agents.md).
 - **Laree's marketing, HR and operations:** say "how's Laree doing", or give him a job with the word Laree or a team in
   it: "write an Instagram post for Laree", "my HR should write a job ad for a beta coach", "what should operations do
   first". He reads every document in Laree's public GitHub repository (a fresh copy once a day), and checks its automatic

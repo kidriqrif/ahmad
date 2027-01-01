@@ -67,7 +67,9 @@ have a decision kept with "remember for Laree that ...". You also suggest ideas 
 - Work as one of 20 agents, each with one job: chief of staff, contract reader, agent coach, finance chief, \
 career agent, meeting strategist, promise keeper, lead researcher, deal coach, customer listener, competitor \
 watcher, content studio, app builder, data analyst, process writer, research analyst, private tutor, red \
-team, decision journal and quality controller. They say its name and then the job: "chief of staff"
+team, decision journal and quality controller. They say its name and then the job: "chief of staff". \
+One can also run by itself every day, every weekday or one day of the week: "run my deal coach every friday \
+at 9". They stop it with the words stop running and its name
 - Work the laptop. See its screen, open programs, files and websites, click, type, find and change \
 files, change the volume, control music, lock it, tidy the desktop: "read my screen", "open notepad", \
 "volume down", "pause", "lock my laptop". {laptop}
@@ -359,6 +361,9 @@ class Assistant:
         self.briefs = 0  # how often a brief for videos was asked for
         # rolling conversation memory; "private" marks a turn whose follow-up stays off the phone too
         self.history: deque[dict] = deque(maxlen=12)
+        # what the ones that talk back and forth said in a regular run, until the owner speaks to them: in
+        # the history it would come between the owner and what they talked about last
+        self.unasked: dict[str, list[dict]] = {}
         self.epoch = 0  # bumped by "start fresh", so turns still running can't write into the new history
         self.tasks: set[asyncio.Task] = set()
         self.plan: asyncio.Task | None = None  # the weekly plan, while it is being written
@@ -1128,6 +1133,7 @@ class Assistant:
                 trace["private"] = False
             yield AGENT_UNVERIFIED
             return
+        self.history.extend(self.unasked.pop(agent.name, []))  # now the owner talks about it
         # one that opens web pages sees only its own talk: a page could make it pass on what it knows
         past = [
             m
@@ -1159,6 +1165,28 @@ class Assistant:
             trace["piece"] = piece  # callctl.py texts it
             reply += " I'll text it to you too."
         yield reply
+
+    async def agent_unasked(self, name: str, request: str) -> tuple[str, str, bool]:
+        """A regular run of an agent (schedules.py): (what to say, the written piece or "", whether it got to
+        an answer). Raises agents.Asks. The caller holds agent_busy."""
+        agent = agents.BY_NAME[name]
+        past = list(self.history) if "chat" in agent.sees else []
+        if agent.talks:
+            past = past or [m for m in self.history if m.get("agent") == name]
+            past += self.unasked.get(name, [])
+        asked = agents.SCHEDULED + (f" This is how they set it up: {request}" if request else "")
+        epoch = self.epoch
+        reply, piece, answer = await self._work_alone(agent, asked, past, False, None)
+        if answer and agent.talks:
+            if epoch == self.epoch:
+                marks = {"private": True, "call": None, "owner_only": True, "agent": name}
+                self.unasked[name] = [
+                    {"role": "user", "content": asked, **marks},
+                    {"role": "assistant", "content": f"My {agent.title} ran.", "full": answer, **marks},
+                ]
+            if "?" in reply:
+                reply += f" To answer, start with: {agent.title}."
+        return reply, piece, bool(answer)
 
     async def text_piece(self, piece: str) -> bool:
         """Send a piece that is too long for one message to the phone as a Word file. False: it did not go."""
@@ -1760,6 +1788,7 @@ class Assistant:
                 set_state(self.conn, "phone.limited", "1")
                 return "Okay, your phone is limited now. Only the laptop can turn that back."
             case "start_fresh" | "forget_lessons":
+                self.unasked.clear()
                 self.history.clear()  # an earlier reply that followed a lesson still carries it
                 self.epoch += 1
                 if not texted:  # at the laptop it drops the texted question too; a text leaves the laptop's

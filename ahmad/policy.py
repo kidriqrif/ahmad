@@ -410,8 +410,14 @@ class Gate:
         for n in self.waiting():
             row = self.conn.execute("SELECT kind, action FROM approvals WHERE id=?", (n,)).fetchone()
             if row["kind"] == kind and _load(row["action"]).target == target:
-                self._close(n, "replaced")
-                audit(self.conn, "core", kind, "replaced", 3, target=target, approval=n)
+                self.drop(n)
+
+    def drop(self, approval: int) -> None:
+        """Close this one, if it is still open: nothing waits for the answer any more."""
+        if approval in self.waiting():
+            action = self.action_of(approval)
+            self._close(approval, "replaced")
+            audit(self.conn, "core", action.kind, "replaced", 3, target=action.target, approval=approval)
 
     def _close(self, approval: int, decision: str) -> None:
         self.conn.execute(
