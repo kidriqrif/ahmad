@@ -178,7 +178,7 @@ def _chosen(tag: str, e: ElementTree.Element) -> str:
 
 
 def docx(path: Path) -> dict:
-    parts, pictures, files = {}, 0, False
+    parts, pictures, files, deleted = {}, 0, False, False
     with _unzip(path) as z:
         z.getinfo("word/document.xml")
         for name in z.namelist():
@@ -196,6 +196,7 @@ def docx(path: Path) -> dict:
                 elif tag in ("trPr", "tcPr") and event == "end" and cut and not cut[-1]:
                     cut[-1] = any(x.tag.rpartition("}")[2] in ("del", "cellDel") for x in e)
                     skip += cut[-1]
+                deleted |= tag in ("del", "cellDel")
                 if tag in _SKIPPED:
                     skip += 1 if event == "start" else -1
                 elif tag == "altChunk":
@@ -233,6 +234,8 @@ def docx(path: Path) -> dict:
     missing = "Not in this text: the numbers that Word gives to paragraphs by itself"
     if files:
         missing += ", what is in any other file put inside it"
+    if deleted:
+        missing += ", what was deleted while Word kept track of changes"
     if pictures:
         missing += f", and what is in its {pictures} picture{'s' * (pictures > 1)}"
     return {"text": f"({missing}.)\n{text}"}

@@ -158,6 +158,7 @@ def test_what_was_deleted_in_a_word_table_is_left_out(tmp_path):
 
     xml = row("Rent") + row("Fee", row="<w:del/>") + row("Pets", cell="<w:cellDel/>") + row("Keys")
     text = readfile.read(zipped(tmp_path / "a.docx", document=f"<w:tbl>{xml}</w:tbl>"))["text"]
+    assert "what was deleted" in text.split("\n")[0]
     assert text.split("\n")[1:] == ["Rent | Rent2 | ", "Pets2 | ", "Keys | Keys2 |"]
 
 
