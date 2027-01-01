@@ -24,7 +24,7 @@ from collections.abc import Callable, Coroutine
 from datetime import UTC, datetime, timedelta
 from typing import NamedTuple
 
-from ahmad import intents, laptop, nudges
+from ahmad import agents, intents, laptop, nudges, schedules
 from ahmad.assistant import Assistant, opening
 from ahmad.computer import HALTED
 from ahmad.core import (
@@ -101,6 +101,7 @@ class Server:
         self.owner_seen: datetime | None = None  # the last turn that came from the owner at the laptop
         self.used: datetime | None = None  # when the laptop was last used, or spoken to
         self.phone_failing = False  # whether the last text did not get through
+        self.again: dict[str, tuple[int, datetime]] = {}  # agents to try again: how often tried, and when
         self.a.show = self.show_all
         self.started = datetime.now(UTC)  # shown as uptime in the dashboard snapshot
 
@@ -576,7 +577,9 @@ class Server:
         # an urgent approval rings from its first repeat on, any other one with its first alert (it has
         # already waited AWAY_AFTER); the text above never waits for the call
         # with no text getting through, the call is all there is
+        # a regular run that needs a yes is not worth a call: nobody asked for it just now
         ring = [r for r in rows if (r["alerts"] >= 1 or not r["urgent"] or refused) and r["rings"] < RING_MAX]
+        ring = [r for r in ring if r["id"] not in schedules.waiting(self.conn)]
         if ring and ringer.configured(self.s):
             call = self._start(self.ring_owner([r["id"] for r in ring]))
             if wait:
@@ -798,6 +801,98 @@ class Server:
                 audit(self.conn, "core", "core.error", "failed", error=type(e).__name__, where="nudge")
                 await asyncio.sleep(60)
 
+    async def run_agents(self, t: datetime | None = None) -> None:
+        """Run the agents whose time has come (schedules.py), one after another, and those that got the yes
+        they waited for. None while he is stopped or paused: a run that is due waits until the day is over."""
+        t = t or datetime.now().astimezone()
+        self.a.gate.waiting()  # closes those that nobody answered in time
+        for name in [r["agent"] for r in schedules.rows(self.conn)]:
+            if is_halted(self.conn) or is_paused(self.conn):
+                return
+            # read again: the one before took minutes, and the owner can have changed it meanwhile
+            r = next(iter(schedules.rows(self.conn, name)), None)
+            if r is None or r["off"]:
+                self.again.pop(name, None)
+                continue
+            due, said_yes = schedules.due(r, t), False
+            if due:
+                schedules.started(self.conn, name, t)
+                self.again.pop(name, None)
+            if r["waiting"]:
+                answer = schedules.answered(self.conn, r)
+                kind = self.a.gate.kind_of(r["waiting"]) if answer == "approved" else ""
+                said_yes = bool(kind and self.a.skills.allowed(name, kind))
+                if not answer or (kind and not said_yes):  # not answered, or the mail is still being read
+                    continue
+                if not said_yes:
+                    schedules.wait(self.conn, name, None)
+            tries, when = self.again.get(name, (0, t))
+            if when > t or not (due or said_yes or tries):
+                continue
+            if tries and when.date() != t.date():
+                del self.again[name]
+                continue
+            title = agents.BY_NAME[name].title
+            if due and not said_yes:
+                if schedules.runs_today(self.conn, t) >= schedules.MAX_RUNS:
+                    audit(self.conn, "core", "agent.run", "skipped", agent=name)
+                    self.hold(
+                        f"Your agents ran {schedules.MAX_RUNS} times by themselves today, the most I "
+                        f"allow, so I skipped your {title}. Ask for it if you want it today."
+                    )
+                    continue
+                audit(self.conn, "core", "agent.run", "scheduled", agent=name)
+            await self._run_agent(name, r["request"], tries + 1, t)
+
+    async def _run_agent(self, name: str, request: str, tries: int, t: datetime) -> None:
+        title, asks = agents.BY_NAME[name].title, None
+        job = asyncio.ensure_future(self.a.agent_unasked(name, request))
+        self.a.track(job)  # a halt cancels it
+        self.again.pop(name, None)
+        try:
+            reply, piece, answered = await job
+        except agents.Asks as e:  # a rule of the owner's. send_alerts asks a phone
+            asks = e.approval
+            if self.here() or not self._texts():
+                self.a.asked_here.add(asks)
+                # not opened as a question: a yes to something else must not answer it
+                self.hold(f"Your {title} needs your okay before it can start. Say: what's waiting.")
+            return
+        except asyncio.CancelledError:
+            if asyncio.current_task().cancelling():
+                raise  # core is shutting down
+            return  # halted
+        finally:
+            schedules.wait(self.conn, name, asks)
+        if not answered and tries < schedules.TRIES:
+            self.again[name] = (tries, t + schedules.RETRY)
+            return
+        if all(r["off"] for r in schedules.rows(self.conn, name)):  # turned off meanwhile
+            return
+        await self._hand_over(f"Your {title}: {reply}", piece)
+
+    async def _hand_over(self, said: str, piece: str) -> None:
+        """What an agent made unasked: spoken at the laptop if they are there, else texted with the piece."""
+        if self.here() or not self._texts():
+            self.hold(said)
+            return
+        whole = f"{said}\n\n{piece}".strip()
+        sent = len(whole) > notify.MAX_TEXT and not is_halted(self.conn) and await self.a.text_piece(piece)
+        if self._texts():
+            self.hold(notify.PhoneOnly(said if sent else whole))
+        else:  # limited meanwhile
+            self.hold(said)
+        audit(self.conn, "core", "message.owner", "delivered", 1, agent=True)
+
+    async def agents_loop(self) -> None:
+        while True:  # its own loop: a run takes minutes and must not hold up the warnings or the brief
+            await asyncio.sleep(60)
+            try:
+                await self.run_agents()
+            except Exception as e:
+                audit(self.conn, "core", "core.error", "failed", error=type(e).__name__, where="agents")
+                await asyncio.sleep(60)
+
     async def alert_loop(self) -> None:
         while True:  # its own loop, so a slow or failing phone service can never hold up reminders
             await asyncio.sleep(30)
@@ -949,6 +1044,7 @@ async def serve(s: Settings) -> None:
     async with srv:
         jobs = [srv.serve_forever(), server.reminder_loop(), server.call_loop()]
         jobs += [server.alert_loop(), server.nudge_loop(), server.text_loop(), server.carousell_loop()]
+        jobs.append(server.agents_loop())
         if youtube.configured(s):  # the video factory runs only once the channel is signed in
             jobs.append(server.video_loop())
         if notify.configured(s):  # the same bot that alerts also takes texts

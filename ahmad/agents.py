@@ -363,6 +363,39 @@ def meant(text: str) -> Agent | None:
     return match(n, text) or next((a for a in AGENTS if _FOR[a.name].fullmatch(n)), None)
 
 
+_RUNS = {
+    a.name: re.compile(
+        rf"{_PLEASE}(?:i want )?(?:(?:ask|get|have|run|start|use|let|make|schedule|set(?: up)?|put|turn on"
+        rf"|switch on) )?(?:my |the )?{a.said}(?: schedule)?(?: (?:to )?(?:run|work|go|start))?"
+    )
+    for a in AGENTS
+}
+
+
+def to_run(n: str) -> Agent | None:
+    """The agent that this names, with no job for it: "run my chief of staff"."""
+    return next((a for a in AGENTS if _RUNS[a.name].fullmatch(n)), None)
+
+
+def _off(said: str) -> re.Pattern:
+    it = rf"(?:my |the )?{said}"
+    return re.compile(
+        rf"{_PLEASE}(?:(?:stop|dont|do not) (?:run|running|start|starting) {it}"
+        rf"|(?:stop|keep) {it} from running|stop {it} running"
+        rf"|(?:turn|switch) off {it}(?: schedules?)?|(?:turn|switch) {it}(?: schedules?)? off"
+        rf"|(?:cancel|stop|remove|delete) {it} schedules?)"
+        r"(?: (?:by (?:itself|themselves)|on (?:its|their) own|on a schedule|any ?more|every .+))*"
+    )
+
+
+_OFF = {a.name: _off(a.said) for a in AGENTS} | {"": _off(r"(?:(?:all )?(?:of )?my )?agents")}
+
+
+def to_stop(n: str) -> str | None:
+    """Whose schedule this turns off: a name, "" for all of them, None when it turns off none."""
+    return next((name for name, asked in _OFF.items() if asked.fullmatch(n)), None)
+
+
 def for_profile(said: str) -> re.Match | None:
     """What `said` (normalised) wants all agents to know, as group 1."""
     return _PROFILE.fullmatch(said)
@@ -393,6 +426,7 @@ Messages are drafts for the owner to send.
 
 Your job as their {title}:
 {does}"""
+SCHEDULED = "This is your regular run: do your job now."
 KEEP = """
 Your notes for the next time you run go last, below a line with only {mark}: {what}. They replace the \
 notes in the material, so repeat all that still counts. Leave that line out if nothing changed."""

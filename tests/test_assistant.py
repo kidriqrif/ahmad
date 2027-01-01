@@ -676,14 +676,16 @@ async def test_chat_is_told_what_he_can_do_here_whatever_the_persona(settings, c
 
 def test_the_words_chat_tells_the_owner_to_say_do_work(settings, conn, brains):
     said = re.findall(r'"([^"]+)"', Assistant(settings, conn, brains).abilities())
-    assert len(said) == 23
+    assert len(said) == 24
     for words in said:
         whole = f"{words} cats" if words in ("search for", "note that", "remember for Laree") else words
         n = intents.normalise(whole)
         works = skills.match(n, raw=whole) or quick.match(plain(whole)) or intents.is_computer(whole)
         assert works or laree.about(n) or agents.match(n, whole), words
         # a call drops four of his own words in a row as an echo; nobody repeats these as they are
-        assert len(n.split()) < 4 or words.startswith(("remind me", "add milk", "remember for")), words
+        assert len(n.split()) < 4 or words.startswith(("remind me", "add milk", "remember for", "run my")), (
+            words
+        )
 
 
 @pytest.mark.parametrize("allowed", [True, False])
