@@ -208,7 +208,11 @@ def test_a_piece_becomes_a_word_file(tmp_path):
     ):
         assert part in text
     assert word.file_name(piece) == "My lease 2027.docx" and word.file_name("") == "Piece.docx"
-    for split in ("sk-abcdefgh**ijklmnopqrstuvwx**", "sk-abcdefgh`ijklmnopqrstuvwx`"):
+    for split in (
+        "sk-abcdefgh**ijklmnopqrstuvwx**",
+        "sk-abcdefgh`ijklmnopqrstuvwx`",
+        "sk-\x01abcdefg\x1chijklmnopqrstuv",
+    ):
         assert word.file_name(f"# Use {split}") == "Use key hidden.docx"
         (tmp_path / "b.docx").write_bytes(word.docx(f"# Use {split}"))
         assert readfile.read(tmp_path / "b.docx")["text"].endswith("Use [key hidden]")

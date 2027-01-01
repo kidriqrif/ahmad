@@ -1541,6 +1541,8 @@ async def test_no_key_goes_out_in_a_word_file(tx, monkeypatch):
     assert await notify.send_piece(tx.s, "# My plan\nsk-abcdefghijklmnopqrstuv") == 7
     assert made == ["# My plan\n[key hidden]"]
     assert seen[0].url.path.endswith("/sendDocument") and b"My plan.docx" in seen[0].content
+    await notify.send_piece(tx.s, "# Use sk-\x01abcdefgh**ijklmnopqrstuv**")
+    assert b'filename="Use key hidden.docx"' in seen[1].content
 
 
 async def test_a_real_download_may_be_bigger_than_a_voice_note(tx, ears, trusted_phone):
