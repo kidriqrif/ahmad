@@ -462,3 +462,99 @@ async def test_a_new_try_is_not_made_the_next_day_but_said(srv, a, conn, monkeyp
     assert len(tries) == runs and held(conn) == [
         "Your customer listener didn't finish its last run. " + ASK_AGAIN
     ]
+
+
+def broken(a, monkeypatch, then=None):
+    """Every run breaks. Gives the names of those that were run."""
+    ran = []
+
+    async def breaks(name, _request):
+        ran.append(name)
+        if then:
+            then()
+        raise RuntimeError("x")
+
+    monkeypatch.setattr(a, "agent_unasked", breaks)
+    return ran
+
+
+async def test_one_that_is_busy_for_the_owner_waits_and_a_pause_meanwhile_holds(srv, a, conn):
+    plan(conn, "app-builder")
+    brain = hire(a, "Done.")
+    async with a.agent_busy["app-builder"]:
+        await asyncio.wait_for(srv.run_agents(at(9)), 5)
+        set_state(conn, "autonomy_paused", "1")
+    await srv.run_agents(at(9, 1))
+    assert brain.calls == 0
+    set_state(conn, "autonomy_paused", "0")
+    await srv.run_agents(at(9, 2))
+    assert brain.calls == 1
+
+
+async def test_a_regular_lesson_does_not_take_over_what_was_talked_about(srv, a, conn):
+    plan(conn, "private-tutor")
+    hire(a, "What is two plus two?", "Right.")
+    a._remember(a.epoch, "write a post", "Here it is.", True, about_laree="# Post")
+    before = list(a.history)
+    await srv.run_agents(at(9))
+    assert list(a.history) == before
+    await ask(a, "start fresh")
+    await ask(a, "private tutor, four")
+    assert not any("two plus two" in m["content"] for m in a.brains["agent"].seen[1])
+
+
+async def test_each_goes_by_the_time_it_is_when_its_turn_comes(srv, a, conn, monkeypatch):
+    clock = [at(23, 59)]
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return clock[0].astimezone(tz)
+
+    plan(conn, "app-builder")
+    plan(conn, "red-team", when="08:01")
+    ran = broken(a, monkeypatch, lambda: clock.__setitem__(0, at(0, 3, days=1)))
+    monkeypatch.setattr("ahmad.server.datetime", Clock)
+    await srv.run_agents()
+    assert ran == ["app-builder"]
+
+
+async def test_a_new_schedule_does_not_take_over_the_tries_of_the_old_one(srv, a, conn, monkeypatch):
+    plan(conn)
+    ran = broken(a, monkeypatch)
+    await srv.run_agents(at(9))
+    conn.execute("UPDATE schedules SET at='17:00', last=''")
+    await srv.run_agents(at(9, 20))
+    assert len(ran) == 1 and not held(conn)
+
+
+async def test_tries_count_on_over_a_question(srv, a, conn, box):
+    ask_first(a, "read.email")
+    plan(conn, "promise-keeper")
+    brain = hire(a)
+    brain.fail = True
+
+    async def down(*_, **__):
+        from ahmad.brains import BrainError
+
+        brain.calls += 1
+        raise BrainError("down")
+
+    brain.ask = down
+    for minute in (0, 20, 40):
+        await srv.run_agents(at(9, minute))
+        await say_yes(a)
+        await srv.run_agents(at(9, minute + 1))
+    assert brain.calls == 3 and not srv.again and AGENT_SILENT in held(conn)[-1]
+
+
+async def test_a_no_ends_the_tries_too(srv, a, conn, box):
+    ask_first(a, "read.email")
+    plan(conn, "promise-keeper")
+    srv.again["promise-keeper"] = (1, at(9), ("0123456", "08:00", ""))
+    conn.execute("UPDATE schedules SET last=?", (TODAY,))
+    await srv.run_agents(at(9, 20))
+    await ask(a, "what's waiting")
+    await ask(a, "no")
+    await srv.run_agents(at(9, 40))
+    assert not a.gate.waiting() and not srv.again

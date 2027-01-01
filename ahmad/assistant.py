@@ -361,6 +361,9 @@ class Assistant:
         self.briefs = 0  # how often a brief for videos was asked for
         # rolling conversation memory; "private" marks a turn whose follow-up stays off the phone too
         self.history: deque[dict] = deque(maxlen=12)
+        # what those that talk back and forth said in a regular run, until the owner speaks to them by name: in
+        # the history it would come between the owner and what they talked about last
+        self.unasked: dict[str, list[dict]] = {}
         self.epoch = 0  # bumped by "start fresh", so turns still running can't write into the new history
         self.tasks: set[asyncio.Task] = set()
         self.plan: asyncio.Task | None = None  # the weekly plan, while it is being written
@@ -1130,6 +1133,7 @@ class Assistant:
                 trace["private"] = False
             yield AGENT_UNVERIFIED
             return
+        self.history.extend(self.unasked.pop(agent.name, []))  # now the owner talks about it
         # one that opens web pages sees only its own talk: a page could make it pass on what it knows
         past = [
             m
@@ -1169,16 +1173,17 @@ class Assistant:
         past = list(self.history) if "chat" in agent.sees else []
         if agent.talks:
             past = past or [m for m in self.history if m.get("agent") == name]
+            past += self.unasked.get(name, [])
         asked = agents.SCHEDULED + (f" This is how they set it up: {request}" if request else "")
         epoch = self.epoch
         reply, piece, answer = await self._work_as(agent, asked, past, False, None)
         if answer and agent.talks:
-            # so that it knows what it asked when it is spoken to by name. Any other request in the next
-            # minutes is not for it: the owner did not start this
-            self._remember(epoch, asked, f"My {agent.title} ran.", True, None, True, agent=(name, answer))
             if epoch == self.epoch:
-                for m in list(self.history)[-2:]:
-                    m["agent_at"] = float("-inf")
+                marks = {"private": True, "call": None, "owner_only": True, "agent": name}
+                self.unasked[name] = [
+                    {"role": "user", "content": asked, **marks},
+                    {"role": "assistant", "content": f"My {agent.title} ran.", "full": answer, **marks},
+                ]
             if "?" in reply:
                 reply += f" To answer, start with: {agent.title}."
         return reply, piece, bool(answer)
@@ -1783,6 +1788,7 @@ class Assistant:
                 set_state(self.conn, "phone.limited", "1")
                 return "Okay, your phone is limited now. Only the laptop can turn that back."
             case "start_fresh" | "forget_lessons":
+                self.unasked.clear()
                 self.history.clear()  # an earlier reply that followed a lesson still carries it
                 self.epoch += 1
                 if not texted:  # at the laptop it drops the texted question too; a text leaves the laptop's

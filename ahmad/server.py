@@ -103,8 +103,8 @@ class Server:
         self.owner_seen: datetime | None = None  # the last turn that came from the owner at the laptop
         self.used: datetime | None = None  # when the laptop was last used, or spoken to
         self.phone_failing = False  # whether the last text did not get through
-        # agents to try again: how often they were tried, and when last
-        self.again: dict[str, tuple[int, datetime]] = {}
+        # agents to try again: how often they were tried, when last, and for which schedule
+        self.again: dict[str, tuple[int, datetime, tuple]] = {}
         self.a.show = self.show_all
         self.started = datetime.now(UTC)  # shown as uptime in the dashboard snapshot
 
@@ -804,20 +804,24 @@ class Server:
                 audit(self.conn, "core", "core.error", "failed", error=type(e).__name__, where="nudge")
                 await asyncio.sleep(60)
 
-    async def run_agents(self, t: datetime | None = None) -> None:
+    async def run_agents(self, at: datetime | None = None) -> None:
         """Run the agents whose time has come (schedules.py), one after another, and those that got the yes
         they waited for. None while he is stopped or paused: a run that is due waits until the day is over."""
-        t = t or datetime.now().astimezone()
         self.a.gate.waiting()  # closes those that nobody answered in time
         for name in [r["agent"] for r in schedules.rows(self.conn)]:
             if is_halted(self.conn) or is_paused(self.conn):
                 return
-            # read again: the one before took minutes, and the owner can have changed it meanwhile
+            # both read again: the one before took minutes, and the owner can have changed this one meanwhile
+            t = at or datetime.now().astimezone()
             r = next(iter(schedules.rows(self.conn, name)), None)
             if r is None or r["off"]:
                 self.again.pop(name, None)
                 continue
-            title = agents.BY_NAME[name].title
+            if self.a.agent_busy[name].locked():  # it works for the owner: after that
+                continue
+            title, plan = agents.BY_NAME[name].title, (r["days"], r["at"], r["request"])
+            if name in self.again and self.again[name][2] != plan:  # the tries of a schedule that is gone
+                del self.again[name]
             if name in self.again and self.again[name][1].date() != t.date():
                 del self.again[name]
                 await self._hand_over(f"Your {title} didn't finish its last run. {ASK_AGAIN}", "")
@@ -833,8 +837,9 @@ class Server:
                 self.a.gate.drop(asked)  # a yes can have come to the same question asked another way
                 if not said_yes:
                     schedules.wait(self.conn, name, None)
-            tries, last = self.again.get(name, (0, t))
-            if (tries and t < last + schedules.RETRY) or not (due or said_yes or tries):
+                    self.again.pop(name, None)
+            tries, last, _ = self.again.get(name, (0, t, plan))
+            if not (due or said_yes or (tries and t >= last + schedules.RETRY)):
                 continue
             if due:
                 if schedules.runs_today(self.conn, t) >= schedules.MAX_RUNS:
@@ -845,17 +850,19 @@ class Server:
                     )
                     continue
                 audit(self.conn, "core", "agent.run", "scheduled", agent=name)
-            await self._run_agent(name, r["request"], tries + 1, t)
+            await self._run_agent(name, plan, tries + 1, t)
 
-    async def _run_agent(self, name: str, request: str, tries: int, t: datetime) -> None:
+    async def _run_agent(self, name: str, plan: tuple, tries: int, t: datetime) -> None:
         title, asks = agents.BY_NAME[name].title, None
-        job = asyncio.ensure_future(self.a.agent_unasked(name, request))
+        job = asyncio.ensure_future(self.a.agent_unasked(name, plan[-1]))
         self.a.track(job)  # a halt cancels it
         self.again.pop(name, None)
         try:
             reply, piece, answered = await job
         except agents.Asks as e:  # a rule of the owner's. send_alerts asks a phone
             asks = e.approval
+            if tries > 1:  # those that failed before still count after the yes
+                self.again[name] = (tries - 1, t, plan)
             if self.here() or not self._texts():
                 self.a.asked_here.add(asks)
                 # not opened as a question: a yes to something else must not answer it
@@ -873,7 +880,7 @@ class Server:
             if not asks:
                 self.a.skills.forget(name)
         if not answered and tries < schedules.TRIES:
-            self.again[name] = (tries, t)
+            self.again[name] = (tries, t, plan)
             return
         if all(r["off"] for r in schedules.rows(self.conn, name)):  # turned off meanwhile
             return
