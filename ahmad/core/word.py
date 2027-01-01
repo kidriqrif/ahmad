@@ -67,8 +67,9 @@ def _table(rows: list[str]) -> str:
         del cells[1]
     wide = max(map(len, cells), default=0)
     body = "".join(
-        "<w:tr>"
-        + "".join(f"<w:tc><w:p>{_runs(c, bold=not i)}</w:p></w:tc>" for c in r + [""] * (wide - len(r)))
+        # what a short row lacks is counted, not filled up: one wide row would make millions of empty cells
+        f'<w:tr><w:trPr><w:gridAfter w:val="{wide - len(r)}"/></w:trPr>'
+        + "".join(f"<w:tc><w:p>{_runs(c, bold=not i)}</w:p></w:tc>" for c in r)
         + "</w:tr>"
         for i, r in enumerate(cells)
     )

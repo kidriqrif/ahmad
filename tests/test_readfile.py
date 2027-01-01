@@ -16,6 +16,7 @@ from pypdf.generic import (
     DecodedStreamObject,
     DictionaryObject,
     NameObject,
+    NullObject,
     NumberObject,
     TextStringObject,
 )
@@ -175,6 +176,13 @@ def test_a_piece_becomes_a_word_file(tmp_path):
     assert word.file_name(piece) == "My lease 2027.docx" and word.file_name("") == "Piece.docx"
 
 
+def test_one_wide_row_does_not_make_a_table_huge(tmp_path):
+    (tmp_path / "a.docx").write_bytes(word.docx("|" + "x|" * 1000 + "\n" + "|y|\n" * 1000))
+    with zipfile.ZipFile(tmp_path / "a.docx") as z:
+        xml = z.read("word/document.xml").decode()
+    assert xml.count("<w:tc>") == 2000 and xml.count('<w:gridAfter w:val="999"/>') == 1000
+
+
 @pytest.mark.parametrize("name", ["a.PDF", "a.pdf"])
 def test_the_ending_counts_in_any_case(tmp_path, name):
     assert "text" in readfile.read(make_pdf(tmp_path / name, (CLAUSE, False)))
@@ -208,7 +216,8 @@ def test_what_was_typed_into_a_form_is_read(tmp_path):
         {name("/Subtype"): name("/Widget"), name("/FT"): name("/Btn"), name("/T"): text("Print")},
         {name("/Subtype"): name("/FreeText"), name("/Contents"): text("not before May")},
     ]
-    w.pages[0][name("/Annots")] = ArrayObject(w._add_object(DictionaryObject(k)) for k in kids)
+    notes = ArrayObject([NullObject(), *(w._add_object(DictionaryObject(k)) for k in kids)])
+    w.pages[0][name("/Annots")] = w._add_object(notes)  # most programs write a reference
     w.write(tmp_path / "a.pdf")
     got = readfile.read(tmp_path / "a.pdf")["text"]
     assert got.endswith(

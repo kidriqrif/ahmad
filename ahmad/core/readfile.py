@@ -56,8 +56,11 @@ def _drawn(page) -> tuple[bool, bool]:
 def _filled_in(page) -> str:
     """What was typed or ticked in a form, and notes put on the page: none of it is in the page's own text."""
     out = []
-    for note in page.get("/Annots") or ():
+    notes = page["/Annots"] if "/Annots" in page else ()  # unlike .get(), this follows a reference
+    for note in notes if isinstance(notes, list) else ():
         note = note.get_object()
+        if not isinstance(note, dict):  # one that was deleted
+            continue
         if note.get("/Subtype") != "/Widget":
             if note.get("/Subtype") == "/FileAttachment":
                 out.append("(a file is attached here, which is not read)")
