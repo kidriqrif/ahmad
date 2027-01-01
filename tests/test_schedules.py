@@ -15,7 +15,7 @@ from ahmad.assistant import AGENT_SILENT, LAREE_UNVERIFIED, Assistant
 from ahmad.core import notify
 from ahmad.core.store import get_state, set_state
 from ahmad.intents import normalise
-from ahmad.server import UNTEXTED, Server
+from ahmad.server import ASK_AGAIN, UNTEXTED, Server
 
 NOW = datetime.now().astimezone()
 TODAY = NOW.date().isoformat()
@@ -285,6 +285,11 @@ async def test_only_the_owner_sets_one_and_anybody_stops_it(a, conn):
         ("run my deal coach every other friday at 9", skills.AGENT_DAYS),
         ("run my deal coach every monday and friday at 9", skills.AGENT_DAYS),
         ("run my deal coach every friday at 9 until june", skills.AGENT_DAYS),
+        ("every friday at 9 run my deal coach until june", skills.AGENT_DAYS),
+        ("run my deal coach every friday at 9 thirty", skills.WHICH_TIME),
+        ("run my deal coach every friday at 9 at 10", skills.WHICH_TIME),
+        ("every friday at 9 run my deal coach at 10", skills.WHICH_TIME),
+        ("every friday at 9 ask my deal coach to look at Acme", ("4", "09:00", True)),
         ("ask my deal coach why deals die every friday at 5", None),
         ("run my deal coach", None),
     ],
@@ -417,3 +422,43 @@ async def test_one_that_breaks_is_tried_again_and_said(srv, a, conn, monkeypatch
 async def test_a_long_answer_without_a_piece_is_no_file(srv, a, conn, phone):
     await srv._hand_over("x" * (notify.MAX_TEXT + 1), "")
     assert not phone and len(texted(conn)) == 1
+
+
+async def test_a_yes_that_was_not_used_is_no_yes_for_the_next_day(srv, a, conn, box):
+    ask_first(a, "read.email")
+    plan(conn, "promise-keeper")
+    brain = hire(a)
+    await srv.run_agents(at(9))
+    await say_yes(a)
+    set_state(conn, "autonomy_paused", "1")
+    await srv.run_agents(at(9, 1))
+    set_state(conn, "autonomy_paused", "0")
+    await srv.run_agents(at(9, days=1))
+    assert brain.calls == 0 and open_kinds(a) == ["read.email"]
+
+
+async def test_a_yes_for_a_run_that_is_then_stopped_is_gone(srv, a, conn, box):
+    ask_first(a, "read.email")
+    plan(conn, "promise-keeper")
+    await srv.run_agents(at(9))
+    await say_yes(a)
+    await ask(a, "stop running my promise keeper")
+    assert not a.skills.allowed("promise-keeper", "read.email")
+
+
+@pytest.mark.parametrize("back", [at(0, 5, days=1), at(7, days=1)])
+async def test_a_new_try_is_not_made_the_next_day_but_said(srv, a, conn, monkeypatch, back):
+    plan(conn)
+    tries = []
+
+    async def breaks(*_):
+        tries.append(1)
+        raise RuntimeError("x")
+
+    monkeypatch.setattr(a, "agent_unasked", breaks)
+    await srv.run_agents(at(23, 50))
+    await srv.run_agents(back)
+    await srv.run_agents(back + timedelta(minutes=1))
+    assert len(tries) == 1 and held(conn) == [
+        "Your customer listener didn't finish its last run. " + ASK_AGAIN
+    ]

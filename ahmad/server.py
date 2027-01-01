@@ -54,7 +54,8 @@ UNTEXTED_MAX = 50
 UNSENT = "There's an answer that I couldn't text you. Press the key and ask me again."
 UNSAID = "unsaid"  # marks the rest of a text that was cut off
 REST = "The rest of what I texted you: "
-AGENT_BROKE = "Something went wrong, so it didn't finish. Ask for it if you still need it."
+ASK_AGAIN = "Ask for it if you still need it."
+AGENT_BROKE = f"Something went wrong, so it didn't finish. {ASK_AGAIN}"
 TELL_AGAIN = (60, 600)  # seconds before the text about a missed call is tried again
 ALERT_EVERY = timedelta(minutes=10)  # an unanswered urgent approval is alerted again
 ALERT_MAX = 12  # two hours of that, then it stops; the approval still waits at the laptop
@@ -102,7 +103,9 @@ class Server:
         self.owner_seen: datetime | None = None  # the last turn that came from the owner at the laptop
         self.used: datetime | None = None  # when the laptop was last used, or spoken to
         self.phone_failing = False  # whether the last text did not get through
-        self.again: dict[str, tuple[int, datetime]] = {}  # agents to try again: how often tried, and when
+        self.again: dict[
+            str, tuple[int, datetime]
+        ] = {}  # agents to try again: how often tried, and last when
         self.a.show = self.show_all
         self.started = datetime.now(UTC)  # shown as uptime in the dashboard snapshot
 
@@ -819,6 +822,7 @@ class Server:
             if due:
                 schedules.started(self.conn, name, t)
                 self.again.pop(name, None)
+                self.a.skills.forget(name)  # a yes that was not used yet was for an earlier day
             if asked := r["waiting"]:
                 said_yes = bool(self.a.skills.allowed(name, self.a.gate.kind_of(asked)))
                 if not (said_yes or due or schedules.refused(self.conn, r)):
@@ -826,16 +830,15 @@ class Server:
                 self.a.gate.drop(asked)  # a yes can have come to the same question asked another way
                 if not said_yes:
                     schedules.wait(self.conn, name, None)
-            if due and not said_yes:
-                self.a.skills.forget(name)
-            tries, when = self.again.get(name, (0, t))
-            if when > t or not (due or said_yes or tries):
-                continue
-            if tries and when.date() != t.date():
-                del self.again[name]
-                continue
             title = agents.BY_NAME[name].title
-            if due and not said_yes:
+            tries, last = self.again.get(name, (0, t))
+            if tries and last.date() != t.date():
+                del self.again[name]
+                await self._hand_over(f"Your {title} didn't finish its last run. {ASK_AGAIN}", "")
+                continue
+            if (tries and t < last + schedules.RETRY) or not (due or said_yes or tries):
+                continue
+            if due:
                 if schedules.runs_today(self.conn, t) >= schedules.MAX_RUNS:
                     audit(self.conn, "core", "agent.run", "skipped", agent=name)
                     self.hold(
@@ -872,7 +875,7 @@ class Server:
             if not asks:
                 self.a.skills.forget(name)
         if not answered and tries < schedules.TRIES:
-            self.again[name] = (tries, t + schedules.RETRY)
+            self.again[name] = (tries, t)
             return
         if all(r["off"] for r in schedules.rows(self.conn, name)):  # turned off meanwhile
             return

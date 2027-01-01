@@ -255,6 +255,7 @@ LAPTOP_BY_TEXT = 'For the laptop, first say "let me control the laptop by text" 
 FAILING = ("isn't", "aren't")
 NO_MAIL = "I haven't got your Gmail yet. Your address and an app password go in my settings file."
 FOR_AGENTS = "agents"  # the target of a look at mail or the calendar for one of the owner's agents
+HOLD = 12 * 3600  # seconds that what one yes had read waits for the next yes of the same regular run
 AGENT_READY = "Okay, I've got it ready. Ask your agent again now."
 MAIL_LISTED = 5  # senders read out in one go
 DRAFTS_MAX = 5  # mails answered in one go
@@ -588,6 +589,9 @@ _NO_SUCH = re.compile(  # repeats that no schedule has
     rf"\b(?:{_REPEAT}|hourly|fortnightly|every {_N} \w+|every (?:other|second|first|last) \w+"
     rf"|(?:once|twice|{_N} times) an? \w+)(?= |$)"
 )
+_MORE_TIME = re.compile(  # "at 9 thirty", "at 9 at 10", "at 5 to 6"
+    rf"(?:(?:at|past|to|by|around|about) )?(?:(?!an? ){_N}|noon|midday|midnight|am|pm|o ?clock)(?= |$)"
+)
 _WHEN_AGENTS = re.compile(
     r"(?:when (?:do|will|does) (?:all )?my agents (?:run|start|work)"
     r"|(?:which|what)(?: of my)? agents (?:run|are scheduled|have a schedule)"
@@ -726,8 +730,13 @@ def _regular(n: str, base: datetime, raw: str) -> Action | None:
     agent = agents.to_run(head) if head else agents.to_run(tail) or agents.match(tail)
     if not agent:
         return None
-    more = re.match(r"(?:and|or|except|but|to|through) (?:every |on |at )?(?:\d|\w+day)", tail)
-    if m.re is _NO_SUCH or more or _BOUNDED.match(tail):
+    words = tail.split()  # after the agent, also in "every friday at 9 run my deal coach until june"
+    named = next((i for i in range(len(words), 0, -1) if not head and agents.to_run(" ".join(words[:i]))), 0)
+    rest = " ".join(words[named:])
+    if m.re is _REGULAR and _MORE_TIME.match(rest):
+        return _say(WHICH_TIME)
+    more = re.match(r"(?:and|or|except|but|to|through) (?:every |on |at )?(?:\d|\w+day)", rest)
+    if m.re is _NO_SUCH or more or _BOUNDED.match(rest):
         return _say(AGENT_DAYS)
     clock = m["first"] or m["then"]
     if not clock or (m["first"] and m["then"]):
@@ -1411,10 +1420,10 @@ class Skills:
         return any(r["waiting"] for r in schedules.rows(self.conn, agent))
 
     def allowed(self, agent: str, kind: str) -> str:
-        """What the owner's yes had read for this one agent, for ten minutes, or until the regular run that
-        waits for another yes is over."""
+        """What the owner's yes had read for this one agent, for ten minutes, or longer while its
+        regular run waits for another yes."""
         when, text = self.for_agents.get((agent, kind), (float("-inf"), ""))
-        if text and (time.monotonic() - when < 600 or self._on_hold(agent)):
+        if text and time.monotonic() - when < (HOLD if self._on_hold(agent) else 600):
             return text
         self.for_agents.pop((agent, kind), None)
         return ""
@@ -1549,6 +1558,7 @@ class Skills:
             for r in before:
                 if r["waiting"]:
                     self.gate.drop(r["waiting"])
+                    self.forget(r["agent"])
 
         if "before" in d:  # "undo that"
             let_go()

@@ -4,7 +4,7 @@ and its time. What is stored and what is due is here; server.py runs them."""
 from __future__ import annotations
 
 import sqlite3
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 
 from ahmad.core.store import now
 
@@ -74,10 +74,10 @@ def refused(conn: sqlite3.Connection, r: dict) -> bool:
 
 
 def runs_today(conn: sqlite3.Connection, t: datetime) -> int:
-    since = t.replace(hour=0, minute=0, second=0, microsecond=0)
+    since = datetime(t.year, t.month, t.day).astimezone(UTC)  # by the wall clock: summer time can start today
     return conn.execute(
         "SELECT count(*) FROM audit WHERE ts >= ? AND kind='agent.run' AND decision='scheduled'",
-        (now(since - datetime.now().astimezone()),),
+        (since.isoformat(timespec="seconds"),),
     ).fetchone()[0]
 
 
