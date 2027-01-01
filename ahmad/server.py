@@ -103,9 +103,8 @@ class Server:
         self.owner_seen: datetime | None = None  # the last turn that came from the owner at the laptop
         self.used: datetime | None = None  # when the laptop was last used, or spoken to
         self.phone_failing = False  # whether the last text did not get through
-        self.again: dict[
-            str, tuple[int, datetime]
-        ] = {}  # agents to try again: how often tried, and last when
+        # agents to try again: how often they were tried, and when last
+        self.again: dict[str, tuple[int, datetime]] = {}
         self.a.show = self.show_all
         self.started = datetime.now(UTC)  # shown as uptime in the dashboard snapshot
 
@@ -818,6 +817,10 @@ class Server:
             if r is None or r["off"]:
                 self.again.pop(name, None)
                 continue
+            title = agents.BY_NAME[name].title
+            if name in self.again and self.again[name][1].date() != t.date():
+                del self.again[name]
+                await self._hand_over(f"Your {title} didn't finish its last run. {ASK_AGAIN}", "")
             due, said_yes = schedules.due(r, t), False
             if due:
                 schedules.started(self.conn, name, t)
@@ -830,12 +833,7 @@ class Server:
                 self.a.gate.drop(asked)  # a yes can have come to the same question asked another way
                 if not said_yes:
                     schedules.wait(self.conn, name, None)
-            title = agents.BY_NAME[name].title
             tries, last = self.again.get(name, (0, t))
-            if tries and last.date() != t.date():
-                del self.again[name]
-                await self._hand_over(f"Your {title} didn't finish its last run. {ASK_AGAIN}", "")
-                continue
             if (tries and t < last + schedules.RETRY) or not (due or said_yes or tries):
                 continue
             if due:

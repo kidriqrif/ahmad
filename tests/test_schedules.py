@@ -446,8 +446,8 @@ async def test_a_yes_for_a_run_that_is_then_stopped_is_gone(srv, a, conn, box):
     assert not a.skills.allowed("promise-keeper", "read.email")
 
 
-@pytest.mark.parametrize("back", [at(0, 5, days=1), at(7, days=1)])
-async def test_a_new_try_is_not_made_the_next_day_but_said(srv, a, conn, monkeypatch, back):
+@pytest.mark.parametrize(("back", "runs"), [(at(0, 5, days=1), 1), (at(7, days=1), 1), (at(8, days=1), 2)])
+async def test_a_new_try_is_not_made_the_next_day_but_said(srv, a, conn, monkeypatch, back, runs):
     plan(conn)
     tries = []
 
@@ -459,6 +459,6 @@ async def test_a_new_try_is_not_made_the_next_day_but_said(srv, a, conn, monkeyp
     await srv.run_agents(at(23, 50))
     await srv.run_agents(back)
     await srv.run_agents(back + timedelta(minutes=1))
-    assert len(tries) == 1 and held(conn) == [
+    assert len(tries) == runs and held(conn) == [
         "Your customer listener didn't finish its last run. " + ASK_AGAIN
     ]
