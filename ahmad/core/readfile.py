@@ -148,7 +148,7 @@ _PART = re.compile(
 ROW = "\x1e"  # not in any XML, so the end of a row is not taken for the end of a line in a cell
 _WRITES = {"p": "\n", "tr": ROW, "tc": " | ", "tab": " ", "br": "\n", "cr": "\n", "noBreakHyphen": "-"}
 # Fallback: a text box again, for old versions of Word. moveFrom: where moved text was before
-_TWICE = ("Fallback", "moveFrom")
+_SKIPPED = ("Fallback", "moveFrom", "del")
 _NOTES = ("footnote", "endnote", "comment")  # each has a number, which is also where the text refers to it
 
 
@@ -184,10 +184,19 @@ def docx(path: Path) -> dict:
         for name in z.namelist():
             if not (m := _PART.fullmatch(name)):
                 continue
-            out, skip = [], 0
+            out, skip, cut, raised, equation = [], 0, [], False, 0
             for event, tag, e in _walk(z, name):
                 files |= tag == "OLEObject"  # not counted: it can be there again for old versions of Word
-                if tag in _TWICE:
+                if tag in ("tr", "tc"):  # a row or cell that was deleted still has its text
+                    if event == "start":
+                        cut.append(False)
+                    elif cut.pop():
+                        skip -= 1
+                        continue
+                elif tag in ("trPr", "tcPr") and event == "end" and cut and not cut[-1]:
+                    cut[-1] = any(x.tag.rpartition("}")[2] in ("del", "cellDel") for x in e)
+                    skip += cut[-1]
+                if tag in _SKIPPED:
                     skip += 1 if event == "start" else -1
                 elif tag == "altChunk":
                     raise Unreadable(
@@ -196,9 +205,19 @@ def docx(path: Path) -> dict:
                 elif event == "start" and not skip and tag.removesuffix("Reference") in _NOTES:
                     if not _value(e, "type", ""):  # the line above the notes is called a note too
                         out.append(f"[{tag.removesuffix('Reference')} {_value(e, 'id')}] ")
+                elif event == "start" and tag == "oMath":
+                    equation = len(out)
                 elif event == "end" and not skip:
                     pictures += tag in ("blip", "imagedata")
+                    if tag == "vertAlign":
+                        raised = _value(e) == "superscript"
+                    elif tag == "r":
+                        raised = False
+                    elif tag == "t" and raised:  # 10 to the 3rd is not 103
+                        out.append("^")
                     out.append((e.text or "") if tag == "t" else _WRITES.get(tag, ""))
+                    if tag == "oMath" and any(x.tag.rpartition("}")[2] != "r" for x in e):
+                        out[equation:] = ["(an equation, which is not read)"]  # 100 over 4 would be 1004
                     if tag in ("sym", "checkBox", "ddList"):
                         out.append(_chosen(tag, e))
                     if tag == "v" and m[3]:  # a name or a number in a chart

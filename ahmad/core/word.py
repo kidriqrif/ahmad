@@ -59,7 +59,7 @@ def _table(rows: list[str]) -> str:
     cells = [
         [
             c.strip().replace(r"\|", "|")
-            for c in re.split(r"(?<!\\)\|", r.strip().removeprefix("|").removesuffix("|"))
+            for c in re.split(r"(?<!\\)\|", re.sub(r"^\||(?<!\\)\|$", "", r.strip()))
         ]
         for r in rows
     ]

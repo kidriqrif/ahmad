@@ -150,6 +150,29 @@ def test_a_note_in_a_word_file_says_what_it_belongs_to(tmp_path):
     assert "-1" not in text
 
 
+def test_what_was_deleted_in_a_word_table_is_left_out(tmp_path):
+    def row(text, row="", cell=""):
+        cell = f"<w:tcPr>{cell}</w:tcPr><w:p><w:t>{text}</w:t></w:p>"
+        more = f"<w:tc><w:p><w:t>{text}2</w:t></w:p></w:tc>"
+        return f"<w:tr><w:trPr>{row}</w:trPr><w:tc>{cell}</w:tc>{more}</w:tr>"
+
+    xml = row("Rent") + row("Fee", row="<w:del/>") + row("Pets", cell="<w:cellDel/>") + row("Keys")
+    text = readfile.read(zipped(tmp_path / "a.docx", document=f"<w:tbl>{xml}</w:tbl>"))["text"]
+    assert text.split("\n")[1:] == ["Rent | Rent2 | ", "Pets2 | ", "Keys | Keys2 |"]
+
+
+def test_numbers_in_an_equation_or_raised_are_not_run_together(tmp_path):
+    over = "<w:f><w:num><w:r><w:t>100</w:t></w:r></w:num><w:den><w:r><w:t>4</w:t></w:r></w:den></w:f>"
+    xml = (
+        f"<w:p><w:r><w:t>Ratio: </w:t></w:r><w:oMath>{over}</w:oMath></w:p>"
+        "<w:p><w:oMath><w:r><w:t>a=5</w:t></w:r></w:oMath></w:p><w:p><w:r><w:t>10</w:t></w:r>"
+        "<w:r><w:rPr><w:vertAlign w:val='superscript'/></w:rPr><w:t>3</w:t></w:r>"
+        "<w:r><w:t> m</w:t></w:r></w:p>"
+    )
+    text = readfile.read(zipped(tmp_path / "a.docx", document=xml))["text"]
+    assert text.endswith("Ratio: (an equation, which is not read)\na=5\n10^3 m")
+
+
 def test_an_excel_file_becomes_csv(tmp_path):
     book = Workbook()
     book.active.title = "Sales"
@@ -167,11 +190,20 @@ def test_an_excel_file_becomes_csv(tmp_path):
 
 
 def test_a_piece_becomes_a_word_file(tmp_path):
-    table = "| Who | Pays |\n|---|---|\n| A\\|B | <5> |"
+    table = "| Who | Pays |\n|---|---|\n| A\\|B | <5> |\n| C | last\\|"
     piece = f"# My lease: 2027\n\n**Rent** is 900.\n- one\n1. two\n\n{table}\nEnd\x00"
     (tmp_path / "a.docx").write_bytes(word.docx(piece))
     text = readfile.read(tmp_path / "a.docx")["text"]
-    for part in ("My lease: 2027", "Rent is 900.", "\u2022 one", "1. two", "Who | Pays", "A|B | <5>", "End"):
+    for part in (
+        "My lease: 2027",
+        "Rent is 900.",
+        "\u2022 one",
+        "1. two",
+        "Who | Pays",
+        "A|B | <5>",
+        "C | last|",
+        "End",
+    ):
         assert part in text
     assert word.file_name(piece) == "My lease 2027.docx" and word.file_name("") == "Piece.docx"
 
