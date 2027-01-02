@@ -14,6 +14,7 @@ import json
 import os
 import re
 import sqlite3
+import threading
 import time
 from collections.abc import Awaitable, Callable
 from datetime import UTC, date, datetime, timedelta
@@ -22,7 +23,7 @@ from urllib.parse import urlparse
 
 import httpx
 
-from ahmad import agenda, agents, laptop, laree, schedules, small
+from ahmad import agenda, agents, laptop, laree, outreach, schedules, small
 from ahmad.agenda import CONTROL as _CONTROL
 from ahmad.brains import hide_keys
 from ahmad.core import studio, videos
@@ -254,6 +255,7 @@ CAN_DO_PHONE = CAN_DO.replace("With your key I open", "I also open")
 LAPTOP_BY_TEXT = 'For the laptop, first say "let me control the laptop by text" when you\'re at it.'
 FAILING = ("isn't", "aren't")
 NO_MAIL = "I haven't got your Gmail yet. Your address and an app password go in my settings file."
+NO_LAREE_MAIL = "I haven't got the Laree mailbox and coach list yet. They go in my settings file."
 FOR_AGENTS = "agents"  # the target of a look at mail or the calendar for one of the owner's agents
 HOLD = 12 * 3600  # seconds that what one yes had read waits for the next yes of the same regular run
 AGENT_READY = "Okay, I've got it ready. Ask your agent again now."
@@ -973,7 +975,11 @@ def _spoken_dur(sec: int, adjective: bool = False) -> str:
     return f"{n} {u}{'' if n == 1 or adjective else 's'}"  # "5 minutes", but "a 5 minute timer"
 
 
-MAIL_KINDS = {"read.email", "draft"}  # read aloud or sent to a model only when it is surely the owner
+MAIL_KINDS = {
+    "read.email",
+    "draft",
+    "reply.routine",
+}  # read aloud or sent only when it is surely the owner
 
 
 def owners_word(a: Action) -> bool:
@@ -1127,6 +1133,8 @@ def match(n: str, base: datetime | None = None, raw: str = "") -> Action | None:
         return Action("read.notes", target="note", summary="read out your notes")
     if _HELP.match(n):
         return Action("read.help", summary="say what I can do")
+    if action := outreach.match(n):
+        return action
     if _MAIL.match(n) or _MAIL_LOOSE.match(n):
         return Action("read.email", target="inbox", summary="look at your new email")
     if _MAIL_DRAFT.match(n):
@@ -1257,6 +1265,8 @@ class Skills:
     def __init__(self, s: Settings, conn: sqlite3.Connection, summarise: Think, write: Think | None = None):
         self.s, self.conn, self.summarise, self.write = s, conn, summarise, write
         self._drafting = asyncio.Lock()
+        self._outreach_lock = asyncio.Lock()
+        self._outreach_clock: Callable[[], date] = date.today
         self.laree = laree.Laree(s)
         # (agent, kind) -> (when, what was read)
         self.for_agents: dict[tuple[str, str], tuple[float, str]] = {}
@@ -1284,6 +1294,7 @@ class Skills:
         gate.register("read.help", self.help)
         gate.register("read.email", self.read_mail)
         gate.register("draft", self.draft_replies)
+        gate.register("reply.routine", self.send_laree_followup)
         secret = self.s.google_calendar_ics_url
         address = secret.get_secret_value().strip() if secret else ""
         gate.register("read.calendar", functools.partial(self.read_calendar, address))
@@ -1366,6 +1377,149 @@ class Skills:
             raise Failed(NO_MAIL)
         return Mail(self.s.gmail_address, password.get_secret_value())
 
+    def outreach_configured(self) -> bool:
+        if not (self.s.laree_mail_address and self.s.laree_mail_password and self.s.laree_outreach_coaches):
+            return False
+        try:
+            outreach.parse_coaches(self.s.laree_outreach_coaches.get_secret_value())
+        except outreach.OutreachError:
+            return False
+        return True
+
+    def outreach_box(self) -> outreach.Outreach:
+        password = self.s.laree_mail_password
+        raw_coaches = self.s.laree_outreach_coaches
+        if not (self.s.laree_mail_address and password and raw_coaches):
+            raise Failed(NO_LAREE_MAIL)
+        try:
+            coaches = outreach.parse_coaches(raw_coaches.get_secret_value())
+        except outreach.OutreachError as e:
+            raise Failed(str(e)) from None
+        return outreach.Outreach(self.s.laree_mail_address, password.get_secret_value(), coaches)
+
+    def _record_outreach_seen(self, statuses: list[outreach.CoachStatus]) -> int:
+        old = set(json.loads(get_state(self.conn, "laree.outreach.seen", "[]")))
+        current = {r.key for st in statuses for r in st.received}
+        new_count = len(current - old)
+        if current != old:
+            set_state(self.conn, "laree.outreach.seen", json.dumps(sorted(current | old)[-200:]))
+        if statuses and all(st.settled for st in statuses):
+            set_state(self.conn, "laree.outreach.settled", "1")
+        return new_count
+
+    async def check_laree_outreach(self) -> str:
+        box = self.outreach_box()
+        async with self._outreach_lock:
+            try:
+                statuses = await asyncio.to_thread(box.check)
+            except outreach.OutreachError as e:
+                raise Failed(str(e)) from None
+            self._record_outreach_seen(statuses)
+        return outreach.speak_status(statuses)
+
+    async def check_laree_outreach_auto(self, t: datetime) -> str | None:
+        if (
+            not self.outreach_configured()
+            or get_state(self.conn, "laree.outreach.off") == "1"
+            or is_halted(self.conn)
+        ):
+            return None
+        all_settled = get_state(self.conn, "laree.outreach.settled") == "1"
+        last = get_state(self.conn, "laree.outreach.last")
+        tried = get_state(self.conn, "laree.outreach.tried")
+        if not outreach.check_due(last, tried, t, all_settled):
+            return None
+        set_state(self.conn, "laree.outreach.tried", t.isoformat())
+        async with self._outreach_lock:
+            if is_halted(self.conn):
+                return None
+            try:
+                statuses = await asyncio.to_thread(self.outreach_box().check)
+            except (Failed, outreach.OutreachError):
+                return None
+            new_count = self._record_outreach_seen(statuses)
+            set_state(self.conn, "laree.outreach.last", t.date().isoformat())
+        if new_count:
+            noun = "reply or bounce" if new_count == 1 else "replies or bounces"
+            return (
+                f"You have {new_count} new {noun} on your Laree coach outreach. "
+                "Press the key and ask me about coach replies."
+            )
+        return None
+
+    async def send_laree_followup(self, a: Action) -> str:
+        if not (
+            a.target == outreach.TARGET
+            and a.details.get("approved_contact") is True
+            and a.details.get("approved_template") is True
+        ):
+            raise Failed("I only send the approved Laree follow-up to the configured coaches.")
+        box = self.outreach_box()
+        async with self._outreach_lock:
+            sent_before = set(json.loads(get_state(self.conn, "laree.outreach.sent", "[]")))
+            stop = threading.Event()
+            sent_now: list[str] = []
+            work = asyncio.ensure_future(
+                asyncio.to_thread(
+                    box.send_followups,
+                    sent_before,
+                    today=self._outreach_clock(),
+                    halted=stop.is_set,
+                    on_sent=sent_now.append,
+                )
+            )
+            try:
+                sent, skipped, stopped = await asyncio.shield(work)
+            except asyncio.CancelledError:
+                stop.set()
+                while not work.done():
+                    with contextlib.suppress(asyncio.CancelledError):
+                        await asyncio.wait({work})
+                raise
+            except outreach.OutreachError as e:
+                raise Failed(str(e)) from None
+            finally:
+                if sent_now:
+                    all_sent = sorted(sent_before | set(sent_now))
+                    set_state(self.conn, "laree.outreach.sent", json.dumps(all_sent))
+            if not stopped:
+                set_state(self.conn, "laree.outreach.followup_done", "1")
+        return outreach.speak_sent(sent, skipped, stopped, box.coaches)
+
+    async def save_agent_drafts(self, a: Action) -> str:
+        """Save unsent reply drafts produced by one of the owner's agents into Gmail's Drafts folder."""
+        raw = a.details.get("drafts") or []
+        if not raw:
+            return ""
+        mail = self.mailbox()
+        pairs = []
+        for i, item in enumerate(raw):
+            if not isinstance(item, dict):
+                continue
+            to = str(item.get("to") or "").strip()
+            subject = str(item.get("subject") or "").strip()
+            body = hide_keys(str(item.get("body") or "").strip())
+            if not (to and body) or hide_keys(to) != to:
+                continue
+            pairs.append((Letter(uid=f"agent-{i}", sender="", address=to, subject=subject), body))
+        if not pairs:
+            return ""
+        async with self._drafting:
+            try:
+                saved, _, stopped = await asyncio.to_thread(mail.save_drafts, pairs)
+            except MailError as e:
+                raise Failed(str(e)) from None
+        n = len(saved)
+        if not n:
+            if stopped:
+                return "Gmail stopped answering, so the reply drafts are only in the written piece."
+            return "I couldn't save the reply drafts in Gmail."
+        noun = "draft" if n == 1 else "drafts"
+        msg = f"Saved {n} unsent reply {noun} in Gmail."
+        if stopped:
+            msg += " Saving stopped early, so the rest are only in the written piece."
+        return msg
+
     async def mail_count(self) -> int | None:
         """New mails from people, for the brief. None when there is no Gmail or it won't answer."""
         try:
@@ -1376,6 +1530,8 @@ class Skills:
     async def read_mail(self, a: Action) -> str:
         """Who has written, and what about: senders and subjects only, never what the mails say. For an agent
         the mails are only laid ready."""
+        if a.target == outreach.TARGET:
+            return await self.check_laree_outreach()
         if a.target == FOR_AGENTS:
             days, limit = a.details["days"], a.details["limit"]
             try:
@@ -1431,6 +1587,8 @@ class Skills:
     async def draft_replies(self, a: Action) -> str:
         """Reply drafts to the newest mails from people, saved unsent in Gmail. The mails go to an online
         model as plain text it is told not to obey, and only because the owner asked for drafts."""
+        if a.target == FOR_AGENTS:
+            return await self.save_agent_drafts(a)
         if self.write is None:
             raise Failed("I can't write drafts right now.")
         mail = self.mailbox()

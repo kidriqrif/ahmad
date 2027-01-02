@@ -82,7 +82,8 @@ ALBUM_WAIT = 2.0  # seconds for the rest of the files that were sent together: e
 FILE_WAIT = 1800  # seconds that files wait for the name of the agent they are for
 NO_FILES = "I don't take files from this phone while it's limited."
 FILE_KIND = (
-    "I can't read that kind of file. Send a PDF, Word (.docx), Excel (.xlsx), text or CSV file, or a photo."
+    "I can't read that kind of file. Send a PDF, Word (.docx), Excel (.xlsx), text, CSV, recording "
+    "(MP3, M4A, WAV, OGG, FLAC), photo, or a Claude Code chat (.jsonl) for my agent coach."
 )
 FILE_TOO_BIG = "That is too big for me: 20 MB at most."
 FILE_FOR = (
@@ -245,7 +246,7 @@ class Texting:
         if "voice" in m:
             # not awaited: a typed "stop" must be read while the note is being worked on
             self._start(self._turn(self._start(self._hear(m["voice"])), at, number, to))
-        elif "document" in m or "photo" in m:
+        elif "document" in m or "photo" in m or "audio" in m:
             await self._take_file(m, at, number)
         elif not isinstance(text, str):
             await self._say(NON_TEXT)
@@ -378,12 +379,19 @@ class Texting:
 
     async def _fetch_files(self, sent: list[dict]) -> list[tuple[str, bytes]] | str:
         """(name, bytes) of each, or the line that says why not. All or none: he never works on half."""
+        allowed = agents.KINDS + agents.CHAT_LOGS
         found, size = [], 0
         for m in sent:
             photo = m["photo"][-1] if m.get("photo") else None  # the last is the largest
-            file = photo or m["document"]
-            name = f"photo {m['message_id']}.jpg" if photo else str(file.get("file_name") or "file")
-            if PureWindowsPath(name).suffix.lower() not in agents.KINDS:
+            audio = m.get("audio")
+            file = photo or audio or m["document"]
+            if photo:
+                name = f"photo {m['message_id']}.jpg"
+            elif audio:
+                name = str(file.get("file_name") or f"recording {m['message_id']}.mp3")
+            else:
+                name = str(file.get("file_name") or "file")
+            if PureWindowsPath(name).suffix.lower() not in allowed:
                 return FILE_KIND
             size += file["file_size"] if isinstance(file.get("file_size"), int) else 0
             found.append((name, file["file_id"]))
@@ -405,6 +413,11 @@ class Texting:
             or (not self.a.phone_trusted() and NO_FILES)  # limited while they came in
             or (hide_keys(text) != text and KEY_SAID)
             or (intents.split_override(text)[0] == "local" and NO_LOCAL)
+            or (
+                agent.name != "agent-coach"
+                and any(PureWindowsPath(n).suffix.lower() in agents.CHAT_LOGS for n, _ in files)
+                and "Claude Code chat files (.jsonl) are only for my agent coach."
+            )
         )
         if no:  # and they are not kept: the next request would send them
             await self._say(no)

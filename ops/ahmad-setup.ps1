@@ -18,7 +18,7 @@ Keep this file ASCII: Windows PowerShell reads a script without a byte order mar
 [CmdletBinding()]
 param(
     [Parameter(Position = 0)]
-    [ValidateSet('help', 'deps', 'user', 'svc', 'search', 'deploy', 'import-env', 'calls', 'logs', 'doctor')]
+    [ValidateSet('help', 'deps', 'user', 'svc', 'search', 'deploy', 'import-env', 'calls', 'chats', 'logs', 'doctor')]
     [string]$Step = 'help',
     [Parameter(Position = 1)]
     [ValidateSet('install', 'start', 'stop', 'restart', 'enable', 'disable', 'status')]
@@ -530,6 +530,7 @@ as yourself, from the repository:
   import-env  move keys from ~\.ahmad-staging\ahmad.env into $AhmadUser's ahmad.env, then destroy it
   calls       copy the speech models of two-way calls from your own folders into the shared work folder,
               each one checked against its pinned hash (nothing is downloaded)
+  chats       sync recent Claude Code chats to agents\agent-coach\chats\claude-chats.md (keys hidden)
   logs        show the end of core's log
   doctor      run 'ahmad doctor' as $AhmadUser
 "@)
@@ -561,6 +562,12 @@ function Invoke-Step([string]$Name, [string]$Verb) {
         }
         'calls' {
             Install-CallModel $WorkDir (Join-Path $env:USERPROFILE '.cache\huggingface\hub') (Join-Path $env:LOCALAPPDATA 'Ahmad\voice')
+        }
+        'chats' {
+            $repo = Split-Path -Parent $PSScriptRoot
+            $python = Join-Path $repo '.venv\Scripts\python.exe'
+            if (-not (Test-Path -LiteralPath $python)) { $python = 'python' }
+            Invoke-Tool $python @('-X', 'utf8', '-m', 'ahmad.core.chats')
         }
         'logs' {
             $code = Invoke-AsAhmad 'powershell -NoProfile -Command "[Console]::OutputEncoding = [Text.Encoding]::UTF8; Get-Content -Tail 200 -Encoding UTF8 -LiteralPath (Join-Path $env:USERPROFILE ''.ahmad\core.log'')"'
