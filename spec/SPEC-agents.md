@@ -26,8 +26,15 @@ written for Ahmad. Code: one table and one folder in `ahmad/agents.py`, one path
 - Only Claude is asked. When it does not answer, he says so: no other model gets this, or makes up a search.
 
 ## Files (owner, 2027-01-01)
-- Text, Markdown, CSV, PDF, Word (.docx), Excel (.xlsx) and photos. `core/readfile.py` reads the PDF, Word and Excel ones in a
-  process of its own, which is killed after 60 seconds. Each file is read whole or refused with the reason.
+- Text, Markdown, CSV, PDF, Word (.docx), Excel (.xlsx), photos, and recordings (MP3, M4A, WAV, OGG, FLAC).
+  `core/readfile.py` reads the PDF, Word and Excel ones in a process of its own, killed after 60 seconds.
+  `core/noteproc.py --recording` transcribes recordings locally on the laptop (up to 30 minutes / 20 MB,
+  10-minute timeout, keys hidden) using core's checked Whisper files; nothing is sent elsewhere to transcribe.
+  Each file is read whole or refused with the reason.
+- For `agent-coach`, `.jsonl` Claude Code session files are accepted (on Telegram or in its folder), and the
+  owner can run `ops\ahmad-setup.ps1 chats` (non-elevated, as themselves) to sync the newest sessions from
+  `~/.claude/projects` into `agents\agent-coach\chats\claude-chats.md` with tool outputs, thinking blocks,
+  `isMeta` lines and keys stripped. The `ahmad` account stays shut out of the owner's profile.
 - PDF: the text of every page, and as a scan only the pages that are pictures, 20 at most. A page counts as one when it has
   under 200 characters and holds an image; on another page he is told that there is one. What was typed or ticked in a form
   and notes on a page are added to its text. Keys are hidden in text, not in scans and photos.
@@ -77,10 +84,17 @@ Known risk: a search by the other three can hold a word from what they saw. It g
 No model adds up. For the finance chief Claude reads the amounts out of the files, and code makes the forecast of 13 weeks,
 twice. For the data analyst code adds up each CSV column by week.
 
+## Gmail drafts (Step 3)
+- Agents that see mail (`chief-of-staff`, `meeting-strategist`, `promise-keeper`, `deal-coach`) may include up
+  to 5 unsent reply draft blocks (`=== DRAFT ===` ... `=== END DRAFT ===`).
+- Only blocks with one valid non-machine recipient address (no keys, no CRLF) and non-empty body are saved,
+  through the existing `draft` policy kind into Gmail's Drafts folder via IMAP `APPEND` (never sent).
+- If `draft` is set to ask or autonomy is paused, the piece is still saved and the drafts wait for approval.
+- Audit keeps only `draft`, target `agents`, and the agent name — never recipient addresses or subjects.
+
 ## Not in this version
 - Monthly schedules.
 - The app builder plans and writes the task for a coding assistant. It does not build.
-- The agent coach sees this conversation and the files it is given, not the owner's chats with other assistants.
 - The data analyst draws no chart.
 - Known limit: a piece that could not be saved as a file is lost when the phone is limited during that same job. He says that it
   was not saved, and the owner asks again.

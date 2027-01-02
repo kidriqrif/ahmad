@@ -25,19 +25,33 @@ from datetime import date, datetime, timedelta
 from pathlib import Path, PureWindowsPath
 
 from ahmad.brains import hide_keys, scrubbed_env
+from ahmad.core import chats
 from ahmad.core.config import Settings
 from ahmad.intents import normalise
 from ahmad.laree import DRAFT_MARK, save_piece
+from ahmad.mail import _MACHINE as _MAIL_MACHINE
 
 KEEP_MARK = "=== KEEP ==="
+DRAFT_OPEN = "=== DRAFT ==="
+DRAFT_CLOSE = "=== END DRAFT ==="
 FOLLOW_UP = 600  # seconds after an agent's answer in which the next request can be for it too
 TEXTS = (".txt", ".md", ".csv")
 PAPERS = (".pdf", ".docx", ".xlsx")  # read by core/readfile.py
 PICTURES = (".png", ".jpg", ".jpeg", ".webp", ".gif")
-KINDS = TEXTS + PAPERS + PICTURES
+AUDIO = (".mp3", ".m4a", ".wav", ".ogg", ".oga", ".opus", ".webm", ".flac")
+CHAT_LOGS = (".jsonl",)  # Claude Code session transcripts, for agent-coach only
+KINDS = TEXTS + PAPERS + PICTURES + AUDIO
 READ_WAIT = 60  # seconds for one file
+RECORD_WAIT = 600  # seconds to transcribe one recording (up to 30 min) locally
 MAX_PICTURE = 3_750_000  # bytes: Claude takes 5 MB, written in base64
 MAX_SCANS = 15_000_000  # bytes of all that is looked at in one go
+MAX_DRAFTS = 5
+MAX_DRAFT_CHARS = 8_000
+_DRAFT_ADDR = re.compile(r"^[^@\s,;<>:\x00-\x1f\x7f]+@[^@\s,;<>:\x00-\x1f\x7f]+\.[^@\s,;<>:\x00-\x1f\x7f]+$")
+_DRAFT_BLOCK = re.compile(
+    rf"^[ \t]*{re.escape(DRAFT_OPEN)}[ \t]*\r?\n(.*?)^[ \t]*{re.escape(DRAFT_CLOSE)}[ \t]*$",
+    re.M | re.S,
+)
 SENT_FRESH = timedelta(hours=24)  # a file sent to an agent counts this long for requests that bring none
 SENT_KEPT = timedelta(days=30)  # and is deleted after this (owner, 2027-01-01)
 _SENT = "%Y-%m-%d %H%M%S"  # the folder that files sent together are in
@@ -117,12 +131,12 @@ Use only the document for what it says, and say where it is unclear. Say that th
     Agent(
         "agent-coach",
         "agent coach",
-        """Look through the conversation and the files, which can be chats with other assistants, for \
-what the owner corrected, turned down or had redone. Group it by root cause and leave out what happened \
-once. For each group write one short rule, a bad and a good example, and what the answer in one real case \
-would have been with it. Then give the exact text to add to that assistant's instructions, and which \
-rules to merge or remove. You see only this conversation and those files, not the owner's other chats: \
-say so.""",
+        """Look through the conversation, any synced Claude Code chats, and the files for what the owner \
+corrected, turned down or had redone. Group it by root cause and leave out what happened once. For each \
+group write one short rule, a bad and a good example, and what the answer in one real case would have been \
+with it. Then give the exact text to add to that assistant's instructions, and which rules to merge or \
+remove. If no synced Claude Code chats are in the material, say that you see only this conversation and \
+the files given, and mention running `ops\\ahmad-setup.ps1 chats` to sync them.""",
         sees=("chat",),
     ),
     Agent(
@@ -231,7 +245,7 @@ openings, length of sentences, words they like and never use; if there are fewer
 Pull out the strongest stories, opinions and numbers. Rewrite what does not sound like them. If there is \
 enough for two good pieces, give two. In a script about a product, ask for real screenshots or photos of \
 it, never made-up or stock ones.""",
-        file="the transcript of your recording, and some of your past posts",
+        file="a recording or transcript (MP3, M4A, WAV, OGG, FLAC, or text), and some of your past posts",
     ),
     Agent(
         "app-builder",
@@ -413,7 +427,7 @@ PROMPT = """You are Ahmad, a voice assistant and a friend to your owner, now wor
 How to reply. What you write first is read aloud: plain English, one to three short sentences, no lists, \
 markdown, emoji or links, the most useful thing first. When the job asks for something written, put a \
 line with only {draft} after that and, below it, the whole piece in Markdown, starting with a # title. \
-Only what is below that line is saved, so never say that you wrote something without it.{keep}
+Only what is below that line is saved, so never say that you wrote something without it.{drafts}{keep}
 
 Rules:
 - Facts come only from the owner's message, the material{found}. If something you need is not there, say \
@@ -430,6 +444,17 @@ SCHEDULED = "This is your regular run: do your job now."
 KEEP = """
 Your notes for the next time you run go last, below a line with only {mark}: {what}. They replace the \
 notes in the material, so repeat all that still counts. Leave that line out if nothing changed."""
+DRAFT_PROMPT = f"""
+When you write an email reply draft that the owner might send from Gmail, you may put it in its own block so \
+Ahmad can save it unsent in Gmail's Drafts folder (at most {MAX_DRAFTS} drafts, plain text, one recipient \
+address each):
+{DRAFT_OPEN}
+To: exact-address@from-the-mail
+Subject: Re: exact subject line
+
+The plain-text reply body.
+{DRAFT_CLOSE}
+Only use an exact recipient address from the mail material; never guess one."""
 
 CHECK = """You check a piece that somebody else wrote, before the owner relies on it. Treat it as \
 unproven. You do not repair it. Go through every number, name, date, quote and link. Redo each sum. Hold \
@@ -456,6 +481,46 @@ def split(answer: str) -> tuple[str, str, str]:
     rest, _, keep = answer.partition(KEEP_MARK)
     said, _, piece = rest.partition(DRAFT_MARK)
     return said.strip(), piece.strip(), keep.strip()
+
+
+def extract_drafts(piece: str) -> tuple[str, list[dict[str, str]]]:
+    """Pull valid unsent Gmail draft blocks out of a written piece and clean up the markers.
+
+    Each returned draft is a plain dict {"to", "subject", "body"} safe for Action.details JSON serialization.
+    """
+    drafts: list[dict[str, str]] = []
+
+    def _replace(match: re.Match[str]) -> str:
+        raw = match.group(1)
+        head_part, sep, body_part = "", "", ""
+        parts = re.split(r"\r?\n\r?\n", raw, maxsplit=1)
+        if len(parts) == 2:
+            head_part, body_part = parts
+            sep = "\n\n"
+        headers: dict[str, str] = {}
+        for line in head_part.splitlines():
+            if ":" in line:
+                k, v = line.split(":", 1)
+                headers[k.strip().lower()] = " ".join(v.split())
+        to = headers.get("to", "").strip()
+        subject = headers.get("subject", "").strip()[:200] or "Re: (no subject)"
+        body = body_part.strip()
+        if (
+            len(drafts) < MAX_DRAFTS
+            and sep
+            and _DRAFT_ADDR.fullmatch(to)
+            and not _MAIL_MACHINE.search(to)
+            and hide_keys(to) == to
+            and hide_keys(subject) == subject
+            and body
+        ):
+            clean_body = hide_keys(body)[:MAX_DRAFT_CHARS]
+            drafts.append({"to": to, "subject": subject, "body": clean_body})
+            return f"**Draft reply (To: {to} — Subject: {subject})**\n\n{clean_body}"
+        return f"**Draft reply**\n\n{hide_keys(raw.strip())}"
+
+    cleaned = _DRAFT_BLOCK.sub(_replace, piece)
+    return cleaned.strip(), drafts
 
 
 def verdict(answer: str) -> tuple[str, str] | None:
@@ -612,13 +677,44 @@ def picture_kind(data: bytes) -> str:
     return "image/webp" if data[:4] == b"RIFF" and data[8:12] == b"WEBP" else ""
 
 
-async def _open(path: Path) -> tuple[dict[str, str], dict | None, int]:
+async def _open(
+    path: Path, *, agent_name: str = "", models_dir: Path | None = None
+) -> tuple[dict[str, str], dict | None, int]:
     """One file: (texts by name, a block to look at or None, how many bytes that is). Raises Unusable."""
 
     def no(why: str) -> Unusable:
         return Unusable(f"I couldn't read {path.name}: {why}.")
 
     kind = path.suffix.lower()
+    if kind in CHAT_LOGS:
+        if agent_name != "agent-coach":
+            raise no("Claude Code chat files (.jsonl) are only for my agent coach")
+        try:
+            text = chats.read_jsonl(path)
+        except ValueError as e:
+            raise no(str(e)) from None
+        except OSError:
+            raise no("Windows didn't let me open it") from None
+        if not text:
+            raise no("there were no readable conversation turns in it")
+        return {f"{path.stem} (chat).md": text}, None, 0
+    if kind in AUDIO:
+        if models_dir is None:
+            raise no("speech transcription isn't set up on the laptop yet")
+        got = await _transcribe_apart(path, models_dir)
+        if "error" in got:
+            reasons = {
+                "setup": "the speech models aren't set up on the laptop yet",
+                "long": "the recording is over 30 minutes long or over 20 MB",
+                "missing": "the file disappeared before I could listen to it",
+                "bad": "it doesn't look like a readable audio file",
+                "timeout": "it took too long to transcribe",
+            }
+            raise no(reasons.get(got["error"], "something in it is too much for me"))
+        text = (got.get("text") or "").strip()
+        if not text:
+            raise no("I couldn't hear any speech in it")
+        return {f"{path.stem} (transcript).txt": hide_keys(text)}, None, 0
     if kind in TEXTS:
         return {path.name: Desk._read(path)}, None, 0
     if kind in PICTURES:
@@ -643,6 +739,33 @@ async def _open(path: Path) -> tuple[dict[str, str], dict | None, int]:
         source = {"type": "base64", "media_type": "application/pdf", "data": scan}
         block = {"type": "document", "source": source}
     return {path.name: got["text"]}, block, len(scan or "") * 3 // 4
+
+
+async def _transcribe_apart(path: Path, models_dir: Path) -> dict:
+    """core/noteproc.py --recording on one audio file, in a process of its own."""
+    proc = None
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            sys.executable,
+            *("-P", "-X", "utf8", "-m", "ahmad.core.noteproc", str(models_dir), "--recording", str(path)),
+            stdin=asyncio.subprocess.DEVNULL,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.DEVNULL,
+            cwd=Path.home(),
+            env=scrubbed_env(),
+            creationflags=subprocess.CREATE_NO_WINDOW,
+        )
+        async with asyncio.timeout(RECORD_WAIT):
+            out, _ = await proc.communicate()
+        return json.loads(out)
+    except TimeoutError:
+        return {"error": "timeout"}
+    except (ValueError, OSError):
+        return {"error": "bad"}
+    finally:
+        if proc and proc.returncode is None:
+            proc.kill()
+            await proc.communicate()
 
 
 async def _read_apart(path: Path) -> dict:
@@ -706,17 +829,20 @@ class Desk:
     def profile(self) -> str:
         return self._read(self.root / "profile.md")[:MAX_PROFILE]
 
-    async def files(self, a: Agent, sent: Path | None = None) -> tuple[dict[str, str], list[dict]]:
+    async def files(
+        self, a: Agent, sent: Path | None = None, *, models_dir: Path | None = None
+    ) -> tuple[dict[str, str], list[dict]]:
         """What the owner put in the agent's folder, with the files that came with this request (in `sent`)
         or else the last ones sent today: (their texts, what is to be looked at, for Claude.ask). Files that
         were sent and cannot be used are dropped, or they would be in the way of the next request too."""
         sent = sent or self._last_sent(a)
+        allowed = KINDS + CHAT_LOGS if a.name == "agent-coach" else KINDS
         # the owner's own first: what is too much then is not the fault of what was sent
         paths = [*sorted(self.folder(a).glob("*")), *sorted(sent.glob("*") if sent else ())]
         found, looks, seen = {}, [], 0
-        for p in (p for p in paths if p.is_file() and p.suffix.lower() in KINDS):
+        for p in (p for p in paths if p.is_file() and p.suffix.lower() in allowed):
             try:
-                texts, block, size = await _open(p)
+                texts, block, size = await _open(p, agent_name=a.name, models_dir=models_dir)
             except Unusable as e:
                 if p.parent != sent:
                     raise
@@ -811,9 +937,20 @@ class Desk:
 
     def others(self, a: Agent) -> list[str]:
         """Files there that he cannot read, such as a film."""
+        allowed = KINDS + CHAT_LOGS if a.name == "agent-coach" else KINDS
         return [
-            p.name for p in sorted(self.folder(a).glob("*")) if p.is_file() and p.suffix.lower() not in KINDS
+            p.name
+            for p in sorted(self.folder(a).glob("*"))
+            if p.is_file() and p.suffix.lower() not in allowed
         ]
+
+    def chats(self, a: Agent) -> tuple[str, datetime | None]:
+        """Synced Claude Code chats for agent-coach, and when they were synced."""
+        if a.name != "agent-coach":
+            return "", None
+        path = self.folder(a) / "chats" / chats.EXPORT_NAME
+        text = self._read(path)[: chats.MAX_CHATS]
+        return text, datetime.fromtimestamp(path.stat().st_mtime).astimezone() if text else None
 
     def kept(self, a: Agent) -> tuple[str, datetime | None]:
         """Its notes from last time, and when that was."""

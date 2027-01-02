@@ -35,7 +35,7 @@ from ahmad.brains import (
 )
 from ahmad.carousell import Carousell
 from ahmad.computer import BUSY, HALTED, Computer, plain
-from ahmad.core import notify, studio, videos, youtube
+from ahmad.core import callmodels, notify, studio, videos, youtube
 from ahmad.core.config import Settings
 from ahmad.core.store import audit, get_state, is_halted, is_paused, now, set_state
 from ahmad.policy import Action, Failed, Gate, load_rules, name_of, save_rule
@@ -1226,7 +1226,8 @@ class Assistant:
         before = [{"role": m["role"], "content": m.get("full", m["content"])} for m in past]
         try:
             self.desk.prepare()
-            files, looks = await self.desk.files(agent, sent)
+            models_dir = self.s.models_dir / callmodels.WHISPER_DIR
+            files, looks = await self.desk.files(agent, sent, models_dir=models_dir)
             # what was said can be the material itself, such as a plan or a few numbers
             if agent.file and not files and not follows and len(request.split()) < 40:
                 others = self.desk.others(agent)
@@ -1248,6 +1249,7 @@ class Assistant:
             now=self.now(),
             owner="" if agent.web == agents.WEB else self.owner_line(),
             draft=laree.DRAFT_MARK,
+            drafts=agents.DRAFT_PROMPT if "mail" in agent.sees else "",
             keep=agents.KEEP.format(mark=agents.KEEP_MARK, what=agent.keeps) if agent.keeps else "",
             found=found,
             does=agent.does,
@@ -1259,6 +1261,7 @@ class Assistant:
         if not used:
             return AGENT_SILENT, "", ""
         said, piece, keep = agents.split(answer)
+        piece, drafts = agents.extract_drafts(piece) if piece and "mail" in agent.sees else (piece, [])
         reply = speakable(said) or ("I've written it down." if piece else "I've got nothing to add.")
         if keep and agent.keeps:
             try:
@@ -1277,9 +1280,32 @@ class Assistant:
             reply += f" It's saved in the {agent.name} folder."
         except OSError:
             return f"{reply} I couldn't save it as a file.", piece, f"{said}\n\n{piece}"
+        if drafts:
+            reply += await self._save_drafts(agent, drafts)
         if agent.name == "decision-journal" and piece.startswith("# Decision:"):
             reply += await self._look_again(piece)
         return reply, piece, f"{said}\n\n{piece}"
+
+    async def _save_drafts(self, agent: agents.Agent, drafts: list[dict[str, str]]) -> str:
+        """Save unsent reply drafts from an agent into Gmail via the `draft` policy gate."""
+        if not (self.s.gmail_address and self.s.gmail_app_password):
+            return ""
+        n = len(drafts)
+        noun = "draft" if n == 1 else "drafts"
+        out = await self.gate.run(
+            Action(
+                "draft",
+                target=skills.FOR_AGENTS,
+                count=n,
+                details={"agent": agent.name, "drafts": drafts},
+                summary=f"save {n} unsent reply {noun} from your {agent.title} in Gmail",
+            )
+        )
+        if out.status == "ran" and out.text:
+            return f" {out.text}"
+        if out.status == "needs_approval":
+            return f" {n} reply {noun} wait for your yes before going into Gmail."
+        return ""
 
     async def _ask_agent(
         self, agent: agents.Agent, system: str, msgs: list[dict], looks: list[dict]
@@ -1347,6 +1373,13 @@ class Assistant:
             )
         if agent.name == "decision-journal":
             parts["The journal so far"] = self.desk.decisions() or "empty"
+        if agent.name == "agent-coach":
+            chat_text, synced_at = self.desk.chats(agent)
+            parts["Synced Claude Code chats"] = (
+                f"Synced {synced_at:%A %d %B %Y, %H:%M}\n{chat_text}"
+                if synced_at
+                else "none synced yet (the owner can run ops\\ahmad-setup.ps1 chats to sync them)"
+            )
         parts |= {f"The file {name}": text for name, text in files.items()}
         if files:
             parts["About the files"] = LINKS

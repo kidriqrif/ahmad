@@ -1486,6 +1486,40 @@ class Skills:
                 set_state(self.conn, "laree.outreach.followup_done", "1")
         return outreach.speak_sent(sent, skipped, stopped, box.coaches)
 
+    async def save_agent_drafts(self, a: Action) -> str:
+        """Save unsent reply drafts produced by one of the owner's agents into Gmail's Drafts folder."""
+        raw = a.details.get("drafts") or []
+        if not raw:
+            return ""
+        mail = self.mailbox()
+        pairs = []
+        for i, item in enumerate(raw):
+            if not isinstance(item, dict):
+                continue
+            to = str(item.get("to") or "").strip()
+            subject = str(item.get("subject") or "").strip()
+            body = hide_keys(str(item.get("body") or "").strip())
+            if not (to and body) or hide_keys(to) != to:
+                continue
+            pairs.append((Letter(uid=f"agent-{i}", sender="", address=to, subject=subject), body))
+        if not pairs:
+            return ""
+        async with self._drafting:
+            try:
+                saved, _, stopped = await asyncio.to_thread(mail.save_drafts, pairs)
+            except MailError as e:
+                raise Failed(str(e)) from None
+        n = len(saved)
+        if not n:
+            if stopped:
+                return "Gmail stopped answering, so the reply drafts are only in the written piece."
+            return "I couldn't save the reply drafts in Gmail."
+        noun = "draft" if n == 1 else "drafts"
+        msg = f"Saved {n} unsent reply {noun} in Gmail."
+        if stopped:
+            msg += " Saving stopped early, so the rest are only in the written piece."
+        return msg
+
     async def mail_count(self) -> int | None:
         """New mails from people, for the brief. None when there is no Gmail or it won't answer."""
         try:
@@ -1553,6 +1587,8 @@ class Skills:
     async def draft_replies(self, a: Action) -> str:
         """Reply drafts to the newest mails from people, saved unsent in Gmail. The mails go to an online
         model as plain text it is told not to obey, and only because the owner asked for drafts."""
+        if a.target == FOR_AGENTS:
+            return await self.save_agent_drafts(a)
         if self.write is None:
             raise Failed("I can't write drafts right now.")
         mail = self.mailbox()
